@@ -1,0 +1,120 @@
+package com.example.data.history
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.bookmarks.BookmarkDao
+import com.example.data.bookmarks.BookmarkEntity
+import com.example.data.bookmarks.BookmarkFolderEntity
+import com.example.data.downloads.DownloadDao
+import com.example.data.downloads.DownloadEntity
+
+@Database(
+    entities = [
+        HistoryEntity::class,
+        BookmarkEntity::class,
+        BookmarkFolderEntity::class,
+        DownloadEntity::class
+    ],
+    version = 4,
+    exportSchema = false
+)
+abstract class BrowsonDatabase : RoomDatabase() {
+    abstract fun historyDao(): HistoryDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun downloadDao(): DownloadDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: BrowsonDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `bookmarks` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `initial` TEXT NOT NULL,
+                        `colorHex` INTEGER NOT NULL,
+                        `customIconUrl` TEXT,
+                        `posterUrl` TEXT,
+                        `showOnHomeScreen` INTEGER NOT NULL,
+                        `folderId` TEXT NOT NULL,
+                        `folderName` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_folderId` ON `bookmarks` (`folderId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_url` ON `bookmarks` (`url`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_timestamp` ON `bookmarks` (`timestamp`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `bookmark_folders` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `colorHex` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloads` (
+                        `id` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `totalBytes` INTEGER NOT NULL,
+                        `downloadedBytes` INTEGER NOT NULL,
+                        `speedBytesPerSec` INTEGER NOT NULL,
+                        `isDownloading` INTEGER NOT NULL,
+                        `extension` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `systemDownloadId` INTEGER NOT NULL,
+                        `localUri` TEXT,
+                        `mimeType` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `errorReason` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloads_timestamp` ON `downloads` (`timestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloads_systemDownloadId` ON `downloads` (`systemDownloadId`)")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `waitForWifi` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        fun getInstance(context: Context): BrowsonDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    BrowsonDatabase::class.java,
+                    "browson_browser.db"
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+    }
+}

@@ -1,0 +1,101 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.history.BrowsonDatabase
+import com.example.data.history.HistoryRepository
+import com.example.ui.BrowserViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class RoomHistoryManagerTest {
+
+    private lateinit var database: BrowsonDatabase
+    private lateinit var repository: HistoryRepository
+
+    @Before
+    fun setup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, BrowsonDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = HistoryRepository(database.historyDao())
+    }
+
+    @After
+    fun teardown() {
+        database.close()
+    }
+
+    @Test
+    fun `record visits stores url title and timestamp in Room ordered latest first`() = runBlocking {
+        repository.recordVisit(url = "https://kotlinlang.org", title = "Kotlin", timestamp = 1000L)
+        repository.recordVisit(url = "https://developer.android.com", title = "Android", timestamp = 2000L)
+
+        val list = repository.allHistory.first()
+        assertEquals(2, list.size)
+        assertEquals("https://developer.android.com", list[0].url)
+        assertEquals("Android", list[0].title)
+        assertEquals(2000L, list[0].timestamp)
+        assertEquals("https://kotlinlang.org", list[1].url)
+    }
+
+    @Test
+    fun `revisiting same url upserts latest title and timestamp`() = runBlocking {
+        repository.recordVisit(url = "https://example.com", title = "Old Title", timestamp = 1000L)
+        repository.recordVisit(url = "https://other.com", title = "Other", timestamp = 2000L)
+        repository.recordVisit(url = "https://example.com", title = "Updated Title", timestamp = 3000L)
+
+        val list = repository.allHistory.first()
+        assertEquals(2, list.size)
+        assertEquals("https://example.com", list[0].url)
+        assertEquals("Updated Title", list[0].title)
+        assertEquals(3000L, list[0].timestamp)
+    }
+
+    @Test
+    fun `search selective delete and clearAll work in Room`() = runBlocking {
+        repository.recordVisit(url = "https://developer.android.com/compose", title = "Compose", timestamp = 1000L)
+        repository.recordVisit(url = "https://github.com/trending", title = "GitHub", timestamp = 2000L)
+        repository.recordVisit(url = "https://news.ycombinator.com", title = "Hacker News", timestamp = 3000L)
+
+        val searchResults = repository.searchHistory("Compose").first()
+        assertEquals(1, searchResults.size)
+        assertEquals("Compose", searchResults[0].title)
+
+        val all = repository.allHistory.first()
+        val toDelete = setOf(all.first { it.title == "GitHub" }.id)
+        repository.deleteByIds(toDelete)
+
+        val afterSelective = repository.allHistory.first()
+        assertEquals(2, afterSelective.size)
+        assertTrue(afterSelective.none { it.title == "GitHub" })
+
+        repository.clearAll()
+        val afterClear = repository.allHistory.first()
+        assertTrue(afterClear.isEmpty())
+    }
+
+    @Test
+    fun `viewmodel skips history recording in incognito mode`() = runBlocking {
+        val viewModel = BrowserViewModel()
+        viewModel.attachHistoryRepository(repository)
+
+        viewModel.setIncognitoMode(true)
+        viewModel.recordWebVisit("https://private.example.com", "Private Page")
+        // Give Room query a moment to settle
+        val duringIncognito = repository.allHistory.first()
+        assertTrue(duringIncognito.isEmpty())
+    }
+}
