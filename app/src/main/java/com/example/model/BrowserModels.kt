@@ -102,3 +102,4 @@ data class DownloadItem(
         get() = status == DownloadStatus.COMPLETED || (totalBytes > 0L && downloadedBytes >= totalBytes)
 }
 
+

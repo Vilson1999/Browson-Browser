@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -232,8 +230,6 @@ fun MenuBottomSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
         ) {
-            // 3 Columns Grid of Active Tools
-
             // 3 Columns Grid of Active Tools
             Column(
                 modifier = Modifier.fillMaxWidth(),

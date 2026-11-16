@@ -3,8 +3,8 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.widget.Toast
+import com.example.webview.SystemWebViewEngine
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -137,7 +137,7 @@ fun HistoryScreen(
 
     // Unique popular domains for instant filter chips
     val popularDomains = remember(sortedItems) {
-        sortedItems.map { extractDomain(it.url) }
+        sortedItems.map { SystemWebViewEngine.extractCleanDomain(it.url) }
             .filter { it.isNotBlank() }
             .distinct()
             .take(8)
@@ -158,7 +158,7 @@ fun HistoryScreen(
             val matchesDomain = if (selectedDomainFilter == null) {
                 true
             } else {
-                extractDomain(item.url).equals(selectedDomainFilter, ignoreCase = true)
+                SystemWebViewEngine.extractCleanDomain(item.url).equals(selectedDomainFilter, ignoreCase = true)
             }
 
             // Time filter
@@ -644,7 +644,7 @@ fun HistoryScreen(
                                             Toast.makeText(context, "Removed from history", Toast.LENGTH_SHORT).show()
                                         },
                                         onShareClick = {
-                                            shareHistoryUrl(context, item.title, item.url)
+                                            SystemWebViewEngine.sharePageUrl(context, item.title, item.url)
                                         },
                                         onCopyLinkClick = {
                                             copyUrlToClipboard(context, item.url)
@@ -857,7 +857,7 @@ private fun HistoryItemRow(
         formatHistoryTime(item.timestamp)
     }
     val domain = remember(item.url) {
-        extractDomain(item.url)
+        SystemWebViewEngine.extractCleanDomain(item.url)
     }
 
     Surface(
@@ -1030,7 +1030,7 @@ private fun HistoryCardItem(
         formatHistoryTime(item.timestamp)
     }
     val domain = remember(item.url) {
-        extractDomain(item.url)
+        SystemWebViewEngine.extractCleanDomain(item.url)
     }
 
     Surface(
@@ -1253,24 +1253,6 @@ private fun formatHistoryTime(timestamp: Long): String {
         diff < 24 * 60 * 60 * 1000 -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
         else -> SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(timestamp))
     }
-}
-
-private fun extractDomain(url: String): String {
-    return url.replace("https://", "")
-        .replace("http://", "")
-        .replace("www.", "")
-        .split("/")
-        .firstOrNull() ?: url
-}
-
-private fun shareHistoryUrl(context: Context, title: String, url: String) {
-    val sendIntent = Intent().apply {
-        action = Intent.ACTION_SEND
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        putExtra(Intent.EXTRA_TEXT, "$title\n$url")
-        type = "text/plain"
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Share link via"))
 }
 
 private fun copyUrlToClipboard(context: Context, url: String) {

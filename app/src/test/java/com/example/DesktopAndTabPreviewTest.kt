@@ -206,4 +206,27 @@ class DesktopAndTabPreviewTest {
         )
         assertNull(SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain("https://example.com"))
     }
+
+    @Test
+    fun `closing last web tab and undoing restores web url without duplicate tab ids`() {
+        val viewModel = BrowserViewModel()
+        viewModel.navigateToUrl("https://kotlinlang.org", "Kotlin")
+        val originalId = viewModel.uiState.value.activeTabId
+
+        viewModel.closeTab(originalId)
+        val afterClose = viewModel.uiState.value
+        assertFalse(afterClose.isViewingWeb)
+        assertEquals(1, afterClose.tabs.size)
+        assertTrue(afterClose.tabs.first().id != originalId)
+        assertTrue(afterClose.showClosedTabPopup)
+
+        viewModel.undoCloseTab()
+        val afterUndo = viewModel.uiState.value
+        assertTrue(afterUndo.isViewingWeb)
+        assertEquals(originalId, afterUndo.activeTabId)
+        assertEquals("https://kotlinlang.org", afterUndo.currentUrl)
+        assertEquals("Kotlin", afterUndo.webPageTitle)
+        assertFalse(afterUndo.showClosedTabPopup)
+        assertEquals(afterUndo.tabs.size, afterUndo.tabs.map { it.id }.distinct().size)
+    }
 }

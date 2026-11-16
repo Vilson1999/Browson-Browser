@@ -113,7 +113,8 @@ fun HomeScreen(
     defaultSearchEngine: String = "Google",
     httpsOnlyMode: Boolean = true,
     onVoiceSearchClick: () -> Unit = {},
-    onQrScanClick: () -> Unit = {}
+    onQrScanClick: () -> Unit = {},
+    applyStatusBarPadding: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     val sectionCardBg = appTheme.cardBg
@@ -150,13 +151,15 @@ fun HomeScreen(
             .fillMaxSize()
             .then(homeBgModifier)
     ) {
-        // Status bar area: colour matches the app searchbar or Incognito slate colour
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(if (isIncognito) Color(0xFF1A1426) else appTheme.searchBarBg)
-        )
+        if (applyStatusBarPadding) {
+            // Status bar area: colour matches the app searchbar or Incognito slate colour
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(if (isIncognito) Color(0xFF1A1426) else appTheme.searchBarBg)
+            )
+        }
 
         // Responsive container for Mobile & Tablet (Tab)
         BoxWithConstraints(
@@ -175,8 +178,6 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(14.dp))
-
                 // TOP PILL ADDRESS BAR WITH MIC & QR
                 TopAddressBar(
                     query = searchQuery,

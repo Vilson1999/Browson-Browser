@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import com.example.webview.SystemWebViewEngine
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -661,7 +662,7 @@ fun BookmarkScreen(
                                     if (!selectedIds.contains(item.id)) selectedIds.add(item.id)
                                 },
                                 onSendClick = {
-                                    sendBookmark(context, item)
+                                    SystemWebViewEngine.sharePageUrl(context, item.title, item.url)
                                 },
                                 onAddToSpeedDial = {
                                     val added = onAddToSpeedDial(item)
@@ -934,7 +935,7 @@ fun BookmarkRowItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = cleanDomain(item.url),
+                    text = SystemWebViewEngine.extractCleanDomain(item.url),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -1103,7 +1104,7 @@ fun BookmarkCardItem(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = cleanDomain(item.url),
+                                text = SystemWebViewEngine.extractCleanDomain(item.url),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White.copy(alpha = 0.85f)
@@ -1125,7 +1126,7 @@ fun BookmarkCardItem(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = cleanDomain(item.url),
+                                text = SystemWebViewEngine.extractCleanDomain(item.url),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White.copy(alpha = 0.85f)
@@ -1256,7 +1257,7 @@ fun BookmarkCardItem(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = cleanDomain(item.url),
+                        text = SystemWebViewEngine.extractCleanDomain(item.url),
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -1721,24 +1722,4 @@ fun MoveBookmarkFolderDialog(
             }
         }
     )
-}
-
-// Helper to send bookmark via system share intent
-private fun sendBookmark(context: Context, item: BookmarkItem) {
-    val sendIntent = Intent().apply {
-        action = Intent.ACTION_SEND
-        putExtra(Intent.EXTRA_SUBJECT, item.title)
-        putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
-        type = "text/plain"
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Send bookmark via"))
-}
-
-// Helper to extract clean domain name
-private fun cleanDomain(url: String): String {
-    return url.replace("https://", "")
-        .replace("http://", "")
-        .replace("www.", "")
-        .split("/")
-        .firstOrNull() ?: url
 }

@@ -75,12 +75,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun DownloadScreen(
@@ -400,7 +398,7 @@ fun DownloadScreen(
                     ) {
                         Text(
                             text = if (activeDownloads.isNotEmpty()) {
-                                formatBytes(totalDownloadingSize)
+                                BrowserDownloadManager.formatBytes(totalDownloadingSize)
                             } else {
                                 "0 MB"
                             },
@@ -436,7 +434,7 @@ fun DownloadScreen(
                             )
                             Text(
                                 text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) {
-                                    "${formatSpeed(totalSpeedBytes)}"
+                                    BrowserDownloadManager.formatSpeed(totalSpeedBytes)
                                 } else {
                                     "0 KB/s"
                                 },
@@ -706,15 +704,15 @@ private fun DownloadItemCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     val subtitleText = when {
-                        isComplete -> "Completed • ${formatBytes(displaySize)}"
+                        isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(displaySize)}"
                         isFailed -> "Failed${item.errorReason?.let { " • $it" } ?: ""}"
                         item.status == DownloadStatus.QUEUED -> {
-                            val totalLabel = if (hasKnownTotal) formatBytes(item.totalBytes) else "Queued"
+                            val totalLabel = if (hasKnownTotal) BrowserDownloadManager.formatBytes(item.totalBytes) else "Queued"
                             "Starting • $totalLabel"
                         }
                         else -> {
-                            val totalLabel = if (hasKnownTotal) formatBytes(item.totalBytes) else "Unknown size"
-                            "${formatBytes(item.downloadedBytes)} / $totalLabel"
+                            val totalLabel = if (hasKnownTotal) BrowserDownloadManager.formatBytes(item.totalBytes) else "Unknown size"
+                            "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / $totalLabel"
                         }
                     }
                     Text(
@@ -833,7 +831,7 @@ private fun DownloadItemCard(
                         Text(
                             text = when {
                                 item.status == DownloadStatus.QUEUED -> item.errorReason ?: "Waiting..."
-                                item.isDownloading -> "${formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
+                                item.isDownloading -> "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
                                 else -> "Paused"
                             },
                             fontSize = 11.sp,
@@ -868,43 +866,11 @@ private fun matchesCategory(item: DownloadItem, category: DownloadCategory): Boo
     val fileNameExt = item.fileName.substringAfterLast(".", "").lowercase()
     return when (category) {
         DownloadCategory.ALL -> true
-        DownloadCategory.VIDEO -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.AUDIO -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.TXT -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.PDF -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.XML -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.APK -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.ZIP -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.RAR -> ext in category.extensions || fileNameExt in category.extensions
-        DownloadCategory.TAR -> ext in category.extensions || fileNameExt in category.extensions
         DownloadCategory.OTHER -> {
-            val allStandard = DownloadCategory.values().flatMap { it.extensions }
+            val allStandard = DownloadCategory.entries.flatMap { it.extensions }
             ext !in allStandard && fileNameExt !in allStandard
         }
-    }
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0) return "0 B"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
-    return when {
-        gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
-        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-        kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
-        else -> "$bytes B"
-    }
-}
-
-private fun formatSpeed(bytesPerSec: Long): String {
-    if (bytesPerSec <= 0) return "0 KB/s"
-    val kb = bytesPerSec / 1024.0
-    val mb = kb / 1024.0
-    return if (mb >= 1.0) {
-        String.format(Locale.US, "%.1f MB/s", mb)
-    } else {
-        String.format(Locale.US, "%.0f KB/s", kb)
+        else -> ext in category.extensions || fileNameExt in category.extensions
     }
 }
 

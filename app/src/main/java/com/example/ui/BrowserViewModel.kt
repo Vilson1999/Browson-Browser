@@ -1795,14 +1795,24 @@ class BrowserViewModel : ViewModel() {
                 val closed = state.tabs.firstOrNull { it.id == tabId }
                 val remaining = state.tabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
-                    val freshTab = BrowserTab("tab-1", "Home", "", isHome = true)
+                    val freshTab = BrowserTab(
+                        id = "tab-${UUID.randomUUID().toString().take(8)}",
+                        title = "Home",
+                        url = "",
+                        isHome = true
+                    )
                     state.copy(
                         tabs = listOf(freshTab),
-                        activeTabId = "tab-1",
+                        activeTabId = freshTab.id,
                         isViewingWeb = false,
                         currentUrl = "",
                         searchInput = "",
                         webPageTitle = "Home",
+                        canGoBack = false,
+                        canGoForward = false,
+                        isReaderModeActive = false,
+                        readerArticle = null,
+                        showFindInPage = false,
                         lastClosedTab = closed,
                         showClosedTabPopup = closed != null
                     )
@@ -1816,6 +1826,7 @@ class BrowserViewModel : ViewModel() {
                         currentUrl = activeTab.url,
                         searchInput = activeTab.url,
                         webPageTitle = activeTab.title,
+                        isDesktopSite = activeTab.isDesktopSite,
                         lastClosedTab = closed,
                         showClosedTabPopup = closed != null
                     )
@@ -1831,18 +1842,36 @@ class BrowserViewModel : ViewModel() {
         val closed = _uiState.value.lastClosedTab ?: return
         _uiState.update { state ->
             if (closed.isIncognito) {
+                val updatedIncognito = state.incognitoTabs.filterNot { it.id == closed.id } + closed
                 state.copy(
-                    incognitoTabs = state.incognitoTabs + closed,
+                    incognitoTabs = updatedIncognito,
                     activeTabId = closed.id,
                     isIncognitoMode = true,
+                    isViewingWeb = !closed.isHome,
+                    currentUrl = closed.url,
+                    searchInput = closed.url,
+                    webPageTitle = closed.title,
+                    isDesktopSite = closed.isDesktopSite,
+                    isReaderModeActive = false,
+                    readerArticle = null,
+                    showFindInPage = false,
                     lastClosedTab = null,
                     showClosedTabPopup = false
                 )
             } else {
+                val updatedTabs = state.tabs.filterNot { it.id == closed.id } + closed
                 state.copy(
-                    tabs = state.tabs + closed,
+                    tabs = updatedTabs,
                     activeTabId = closed.id,
                     isIncognitoMode = false,
+                    isViewingWeb = !closed.isHome,
+                    currentUrl = closed.url,
+                    searchInput = closed.url,
+                    webPageTitle = closed.title,
+                    isDesktopSite = closed.isDesktopSite,
+                    isReaderModeActive = false,
+                    readerArticle = null,
+                    showFindInPage = false,
                     lastClosedTab = null,
                     showClosedTabPopup = false
                 )
@@ -2002,9 +2031,13 @@ class BrowserViewModel : ViewModel() {
             }
             "share" -> {
                 closeMenuSheet()
-                val targetUrl = state.currentUrl.ifBlank { "https://www.google.com" }
-                val targetTitle = state.webPageTitle.ifBlank { "Browson Browser" }
-                _uiState.update { it.copy(pendingShareRequest = targetTitle to targetUrl) }
+                if (state.isViewingWeb && state.currentUrl.isNotBlank()) {
+                    val targetUrl = state.currentUrl.trim()
+                    val targetTitle = state.webPageTitle.ifBlank { "Browson Browser" }
+                    _uiState.update { it.copy(pendingShareRequest = targetTitle to targetUrl) }
+                } else {
+                    postStatusNotice("Open a webpage to share its URL")
+                }
             }
             "dark_mode" -> {
                 val nextMode = when (state.themeMode) {

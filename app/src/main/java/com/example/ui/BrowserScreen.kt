@@ -1,7 +1,6 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Message
 import android.webkit.URLUtil
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,6 +114,7 @@ fun BrowserScreen(
     onUrlChange: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    applyStatusBarPadding: Boolean = false,
     tabId: String = "tab-1",
     defaultSearchEngine: String = "Google",
     httpsOnlyMode: Boolean = true,
@@ -336,6 +337,7 @@ fun BrowserScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
                     .padding(horizontal = 8.dp, vertical = 0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -483,13 +485,7 @@ fun BrowserScreen(
                             },
                             onClick = {
                                 showMenu = false
-                                val shareIntent = Intent().apply {
-                                    action = Intent.ACTION_SEND
-                                    putExtra(Intent.EXTRA_TEXT, currentDisplayUrl)
-                                    putExtra(Intent.EXTRA_SUBJECT, pageTitle)
-                                    type = "text/plain"
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share URL"))
+                                SystemWebViewEngine.sharePageUrl(context, pageTitle, currentDisplayUrl)
                             },
                             modifier = Modifier.testTag("menu_option_share")
                         )
@@ -856,7 +852,7 @@ fun BrowserScreen(
                                     if (view != null && !it.equals("about:blank", ignoreCase = true)) {
                                         val finishedTabId = activeAttachedTabId
                                         view.postDelayed({
-                                            if (webViewInstance === view) {
+                                            if (webViewInstance === view && activeAttachedTabId == finishedTabId) {
                                                 SystemWebViewEngine.captureTabPreviewBitmap(view)?.let { bmp ->
                                                     latestOnTabPreviewCaptured(finishedTabId, bmp)
                                                 }

@@ -1,7 +1,9 @@
 package com.example.webview
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -418,6 +420,48 @@ object SystemWebViewEngine {
         if (cleanUrl.isBlank()) return ""
         val encoded = URLEncoder.encode(cleanUrl, "UTF-8")
         return "https://translate.google.com/translate?sl=auto&tl=$targetLangCode&u=$encoded"
+    }
+
+    fun buildShareUrlIntent(title: String?, url: String): Intent {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanUrl = url.trim()
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, cleanUrl)
+            if (cleanTitle.isNotEmpty()) {
+                putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
+                putExtra(Intent.EXTRA_TITLE, cleanTitle)
+            }
+        }
+    }
+
+    fun sharePageUrl(context: Context, title: String?, url: String): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return false
+        return runCatching {
+            val sendIntent = buildShareUrlIntent(title, cleanUrl)
+            val chooser = Intent.createChooser(sendIntent, "Share URL").apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun extractCleanDomain(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return ""
+        val host = runCatching { Uri.parse(trimmed).host }.getOrNull()
+        if (!host.isNullOrBlank()) {
+            return host.removePrefix("www.")
+        }
+        return trimmed.removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .substringBefore("/")
+            .ifBlank { trimmed }
     }
 
     fun printOrSaveAsPdf(context: Context, webView: WebView, title: String): Boolean {

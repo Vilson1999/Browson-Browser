@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserViewModel
+import com.example.ui.HomeScreen
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
@@ -232,5 +233,45 @@ class DynamicThemePickerTest {
         val inputBounds = composeRule.onNodeWithTag("browser_address_input").fetchSemanticsNode().boundsInRoot
         assertEquals(hostTopPx, barBounds.top, 1.5f)
         assertEquals(hostTopPx, inputBounds.top, 1.5f)
+    }
+
+    @Test
+    fun `home address bar has zero extra gap below notification bar inset`() {
+        var hostTopPx = -1f
+
+        composeRule.setContent {
+            val statusBarPadding = PaddingValues(top = 32.dp)
+            hostTopPx = with(LocalDensity.current) { 32.dp.toPx() }
+            BrowsonTheme {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(statusBarPadding)
+                        .consumeWindowInsets(statusBarPadding)
+                ) {
+                    HomeScreen(
+                        searchQuery = "",
+                        speedDials = emptyList(),
+                        bookmarks = emptyList(),
+                        onSearchQueryChange = {},
+                        onSearchSubmit = {},
+                        onSpeedDialClick = {},
+                        onAddSpeedDialClick = {},
+                        onEditSpeedDial = {},
+                        onRemoveSpeedDial = {},
+                        onBookmarkClick = {},
+                        onAddBookmarkClick = {},
+                        onEditBookmark = {},
+                        onDeleteBookmark = {},
+                        onRemoveBookmark = {},
+                        applyStatusBarPadding = false
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val homeBarBounds = composeRule.onNodeWithTag("home_top_address_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(hostTopPx, homeBarBounds.top, 1.5f)
     }
 }

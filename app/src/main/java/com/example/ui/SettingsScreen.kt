@@ -257,8 +257,6 @@ fun SettingsScreen(
     // Persistent state for all settings options inside the sub-pages
     var showSpeedDialsOnHome by remember { mutableStateOf(true) }
     var showBookmarksOnHome by remember { mutableStateOf(true) }
-    var searchEngine by remember { mutableStateOf("Google") }
-    var bookmarkColumns by remember { mutableStateOf(5) }
     var showWeatherWidget by remember { mutableStateOf(true) }
     var openNewTabOnHome by remember { mutableStateOf(true) }
 
@@ -267,7 +265,6 @@ fun SettingsScreen(
     var keepScreenAwake by remember { mutableStateOf(false) }
 
     var toolMenuVibration by remember { mutableStateOf(true) }
-    var showToolMenuLabels by remember { mutableStateOf(true) }
     var autoCloseToolMenu by remember { mutableStateOf(false) }
 
     var matchAddressBarColor by remember { mutableStateOf(true) }
@@ -686,14 +683,15 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         listOf("Google", "Bing", "DuckDuckGo").forEach { engine ->
+                                            val isSelected = defaultSearchEngine.equals(engine, ignoreCase = true)
                                             FilterChip(
-                                                selected = searchEngine == engine,
+                                                selected = isSelected,
                                                 onClick = {
-                                                    searchEngine = engine
+                                                    onDefaultSearchEngineChange(engine)
                                                     Toast.makeText(context, "Search engine set to $engine", Toast.LENGTH_SHORT).show()
                                                 },
                                                 label = { Text(engine, fontSize = 12.sp) },
-                                                leadingIcon = if (searchEngine == engine) {
+                                                leadingIcon = if (isSelected) {
                                                     { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                                 } else null
                                             )
@@ -2262,6 +2260,7 @@ fun SettingsScreen(
 
                                     Button(
                                         onClick = {
+                                            onClearAllHistory()
                                             Toast.makeText(context, "Browsing cache, cookies, and temporary data cleared!", Toast.LENGTH_LONG).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(

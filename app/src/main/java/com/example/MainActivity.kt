@@ -17,8 +17,10 @@ import com.example.downloads.BrowserDownloadManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -136,12 +138,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(uiState.pendingShareRequest) {
                 val req = uiState.pendingShareRequest ?: return@LaunchedEffect
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    putExtra(Intent.EXTRA_SUBJECT, req.first)
-                    putExtra(Intent.EXTRA_TEXT, req.second)
-                    type = "text/plain"
-                }
-                startActivity(Intent.createChooser(sendIntent, "Share via"))
+                SystemWebViewEngine.sharePageUrl(this@MainActivity, req.first, req.second)
                 viewModel.consumePendingShareRequest()
             }
 
@@ -350,6 +347,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             ),
                         containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         topBar = {
                             if (!uiState.isFullScreenMode && uiState.toolbarPosition == "Top") {
                                 BottomToolbar(
@@ -413,12 +411,16 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     ) { innerPadding ->
+                        val isTopToolbar = !uiState.isFullScreenMode && uiState.toolbarPosition == "Top"
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(
                                     top = innerPadding.calculateTopPadding(),
                                     bottom = innerPadding.calculateBottomPadding()
+                                )
+                                .then(
+                                    if (isTopToolbar) Modifier.navigationBarsPadding() else Modifier
                                 )
                                 .consumeWindowInsets(innerPadding)
                         ) {
@@ -441,6 +443,7 @@ class MainActivity : ComponentActivity() {
                                         viewModel.updateSearchInput(newUrl)
                                     },
                                     onClose = { viewModel.goHome() },
+                                    applyStatusBarPadding = !isTopToolbar && !uiState.isFullScreenMode,
                                     tabId = uiState.activeTabId,
                                     defaultSearchEngine = uiState.defaultSearchEngine,
                                     httpsOnlyMode = uiState.httpsOnlyMode,
@@ -546,7 +549,8 @@ class MainActivity : ComponentActivity() {
                                     defaultSearchEngine = uiState.defaultSearchEngine,
                                     httpsOnlyMode = uiState.httpsOnlyMode,
                                     onVoiceSearchClick = { viewModel.executeBrowserTool("voice_search") },
-                                    onQrScanClick = { viewModel.executeBrowserTool("qr_code") }
+                                    onQrScanClick = { viewModel.executeBrowserTool("qr_code") },
+                                    applyStatusBarPadding = !isTopToolbar && !uiState.isFullScreenMode
                                 )
                             }
 

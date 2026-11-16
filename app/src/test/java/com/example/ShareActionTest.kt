@@ -106,9 +106,8 @@ class ShareActionTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_menu_share_button").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("tool_share").assertIsDisplayed().performClick()
 
-        assertEquals(listOf("share", "share"), executedTools)
+        assertEquals(listOf("share"), executedTools)
     }
 }
