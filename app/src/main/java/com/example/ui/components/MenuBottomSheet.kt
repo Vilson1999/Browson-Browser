@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -182,6 +183,21 @@ fun MenuBottomSheet(
                                 )
                             }
                         }
+                        if (isDesktopSite) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = appTheme.primary.copy(alpha = 0.2f),
+                                modifier = Modifier.testTag("tool_menu_desktop_badge")
+                            ) {
+                                Text(
+                                    text = "Desktop",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appTheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -328,7 +344,18 @@ fun MenuBottomSheet(
                     onClick = onAddSpeedDial
                 )
 
-                // 3. Theme Icon (only icon, left side of Settings)
+                // 3. Desktop Site toggle pill
+                ModernBottomActionPill(
+                    icon = Icons.Filled.DesktopWindows,
+                    contentDescription = stringResource(R.string.tool_desktop),
+                    backgroundColor = if (isDesktopSite) appTheme.primary.copy(alpha = 0.2f) else bottomActionBg,
+                    iconTint = if (isDesktopSite) appTheme.primary else appTheme.onSurfaceVariant,
+                    testTag = "tool_menu_bottom_desktop",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onExecuteTool("desktop") }
+                )
+
+                // 4. Theme Icon (only icon, left side of Settings)
                 val themeIcon = when (themeMode) {
                     ThemeMode.AMOLED -> Icons.Filled.Brightness4
                     ThemeMode.DARK -> Icons.Filled.DarkMode

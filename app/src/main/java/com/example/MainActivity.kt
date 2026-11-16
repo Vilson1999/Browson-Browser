@@ -347,7 +347,14 @@ class MainActivity : ComponentActivity() {
                                     onNewTabClick = { viewModel.addNewTab() },
                                     onShareClick = { viewModel.executeBrowserTool("share") },
                                     onDarkModeClick = { viewModel.executeBrowserTool("dark_mode") },
-                                    onOtherToolClick = { toolId -> viewModel.executeBrowserTool(toolId) }
+                                    onOtherToolClick = { toolId -> viewModel.executeBrowserTool(toolId) },
+                                    isViewingWeb = uiState.isViewingWeb,
+                                    isPageLoading = uiState.isPageLoading,
+                                    showLabels = uiState.showNavBarLabels,
+                                    alwaysShowForwardButton = uiState.alwaysShowForwardButton,
+                                    showContextualRefresh = uiState.showContextualRefresh,
+                                    showTabCounterBadge = uiState.showTabCounterBadge,
+                                    onRefreshClick = { viewModel.reloadOrStopCurrentPage() }
                                 )
                             }
                         }
@@ -442,6 +449,9 @@ class MainActivity : ComponentActivity() {
                                                 url = url
                                             )
                                         )
+                                    },
+                                    onTabPreviewCaptured = { bmp ->
+                                        viewModel.updateTabPreview(uiState.activeTabId, bmp)
                                     }
                                 )
                             } else {
@@ -491,6 +501,9 @@ class MainActivity : ComponentActivity() {
                                     onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                     onDismiss = { viewModel.closeTabsSheet() },
                                     isDarkTheme = isDarkTheme,
+                                    isDesktopSite = uiState.isDesktopSite,
+                                    onToggleDesktopSite = { viewModel.toggleDesktopSite() },
+                                    onCloseAllTabs = { viewModel.closeAllTabs() },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

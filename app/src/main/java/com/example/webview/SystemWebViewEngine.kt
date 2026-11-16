@@ -97,6 +97,8 @@ sealed interface WebViewCommand {
     data object GoBack : WebViewCommand
     data object GoForward : WebViewCommand
     data object Reload : WebViewCommand
+    data object StopLoading : WebViewCommand
+    data object CaptureTabPreview : WebViewCommand
     data object SaveAsPdf : WebViewCommand
     data object CaptureScreenshot : WebViewCommand
     data object ExtractReaderContent : WebViewCommand
@@ -203,6 +205,12 @@ object SystemWebViewEngine {
         settings.allowFileAccess = true
         settings.allowContentAccess = true
 
+        settings.layoutAlgorithm = if (config.isDesktopSite) {
+            WebSettings.LayoutAlgorithm.NORMAL
+        } else {
+            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        }
+
         val desiredUa = if (config.isDesktopSite) {
             DESKTOP_USER_AGENT
         } else {
@@ -304,6 +312,149 @@ object SystemWebViewEngine {
             else ->
                 "https://www.google.com/search?q=$encoded"
         }
+    }
+
+    fun isValidWebsite(input: String): Boolean =
+        resolveValidWebsiteUrl(input, httpsOnly = false) != null
+
+    fun resolveValidWebsiteUrl(input: String, httpsOnly: Boolean = true): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("about:") && trimmed.length > "about:".length) {
+            return trimmed
+        }
+        if (lower.startsWith("file://") && trimmed.length > "file://".length) {
+            return trimmed
+        }
+
+        val hasHttpScheme = lower.startsWith("http://") || lower.startsWith("https://")
+        if (!hasHttpScheme && trimmed.contains("://")) {
+            return null
+        }
+
+        val scheme = when {
+            lower.startsWith("https://") -> "https"
+            lower.startsWith("http://") -> "http"
+            else -> null
+        }
+        val withoutScheme = when (scheme) {
+            "https" -> trimmed.substring(8)
+            "http" -> trimmed.substring(7)
+            else -> trimmed
+        }
+        if (withoutScheme.isEmpty()) return null
+
+        val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty() || authority.contains("..")) return null
+
+        val hostPort = authority.substringAfterLast('@')
+        if (hostPort.isEmpty()) return null
+
+        val host: String
+        val portStr: String?
+        if (hostPort.startsWith("[")) {
+            val closeIdx = hostPort.indexOf(']')
+            if (closeIdx <= 1) return null
+            host = hostPort.substring(1, closeIdx)
+            val rest = hostPort.substring(closeIdx + 1)
+            portStr = if (rest.startsWith(":")) rest.substring(1) else if (rest.isEmpty()) null else return null
+        } else {
+            val colonCount = hostPort.count { it == ':' }
+            if (colonCount > 1) return null
+            host = hostPort.substringBefore(':')
+            portStr = if (colonCount == 1) hostPort.substringAfter(':') else null
+        }
+
+        if (portStr != null) {
+            val port = portStr.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+        }
+
+        if (!isValidHostName(host)) return null
+
+        val isLocal = host.equals("localhost", ignoreCase = true) ||
+            host == "127.0.0.1" ||
+            host == "10.0.2.2" ||
+            host == "::1"
+
+        val finalScheme = when {
+            scheme == "https" -> "https"
+            scheme == "http" -> if (httpsOnly && !isLocal) "https" else "http"
+            else -> if (isLocal) "http" else "https"
+        }
+
+        return "$finalScheme://$withoutScheme"
+    }
+
+    fun resolveDesktopUrlIfMobileSubdomain(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val desktopHost = when {
+            host == "m.facebook.com" -> "www.facebook.com"
+            host == "m.youtube.com" -> "www.youtube.com"
+            host.startsWith("m.") && host.count { it == '.' } >= 2 -> {
+                val remainder = host.removePrefix("m.")
+                if (remainder.startsWith("www.")) remainder else "www.$remainder"
+            }
+            host.startsWith("mobile.") && host.count { it == '.' } >= 2 -> {
+                "www.${host.removePrefix("mobile.")}"
+            }
+            host.contains(".m.") -> host.replaceFirst(".m.", ".")
+            else -> return null
+        }
+        return uri.buildUpon().authority(
+            if (uri.port != -1) "$desktopHost:${uri.port}" else desktopHost
+        ).build().toString()
+    }
+
+    fun isMalformedWebsiteInput(input: String): Boolean {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return false
+        if (resolveValidWebsiteUrl(trimmed, httpsOnly = false) != null) return false
+
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return true
+        }
+        if (!trimmed.any { it.isWhitespace() } && (trimmed.contains("..") || trimmed.contains("://"))) {
+            return true
+        }
+        return false
+    }
+
+    private fun isValidHostName(host: String): Boolean {
+        if (host.isEmpty() || host.length > 253) return false
+        if (host.equals("localhost", ignoreCase = true)) return true
+
+        // IPv4 validation
+        val ipv4Parts = host.split('.')
+        if (ipv4Parts.size == 4 && ipv4Parts.all { part -> part.isNotEmpty() && part.all { ch -> ch.isDigit() } }) {
+            return ipv4Parts.all { part ->
+                val n = part.toIntOrNull() ?: return@all false
+                n in 0..255
+            }
+        }
+
+        // IPv6 validation
+        if (host.contains(':')) {
+            return host.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' }
+        }
+
+        if (!host.contains('.') || host.contains("..") || host.startsWith('.') || host.endsWith('.')) {
+            return false
+        }
+
+        val labels = host.split('.')
+        if (labels.size < 2) return false
+        val labelRegex = Regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+        if (!labels.all { labelRegex.matches(it) }) return false
+
+        val tld = labels.last()
+        return tld.length >= 2 && (tld.any { it.isLetter() } || tld.startsWith("xn--", ignoreCase = true))
     }
 
     fun formatAddressOrSearch(input: String, engineName: String, httpsOnly: Boolean = true): String {

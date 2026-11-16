@@ -147,7 +147,8 @@ fun BrowserScreen(
     onAddToBookmarks: (String, String) -> Unit = { _, _ -> },
     onRemoveBookmark: (String) -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
-    onAddToSpeedDial: (String, String) -> Unit = { _, _ -> }
+    onAddToSpeedDial: (String, String) -> Unit = { _, _ -> },
+    onTabPreviewCaptured: (android.graphics.Bitmap) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -202,6 +203,23 @@ fun BrowserScreen(
                 WebViewCommand.Reload -> {
                     SystemWebViewEngine.applySettings(wv, latestWebViewConfig)
                     wv.reload()
+                }
+                WebViewCommand.StopLoading -> {
+                    wv.stopLoading()
+                    isLoading = false
+                }
+                WebViewCommand.CaptureTabPreview -> {
+                    if (wv.width > 0 && wv.height > 0) {
+                        runCatching {
+                            val targetW = (wv.width / 3).coerceIn(120, 420)
+                            val targetH = (wv.height / 3).coerceIn(160, 640)
+                            val bmp = android.graphics.Bitmap.createBitmap(targetW, targetH, android.graphics.Bitmap.Config.RGB_565)
+                            val canvas = android.graphics.Canvas(bmp)
+                            canvas.scale(targetW.toFloat() / wv.width.toFloat(), targetH.toFloat() / wv.height.toFloat())
+                            wv.draw(canvas)
+                            onTabPreviewCaptured(bmp)
+                        }
+                    }
                 }
                 WebViewCommand.SaveAsPdf -> {
                     val ok = SystemWebViewEngine.printOrSaveAsPdf(context, wv, pageTitle)

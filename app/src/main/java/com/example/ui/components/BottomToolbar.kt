@@ -15,10 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,9 +62,30 @@ fun BottomToolbar(
     onShareClick: () -> Unit = {},
     onDarkModeClick: () -> Unit = {},
     onOtherToolClick: (String) -> Unit = {},
+    isViewingWeb: Boolean = false,
+    isPageLoading: Boolean = false,
+    showLabels: Boolean = false,
+    alwaysShowForwardButton: Boolean = true,
+    showContextualRefresh: Boolean = true,
+    showTabCounterBadge: Boolean = true,
+    onRefreshClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
+    val resolvedToolbarIds = if (
+        showContextualRefresh &&
+        isViewingWeb &&
+        "nav_refresh" !in toolbarToolIds
+    ) {
+        val list = toolbarToolIds.toMutableList()
+        val insertIndex = list.indexOf("nav_forward").let { idx ->
+            if (idx >= 0) idx + 1 else (list.indexOf("nav_back").takeIf { it >= 0 }?.plus(1) ?: 0)
+        }
+        list.add(insertIndex, "nav_refresh")
+        list
+    } else {
+        toolbarToolIds
+    }
 
     Surface(
         modifier = modifier
@@ -94,7 +117,7 @@ fun BottomToolbar(
             val iconColor = appTheme.onSurface
             val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
 
-            toolbarToolIds.forEach { toolId ->
+            resolvedToolbarIds.forEach { toolId ->
                 when (toolId) {
                     "nav_back" -> {
                         IconButton(
@@ -114,18 +137,37 @@ fun BottomToolbar(
                     }
 
                     "nav_forward" -> {
+                        if (alwaysShowForwardButton || canGoForward) {
+                            IconButton(
+                                onClick = onForwardClick,
+                                enabled = canGoForward,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("toolbar_btn_forward")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = stringResource(R.string.nav_forward),
+                                    tint = if (canGoForward) iconColor else iconDisabledColor,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    "nav_refresh" -> {
                         IconButton(
-                            onClick = onForwardClick,
-                            enabled = canGoForward,
+                            onClick = onRefreshClick,
+                            enabled = isViewingWeb,
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("toolbar_btn_forward")
+                                .testTag("toolbar_btn_refresh")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = stringResource(R.string.nav_forward),
-                                tint = if (canGoForward) iconColor else iconDisabledColor,
-                                modifier = Modifier.size(25.dp)
+                                imageVector = if (isPageLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                                contentDescription = if (isPageLoading) "Stop loading" else "Refresh",
+                                tint = if (isViewingWeb) iconColor else iconDisabledColor,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }

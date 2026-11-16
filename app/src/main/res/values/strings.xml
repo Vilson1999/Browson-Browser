@@ -110,4 +110,8 @@
     <string name="history_share">Send Link</string>
     <string name="history_add_bookmark">Add to Bookmarks</string>
     <string name="history_add_speed_dial">Add to Speed Dial</string>
+    <string name="error_invalid_website">Please enter a valid website address</string>
+    <string name="action_clear_input">Clear input</string>
+    <string name="action_go">Go</string>
+    <string name="customize_nav_bar">Customize Navigation Bar</string>
 </resources>

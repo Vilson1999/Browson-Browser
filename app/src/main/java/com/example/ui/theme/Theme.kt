@@ -52,7 +52,8 @@ data class AppThemeColors(
     val wallpaperStyle: String = "mesh_prism",
     val customPrimaryColor: Color? = null,
     val customIconBgColor: Color? = null,
-    val useDynamicColors: Boolean = true
+    val useDynamicColors: Boolean = true,
+    val materialExpressiveEnabled: Boolean = true
 ) {
     val uiGradientBrush: Brush?
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }

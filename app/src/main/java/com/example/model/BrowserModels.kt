@@ -1,5 +1,7 @@
 package com.example.model
 
+import android.graphics.Bitmap
+
 data class SpeedDialItem(
     val id: String,
     val title: String,
@@ -44,7 +46,9 @@ data class BrowserTab(
     val title: String,
     val url: String,
     val isHome: Boolean = true,
-    val isIncognito: Boolean = false
+    val isIncognito: Boolean = false,
+    val previewBitmap: Bitmap? = null,
+    val isDesktopSite: Boolean = false
 )
 
 data class HistoryItem(

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -46,6 +49,8 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -95,7 +101,10 @@ fun TabsBottomSheet(
     onDismissClosedTabPopup: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    isDarkTheme: Boolean = isSystemInDarkTheme()
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    isDesktopSite: Boolean = false,
+    onToggleDesktopSite: () -> Unit = {},
+    onCloseAllTabs: () -> Unit = {}
 ) {
     val activeList = if (isIncognitoMode) incognitoTabs else tabs
     val listState = rememberLazyListState()
@@ -336,26 +345,82 @@ fun TabsBottomSheet(
                                 )
                             }
 
-                            // 3-dot icon
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(actionBtnBg)
-                                    .border(
-                                        width = 1.dp,
-                                        color = actionBtnBorder,
-                                        shape = CircleShape
+                            // 3-dot overflow options icon
+                            var showOverflowMenu by remember { mutableStateOf(false) }
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(actionBtnBg)
+                                        .border(
+                                            width = 1.dp,
+                                            color = actionBtnBorder,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { showOverflowMenu = true }
+                                        .testTag("tabs_menu_more_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Options",
+                                        tint = actionBtnTint,
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    .clickable { onDismiss() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "Options",
-                                    tint = actionBtnTint,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                }
+
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Desktop Mode",
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DesktopWindows,
+                                                contentDescription = null,
+                                                tint = if (isDesktopSite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (isDesktopSite) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onToggleDesktopSite()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Close All Tabs",
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onCloseAllTabs()
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -601,6 +666,35 @@ fun TabPosterView(
                     } else {
                         WebsitePreview(tab = tab)
                     }
+                    if (tab.isDesktopSite) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .testTag("tab_desktop_badge_${tab.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DesktopWindows,
+                                    contentDescription = "Desktop Mode",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "Desktop",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -715,6 +809,25 @@ fun HomeScreenPreview(modifier: Modifier = Modifier) {
 
 @Composable
 fun WebsitePreview(tab: BrowserTab, modifier: Modifier = Modifier) {
+    if (tab.previewBitmap != null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            Image(
+                bitmap = tab.previewBitmap.asImageBitmap(),
+                contentDescription = "${tab.title} preview",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("tab_preview_image_${tab.id}")
+            )
+        }
+        return
+    }
+
     val faviconUrl = "https://www.google.com/s2/favicons?sz=128&domain_url=${tab.url.ifEmpty { "google.com" }}"
     val domain = tab.url.removePrefix("https://").removePrefix("http://").removePrefix("www.").split("/").firstOrNull() ?: tab.title
 
@@ -723,7 +836,8 @@ fun WebsitePreview(tab: BrowserTab, modifier: Modifier = Modifier) {
             .fillMaxSize()
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .padding(6.dp),
+            .padding(6.dp)
+            .testTag("tab_preview_fallback_${tab.id}"),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         // Mini Browser Address Bar with lock icon

@@ -123,7 +123,13 @@ data class BrowserUiState(
     val forceDarkWeb: Boolean = false,
     val forceEnableZoom: Boolean = true,
     val pendingShareRequest: Pair<String, String>? = null,
-    val statusNotice: String? = null
+    val statusNotice: String? = null,
+    val isPageLoading: Boolean = false,
+    val showNavBarLabels: Boolean = true,
+    val toolbarPosition: String = "Bottom",
+    val alwaysShowForwardButton: Boolean = true,
+    val showTabCounterBadge: Boolean = true,
+    val showContextualRefresh: Boolean = true
 )
 
 class BrowserViewModel : ViewModel() {
@@ -477,7 +483,12 @@ class BrowserViewModel : ViewModel() {
                 showFindInPage = false,
                 showZoomBar = false,
                 isFullScreenMode = false
-            )
+            ).let { updated ->
+                updated.copy(
+                    tabs = updated.tabs.map { if (it.id == updated.activeTabId) it.copy(previewBitmap = null) else it },
+                    incognitoTabs = updated.incognitoTabs.map { if (it.id == updated.activeTabId) it.copy(previewBitmap = null) else it }
+                )
+            }
         }
     }
 
@@ -495,6 +506,20 @@ class BrowserViewModel : ViewModel() {
 
     fun reloadCurrentPage() {
         if (_uiState.value.isViewingWeb) {
+            _webViewCommands.tryEmit(WebViewCommand.Reload)
+        }
+    }
+
+    fun setPageLoading(loading: Boolean) {
+        _uiState.update { it.copy(isPageLoading = loading) }
+    }
+
+    fun reloadOrStopCurrentPage() {
+        if (!_uiState.value.isViewingWeb) return
+        if (_uiState.value.isPageLoading) {
+            _uiState.update { it.copy(isPageLoading = false) }
+            _webViewCommands.tryEmit(WebViewCommand.StopLoading)
+        } else {
             _webViewCommands.tryEmit(WebViewCommand.Reload)
         }
     }
@@ -1584,13 +1609,41 @@ class BrowserViewModel : ViewModel() {
         _uiState.update { state ->
             state.copy(
                 activeToolbarToolIds = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
-                availableToolbarToolIds = com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS
+                availableToolbarToolIds = com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
+                showNavBarLabels = true,
+                toolbarPosition = "Bottom",
+                alwaysShowForwardButton = true,
+                showTabCounterBadge = true,
+                showContextualRefresh = true
             )
         }
     }
 
+    fun setShowNavBarLabels(show: Boolean) {
+        _uiState.update { it.copy(showNavBarLabels = show) }
+    }
+
+    fun setToolbarPosition(position: String) {
+        _uiState.update { it.copy(toolbarPosition = position) }
+    }
+
+    fun setAlwaysShowForwardButton(always: Boolean) {
+        _uiState.update { it.copy(alwaysShowForwardButton = always) }
+    }
+
+    fun setShowTabCounterBadge(show: Boolean) {
+        _uiState.update { it.copy(showTabCounterBadge = show) }
+    }
+
+    fun setShowContextualRefresh(show: Boolean) {
+        _uiState.update { it.copy(showContextualRefresh = show) }
+    }
+
     // Tabs Sheet
     fun openTabsSheet() {
+        if (_uiState.value.isViewingWeb) {
+            _webViewCommands.tryEmit(WebViewCommand.CaptureTabPreview)
+        }
         _uiState.update { it.copy(showTabsSheet = true, showMenuSheet = false) }
     }
 
@@ -1599,9 +1652,21 @@ class BrowserViewModel : ViewModel() {
     }
 
     fun toggleTabsSheet() {
+        val nextState = !_uiState.value.showTabsSheet
+        if (nextState && _uiState.value.isViewingWeb) {
+            _webViewCommands.tryEmit(WebViewCommand.CaptureTabPreview)
+        }
         _uiState.update { state ->
-            val nextState = !state.showTabsSheet
             state.copy(showTabsSheet = nextState, showMenuSheet = false)
+        }
+    }
+
+    fun updateTabPreview(tabId: String, bitmap: android.graphics.Bitmap?) {
+        _uiState.update { state ->
+            state.copy(
+                tabs = state.tabs.map { if (it.id == tabId) it.copy(previewBitmap = bitmap) else it },
+                incognitoTabs = state.incognitoTabs.map { if (it.id == tabId) it.copy(previewBitmap = bitmap) else it }
+            )
         }
     }
 
@@ -1770,6 +1835,54 @@ class BrowserViewModel : ViewModel() {
                         showClosedTabPopup = closed != null
                     )
                 }
+            }
+        }
+        if (clearedAllIncognito) {
+            _webViewCommands.tryEmit(WebViewCommand.ClearPrivateSession)
+        }
+    }
+
+    fun closeAllTabs() {
+        var clearedAllIncognito = false
+        _uiState.update { state ->
+            if (state.isIncognitoMode) {
+                clearedAllIncognito = true
+                val normalTab = state.tabs.lastOrNull() ?: BrowserTab("tab-1", "Home", "", isHome = true)
+                val ensuredTabs = if (state.tabs.isEmpty()) listOf(normalTab) else state.tabs
+                state.copy(
+                    tabs = ensuredTabs,
+                    incognitoTabs = emptyList(),
+                    activeTabId = normalTab.id,
+                    isIncognitoMode = false,
+                    isViewingWeb = !normalTab.isHome,
+                    currentUrl = normalTab.url,
+                    searchInput = normalTab.url,
+                    webPageTitle = normalTab.title,
+                    isDesktopSite = normalTab.isDesktopSite,
+                    isReaderModeActive = false,
+                    readerArticle = null,
+                    showFindInPage = false,
+                    showTabsSheet = false,
+                    lastClosedTab = null,
+                    showClosedTabPopup = false
+                )
+            } else {
+                val freshTab = BrowserTab("tab-1", "Home", "", isHome = true)
+                state.copy(
+                    tabs = listOf(freshTab),
+                    activeTabId = "tab-1",
+                    isViewingWeb = false,
+                    currentUrl = "",
+                    searchInput = "",
+                    webPageTitle = "Home",
+                    isDesktopSite = false,
+                    isReaderModeActive = false,
+                    readerArticle = null,
+                    showFindInPage = false,
+                    showTabsSheet = false,
+                    lastClosedTab = null,
+                    showClosedTabPopup = false
+                )
             }
         }
         if (clearedAllIncognito) {
@@ -2044,9 +2157,11 @@ class BrowserViewModel : ViewModel() {
 
     fun toggleDesktopSite() {
         val next = !_uiState.value.isDesktopSite
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 isDesktopSite = next,
+                tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = next) else it },
+                incognitoTabs = state.incognitoTabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = next) else it },
                 statusNotice = if (next) "Desktop site enabled" else "Mobile site enabled"
             )
         }
@@ -2056,7 +2171,13 @@ class BrowserViewModel : ViewModel() {
     }
 
     fun setDesktopSite(enabled: Boolean) {
-        _uiState.update { it.copy(isDesktopSite = enabled) }
+        _uiState.update { state ->
+            state.copy(
+                isDesktopSite = enabled,
+                tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = enabled) else it },
+                incognitoTabs = state.incognitoTabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = enabled) else it }
+            )
+        }
         if (_uiState.value.isViewingWeb) {
             _webViewCommands.tryEmit(WebViewCommand.Reload)
         }
