@@ -1,10 +1,12 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.example.ui.ThemeMode
@@ -21,6 +24,7 @@ data class AppThemeColors(
     val mode: ThemeMode,
     val isDark: Boolean,
     val isAmoled: Boolean,
+    val isMaterialDesignUi: Boolean = false,
     val background: Color,
     val surface: Color,
     val surfaceVariant: Color,
@@ -58,6 +62,7 @@ val LocalAppTheme = staticCompositionLocalOf {
         mode = ThemeMode.SYSTEM,
         isDark = false,
         isAmoled = false,
+        isMaterialDesignUi = false,
         background = LightBackground,
         surface = LightSurface,
         surfaceVariant = LightSurfaceVariant,
@@ -76,22 +81,14 @@ val LocalAppTheme = staticCompositionLocalOf {
         primary = BrowsonRed,
         secondary = BrowsonGreen,
         onSurface = LightOnSurface,
-        onSurfaceVariant = LightOnSurfaceVariant,
-        reduceAnimations = false,
-        animationScale = 0.75f,
-        uiGradientId = null,
-        uiGradientColors = null,
-        wallpaperMode = "SYSTEM",
-        wallpaperStyle = "mesh_prism",
-        customPrimaryColor = null,
-        customIconBgColor = null
+        onSurfaceVariant = LightOnSurfaceVariant
     )
 }
 
 @Composable
 fun BrowsonTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    materialDesignUi: Boolean = false,
     reduceAnimations: Boolean = false,
     animationScale: Float = 0.75f,
     uiGradientId: String? = null,
@@ -101,148 +98,135 @@ fun BrowsonTheme(
     customIconBgHex: Long? = null,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val systemInDark = isSystemInDarkTheme()
-    val resolvedMode = when (themeMode) {
-        ThemeMode.SYSTEM -> if (systemInDark) ThemeMode.DARK else ThemeMode.LIGHT
-        else -> themeMode
+    val resolvedMode = if (themeMode == ThemeMode.SYSTEM) {
+        if (systemInDark) ThemeMode.DARK else ThemeMode.LIGHT
+    } else {
+        themeMode
     }
 
     val isAmoled = resolvedMode == ThemeMode.AMOLED
     val isDark = resolvedMode == ThemeMode.DARK || isAmoled
-
-    // UI Gradient support
     val resolvedGradient = UiGradientPresets.find { it.id == uiGradientId }?.colors
 
-    // Base colors by mode
-    val baseBackground = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledBackground
-        ThemeMode.DARK -> DarkBackground
-        else -> LightBackground // 80% white (0xFFCCCCCC)
+    val dynamicScheme = if (materialDesignUi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else null
+
+    val baseBg = when {
+        isAmoled -> AmoledBackground
+        dynamicScheme != null -> dynamicScheme.background
+        isDark -> DarkBackground
+        else -> LightBackground
     }
-    val baseSurface = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledSurface
-        ThemeMode.DARK -> DarkSurface
+    val baseSurface = when {
+        isAmoled -> AmoledSurface
+        dynamicScheme != null -> dynamicScheme.surface
+        isDark -> DarkSurface
         else -> LightSurface
     }
-    val baseSurfaceVariant = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledSurfaceVariant
-        ThemeMode.DARK -> DarkSurfaceVariant
+    val baseSurfaceVariant = when {
+        isAmoled -> AmoledSurfaceVariant
+        dynamicScheme != null -> dynamicScheme.surfaceVariant
+        isDark -> DarkSurfaceVariant
         else -> LightSurfaceVariant
     }
-    val baseTopBarBg = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledBackground
-        ThemeMode.DARK -> DarkSurface
-        else -> LightSurface
-    }
-    val baseTopBarBorder = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledOutline
-        ThemeMode.DARK -> DarkOutline
+    val baseOutline = when {
+        isAmoled -> AmoledOutline
+        dynamicScheme != null -> dynamicScheme.outlineVariant
+        isDark -> DarkOutline
         else -> LightOutline
     }
-    val baseCardBg = when (resolvedMode) {
-        ThemeMode.AMOLED -> SectionCardBgAmoled
-        ThemeMode.DARK -> SectionCardBgDark
-        else -> SectionCardBgLight
-    }
-    val baseCardBorder = when (resolvedMode) {
-        ThemeMode.AMOLED -> SectionCardOutlineAmoled
-        ThemeMode.DARK -> SectionCardOutlineDark
-        else -> SectionCardOutlineLight
-    }
-    val baseSearchBarBg = when (resolvedMode) {
-        ThemeMode.AMOLED -> SearchBarBgAmoled
-        ThemeMode.DARK -> SearchBarBgDark
-        else -> SearchBarBgLight
-    }
-    val baseSearchBarBorder = when (resolvedMode) {
-        ThemeMode.AMOLED -> SearchBarOutlineAmoled
-        ThemeMode.DARK -> SearchBarOutlineDark
-        else -> SearchBarOutlineLight
-    }
-    val baseIconBg = when (resolvedMode) {
-        ThemeMode.AMOLED -> SectionIconBgAmoled
-        ThemeMode.DARK -> SectionIconBgDark
+    val baseIconBg = when {
+        isAmoled -> SectionIconBgAmoled
+        dynamicScheme != null -> dynamicScheme.secondaryContainer
+        isDark -> SectionIconBgDark
         else -> SectionIconBgLight
     }
-    val baseIconBorder = when (resolvedMode) {
-        ThemeMode.AMOLED -> SectionIconOutlineAmoled
-        ThemeMode.DARK -> SectionIconOutlineDark
+    val baseIconBorder = when {
+        isAmoled -> SectionIconOutlineAmoled
+        dynamicScheme != null -> dynamicScheme.outline.copy(alpha = 0.28f)
+        isDark -> SectionIconOutlineDark
         else -> SectionIconOutlineLight
     }
-    val baseToolbarBg = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledBackground
-        ThemeMode.DARK -> DarkSurface
-        else -> LightSurface
-    }
-    val baseToolbarBorder = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledOutline
-        ThemeMode.DARK -> DarkOutline
-        else -> LightOutline
-    }
-    val basePrimary = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledPrimary
-        ThemeMode.DARK -> BrowsonRed
-        else -> BrowsonRed
-    }
-    val baseSecondary = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledSecondary
-        ThemeMode.DARK -> BrowsonGreen
-        else -> BrowsonGreen
-    }
-    val baseOnSurface = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledOnSurface
-        ThemeMode.DARK -> DarkOnSurface
-        else -> LightOnSurface
-    }
-    val baseOnSurfaceVariant = when (resolvedMode) {
-        ThemeMode.AMOLED -> AmoledOnSurfaceVariant
-        ThemeMode.DARK -> DarkOnSurfaceVariant
-        else -> LightOnSurfaceVariant
-    }
 
-    // Custom Primary & Icon Background colors (from Normal or Dual Colour options)
     val customPrimary = customPrimaryHex?.let { Color(it) }
     val customIconBg = customIconBgHex?.let { Color(it) }
-
-    val effectivePrimary = customPrimary ?: basePrimary
+    val effectivePrimary = customPrimary
+        ?: dynamicScheme?.primary
+        ?: if (isAmoled) AmoledPrimary else BrowsonRed
+    val effectiveSecondary = dynamicScheme?.secondary
+        ?: if (isAmoled) AmoledSecondary else BrowsonGreen
     val effectiveIconBg = customIconBg ?: baseIconBg
-    val effectiveIconBorder = if (customIconBg != null) {
-        effectivePrimary.copy(alpha = 0.35f)
-    } else {
-        baseIconBorder
+    val effectiveIconBorder = customIconBg?.let { effectivePrimary.copy(alpha = 0.35f) } ?: baseIconBorder
+
+    val cardBgResolved = when {
+        isAmoled -> SectionCardBgAmoled
+        dynamicScheme != null -> dynamicScheme.surfaceContainerLow
+        isDark -> SectionCardBgDark
+        else -> SectionCardBgLight
     }
-
-    val effectiveBackground = if (resolvedGradient != null) resolvedGradient.first() else baseBackground
-    val effectiveTopBarBg = if (resolvedGradient != null) resolvedGradient.first() else baseTopBarBg
-    val effectiveToolbarBg = if (resolvedGradient != null) resolvedGradient.last() else baseToolbarBg
-
-    val effectiveScale = if (reduceAnimations) (animationScale * 0.5f).coerceAtLeast(0.1f) else animationScale
 
     val appThemeColors = AppThemeColors(
         mode = resolvedMode,
         isDark = isDark,
         isAmoled = isAmoled,
-        background = effectiveBackground,
+        isMaterialDesignUi = materialDesignUi,
+        background = resolvedGradient?.first() ?: baseBg,
         surface = baseSurface,
         surfaceVariant = baseSurfaceVariant,
-        topBarBg = effectiveTopBarBg,
-        topBarBorder = baseTopBarBorder,
-        cardBg = baseCardBg,
-        cardBorder = baseCardBorder,
-        searchBarBg = baseSearchBarBg,
-        searchBarBorder = baseSearchBarBorder,
+        topBarBg = resolvedGradient?.first() ?: if (isAmoled) AmoledBackground else baseSurface,
+        topBarBorder = baseOutline,
+        cardBg = cardBgResolved,
+        cardBorder = when {
+            isAmoled -> SectionCardOutlineAmoled
+            dynamicScheme != null -> dynamicScheme.outlineVariant.copy(alpha = 0.6f)
+            isDark -> SectionCardOutlineDark
+            else -> SectionCardOutlineLight
+        },
+        searchBarBg = when {
+            isAmoled -> SearchBarBgAmoled
+            dynamicScheme != null -> dynamicScheme.surfaceContainerHigh
+            isDark -> SearchBarBgDark
+            else -> SearchBarBgLight
+        },
+        searchBarBorder = when {
+            isAmoled -> SearchBarOutlineAmoled
+            dynamicScheme != null -> dynamicScheme.outlineVariant
+            isDark -> SearchBarOutlineDark
+            else -> SearchBarOutlineLight
+        },
         iconBg = effectiveIconBg,
         iconBorder = effectiveIconBorder,
-        speedDialAddBg = if (resolvedMode == ThemeMode.AMOLED) SpeedDialAddBgAmoled else if (isDark) SpeedDialAddBgDark else SpeedDialAddBgLight,
-        bookmarkAddBg = if (resolvedMode == ThemeMode.AMOLED) BookmarkAddBgAmoled else if (isDark) BookmarkAddBgDark else BookmarkAddBgLight,
-        toolbarBg = effectiveToolbarBg,
-        toolbarBorder = baseToolbarBorder,
+        speedDialAddBg = when {
+            isAmoled -> SpeedDialAddBgAmoled
+            isDark -> SpeedDialAddBgDark
+            else -> SpeedDialAddBgLight
+        },
+        bookmarkAddBg = when {
+            isAmoled -> BookmarkAddBgAmoled
+            isDark -> BookmarkAddBgDark
+            else -> BookmarkAddBgLight
+        },
+        toolbarBg = resolvedGradient?.last() ?: if (isAmoled) AmoledBackground else if (dynamicScheme != null) dynamicScheme.surfaceContainer else baseSurface,
+        toolbarBorder = baseOutline,
         primary = effectivePrimary,
-        secondary = baseSecondary,
-        onSurface = baseOnSurface,
-        onSurfaceVariant = baseOnSurfaceVariant,
+        secondary = effectiveSecondary,
+        onSurface = when {
+            isAmoled -> AmoledOnSurface
+            dynamicScheme != null -> dynamicScheme.onSurface
+            isDark -> DarkOnSurface
+            else -> LightOnSurface
+        },
+        onSurfaceVariant = when {
+            isAmoled -> AmoledOnSurfaceVariant
+            dynamicScheme != null -> dynamicScheme.onSurfaceVariant
+            isDark -> DarkOnSurfaceVariant
+            else -> LightOnSurfaceVariant
+        },
         reduceAnimations = reduceAnimations,
-        animationScale = effectiveScale,
+        animationScale = if (reduceAnimations) (animationScale * 0.5f).coerceAtLeast(0.1f) else animationScale,
         uiGradientId = uiGradientId,
         uiGradientColors = resolvedGradient,
         wallpaperMode = wallpaperMode,
@@ -252,20 +236,22 @@ fun BrowsonTheme(
     )
 
     val colorScheme = when {
-        isAmoled -> darkColorScheme(
-            primary = effectivePrimary,
-            onPrimary = Color.White,
+        dynamicScheme != null && isAmoled -> dynamicScheme.copy(
             background = AmoledBackground,
             surface = AmoledSurface,
-            onSurface = AmoledOnSurface,
-            surfaceVariant = effectiveIconBg
+            primary = effectivePrimary,
+            secondary = effectiveSecondary
+        )
+        dynamicScheme != null -> dynamicScheme.copy(
+            primary = effectivePrimary,
+            secondary = effectiveSecondary
         )
         isDark -> darkColorScheme(
             primary = effectivePrimary,
             onPrimary = Color.White,
-            background = DarkBackground,
-            surface = DarkSurface,
-            onSurface = DarkOnSurface,
+            background = if (isAmoled) AmoledBackground else DarkBackground,
+            surface = baseSurface,
+            onSurface = appThemeColors.onSurface,
             surfaceVariant = effectiveIconBg
         )
         else -> lightColorScheme(
@@ -283,9 +269,9 @@ fun BrowsonTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                // Status bar colour matches app searchbar colour
+                @Suppress("DEPRECATION")
                 window.statusBarColor = appThemeColors.searchBarBg.toArgb()
-                // Navigation bar colour matches bottom toolbar colour
+                @Suppress("DEPRECATION")
                 window.navigationBarColor = appThemeColors.toolbarBg.toArgb()
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 val lightThemeContent = !isDark && resolvedGradient == null

@@ -1,6 +1,8 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,12 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.ui.graphics.Color
-import com.example.ui.theme.LocalAppTheme
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.BookmarkItem
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserViewModel
@@ -28,12 +29,14 @@ import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
+import com.example.ui.components.BottomToolbar
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
-import com.example.ui.components.BottomToolbar
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
+import com.example.ui.theme.LocalAppTheme
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
@@ -44,16 +47,90 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
                 ThemeMode.LIGHT -> false
-                ThemeMode.AMOLED -> true
+            }
+
+            fun handleToolAction(toolId: String) {
+                viewModel.closeMenuSheet()
+                when (toolId) {
+                    "history" -> viewModel.openHistoryScreen()
+                    "downloads" -> viewModel.openDownloadScreen()
+                    "bookmarks", "offline" -> viewModel.openBookmarkScreen()
+                    "new_tab" -> viewModel.addNewTab()
+                    "home" -> viewModel.goHome()
+                    "desktop" -> {
+                        viewModel.toggleDesktopMode()
+                        Toast.makeText(this, if (!uiState.desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+                    }
+                    "incognito" -> {
+                        val next = !uiState.isIncognitoMode
+                        if (next && uiState.incognitoTabs.isEmpty()) viewModel.addNewTab(true) else viewModel.setIncognitoMode(next)
+                    }
+                    "ad_block" -> {
+                        viewModel.setAdBlockEnabled(!uiState.adBlockEnabled)
+                        Toast.makeText(this, if (!uiState.adBlockEnabled) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
+                    }
+                    "full_screen" -> viewModel.toggleFullscreen()
+                    "find" -> {
+                        if (uiState.isViewingWeb) viewModel.requestFindInPage(true)
+                        else Toast.makeText(this, "Open a web page to find text", Toast.LENGTH_SHORT).show()
+                    }
+                    "clear_data" -> {
+                        viewModel.clearBrowsingData()
+                        Toast.makeText(this, "Cache & browsing history cleared", Toast.LENGTH_SHORT).show()
+                    }
+                    "dark_mode" -> {
+                        val nextMode = when (uiState.themeMode) {
+                            ThemeMode.LIGHT -> ThemeMode.DARK
+                            ThemeMode.DARK -> ThemeMode.AMOLED
+                            ThemeMode.AMOLED -> ThemeMode.LIGHT
+                            ThemeMode.SYSTEM -> if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
+                        }
+                        viewModel.setThemeMode(nextMode)
+                    }
+                    "night_light", "reader" -> {
+                        viewModel.setForceDarkWeb(!uiState.forceDarkWeb)
+                        viewModel.toggleReaderMode()
+                    }
+                    "zoom" -> {
+                        val nextZoom = when (uiState.textZoomPercent) {
+                            100 -> 125
+                            125 -> 150
+                            else -> 100
+                        }
+                        viewModel.setTextZoomPercent(nextZoom)
+                        Toast.makeText(this, "Text zoom: $nextZoom%", Toast.LENGTH_SHORT).show()
+                    }
+                    "cookie" -> {
+                        viewModel.setBlockThirdPartyCookies(!uiState.blockThirdPartyCookies)
+                        Toast.makeText(this, if (!uiState.blockThirdPartyCookies) "3rd-party cookies blocked" else "3rd-party cookies allowed", Toast.LENGTH_SHORT).show()
+                    }
+                    "share" -> {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_TEXT, uiState.currentUrl.ifBlank { "https://www.google.com" })
+                            type = "text/plain"
+                        }
+                        startActivity(Intent.createChooser(shareIntent, "Share via"))
+                    }
+                    "translate" -> if (uiState.currentUrl.isNotBlank()) {
+                        viewModel.navigateToUrl("https://translate.google.com/translate?u=${uiState.currentUrl}", "Translate")
+                    }
+                    "print" -> {
+                        if (uiState.isViewingWeb) viewModel.requestPrintPage()
+                        else Toast.makeText(this, "Open a web page to save as PDF", Toast.LENGTH_SHORT).show()
+                    }
+                    "view_source" -> if (uiState.currentUrl.isNotBlank()) {
+                        viewModel.navigateToUrl("view-source:${uiState.currentUrl}", "Page Source")
+                    }
+                }
             }
 
             BrowsonTheme(
                 themeMode = uiState.themeMode,
+                materialDesignUi = uiState.materialDesignUi,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 uiGradientId = uiState.uiGradientId,
@@ -62,71 +139,61 @@ class MainActivity : ComponentActivity() {
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex
             ) {
-                if (uiState.showSettingsScreen) {
-                    SettingsScreen(
-                        themeMode = uiState.themeMode,
-                        onThemeModeChange = { viewModel.setThemeMode(it) },
+                when {
+                    uiState.showSettingsScreen -> SettingsScreen(
+                        uiState = uiState,
                         onBack = { viewModel.closeSettingsScreen() },
-                        reduceAnimations = uiState.reduceAnimations,
+                        onThemeModeChange = { viewModel.setThemeMode(it) },
+                        onToggleMaterialDesignUi = { viewModel.setMaterialDesignUi(it) },
                         onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
-                        animationScale = uiState.animationScale,
                         onAnimationScaleChange = { viewModel.setAnimationScale(it) },
-                        defaultSearchEngine = uiState.defaultSearchEngine,
                         onDefaultSearchEngineChange = { viewModel.setDefaultSearchEngine(it) },
-                        activeToolIds = uiState.activeToolMenuIds,
-                        availableToolIds = uiState.availableToolMenuIds,
+                        onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },
+                        onToggleBookmarksOnHome = { viewModel.setShowBookmarksOnHome(it) },
+                        onToggleRecentOnHome = { viewModel.setShowRecentOnHome(it) },
                         onRemoveTool = { viewModel.removeToolFromMenu(it) },
                         onAddTool = { viewModel.addToolToMenu(it) },
                         onMoveTool = { from, to -> viewModel.moveToolInMenu(from, to) },
-                        onSwapTools = { i1, i2 -> viewModel.swapToolsInMenu(i1, i2) },
                         onResetTools = { viewModel.resetToolMenu() },
-                        activeToolbarToolIds = uiState.activeToolbarToolIds,
-                        availableToolbarToolIds = uiState.availableToolbarToolIds,
                         onRemoveToolbarTool = { viewModel.removeToolFromToolbar(it) },
                         onAddToolbarTool = { viewModel.addToolToToolbar(it) },
                         onMoveToolbarTool = { from, to -> viewModel.moveToolInToolbar(from, to) },
                         onResetToolbar = { viewModel.resetToolbar() },
-                        onOpenBookmarks = {
-                            viewModel.closeSettingsScreen()
-                            viewModel.openBookmarkScreen()
-                        },
-                        uiGradientId = uiState.uiGradientId,
+                        onOpenBookmarks = { viewModel.closeSettingsScreen(); viewModel.openBookmarkScreen() },
+                        onOpenDownloads = { viewModel.closeSettingsScreen(); viewModel.openDownloadScreen() },
+                        onClearCompletedDownloads = { viewModel.clearCompletedDownloads() },
+                        onClearAllDownloads = { viewModel.clearAllDownloads() },
                         onSelectUiGradient = { viewModel.setUiGradient(it) },
-                        wallpaperMode = uiState.wallpaperMode,
-                        wallpaperStyle = uiState.wallpaperStyle,
                         onSelectWallpaper = { mode, style -> viewModel.setHomeWallpaper(mode, style) },
-                        customPrimaryHex = uiState.customPrimaryHex,
-                        customIconBgHex = uiState.customIconBgHex,
-                        isDualColorActive = uiState.isDualColorActive,
                         onSelectNormalColor = { viewModel.setSingleAppColor(it) },
                         onSelectDualColor = { dark, light -> viewModel.setDualAppColor(dark, light) },
-                        onResetColor = { viewModel.resetAppColor() }
+                        onResetColor = { viewModel.resetAppColor() },
+                        onToggleDesktopMode = { viewModel.setDesktopMode(it) },
+                        onToggleJavaScript = { viewModel.setJavaScriptEnabled(it) },
+                        onToggleBlockThirdPartyCookies = { viewModel.setBlockThirdPartyCookies(it) },
+                        onToggleAdBlock = { viewModel.setAdBlockEnabled(it) },
+                        onDnsProviderChange = { viewModel.setDnsProvider(it) },
+                        onToggleSafeBrowsing = { viewModel.setSafeBrowsingEnabled(it) },
+                        onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
+                        onToggleForceDarkWeb = { viewModel.setForceDarkWeb(it) },
+                        onTextZoomChange = { viewModel.setTextZoomPercent(it) },
+                        onToggleFullscreen = { viewModel.toggleFullscreen() },
+                        onClearBrowsingData = { viewModel.clearBrowsingData() },
+                        onResetAllSettings = { viewModel.resetAllSettings() }
                     )
-                } else if (uiState.showHistoryScreen) {
-                    HistoryScreen(
+
+                    uiState.showHistoryScreen -> HistoryScreen(
                         historyItems = uiState.historyItems,
-                        onNavigateToUrl = { url, title ->
-                            viewModel.navigateToUrl(url, title)
-                        },
-                        onDeleteHistory = { ids ->
-                            viewModel.deleteHistory(ids)
-                        },
+                        onNavigateToUrl = { url, title -> viewModel.navigateToUrl(url, title) },
+                        onDeleteHistory = { viewModel.deleteHistory(it) },
                         onClose = { viewModel.closeHistoryScreen() },
-                        onAddToBookmarks = { title, url ->
-                            viewModel.addBookmark(title, url)
-                        },
+                        onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                         onAddToSpeedDial = { title, url ->
-                            viewModel.addBookmarkToSpeedDial(
-                                com.example.model.BookmarkItem(
-                                    id = java.util.UUID.randomUUID().toString(),
-                                    title = title,
-                                    url = url
-                                )
-                            )
+                            viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
                         }
                     )
-                } else if (uiState.showDownloadScreen) {
-                    DownloadScreen(
+
+                    uiState.showDownloadScreen -> DownloadScreen(
                         downloadItems = uiState.downloadItems,
                         onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
                         onDeleteDownload = { viewModel.deleteDownload(it) },
@@ -134,14 +201,11 @@ class MainActivity : ComponentActivity() {
                         onResumeAll = { viewModel.resumeAllDownloads() },
                         onClearCompleted = { viewModel.clearCompletedDownloads() },
                         onClearAllDownloads = { viewModel.clearAllDownloads() },
-                        onOpenSettings = {
-                            viewModel.closeDownloadScreen()
-                            viewModel.openSettingsScreen()
-                        },
+                        onOpenSettings = { viewModel.closeDownloadScreen(); viewModel.openSettingsScreen() },
                         onClose = { viewModel.closeDownloadScreen() }
                     )
-                } else if (uiState.showBookmarkScreen) {
-                    BookmarkScreen(
+
+                    uiState.showBookmarkScreen -> BookmarkScreen(
                         bookmarks = uiState.bookmarks,
                         folders = uiState.bookmarkFolders,
                         selectedFolderId = uiState.selectedBookmarkFolderId,
@@ -152,203 +216,164 @@ class MainActivity : ComponentActivity() {
                         onDeleteBookmarks = { viewModel.deleteBookmarks(it) },
                         onAddToSpeedDial = { viewModel.addBookmarkToSpeedDial(it) },
                         onAddBookmark = { title, url, fId, fName -> viewModel.addBookmark(title, url, fId, fName) },
-                        onEditBookmark = { item -> viewModel.openEditBookmarkDialog(item) },
+                        onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
                         onMoveBookmark = { bmId, fId, fName -> viewModel.moveBookmarkToFolder(bmId, fId, fName) },
                         onImportBookmarks = { data, fId, fName -> viewModel.importBookmarks(data, fId, fName) },
                         onExportJson = { viewModel.exportBookmarksAsJson() },
                         onExportHtml = { viewModel.exportBookmarksAsHtml() },
                         onClose = { viewModel.closeBookmarkScreen() }
                     )
-                } else {
-                    val appTheme = LocalAppTheme.current
-                    Scaffold(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (appTheme.uiGradientBrush != null) {
-                                    Modifier.background(appTheme.uiGradientBrush!!)
+
+                    else -> {
+                        val appTheme = LocalAppTheme.current
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize().let {
+                                appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
+                            },
+                            containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else MaterialTheme.colorScheme.background,
+                            bottomBar = {
+                                BottomToolbar(
+                                    canGoBack = uiState.canGoBack,
+                                    canGoForward = uiState.canGoForward,
+                                    tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                    onBackClick = { viewModel.goBack() },
+                                    onForwardClick = { viewModel.goForward() },
+                                    onHomeClick = { viewModel.goHome() },
+                                    onTabsClick = { viewModel.toggleTabsSheet() },
+                                    onMenuClick = { viewModel.openMenuSheet() },
+                                    toolbarToolIds = uiState.activeToolbarToolIds,
+                                    onToolAction = ::handleToolAction
+                                )
+                            }
+                        ) { innerPadding ->
+                            Box(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
+                                if (uiState.isViewingWeb) {
+                                    BrowserScreen(
+                                        url = uiState.currentUrl,
+                                        navigationTriggerId = uiState.navigationTriggerId,
+                                        webCommand = uiState.webCommand,
+                                        onWebCommandHandled = { viewModel.clearWebCommand() },
+                                        defaultSearchEngine = uiState.defaultSearchEngine,
+                                        desktopMode = uiState.desktopMode,
+                                        javaScriptEnabled = uiState.javaScriptEnabled,
+                                        blockThirdPartyCookies = uiState.blockThirdPartyCookies,
+                                        adBlockEnabled = uiState.adBlockEnabled,
+                                        dnsProvider = uiState.dnsProvider,
+                                        safeBrowsingEnabled = uiState.safeBrowsingEnabled,
+                                        httpsOnlyMode = uiState.httpsOnlyMode,
+                                        isIncognitoMode = uiState.isIncognitoMode,
+                                        forceDarkWeb = uiState.forceDarkWeb,
+                                        readerModeActive = uiState.readerModeActive,
+                                        textZoomPercent = uiState.textZoomPercent,
+                                        isFullscreen = uiState.isFullscreen,
+                                        findInPageRequested = uiState.findInPageRequested,
+                                        onFindInPageHandled = { viewModel.requestFindInPage(false) },
+                                        clearCacheTrigger = uiState.clearCacheTrigger,
+                                        adsBlockedCount = uiState.adsBlockedCount,
+                                        dnsBlockedCount = uiState.dnsBlockedCount,
+                                        lastResolvedHost = uiState.lastResolvedHost,
+                                        lastResolvedIp = uiState.lastResolvedIp,
+                                        lastDnsLatencyMs = uiState.lastDnsLatencyMs,
+                                        onNavigationUpdate = { url, title, canBack, canFwd, record ->
+                                            viewModel.onWebPageNavigated(url, title, canBack, canFwd, record)
+                                        },
+                                        onAdBlocked = { viewModel.incrementAdsBlocked() },
+                                        onDnsBlocked = { viewModel.incrementDnsBlocked() },
+                                        onHostResolved = { host, ip, latency -> viewModel.recordResolvedDns(host, ip, latency) },
+                                        onToggleAdBlock = { viewModel.setAdBlockEnabled(it) },
+                                        onDnsProviderChange = { viewModel.setDnsProvider(it) },
+                                        onDownloadStarted = { name, dlUrl, bytes, ext -> viewModel.addDownloadItem(name, dlUrl, bytes, ext) },
+                                        onClose = { viewModel.goHome() },
+                                        onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
+                                        onAddToSpeedDial = { title, url ->
+                                            viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
+                                        }
+                                    )
                                 } else {
-                                    Modifier
+                                    HomeScreen(
+                                        searchQuery = uiState.searchInput,
+                                        speedDials = uiState.speedDials,
+                                        bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
+                                        onSearchQueryChange = { viewModel.updateSearchInput(it) },
+                                        onSearchSubmit = { viewModel.submitSearch(it) },
+                                        onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                        onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
+                                        onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
+                                        onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                        onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
+                                        onDeleteBookmark = { viewModel.removeBookmark(it) },
+                                        onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
+                                        recentHistory = uiState.historyItems,
+                                        onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                        onOpenHistory = { viewModel.openHistoryScreen() },
+                                        showSpeedDials = uiState.showSpeedDialsOnHome,
+                                        showBookmarks = uiState.showBookmarksOnHome,
+                                        showRecent = uiState.showRecentOnHome
+                                    )
                                 }
-                            ),
-                        containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else MaterialTheme.colorScheme.background,
-                        bottomBar = {
-                            BottomToolbar(
-                                canGoBack = uiState.canGoBack,
-                                canGoForward = uiState.canGoForward,
-                                tabsCount = uiState.tabs.size,
-                                onBackClick = { viewModel.goBack() },
-                                onForwardClick = { viewModel.goForward() },
-                                onHomeClick = { viewModel.goHome() },
-                                onTabsClick = { viewModel.toggleTabsSheet() },
-                                onMenuClick = { viewModel.openMenuSheet() },
-                                toolbarToolIds = uiState.activeToolbarToolIds,
-                                onHistoryClick = { viewModel.openHistoryScreen() },
-                                onDownloadsClick = { viewModel.openDownloadScreen() },
-                                onBookmarksClick = { viewModel.openBookmarkScreen() },
-                                onNewTabClick = { viewModel.addNewTab() },
-                                onDarkModeClick = {
-                                    val nextMode = when (uiState.themeMode) {
-                                        ThemeMode.LIGHT -> ThemeMode.DARK
-                                        ThemeMode.DARK -> ThemeMode.AMOLED
-                                        ThemeMode.AMOLED -> ThemeMode.LIGHT
-                                        ThemeMode.SYSTEM -> if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
-                                    }
-                                    viewModel.setThemeMode(nextMode)
+
+                                if (uiState.showTabsSheet) {
+                                    TabsBottomSheet(
+                                        tabs = uiState.tabs,
+                                        incognitoTabs = uiState.incognitoTabs,
+                                        isIncognitoMode = uiState.isIncognitoMode,
+                                        activeTabId = uiState.activeTabId,
+                                        showClosedTabPopup = uiState.showClosedTabPopup,
+                                        onSelectTab = { viewModel.selectTab(it) },
+                                        onCloseTab = { viewModel.closeTab(it) },
+                                        onNewTab = { viewModel.addNewTab(it) },
+                                        onToggleIncognito = { viewModel.setIncognitoMode(it) },
+                                        onUndoCloseTab = { viewModel.undoCloseTab() },
+                                        onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
+                                        onDismiss = { viewModel.closeTabsSheet() },
+                                        isDarkTheme = isDarkTheme,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
-                            )
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = innerPadding.calculateBottomPadding())
-                        ) {
-                            if (uiState.isViewingWeb) {
-                                BrowserScreen(
-                                    url = uiState.currentUrl,
-                                    onUrlChange = { newUrl ->
-                                        viewModel.updateSearchInput(newUrl)
-                                    },
-                                    onClose = { viewModel.goHome() },
-                                    onAddToBookmarks = { title, url ->
-                                        viewModel.addBookmark(title, url)
-                                    },
-                                    onAddToSpeedDial = { title, url ->
-                                        viewModel.addBookmarkToSpeedDial(
-                                            com.example.model.BookmarkItem(
-                                                id = java.util.UUID.randomUUID().toString(),
-                                                title = title,
-                                                url = url
-                                            )
-                                        )
-                                    }
-                                )
-                            } else {
-                                HomeScreen(
-                                    searchQuery = uiState.searchInput,
-                                    speedDials = uiState.speedDials,
-                                    bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
-                                    onSearchQueryChange = { viewModel.updateSearchInput(it) },
-                                    onSearchSubmit = { viewModel.submitSearch(it) },
-                                    onSpeedDialClick = { item ->
-                                        viewModel.navigateToUrl(item.url, item.title)
-                                    },
-                                    onAddSpeedDialClick = { viewModel.openAddSpeedDialDialog() },
-                                    onEditSpeedDial = { item -> viewModel.openEditSpeedDialDialog(item) },
-                                    onRemoveSpeedDial = { id -> viewModel.removeSpeedDial(id) },
-                                    onBookmarkClick = { item ->
-                                        viewModel.navigateToUrl(item.url, item.title)
-                                    },
-                                    onAddBookmarkClick = { viewModel.openAddBookmarkDialog() },
-                                    onEditBookmark = { item -> viewModel.openEditBookmarkDialog(item) },
-                                    onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
-                                    onRemoveBookmark = { id -> viewModel.removeBookmarkFromHomeScreen(id) },
-                                    recentHistory = uiState.historyItems,
-                                    onHistoryItemClick = { item -> viewModel.navigateToUrl(item.url, item.title) },
-                                    onOpenBookmarkMenu = { viewModel.openBookmarkScreen() },
-                                    onOpenHistory = { viewModel.openHistoryScreen() },
-                                    onOpenDownloads = { viewModel.openDownloadScreen() },
-                                    onOpenSettings = { viewModel.openSettingsScreen() }
-                                )
                             }
 
-                            // 11. Tabs Menu anchored directly above bottom toolbar (toolbar always visible)
-                            if (uiState.showTabsSheet) {
-                                TabsBottomSheet(
-                                    tabs = uiState.tabs,
-                                    incognitoTabs = uiState.incognitoTabs,
-                                    isIncognitoMode = uiState.isIncognitoMode,
-                                    activeTabId = uiState.activeTabId,
-                                    showClosedTabPopup = uiState.showClosedTabPopup,
-                                    onSelectTab = { viewModel.selectTab(it) },
-                                    onCloseTab = { viewModel.closeTab(it) },
-                                    onNewTab = { isIncog -> viewModel.addNewTab(isIncog) },
-                                    onToggleIncognito = { isIncog -> viewModel.setIncognitoMode(isIncog) },
-                                    onUndoCloseTab = { viewModel.undoCloseTab() },
-                                    onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
-                                    onDismiss = { viewModel.closeTabsSheet() },
-                                    isDarkTheme = isDarkTheme,
-                                    modifier = Modifier.fillMaxSize()
+                            if (uiState.showAddSpeedDialDialog) {
+                                AddSpeedDialDialog(
+                                    onDismiss = { viewModel.closeAddSpeedDialDialog() },
+                                    onConfirm = { title, url -> viewModel.addSpeedDial(title, url) }
                                 )
                             }
-                        }
-
-                        // Add Speed Dial Dialog
-                        if (uiState.showAddSpeedDialDialog) {
-                            AddSpeedDialDialog(
-                                onDismiss = { viewModel.closeAddSpeedDialDialog() },
-                                onConfirm = { title, url ->
-                                    viewModel.addSpeedDial(title, url)
-                                }
-                            )
-                        }
-
-                        // Edit Speed Dial Dialog (with Name and Website boxes)
-                        uiState.editingSpeedDialItem?.let { editingItem ->
-                            EditSpeedDialDialog(
-                                item = editingItem,
-                                onDismiss = { viewModel.closeEditSpeedDialDialog() },
-                                onConfirm = { name, website ->
-                                    viewModel.updateSpeedDial(editingItem.id, name, website)
-                                }
-                            )
-                        }
-
-                        // Add Bookmark Dialog
-                        if (uiState.showAddBookmarkDialog) {
-                            AddBookmarkDialog(
-                                onDismiss = { viewModel.closeAddBookmarkDialog() },
-                                onConfirm = { title, url ->
-                                    viewModel.addBookmark(title, url)
-                                }
-                            )
-                        }
-
-                        // Edit Bookmark Dialog (with Name and Website boxes)
-                        uiState.editingBookmarkItem?.let { editingItem ->
-                            EditBookmarkDialog(
-                                item = editingItem,
-                                onDismiss = { viewModel.closeEditBookmarkDialog() },
-                                onConfirm = { name, website ->
-                                    viewModel.updateBookmark(editingItem.id, name, website)
-                                }
-                            )
-                        }
-
-                        // Menu Bottom Sheet (Tool Menu)
-                        if (uiState.showMenuSheet) {
-                            MenuBottomSheet(
-                                themeMode = uiState.themeMode,
-                                onThemeModeChange = { viewModel.setThemeMode(it) },
-                                onAddBookmark = {
-                                    viewModel.closeMenuSheet()
-                                    viewModel.openAddBookmarkDialog()
-                                },
-                                onAddSpeedDial = {
-                                    viewModel.closeMenuSheet()
-                                    viewModel.openAddSpeedDialDialog()
-                                },
-                                onCloseApp = {
-                                    viewModel.closeMenuSheet()
-                                    finish()
-                                },
-                                onOpenSettings = {
-                                    viewModel.openSettingsScreen()
-                                },
-                                onOpenHistory = {
-                                    viewModel.openHistoryScreen()
-                                },
-                                onOpenDownloads = {
-                                    viewModel.openDownloadScreen()
-                                },
-                                onOpenBookmarks = {
-                                    viewModel.openBookmarkScreen()
-                                },
-                                activeToolIds = uiState.activeToolMenuIds,
-                                currentUrl = uiState.currentUrl,
-                                onDismiss = { viewModel.closeMenuSheet() }
-                            )
+                            uiState.editingSpeedDialItem?.let { editing ->
+                                EditSpeedDialDialog(
+                                    item = editing,
+                                    onDismiss = { viewModel.closeEditSpeedDialDialog() },
+                                    onConfirm = { name, website -> viewModel.updateSpeedDial(editing.id, name, website) }
+                                )
+                            }
+                            if (uiState.showAddBookmarkDialog) {
+                                AddBookmarkDialog(
+                                    onDismiss = { viewModel.closeAddBookmarkDialog() },
+                                    onConfirm = { title, url -> viewModel.addBookmark(title, url) }
+                                )
+                            }
+                            uiState.editingBookmarkItem?.let { editing ->
+                                EditBookmarkDialog(
+                                    item = editing,
+                                    onDismiss = { viewModel.closeEditBookmarkDialog() },
+                                    onConfirm = { name, website -> viewModel.updateBookmark(editing.id, name, website) }
+                                )
+                            }
+                            if (uiState.showMenuSheet) {
+                                MenuBottomSheet(
+                                    themeMode = uiState.themeMode,
+                                    onThemeModeChange = { viewModel.setThemeMode(it) },
+                                    onAddSpeedDial = { viewModel.closeMenuSheet(); viewModel.openAddSpeedDialDialog() },
+                                    onOpenSettings = { viewModel.openSettingsScreen() },
+                                    onOpenBookmarks = { viewModel.openBookmarkScreen() },
+                                    onToolSelected = ::handleToolAction,
+                                    activeToolIds = uiState.activeToolMenuIds,
+                                    desktopMode = uiState.desktopMode,
+                                    isIncognito = uiState.isIncognitoMode,
+                                    adBlockEnabled = uiState.adBlockEnabled,
+                                    readerModeActive = uiState.readerModeActive,
+                                    onDismiss = { viewModel.closeMenuSheet() }
+                                )
+                            }
                         }
                     }
                 }

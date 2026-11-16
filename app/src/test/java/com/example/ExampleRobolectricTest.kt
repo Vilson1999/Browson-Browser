@@ -207,4 +207,85 @@ class ExampleRobolectricTest {
     assertEquals(com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS, viewModel.uiState.value.activeToolbarToolIds)
     assertEquals(5, viewModel.uiState.value.activeToolbarToolIds.size)
   }
+
+  @Test
+  fun `verify webview adblocker dns and material design ui toggles`() {
+    val viewModel = com.example.ui.BrowserViewModel()
+
+    // Normal mode by default; can switch to Material Design UI
+    assertEquals(false, viewModel.uiState.value.materialDesignUi)
+    viewModel.setMaterialDesignUi(true)
+    assertEquals(true, viewModel.uiState.value.materialDesignUi)
+
+    // AdBlocker matches ad domains & third-party ad paths cleanly
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "pagead2.googlesyndication.com", "example.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://sub.doubleclick.net/pixel", "sub.doubleclick.net", "example.com"))
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.wikipedia.org/wiki/Kotlin", "www.wikipedia.org", "www.wikipedia.org"))
+
+    // DNS & WebView navigation integration
+    assertEquals(com.example.network.DnsProvider.ADGUARD, viewModel.uiState.value.dnsProvider)
+    viewModel.setDnsProvider(com.example.network.DnsProvider.CLOUDFLARE)
+    assertEquals(com.example.network.DnsProvider.CLOUDFLARE, viewModel.uiState.value.dnsProvider)
+    viewModel.setHttpsOnlyMode(true)
+    assertEquals(true, viewModel.uiState.value.httpsOnlyMode)
+
+    viewModel.navigateToUrl("https://example.com", "Example")
+    viewModel.onWebPageNavigated("https://example.com/about", "About", canGoBack = true, canGoForward = false, recordHistory = true)
+    assertEquals(true, viewModel.uiState.value.canGoBack)
+    assertEquals(false, viewModel.uiState.value.canGoForward)
+    assertEquals("https://example.com/about", viewModel.uiState.value.currentUrl)
+
+    // Home section visibility toggles
+    assertEquals(true, viewModel.uiState.value.showSpeedDialsOnHome)
+    assertEquals(true, viewModel.uiState.value.showBookmarksOnHome)
+    assertEquals(true, viewModel.uiState.value.showRecentOnHome)
+    viewModel.setShowSpeedDialsOnHome(false)
+    viewModel.setShowBookmarksOnHome(false)
+    viewModel.setShowRecentOnHome(false)
+    assertEquals(false, viewModel.uiState.value.showSpeedDialsOnHome)
+    assertEquals(false, viewModel.uiState.value.showBookmarksOnHome)
+    assertEquals(false, viewModel.uiState.value.showRecentOnHome)
+  }
+
+  @Test
+  fun `verify youtube sarkari result and vegamovies adblocker and dns resolution`() {
+    // 1. YouTube: allow video/thumbnails/CDN, block first-party & third-party ad/tracking calls
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://m.youtube.com/watch?v=dQw4w9WgXcQ", "m.youtube.com", "m.youtube.com"))
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "i.ytimg.com", "m.youtube.com"))
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback", "rr1---sn-4g5e6nsz.googlevideo.com", "m.youtube.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.youtube.com/api/stats/ads?adformat=1", "www.youtube.com", "www.youtube.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.youtube.com/pagead/viewthroughconversion/", "www.youtube.com", "www.youtube.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://m.youtube.com/get_midroll_info?v=123", "m.youtube.com", "m.youtube.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://googleads.g.doubleclick.net/pagead/id", "googleads.g.doubleclick.net", "m.youtube.com"))
+
+    // 2. Sarkari Result: allow main site, block AdSense/FundingChoices/Taboola/MGID
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.sarkariresult.com/", "www.sarkariresult.com", "www.sarkariresult.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "pagead2.googlesyndication.com", "www.sarkariresult.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://fundingchoicesmessages.google.com/i/pub-123", "fundingchoicesmessages.google.com", "www.sarkariresult.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://cdn.taboola.com/libtrc/loader.js", "cdn.taboola.com", "www.sarkariresult.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://jsc.mgid.com/s/a/sarkariresult.js", "jsc.mgid.com", "www.sarkariresult.com"))
+
+    // 3. Vegamovies: allow site pages, block popunder/redirect/Adsterra/Monetag/PropellerAds networks
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://vegamovies.rs/", "vegamovies.rs", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.effectivegatecpm.com/x9/invoke.js", "www.effectivegatecpm.com", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.highperformanceformat.com/abc/invoke.js", "www.highperformanceformat.com", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://c1.popads.net/pop.js", "c1.popads.net", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://onclickmega.com/afu.php", "onclickmega.com", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://wayfarerorthodox.com/afu.php", "wayfarerorthodox.com", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://profitableratecpm.com/tag.js", "profitableratecpm.com", "vegamovies.rs"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://cdn.monetag.com/tag.js", "cdn.monetag.com", "vegamovies.rs"))
+
+    // 4. DNS Resolver check across all 4 DoH providers + AdGuard sinkhole check
+    com.example.network.WebViewDnsResolver.clearCache()
+    val ytRes = com.example.network.WebViewDnsResolver.resolveHost("www.youtube.com", com.example.network.DnsProvider.ADGUARD)
+    val adSinkRes = com.example.network.WebViewDnsResolver.resolveHost("doubleclick.net", com.example.network.DnsProvider.ADGUARD)
+    val srRes = com.example.network.WebViewDnsResolver.resolveHost("www.sarkariresult.com", com.example.network.DnsProvider.CLOUDFLARE)
+    val ggRes = com.example.network.WebViewDnsResolver.resolveHost("www.youtube.com", com.example.network.DnsProvider.GOOGLE)
+    val q9Res = com.example.network.WebViewDnsResolver.resolveHost("example.com", com.example.network.DnsProvider.QUAD9)
+    println("DNS_CHECK yt=${ytRes.ips} viaDoh=${ytRes.viaDoh} | adSink=(blocked=${adSinkRes.isBlocked},ips=${adSinkRes.ips},viaDoh=${adSinkRes.viaDoh}) | sr=${srRes.ips} viaDoh=${srRes.viaDoh} | gg=${ggRes.ips} viaDoh=${ggRes.viaDoh} | q9=${q9Res.ips} viaDoh=${q9Res.viaDoh}")
+    assertEquals(false, ytRes.isBlocked)
+    assertEquals(false, srRes.isBlocked)
+    assertEquals(false, ggRes.isBlocked)
+    assertEquals(false, q9Res.isBlocked)
+  }
 }

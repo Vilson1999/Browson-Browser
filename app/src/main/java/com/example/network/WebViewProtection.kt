@@ -1,0 +1,325 @@
+package com.example.network
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.webkit.WebResourceResponse
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+enum class DnsProvider(
+    val id: String,
+    val label: String,
+    val dohEndpoint: String?,
+    val blocksAds: Boolean,
+    val summary: String
+) {
+    ADGUARD("adguard", "AdGuard DNS", "https://dns.adguard-dns.com/resolve", true, "DoH • Blocks ads & trackers"),
+    CLOUDFLARE("cloudflare", "Cloudflare (1.1.1.1)", "https://cloudflare-dns.com/dns-query", false, "DoH • Fast privacy DNS"),
+    GOOGLE("google", "Google (8.8.8.8)", "https://dns.google/resolve", false, "DoH • Encrypted Google DNS"),
+    QUAD9("quad9", "Quad9 (9.9.9.9)", "https://dns.quad9.net/dns-query", true, "DoH • Malware blocking"),
+    SYSTEM("system", "System DNS", null, false, "Uses Android OS / Private DNS")
+}
+
+data class DnsLookupResult(
+    val host: String,
+    val ips: List<String>,
+    val isBlocked: Boolean,
+    val provider: DnsProvider,
+    val latencyMs: Long,
+    val viaDoh: Boolean,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+object WebViewAdBlocker {
+    private val AD_HOSTS = hashSetOf(
+        // Google / YouTube / AdSense
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "googletagservices.com", "googletagmanager.com", "google-analytics.com",
+        "adservice.google.com", "ads.google.com", "ads.youtube.com",
+        "fundingchoicesmessages.google.com", "adtrafficquality.google",
+        // Programmatic & Native Ad Networks (Sarkari Result / News / Blogs)
+        "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "pubmatic.com",
+        "rubiconproject.com", "openx.net", "casalemedia.com", "indexww.com",
+        "taboola.com", "outbrain.com", "mgid.com", "revcontent.com",
+        "scorecardresearch.com", "quantserve.com", "amazon-adsystem.com",
+        "media.net", "moatads.com", "chartbeat.com", "hotjar.com",
+        "mixpanel.com", "segment.io", "segment.com", "amplitude.com",
+        "appsflyer.com", "branch.io", "adjust.com", "ads.yahoo.com",
+        "ads-twitter.com", "ads.linkedin.com", "ads.tiktok.com",
+        "analytics.tiktok.com", "omtrdc.net", "demdex.net", "krxd.net",
+        "bluekai.com", "rlcdn.com", "sharethrough.com", "triplelift.com",
+        "spotxchange.com", "smartadserver.com", "yieldmo.com", "kargo.com",
+        "33across.com", "adform.net", "bidswitch.net", "mathtag.com",
+        "mediamath.com", "advertising.com", "adroll.com", "zemanta.com",
+        "teads.tv", "nativo.com",
+        // Popunder / Redirect / Push / Streaming Ad Networks (Vegamovies & mirrors)
+        "popads.net", "popcash.net", "propellerads.com", "exoclick.com",
+        "exdynsrv.com", "realsrv.com", "magsrv.com", "tsyndicate.com",
+        "adsterra.com", "highperformanceformat.com", "topcreativeformat.com",
+        "effectivegatecpm.com", "profitableratecpm.com", "wayfarerorthodox.com",
+        "onclickmega.com", "onclickalgo.com", "acscdn.com", "a-ads.com",
+        "juicyads.com", "trafficjunky.net", "bidgear.com", "adtng.com",
+        "adskeeper.com", "yllix.com", "hilltopads.net", "monetag.com",
+        "in-page-push.com", "pushame.com", "notifpush.com", "clickadu.com",
+        "ad-maven.com", "admaven.com", "whos.amung.us", "histats.com",
+        "mc.yandex.ru", "adcolony.com", "applovin.com", "unityads.unity3d.com",
+        "vungle.com", "inmobi.com", "smaato.net", "chartboost.com",
+        "tapjoy.com", "flurry.com"
+    )
+
+    private val FIRST_PARTY_AD_PATHS = listOf(
+        "/pagead/", "/api/stats/ads", "/get_midroll_info", "/ptracking", "/ad_data_204"
+    )
+
+    private val THIRD_PARTY_AD_PATHS = listOf(
+        "/adserver/", "/adsid/", "/ads.js", "/ad.js",
+        "fbevents.js", "analytics.js", "gtag/js", "/prebid", "/popunder"
+    )
+
+    const val COSMETIC_FILTER_JS = """
+        (function() {
+            if (!document.getElementById('browson-adblock-css')) {
+                var s = document.createElement('style');
+                s.id = 'browson-adblock-css';
+                s.textContent = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"],ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,#player-ads,.ytp-ad-overlay-container{display:none!important;height:0!important;min-height:0!important;}';
+                (document.head || document.documentElement).appendChild(s);
+            }
+        })();
+    """
+
+    fun isBlockedRequest(url: String, host: String?, pageHost: String? = null): Boolean {
+        val cleanHost = host?.lowercase()?.trim().orEmpty()
+        if (cleanHost.isEmpty()) return false
+        if (matchesHostSet(cleanHost)) return true
+        val lowerUrl = url.lowercase()
+        if (FIRST_PARTY_AD_PATHS.any { lowerUrl.contains(it) }) return true
+        val cleanPageHost = pageHost?.lowercase()?.trim().orEmpty()
+        val isThirdParty = cleanPageHost.isNotEmpty() &&
+            cleanHost != cleanPageHost &&
+            !cleanHost.endsWith(".$cleanPageHost")
+        return isThirdParty && THIRD_PARTY_AD_PATHS.any { lowerUrl.contains(it) }
+    }
+
+    private fun matchesHostSet(host: String): Boolean {
+        if (host in AD_HOSTS) return true
+        var idx = host.indexOf('.')
+        while (idx != -1 && idx + 1 < host.length) {
+            val parent = host.substring(idx + 1)
+            if (parent in AD_HOSTS) return true
+            idx = host.indexOf('.', idx + 1)
+        }
+        return false
+    }
+
+    fun blockedResponse(url: String): WebResourceResponse {
+        val cleanUrl = url.substringBefore('?').lowercase()
+        val (mime, body) = when {
+            cleanUrl.endsWith(".js") -> "application/javascript" to "/* blocked */"
+            cleanUrl.endsWith(".css") -> "text/css" to ""
+            else -> "text/plain" to ""
+        }
+        return WebResourceResponse(
+            mime,
+            "utf-8",
+            204,
+            "No Content",
+            mapOf("Access-Control-Allow-Origin" to "*"),
+            ByteArrayInputStream(body.toByteArray())
+        )
+    }
+}
+
+object WebViewDnsResolver {
+    private const val CACHE_TTL_MS = 5 * 60_000L
+    private const val NEGATIVE_TTL_MS = 30_000L
+    private val DOH_HOSTS = setOf("dns.adguard-dns.com", "cloudflare-dns.com", "dns.google", "dns.quad9.net")
+    private val cache = ConcurrentHashMap<String, DnsLookupResult>()
+
+    fun clearCache() = cache.clear()
+
+    fun resolveHost(host: String, provider: DnsProvider): DnsLookupResult {
+        val cleanHost = host.lowercase().trim()
+        if (cleanHost.isEmpty() || cleanHost == "localhost" || isIpLiteral(cleanHost) || cleanHost in DOH_HOSTS) {
+            return DnsLookupResult(cleanHost, listOf(cleanHost), false, provider, 0L, false)
+        }
+
+        val cacheKey = "${provider.id}:$cleanHost"
+        cache[cacheKey]?.let { entry ->
+            val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
+            if (System.currentTimeMillis() - entry.timestampMs < ttl) return entry
+        }
+
+        val start = System.currentTimeMillis()
+        val result = when (provider) {
+            DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
+            DnsProvider.QUAD9 -> queryDohWire(cleanHost, provider, start) ?: querySystemDns(cleanHost, provider, start)
+            else -> queryDohJson(cleanHost, provider, start) ?: querySystemDns(cleanHost, provider, start)
+        }
+        cache[cacheKey] = result
+        return result
+    }
+
+    private fun queryDohJson(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult? {
+        val endpoint = provider.dohEndpoint ?: return null
+        return runCatching {
+            val url = URL("$endpoint?name=${URLEncoder.encode(host, "UTF-8")}&type=A")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 1200
+                readTimeout = 1500
+                setRequestProperty("Accept", "application/dns-json")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val status = json.optInt("Status", 0)
+                val answers = json.optJSONArray("Answer")
+                val ips = mutableListOf<String>()
+                var sinkholed = false
+                if (answers != null) {
+                    for (i in 0 until answers.length()) {
+                        val ans = answers.optJSONObject(i) ?: continue
+                        val type = ans.optInt("type", 0)
+                        val data = ans.optString("data", "").trim()
+                        if (data == "0.0.0.0" || data == "::") {
+                            sinkholed = true
+                        } else if ((type == 1 || type == 28) && data.isNotEmpty()) {
+                            ips.add(data)
+                        }
+                    }
+                }
+                val blocked = sinkholed || (provider.blocksAds && status == 3 && ips.isEmpty())
+                DnsLookupResult(
+                    host = host,
+                    ips = ips,
+                    isBlocked = blocked,
+                    provider = provider,
+                    latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                    viaDoh = true
+                )
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun queryDohWire(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult? {
+        val endpoint = provider.dohEndpoint ?: return null
+        return runCatching {
+            val queryBytes = buildDnsAQuery(host)
+            val encodedDns = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(queryBytes)
+            val conn = (URL("$endpoint?dns=$encodedDns").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2000
+                readTimeout = 2500
+                setRequestProperty("Accept", "application/dns-message")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val respBytes = conn.inputStream.use { it.readBytes() }
+                parseDnsAResponse(host, respBytes, provider, startMs)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun buildDnsAQuery(host: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        // Header: ID=0x1234, Flags=0x0100 (RD), QDCOUNT=1
+        out.write(byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        host.split('.').filter { it.isNotEmpty() }.forEach { label ->
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            out.write(bytes.size.coerceAtMost(63))
+            out.write(bytes, 0, bytes.size.coerceAtMost(63))
+        }
+        out.write(0) // root label
+        out.write(byteArrayOf(0x00, 0x01, 0x00, 0x01)) // QTYPE=A, QCLASS=IN
+        return out.toByteArray()
+    }
+
+    private fun parseDnsAResponse(host: String, data: ByteArray, provider: DnsProvider, startMs: Long): DnsLookupResult? {
+        if (data.size < 12) return null
+        val rcode = data[3].toInt() and 0x0F
+        val qdCount = ((data[4].toInt() and 0xFF) shl 8) or (data[5].toInt() and 0xFF)
+        val anCount = ((data[6].toInt() and 0xFF) shl 8) or (data[7].toInt() and 0xFF)
+        var pos = 12
+        repeat(qdCount) {
+            pos = skipDnsName(data, pos) + 4
+            if (pos > data.size) return null
+        }
+        val ips = mutableListOf<String>()
+        var sinkholed = false
+        repeat(anCount) {
+            if (pos >= data.size) return@repeat
+            pos = skipDnsName(data, pos)
+            if (pos + 10 > data.size) return@repeat
+            val type = ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
+            val rdLen = ((data[pos + 8].toInt() and 0xFF) shl 8) or (data[pos + 9].toInt() and 0xFF)
+            pos += 10
+            if (type == 1 && rdLen == 4 && pos + 4 <= data.size) {
+                val ip = "${data[pos].toInt() and 0xFF}.${data[pos + 1].toInt() and 0xFF}.${data[pos + 2].toInt() and 0xFF}.${data[pos + 3].toInt() and 0xFF}"
+                if (ip == "0.0.0.0") sinkholed = true else ips.add(ip)
+            }
+            pos += rdLen
+        }
+        val blocked = sinkholed || (provider.blocksAds && rcode == 3 && ips.isEmpty())
+        return DnsLookupResult(
+            host = host,
+            ips = ips,
+            isBlocked = blocked,
+            provider = provider,
+            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+            viaDoh = true
+        )
+    }
+
+    private fun skipDnsName(data: ByteArray, start: Int): Int {
+        var p = start
+        while (p < data.size) {
+            val len = data[p].toInt() and 0xFF
+            if (len == 0) return p + 1
+            if ((len and 0xC0) == 0xC0) return p + 2
+            p += len + 1
+        }
+        return data.size
+    }
+
+    private fun querySystemDns(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult {
+        val ips = runCatching {
+            InetAddress.getAllByName(host).mapNotNull { it.hostAddress }.distinct()
+        }.getOrDefault(emptyList())
+        val sinkholed = ips.any { it == "0.0.0.0" || it == "::" }
+        return DnsLookupResult(
+            host = host,
+            ips = ips,
+            isBlocked = sinkholed,
+            provider = provider,
+            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+            viaDoh = false
+        )
+    }
+
+    fun inspectSystemPrivateDns(context: Context): String {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val lp = cm?.getLinkProperties(cm.activeNetwork)
+            when {
+                lp == null -> "Offline / No active network"
+                lp.isPrivateDnsActive -> {
+                    val server = lp.privateDnsServerName
+                    if (!server.isNullOrBlank()) "OS Private DNS: $server" else "OS Private DNS: Auto (DoT)"
+                }
+                else -> "Standard OS DNS"
+            }
+        }.getOrDefault("Standard OS DNS")
+    }
+
+    private fun isIpLiteral(host: String): Boolean =
+        host.all { it.isDigit() || it == '.' } || host.contains(':')
+}

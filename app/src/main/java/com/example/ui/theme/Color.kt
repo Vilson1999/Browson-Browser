@@ -2,23 +2,15 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Accent colors inspired by the Browson brand
+// Brand accent colors
 val BrowsonRed = Color(0xFFE53935)
-val BrowsonRedDark = Color(0xFFB71C1C)
 val BrowsonGreen = Color(0xFF10B981)
-val BrowsonGreenDark = Color(0xFF047857)
-val BrowsonWhite = Color(0xFFFFFFFF)
 
-// --- 95% OF WHITE BASE PALETTE (255 * 0.95 = 242.25 -> 0xFFF2F2F2) ---
+// 95% White base used in sheets and wallpaper presets
 val NinetyFivePercentWhite = Color(0xFFF2F2F2)
-val NinetyFivePercentWhiteSurface = Color(0xFFE6E8EC)
-val NinetyFivePercentWhiteCard = Color(0xFFEAECEF)
-val NinetyFivePercentWhiteOutline = Color(0xFFD0D4DC)
-
-// Backward compatibility alias for sheets and presets
 val EightyPercentWhite = NinetyFivePercentWhite
 
-// --- PURE DARK PALETTE (Slate/Navy Dark) ---
+// Dark palette
 val DarkBackground = Color(0xFF0F1117)
 val DarkSurface = Color(0xFF161922)
 val DarkSurfaceVariant = Color(0xFF1E2330)
@@ -26,7 +18,7 @@ val DarkOnSurface = Color(0xFFF1F3F5)
 val DarkOnSurfaceVariant = Color(0xFFA0A5B5)
 val DarkOutline = Color(0xFF262C3A)
 
-// --- PURE LIGHT PALETTE (Clean, bright, modern light) ---
+// Light palette
 val LightBackground = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)
 val LightSurfaceVariant = Color(0xFFF1F5F9)
@@ -34,7 +26,7 @@ val LightOnSurface = Color(0xFF0F172A)
 val LightOnSurfaceVariant = Color(0xFF334155)
 val LightOutline = Color(0xFFE2E8F0)
 
-// --- AMOLED PALETTE (Pitch Black 0x000000 for True OLED) ---
+// AMOLED palette
 val AmoledBackground = Color(0xFF000000)
 val AmoledSurface = Color(0xFF0A0A0A)
 val AmoledSurfaceVariant = Color(0xFF141414)
@@ -44,8 +36,7 @@ val AmoledOutline = Color(0xFF27272A)
 val AmoledPrimary = Color(0xFFFF334B)
 val AmoledSecondary = Color(0xFF00E676)
 
-// --- Component-specific theme colors ---
-// 80% white in light mode (0.80 * 255 = 204 -> 0xCC) and 90% black in dark/amoled mode
+// Component-specific theme colors
 val SearchBarBgLight = Color(0xCCFFFFFF)
 val SearchBarBgDark = Color(0xE6000000)
 val SearchBarBgAmoled = Color(0xE6000000)
@@ -78,15 +69,7 @@ val BookmarkAddBgLight = Color(0xFFD1FAE5)
 val BookmarkAddBgDark = Color(0xFF1B2D24)
 val BookmarkAddBgAmoled = Color(0xFF082215)
 
-// ============================================================
-// 10 UI BACKGROUND GRADIENT PRESETS
-// When selected, sets whole UI background colour
-// ============================================================
-data class UiGradientPreset(
-    val id: String,
-    val name: String,
-    val colors: List<Color>
-)
+data class UiGradientPreset(val id: String, val name: String, val colors: List<Color>)
 
 val UiGradientPresets = listOf(
     UiGradientPreset("sunset_glow", "Sunset Glow", listOf(Color(0xFFFF512F), Color(0xFFDD2476))),
@@ -101,16 +84,7 @@ val UiGradientPresets = listOf(
     UiGradientPreset("slate_mystic", "Slate Mystic", listOf(Color(0xFF243B55), Color(0xFF141E30)))
 )
 
-// ============================================================
-// 10 NORMAL COLOUR PRESETS
-// When selected, sets app UI colour (primary)
-// ============================================================
-data class NormalColorPreset(
-    val id: String,
-    val name: String,
-    val color: Color,
-    val colorHex: Long
-)
+data class NormalColorPreset(val id: String, val name: String, val color: Color, val colorHex: Long)
 
 val NormalColorPresets = listOf(
     NormalColorPreset("red", "Browson Red", Color(0xFFE53935), 0xFFE53935),
@@ -125,10 +99,6 @@ val NormalColorPresets = listOf(
     NormalColorPreset("lime", "Lime Mint", Color(0xFF84CC16), 0xFF84CC16)
 )
 
-// ============================================================
-// 10 DUAL-COLOUR PRESETS (Half dark, half light of same color)
-// Dark colour used as main UI colour; light colour used as icon background
-// ============================================================
 data class DualColorPreset(
     val id: String,
     val name: String,
@@ -151,10 +121,6 @@ val DualColorPresets = listOf(
     DualColorPreset("moss_lime", "Moss & Lime", Color(0xFF365314), 0xFF365314, Color(0xFFD9F99D), 0xFFD9F99D)
 )
 
-// ============================================================
-// WALLPAPER STYLE PRESETS FOR HOME SCREEN
-// Modes: SYSTEM (Auto), LIGHT, DARK
-// ============================================================
 data class WallpaperStylePreset(
     val id: String,
     val name: String,
@@ -163,28 +129,8 @@ data class WallpaperStylePreset(
 )
 
 val WallpaperStylePresets = listOf(
-    WallpaperStylePreset(
-        id = "mesh_prism",
-        name = "Prism Glow",
-        lightColors = listOf(Color(0xFFE2E8F0), Color(0xFFD1D8E2), NinetyFivePercentWhite),
-        darkColors = listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF020617))
-    ),
-    WallpaperStylePreset(
-        id = "aurora_flow",
-        name = "Aurora Flow",
-        lightColors = listOf(Color(0xFFCFE8E0), Color(0xFFCAD7E5), NinetyFivePercentWhite),
-        darkColors = listOf(Color(0xFF064E3B), Color(0xFF0F172A), Color(0xFF020617))
-    ),
-    WallpaperStylePreset(
-        id = "sunset_horizon",
-        name = "Horizon Glow",
-        lightColors = listOf(Color(0xFFFFDFE2), Color(0xFFE2E4EC), NinetyFivePercentWhite),
-        darkColors = listOf(Color(0xFF4C0519), Color(0xFF18181B), Color(0xFF09090B))
-    ),
-    WallpaperStylePreset(
-        id = "cosmic_nebula",
-        name = "Cosmic Nebula",
-        lightColors = listOf(Color(0xFFDFE6FD), Color(0xFFECE6FD), NinetyFivePercentWhite),
-        darkColors = listOf(Color(0xFF1E1B4B), Color(0xFF311042), Color(0xFF0F0F1A))
-    )
+    WallpaperStylePreset("mesh_prism", "Prism Glow", listOf(Color(0xFFE2E8F0), Color(0xFFD1D8E2), NinetyFivePercentWhite), listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF020617))),
+    WallpaperStylePreset("aurora_flow", "Aurora Flow", listOf(Color(0xFFCFE8E0), Color(0xFFCAD7E5), NinetyFivePercentWhite), listOf(Color(0xFF064E3B), Color(0xFF0F172A), Color(0xFF020617))),
+    WallpaperStylePreset("sunset_horizon", "Horizon Glow", listOf(Color(0xFFFFDFE2), Color(0xFFE2E4EC), NinetyFivePercentWhite), listOf(Color(0xFF4C0519), Color(0xFF18181B), Color(0xFF09090B))),
+    WallpaperStylePreset("cosmic_nebula", "Cosmic Nebula", listOf(Color(0xFFDFE6FD), Color(0xFFECE6FD), NinetyFivePercentWhite), listOf(Color(0xFF1E1B4B), Color(0xFF311042), Color(0xFF0F0F1A)))
 )

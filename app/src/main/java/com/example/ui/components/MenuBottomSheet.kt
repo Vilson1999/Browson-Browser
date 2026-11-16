@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
-import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,12 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Brightness4
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,87 +36,62 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.BrowserToolCatalog
 import com.example.ui.ThemeMode
+import com.example.ui.theme.EightyPercentWhite
 import com.example.ui.theme.LocalAppTheme
-
-data class ToolMenuItem(
-    val id: String,
-    val icon: ImageVector,
-    val label: String,
-    val testTag: String
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MenuBottomSheet(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
-    onAddBookmark: () -> Unit,
     onAddSpeedDial: () -> Unit,
-    onCloseApp: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenHistory: () -> Unit = {},
-    onOpenDownloads: () -> Unit = {},
-    onOpenBookmarks: () -> Unit = {},
-    activeToolIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
-    currentUrl: String,
+    onOpenBookmarks: () -> Unit,
+    onToolSelected: (String) -> Unit,
+    activeToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
+    desktopMode: Boolean = false,
+    isIncognito: Boolean = false,
+    adBlockEnabled: Boolean = true,
+    readerModeActive: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val appTheme = LocalAppTheme.current
 
-    var isDesktopSite by remember { mutableStateOf(false) }
-
-    // Colors matching active theme (80% of white for light mode, never pure white)
     val containerColor = when {
-        appTheme.isAmoled -> Color(0xFF000000)
+        appTheme.isAmoled -> Color.Black
         appTheme.isDark -> Color(0xFF0F172A)
-        else -> com.example.ui.theme.EightyPercentWhite
+        else -> EightyPercentWhite
     }
-
     val toolPillBg = when {
         appTheme.isAmoled -> Color(0xFF121214)
         appTheme.isDark -> Color(0xFF1E293B)
         else -> Color(0xFFD6D9E0)
     }
-
     val toolPillBorder = when {
         appTheme.isAmoled -> Color(0xFF27272A)
         appTheme.isDark -> Color(0xFF334155)
         else -> Color(0xFFB8BCC6)
     }
-
     val bottomActionBg = when {
         appTheme.isAmoled -> Color(0xFF18181B)
         appTheme.isDark -> Color(0xFF243044)
         else -> Color(0xFFD0D4DB)
     }
-
-    // Map activeToolIds to ToolMenuItems, chunked in 3 columns
-    val activeToolItems = activeToolIds.map { id ->
-        val tool = com.example.model.BrowserToolCatalog.getTool(id)
-        ToolMenuItem(tool.id, tool.icon, tool.label, "tool_${tool.id}")
-    }
-    val chunkedToolRows = activeToolItems.chunked(3)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -132,7 +104,6 @@ fun MenuBottomSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                // Drag Handle
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -141,9 +112,7 @@ fun MenuBottomSheet(
                         .clip(CircleShape)
                         .background(if (appTheme.isDark) Color(0xFF475569) else Color(0xFFCBD5E1))
                 )
-
                 Spacer(modifier = Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -154,24 +123,12 @@ fun MenuBottomSheet(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = appTheme.onSurface
                     )
-
-                    Surface(
-                        shape = CircleShape,
-                        color = toolPillBg,
-                        modifier = Modifier.size(34.dp)
-                    ) {
+                    Surface(shape = CircleShape, color = toolPillBg, modifier = Modifier.size(34.dp)) {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("tool_menu_close_button")
+                            modifier = Modifier.size(34.dp).testTag("tool_menu_close_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close",
-                                tint = appTheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -186,119 +143,56 @@ fun MenuBottomSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
         ) {
-            // 3 Columns Grid of Active Tools
-
-            // 3 Columns Grid of Active Tools
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                chunkedToolRows.forEach { rowTools ->
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                activeToolIds.chunked(3).forEach { rowTools ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        rowTools.forEach { item ->
-                            ModernToolMenuPill(
-                                item = item,
-                                backgroundColor = toolPillBg,
-                                borderColor = toolPillBorder,
+                        rowTools.forEach { id ->
+                            val tool = BrowserToolCatalog.getTool(id)
+                            val isActive = when (id) {
+                                "desktop" -> desktopMode
+                                "incognito" -> isIncognito
+                                "ad_block" -> adBlockEnabled
+                                "reader" -> readerModeActive
+                                else -> false
+                            }
+                            ToolMenuPill(
+                                icon = tool.icon,
+                                label = tool.label,
+                                testTag = "tool_${tool.id}",
+                                backgroundColor = if (isActive) appTheme.primary.copy(alpha = 0.16f) else toolPillBg,
+                                borderColor = if (isActive) appTheme.primary else toolPillBorder,
                                 textColor = appTheme.onSurface,
                                 iconTint = appTheme.primary,
                                 modifier = Modifier.weight(1f),
-                                onClick = {
-                                    when (item.id) {
-                                        "history" -> {
-                                            onDismiss()
-                                            onOpenHistory()
-                                        }
-                                        "downloads" -> {
-                                            onDismiss()
-                                            onOpenDownloads()
-                                        }
-                                        "bookmarks" -> {
-                                            onDismiss()
-                                            onOpenBookmarks()
-                                        }
-                                        "desktop" -> {
-                                            isDesktopSite = !isDesktopSite
-                                            Toast.makeText(
-                                                context,
-                                                if (isDesktopSite) "Desktop site enabled" else "Mobile site enabled",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                        "dark_mode" -> {
-                                            val nextMode = when (themeMode) {
-                                                ThemeMode.LIGHT -> ThemeMode.DARK
-                                                ThemeMode.DARK -> ThemeMode.AMOLED
-                                                ThemeMode.AMOLED -> ThemeMode.LIGHT
-                                                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                            }
-                                            onThemeModeChange(nextMode)
-                                        }
-                                        "share" -> {
-                                            val sendIntent = Intent().apply {
-                                                action = Intent.ACTION_SEND
-                                                putExtra(Intent.EXTRA_TEXT, currentUrl.ifBlank { "https://www.google.com" })
-                                                type = "text/plain"
-                                            }
-                                            val shareIntent = Intent.createChooser(sendIntent, "Share via")
-                                            context.startActivity(shareIntent)
-                                        }
-                                        "offline" -> Toast.makeText(context, "Offline pages opened", Toast.LENGTH_SHORT).show()
-                                        "find" -> Toast.makeText(context, "Find on page opened", Toast.LENGTH_SHORT).show()
-                                        "translate" -> Toast.makeText(context, "Translating page...", Toast.LENGTH_SHORT).show()
-                                        "incognito" -> Toast.makeText(context, "Incognito browsing mode", Toast.LENGTH_SHORT).show()
-                                        "reader" -> Toast.makeText(context, "Reader mode activated", Toast.LENGTH_SHORT).show()
-                                        "print" -> Toast.makeText(context, "Saving page as PDF...", Toast.LENGTH_SHORT).show()
-                                        "screenshot" -> Toast.makeText(context, "Captured screenshot to gallery", Toast.LENGTH_SHORT).show()
-                                        "clear_data" -> Toast.makeText(context, "Cache and browsing data cleared", Toast.LENGTH_SHORT).show()
-                                        "zoom" -> Toast.makeText(context, "Text zoom set to 100%", Toast.LENGTH_SHORT).show()
-                                        "qr_code" -> Toast.makeText(context, "QR Scanner ready", Toast.LENGTH_SHORT).show()
-                                        "ad_block" -> Toast.makeText(context, "Ad & Tracker Blocker active", Toast.LENGTH_SHORT).show()
-                                        "full_screen" -> Toast.makeText(context, "Full screen mode enabled", Toast.LENGTH_SHORT).show()
-                                        "cookie" -> Toast.makeText(context, "Cookie permissions manager", Toast.LENGTH_SHORT).show()
-                                        "view_source" -> Toast.makeText(context, "Viewing HTML source code", Toast.LENGTH_SHORT).show()
-                                        "voice_search" -> Toast.makeText(context, "Listening for voice search...", Toast.LENGTH_SHORT).show()
-                                        "night_light" -> Toast.makeText(context, "Blue light filter enabled", Toast.LENGTH_SHORT).show()
-                                        "new_tab" -> Toast.makeText(context, "New tab created", Toast.LENGTH_SHORT).show()
-                                        "home" -> Toast.makeText(context, "Home page", Toast.LENGTH_SHORT).show()
-                                        else -> Toast.makeText(context, item.label, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
+                                onClick = { onToolSelected(id) }
                             )
                         }
-                        repeat((3 - rowTools.size).coerceAtLeast(0)) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        repeat((3 - rowTools.size).coerceAtLeast(0)) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-
-            // Subtle divider
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(toolPillBorder)
-            )
-
+            HorizontalDivider(color = toolPillBorder)
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Bottom 4 Action Pills (Bookmark, Speed Dial, Theme Toggle, Settings)
+            val (themeIcon, themeTint) = when (themeMode) {
+                ThemeMode.AMOLED -> Icons.Filled.Brightness4 to Color(0xFF67E8F9)
+                ThemeMode.DARK -> Icons.Filled.DarkMode to Color(0xFF90CAF9)
+                ThemeMode.LIGHT -> Icons.Filled.LightMode to Color(0xFFF59E0B)
+                ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode to Color(0xFF90CAF9) else Icons.Filled.LightMode to Color(0xFFF59E0B)
+            }
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Bookmark pill
-                ModernBottomActionPill(
+                BottomActionPill(
                     icon = Icons.Filled.Bookmark,
                     contentDescription = stringResource(R.string.bookmark_menu_title),
                     backgroundColor = bottomActionBg,
@@ -310,9 +204,7 @@ fun MenuBottomSheet(
                         onOpenBookmarks()
                     }
                 )
-
-                // 2. Add to Speed Dial pill
-                ModernBottomActionPill(
+                BottomActionPill(
                     icon = Icons.Filled.AddCircleOutline,
                     contentDescription = stringResource(R.string.tool_add_speed_dial),
                     backgroundColor = bottomActionBg,
@@ -321,21 +213,7 @@ fun MenuBottomSheet(
                     modifier = Modifier.weight(1f),
                     onClick = onAddSpeedDial
                 )
-
-                // 3. Theme Icon (only icon, left side of Settings)
-                val themeIcon = when (themeMode) {
-                    ThemeMode.AMOLED -> Icons.Filled.Brightness4
-                    ThemeMode.DARK -> Icons.Filled.DarkMode
-                    ThemeMode.LIGHT -> Icons.Filled.LightMode
-                    ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode else Icons.Filled.LightMode
-                }
-                val themeTint = when (themeMode) {
-                    ThemeMode.AMOLED -> Color(0xFF67E8F9)
-                    ThemeMode.DARK -> Color(0xFF90CAF9)
-                    ThemeMode.LIGHT -> Color(0xFFF59E0B)
-                    ThemeMode.SYSTEM -> if (appTheme.isDark) Color(0xFF90CAF9) else Color(0xFFF59E0B)
-                }
-                ModernBottomActionPill(
+                BottomActionPill(
                     icon = themeIcon,
                     contentDescription = "Switch Theme (Light, Dark, AMOLED)",
                     backgroundColor = bottomActionBg,
@@ -343,18 +221,17 @@ fun MenuBottomSheet(
                     testTag = "tool_menu_bottom_theme_icon",
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        val nextMode = when (themeMode) {
-                            ThemeMode.LIGHT -> ThemeMode.DARK
-                            ThemeMode.DARK -> ThemeMode.AMOLED
-                            ThemeMode.AMOLED -> ThemeMode.LIGHT
-                            ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                        }
-                        onThemeModeChange(nextMode)
+                        onThemeModeChange(
+                            when (themeMode) {
+                                ThemeMode.LIGHT -> ThemeMode.DARK
+                                ThemeMode.DARK -> ThemeMode.AMOLED
+                                ThemeMode.AMOLED -> ThemeMode.LIGHT
+                                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                            }
+                        )
                     }
                 )
-
-                // 4. Settings pill
-                ModernBottomActionPill(
+                BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
                     backgroundColor = bottomActionBg,
@@ -369,8 +246,10 @@ fun MenuBottomSheet(
 }
 
 @Composable
-fun ModernToolMenuPill(
-    item: ToolMenuItem,
+private fun ToolMenuPill(
+    icon: ImageVector,
+    label: String,
+    testTag: String,
     backgroundColor: Color,
     borderColor: Color,
     textColor: Color,
@@ -378,40 +257,38 @@ fun ModernToolMenuPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isMaterialUi = LocalAppTheme.current.isMaterialDesignUi
     Surface(
         modifier = modifier
             .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(width = 0.8.dp, color = borderColor, shape = RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (isMaterialUi) 16.dp else 10.dp))
+            .then(if (isMaterialUi) Modifier.border(0.8.dp, borderColor, RoundedCornerShape(16.dp)) else Modifier)
             .clickable(onClick = onClick)
-            .testTag(item.testTag),
-        color = backgroundColor,
-        shape = RoundedCornerShape(14.dp)
+            .testTag(testTag),
+        color = if (isMaterialUi) backgroundColor else Color.Transparent,
+        tonalElevation = if (isMaterialUi) 2.dp else 0.dp,
+        shape = RoundedCornerShape(if (isMaterialUi) 16.dp else 10.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = iconTint.copy(alpha = 0.12f),
-                modifier = Modifier.size(28.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(16.dp)
-                    )
+            if (isMaterialUi) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = iconTint.copy(alpha = 0.14f),
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+                    }
                 }
+            } else {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = item.label,
+                text = label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor,
@@ -423,7 +300,7 @@ fun ModernToolMenuPill(
 }
 
 @Composable
-fun ModernBottomActionPill(
+private fun BottomActionPill(
     icon: ImageVector,
     contentDescription: String,
     backgroundColor: Color,
@@ -441,16 +318,8 @@ fun ModernBottomActionPill(
         color = backgroundColor,
         shape = RoundedCornerShape(16.dp)
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(22.dp))
         }
     }
 }

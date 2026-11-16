@@ -1,6 +1,8 @@
 package com.example.model
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -15,62 +17,50 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.graphics.vector.ImageVector
 
 data class BrowserTool(
     val id: String,
     val icon: ImageVector,
-    val label: String,
-    val description: String = ""
+    val label: String
 )
 
 object BrowserToolCatalog {
     val ALL_TOOLS: List<BrowserTool> = listOf(
-        // Default 9 tools for 3x3
-        BrowserTool("history", Icons.Filled.History, "History", "Browse visited web pages"),
-        BrowserTool("offline", Icons.Filled.Flight, "Offline pages", "Saved pages for reading offline"),
-        BrowserTool("downloads", Icons.Filled.Download, "Downloads", "Manage downloaded files"),
-        BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks", "Quick access to saved bookmarks"),
-        BrowserTool("desktop", Icons.Filled.DesktopWindows, "Desktop site", "Request desktop version of site"),
-        BrowserTool("find", Icons.Filled.Search, "Find in page", "Search text on current page"),
-        BrowserTool("share", Icons.Filled.Share, "Share", "Share page link or content"),
-        BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode", "Toggle dark or light theme"),
-        BrowserTool("translate", Icons.Filled.Translate, "Translate", "Translate page to preferred language"),
-        // Extra useful tools for browsing
-        BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito", "Browse privately without history"),
-        BrowserTool("reader", Icons.Filled.MenuBook, "Reader mode", "Distraction-free reading layout"),
-        BrowserTool("print", Icons.Filled.Print, "Save as PDF", "Export page to PDF or print"),
-        BrowserTool("screenshot", Icons.Filled.Screenshot, "Screenshot", "Capture page screenshot"),
-        BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data", "Clear cookies, history & cache"),
-        BrowserTool("zoom", Icons.Filled.ZoomIn, "Text zoom", "Adjust page font size and zoom"),
-        BrowserTool("qr_code", Icons.Filled.QrCodeScanner, "QR Scanner", "Scan QR codes to open URLs"),
-        BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker", "Toggle ad & tracker protection"),
-        BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen", "Enter immersive fullscreen mode"),
-        BrowserTool("cookie", Icons.Filled.Cookie, "Cookies", "Manage page permissions & cookies"),
-        BrowserTool("view_source", Icons.Filled.Code, "View source", "Inspect HTML page source code"),
-        BrowserTool("voice_search", Icons.Filled.Mic, "Voice search", "Search the web using your voice"),
-        BrowserTool("night_light", Icons.Filled.Bedtime, "Blue light filter", "Warm colors for night reading"),
-        BrowserTool("new_tab", Icons.Filled.AddBox, "New tab", "Open a fresh browser tab"),
-        BrowserTool("home", Icons.Filled.Home, "Home page", "Return to Browson start page"),
-        // Toolbar specific navigation tools
-        BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back", "Go back to previous page"),
-        BrowserTool("nav_forward", Icons.AutoMirrored.Filled.ArrowForward, "Forward", "Go forward to next page"),
-        BrowserTool("nav_home", Icons.Filled.Home, "Home", "Return to home page"),
-        BrowserTool("nav_tabs", Icons.Filled.AddBox, "Tabs", "View and manage open tabs"),
-        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu", "Open tool menu")
+        BrowserTool("history", Icons.Filled.History, "History"),
+        BrowserTool("offline", Icons.Filled.Flight, "Reading List"),
+        BrowserTool("downloads", Icons.Filled.Download, "Downloads"),
+        BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks"),
+        BrowserTool("desktop", Icons.Filled.DesktopWindows, "Desktop site"),
+        BrowserTool("find", Icons.Filled.Search, "Find in page"),
+        BrowserTool("share", Icons.Filled.Share, "Share"),
+        BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
+        BrowserTool("translate", Icons.Filled.Translate, "Translate"),
+        BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito"),
+        BrowserTool("reader", Icons.Filled.MenuBook, "Reader mode"),
+        BrowserTool("print", Icons.Filled.Print, "Save as PDF"),
+        BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
+        BrowserTool("zoom", Icons.Filled.ZoomIn, "Text zoom"),
+        BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
+        BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
+        BrowserTool("cookie", Icons.Filled.Cookie, "Block 3rd-party cookies"),
+        BrowserTool("view_source", Icons.Filled.Code, "View source"),
+        BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark web"),
+        BrowserTool("new_tab", Icons.Filled.AddBox, "New tab"),
+        BrowserTool("home", Icons.Filled.Home, "Home page"),
+        BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back"),
+        BrowserTool("nav_forward", Icons.AutoMirrored.Filled.ArrowForward, "Forward"),
+        BrowserTool("nav_home", Icons.Filled.Home, "Home"),
+        BrowserTool("nav_tabs", Icons.Filled.AddBox, "Tabs"),
+        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu")
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
@@ -89,8 +79,7 @@ object BrowserToolCatalog {
 
     val DEFAULT_AVAILABLE_TOOLBAR_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks", "new_tab", "share",
-        "dark_mode", "desktop", "find", "reader", "qr_code",
-        "screenshot", "ad_block", "voice_search"
+        "dark_mode", "desktop", "find", "reader", "ad_block"
     )
 
     fun getTool(id: String): BrowserTool {

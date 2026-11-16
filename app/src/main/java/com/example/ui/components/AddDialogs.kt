@@ -25,6 +25,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -32,249 +34,71 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.BookmarkItem
+import com.example.model.SpeedDialItem
 
 @Composable
-fun AddSpeedDialDialog(
+private fun ShortcutDialog(
+    titleText: String,
+    icon: ImageVector,
+    iconTint: Color,
+    nameLabel: String,
+    urlLabel: String,
+    namePlaceholder: String,
+    urlPlaceholder: String,
+    initialName: String = "",
+    initialUrl: String = "",
+    nameTag: String,
+    urlTag: String,
+    saveTag: String,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, url: String) -> Unit
+    onConfirm: (String, String) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Speed,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                text = stringResource(R.string.add_speed_dial),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
+        icon = { Icon(icon, contentDescription = null, tint = iconTint) },
+        title = { Text(titleText, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.dialog_title)) },
-                    placeholder = { Text("e.g. Google") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Title, contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_speed_dial_title_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.dialog_url)) },
-                    placeholder = { Text("e.g. google.com") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Link, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_speed_dial_url_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(title, url) },
-                enabled = title.isNotBlank() && url.isNotBlank(),
-                modifier = Modifier.testTag("dialog_speed_dial_save_btn"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_save))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_cancel))
-            }
-        },
-        shape = RoundedCornerShape(20.dp)
-    )
-}
-
-@Composable
-fun AddBookmarkDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (title: String, url: String) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Bookmark,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary
-            )
-        },
-        title = {
-            Text(
-                text = stringResource(R.string.add_bookmark),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.dialog_title)) },
-                    placeholder = { Text("e.g. Android Developers") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Title, contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_bookmark_title_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.dialog_url)) },
-                    placeholder = { Text("e.g. developer.android.com") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Link, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_bookmark_url_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(title, url) },
-                enabled = title.isNotBlank() && url.isNotBlank(),
-                modifier = Modifier.testTag("dialog_bookmark_save_btn"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_save))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_cancel))
-            }
-        },
-        shape = RoundedCornerShape(20.dp)
-    )
-}
-
-@Composable
-fun EditSpeedDialDialog(
-    item: com.example.model.SpeedDialItem,
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, website: String) -> Unit
-) {
-    var name by remember { mutableStateOf(item.title) }
-    var website by remember { mutableStateOf(item.url) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Edit,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                text = stringResource(R.string.edit_speed_dial),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // 1. Name box
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.name_label)) },
-                    placeholder = { Text("Enter name") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Title, contentDescription = null)
-                    },
+                    label = { Text(nameLabel) },
+                    placeholder = { Text(namePlaceholder) },
+                    leadingIcon = { Icon(Icons.Filled.Title, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_edit_name_input"),
+                    modifier = Modifier.fillMaxWidth().testTag(nameTag),
                     shape = RoundedCornerShape(12.dp)
                 )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 2. Website box
+                Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
-                    value = website,
-                    onValueChange = { website = it },
-                    label = { Text(stringResource(R.string.website_label)) },
-                    placeholder = { Text("https://...") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Link, contentDescription = null)
-                    },
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(urlLabel) },
+                    placeholder = { Text(urlPlaceholder) },
+                    leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_edit_website_input"),
+                    modifier = Modifier.fillMaxWidth().testTag(urlTag),
                     shape = RoundedCornerShape(12.dp)
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name, website) },
-                enabled = name.isNotBlank() && website.isNotBlank(),
-                modifier = Modifier.testTag("dialog_edit_save_btn"),
+                onClick = { onConfirm(name, url) },
+                enabled = name.isNotBlank() && url.isNotBlank(),
+                modifier = Modifier.testTag(saveTag),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(stringResource(R.string.dialog_save))
             }
         },
         dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp)
-            ) {
+            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
                 Text(stringResource(R.string.dialog_cancel))
             }
         },
@@ -283,86 +107,69 @@ fun EditSpeedDialDialog(
 }
 
 @Composable
-fun EditBookmarkDialog(
-    item: com.example.model.BookmarkItem,
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, website: String) -> Unit
-) {
-    var name by remember { mutableStateOf(item.title) }
-    var website by remember { mutableStateOf(item.url) }
+fun AddSpeedDialDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) = ShortcutDialog(
+    titleText = stringResource(R.string.add_speed_dial),
+    icon = Icons.Filled.Speed,
+    iconTint = MaterialTheme.colorScheme.primary,
+    nameLabel = stringResource(R.string.dialog_title),
+    urlLabel = stringResource(R.string.dialog_url),
+    namePlaceholder = "e.g. Google",
+    urlPlaceholder = "e.g. google.com",
+    nameTag = "dialog_speed_dial_title_input",
+    urlTag = "dialog_speed_dial_url_input",
+    saveTag = "dialog_speed_dial_save_btn",
+    onDismiss = onDismiss,
+    onConfirm = onConfirm
+)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Edit,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary
-            )
-        },
-        title = {
-            Text(
-                text = stringResource(R.string.edit_bookmark),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // 1. Name box
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.name_label)) },
-                    placeholder = { Text("Enter name") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Title, contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_edit_bookmark_name_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
+@Composable
+fun AddBookmarkDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) = ShortcutDialog(
+    titleText = stringResource(R.string.add_bookmark),
+    icon = Icons.Filled.Bookmark,
+    iconTint = MaterialTheme.colorScheme.secondary,
+    nameLabel = stringResource(R.string.dialog_title),
+    urlLabel = stringResource(R.string.dialog_url),
+    namePlaceholder = "e.g. Android Developers",
+    urlPlaceholder = "e.g. developer.android.com",
+    nameTag = "dialog_bookmark_title_input",
+    urlTag = "dialog_bookmark_url_input",
+    saveTag = "dialog_bookmark_save_btn",
+    onDismiss = onDismiss,
+    onConfirm = onConfirm
+)
 
-                Spacer(modifier = Modifier.height(14.dp))
+@Composable
+fun EditSpeedDialDialog(item: SpeedDialItem, onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) = ShortcutDialog(
+    titleText = stringResource(R.string.edit_speed_dial),
+    icon = Icons.Filled.Edit,
+    iconTint = MaterialTheme.colorScheme.primary,
+    nameLabel = stringResource(R.string.name_label),
+    urlLabel = stringResource(R.string.website_label),
+    namePlaceholder = "Enter name",
+    urlPlaceholder = "https://...",
+    initialName = item.title,
+    initialUrl = item.url,
+    nameTag = "dialog_edit_name_input",
+    urlTag = "dialog_edit_website_input",
+    saveTag = "dialog_edit_save_btn",
+    onDismiss = onDismiss,
+    onConfirm = onConfirm
+)
 
-                // 2. Website box
-                OutlinedTextField(
-                    value = website,
-                    onValueChange = { website = it },
-                    label = { Text(stringResource(R.string.website_label)) },
-                    placeholder = { Text("https://...") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Filled.Link, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_edit_bookmark_website_input"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name, website) },
-                enabled = name.isNotBlank() && website.isNotBlank(),
-                modifier = Modifier.testTag("dialog_edit_bookmark_save_btn"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_save))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.dialog_cancel))
-            }
-        },
-        shape = RoundedCornerShape(20.dp)
-    )
-}
+@Composable
+fun EditBookmarkDialog(item: BookmarkItem, onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) = ShortcutDialog(
+    titleText = stringResource(R.string.edit_bookmark),
+    icon = Icons.Filled.Edit,
+    iconTint = MaterialTheme.colorScheme.secondary,
+    nameLabel = stringResource(R.string.name_label),
+    urlLabel = stringResource(R.string.website_label),
+    namePlaceholder = "Enter name",
+    urlPlaceholder = "https://...",
+    initialName = item.title,
+    initialUrl = item.url,
+    nameTag = "dialog_edit_bookmark_name_input",
+    urlTag = "dialog_edit_bookmark_website_input",
+    saveTag = "dialog_edit_bookmark_save_btn",
+    onDismiss = onDismiss,
+    onConfirm = onConfirm
+)
