@@ -19,12 +19,3 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
-
--keep class com.example.data.** { *; }
--keepclassmembers class * extends androidx.room.RoomDatabase { *; }
--dontwarn org.conscrypt.**
--dontwarn org.bouncycastle.**
--dontwarn org.openjsse.**
--dontwarn javax.annotation.**
--dontwarn java.lang.invoke.StringConcatFactory
-

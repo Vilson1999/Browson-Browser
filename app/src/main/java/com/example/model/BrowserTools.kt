@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -69,7 +68,6 @@ object BrowserToolCatalog {
         // Toolbar specific navigation tools
         BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back", "Go back to previous page"),
         BrowserTool("nav_forward", Icons.AutoMirrored.Filled.ArrowForward, "Forward", "Go forward to next page"),
-        BrowserTool("nav_refresh", Icons.Filled.Refresh, "Refresh", "Reload or stop current webpage"),
         BrowserTool("nav_home", Icons.Filled.Home, "Home", "Return to home page"),
         BrowserTool("nav_tabs", Icons.Filled.AddBox, "Tabs", "View and manage open tabs"),
         BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu", "Open tool menu")
@@ -90,7 +88,7 @@ object BrowserToolCatalog {
     )
 
     val DEFAULT_AVAILABLE_TOOLBAR_IDS: List<String> = listOf(
-        "nav_refresh", "history", "downloads", "bookmarks", "new_tab", "share",
+        "history", "downloads", "bookmarks", "new_tab", "share",
         "dark_mode", "desktop", "find", "reader", "qr_code",
         "screenshot", "ad_block", "voice_search"
     )

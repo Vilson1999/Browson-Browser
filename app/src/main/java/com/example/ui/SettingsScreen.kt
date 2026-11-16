@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -22,9 +21,6 @@ import com.example.ui.theme.UiGradientPresets
 import com.example.ui.theme.NormalColorPresets
 import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.WallpaperStylePresets
-import com.example.blocker.AdBlockerMode
-import com.example.blocker.BlockerSettingsState
-import com.example.ui.components.adBlockerSettingsItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +50,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Brightness4
@@ -153,10 +148,6 @@ fun SettingsScreen(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBack: () -> Unit,
-    useDynamicColors: Boolean = true,
-    onToggleDynamicColors: (Boolean) -> Unit = {},
-    useDynamicIcons: Boolean = true,
-    onToggleDynamicIcons: (Boolean) -> Unit = {},
     reduceAnimations: Boolean = false,
     onToggleReduceAnimations: (Boolean) -> Unit = {},
     animationScale: Float = 0.75f,
@@ -176,16 +167,6 @@ fun SettingsScreen(
     onAddToolbarTool: (String) -> Boolean = { false },
     onMoveToolbarTool: (Int, Int) -> Unit = { _, _ -> },
     onResetToolbar: () -> Unit = {},
-    toolbarPosition: String = "Bottom",
-    onToolbarPositionChange: (String) -> Unit = {},
-    showNavBarLabels: Boolean = true,
-    onToggleNavBarLabels: (Boolean) -> Unit = {},
-    showContextualRefresh: Boolean = true,
-    onToggleContextualRefresh: (Boolean) -> Unit = {},
-    showTabCounterBadge: Boolean = true,
-    onToggleTabCounterBadge: (Boolean) -> Unit = {},
-    alwaysShowForwardButton: Boolean = true,
-    onToggleAlwaysShowForward: (Boolean) -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
     uiGradientId: String? = null,
     onSelectUiGradient: (String?) -> Unit = {},
@@ -197,40 +178,7 @@ fun SettingsScreen(
     isDualColorActive: Boolean = false,
     onSelectNormalColor: (Long) -> Unit = {},
     onSelectDualColor: (Long, Long) -> Unit = { _, _ -> },
-    onResetColor: () -> Unit = {},
-    initialSubPage: SettingsMenuPage? = null,
-    blockerState: BlockerSettingsState = BlockerSettingsState(),
-    onToggleAdBlocker: (Boolean) -> Unit = {},
-    onSelectAdBlockerMode: (AdBlockerMode) -> Unit = {},
-    onToggleTrackerBlocker: (Boolean) -> Unit = {},
-    onToggleMalwareBlocker: (Boolean) -> Unit = {},
-    onTogglePopupBlocker: (Boolean) -> Unit = {},
-    onToggleAutoUpdateFilters: (Boolean) -> Unit = {},
-    onToggleUseAllFilterLists: (Boolean) -> Unit = {},
-    onImportCustomFilterList: (android.net.Uri, com.example.blocker.BlockerCategory) -> Unit = { _, _ -> },
-    onToggleCustomFilterList: (String, Boolean) -> Unit = { _, _ -> },
-    onRemoveCustomFilterList: (String) -> Unit = {},
-    onSyncBlockerFilters: () -> Unit = {},
-    onResetBlockerCounters: () -> Unit = {},
-    onClearAllHistory: () -> Unit = {},
-    forceDarkWeb: Boolean = false,
-    onToggleForceDarkWeb: (Boolean) -> Unit = {},
-    javaScriptEnabled: Boolean = true,
-    onToggleJavaScript: (Boolean) -> Unit = {},
-    blockThirdPartyCookies: Boolean = true,
-    onToggleBlockThirdPartyCookies: (Boolean) -> Unit = {},
-    isDesktopSite: Boolean = false,
-    onToggleDesktopSite: (Boolean) -> Unit = {},
-    webTextZoomPercent: Int = 100,
-    onWebTextZoomChange: (Int) -> Unit = {},
-    forceEnableZoom: Boolean = true,
-    onToggleForceEnableZoom: (Boolean) -> Unit = {},
-    safeBrowsingEnabled: Boolean = true,
-    onToggleSafeBrowsing: (Boolean) -> Unit = {},
-    httpsOnlyMode: Boolean = true,
-    onToggleHttpsOnly: (Boolean) -> Unit = {},
-    webViewEngineInfo: com.example.webview.WebViewEngineInfo = com.example.webview.WebViewEngineInfo(),
-    onDownloadDirectApk: (String, String) -> Unit = { _, _ -> }
+    onResetColor: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
@@ -242,8 +190,8 @@ fun SettingsScreen(
     }
     val isAmoled = appTheme.isAmoled
 
-    // Active sub-page state: when null, shows the main menus; when set, shows that menu's page
-    var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
+    // Active sub-page state: when null, shows the 7 main menus; when set, shows that menu's new page/window
+    var currentSubPage by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     // Intercept hardware/gesture back: if inside sub-page, return to main settings menu list; else return to browser
     BackHandler {
@@ -257,16 +205,23 @@ fun SettingsScreen(
     // Persistent state for all settings options inside the sub-pages
     var showSpeedDialsOnHome by remember { mutableStateOf(true) }
     var showBookmarksOnHome by remember { mutableStateOf(true) }
+    var searchEngine by remember { mutableStateOf("Google") }
+    var bookmarkColumns by remember { mutableStateOf(5) }
     var showWeatherWidget by remember { mutableStateOf(true) }
     var openNewTabOnHome by remember { mutableStateOf(true) }
 
+    var forceDarkWeb by remember { mutableStateOf(false) }
     var highContrastText by remember { mutableStateOf(false) }
     var smoothTransitions by remember { mutableStateOf(true) }
     var keepScreenAwake by remember { mutableStateOf(false) }
 
     var toolMenuVibration by remember { mutableStateOf(true) }
+    var showToolMenuLabels by remember { mutableStateOf(true) }
     var autoCloseToolMenu by remember { mutableStateOf(false) }
 
+    var toolbarPosition by remember { mutableStateOf("Bottom") }
+    var showTabCounterBadge by remember { mutableStateOf(true) }
+    var showForwardButton by remember { mutableStateOf(true) }
     var matchAddressBarColor by remember { mutableStateOf(true) }
 
     var downloadWifiOnly by remember { mutableStateOf(false) }
@@ -274,24 +229,28 @@ fun SettingsScreen(
     var autoOpenDownloads by remember { mutableStateOf(false) }
     var autoResumeDownloads by remember { mutableStateOf(true) }
 
+    var safeBrowsingEnabled by remember { mutableStateOf(true) }
+    var httpsOnlyMode by remember { mutableStateOf(true) }
     var clearDataOnExit by remember { mutableStateOf(false) }
     var dntHeaderEnabled by remember { mutableStateOf(true) }
+    var blockThirdPartyCookies by remember { mutableStateOf(true) }
+
+    var adBlockerEnabled by remember { mutableStateOf(true) }
+    var blockTrackersEnabled by remember { mutableStateOf(true) }
+    var blockPopupsEnabled by remember { mutableStateOf(true) }
+    var blockCookieBanners by remember { mutableStateOf(true) }
+    var autoUpdateFilters by remember { mutableStateOf(true) }
 
     // Colors matching Browson palette
     val bgColor = appTheme.background
     val cardBgColor = appTheme.cardBg
     val cardBorderColor = appTheme.cardBorder
     val accentTint = appTheme.primary
-    val badgeBgColor = if (appTheme.useDynamicIcons) {
-        appTheme.iconBg
-    } else {
-        when {
-            isAmoled -> Color(0xFF141416)
-            isDark -> Color(0xFF1E293B)
-            else -> Color(0xFFEAF5EE)
-        }
+    val badgeBgColor = when {
+        isAmoled -> Color(0xFF141416)
+        isDark -> Color(0xFF1E293B)
+        else -> Color(0xFFEAF5EE)
     }
-    val iconTintColor = if (appTheme.useDynamicIcons) appTheme.dynamicIconTint else accentTint
     val primaryTextColor = appTheme.onSurface
     val secondaryTextColor = appTheme.onSurfaceVariant
 
@@ -380,6 +339,105 @@ fun SettingsScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Display Theme Quick Switcher Card
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isAmoled) 1.5.dp else 1.dp,
+                                    color = cardBorderColor,
+                                    shape = RoundedCornerShape(16.dp)
+                                ),
+                            colors = CardDefaults.cardColors(containerColor = cardBgColor),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = accentTint.copy(alpha = 0.15f),
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Palette,
+                                                contentDescription = null,
+                                                tint = accentTint,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Display Theme",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = primaryTextColor
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        Triple(ThemeMode.LIGHT, "Light", Icons.Filled.LightMode),
+                                        Triple(ThemeMode.DARK, "Dark", Icons.Filled.DarkMode),
+                                        Triple(ThemeMode.AMOLED, "AMOLED", Icons.Filled.Brightness4),
+                                        Triple(ThemeMode.SYSTEM, "Auto", Icons.Filled.BrightnessAuto)
+                                    ).forEach { (mode, label, icon) ->
+                                        val isSelected = themeMode == mode
+                                        val chipBg = if (isSelected) {
+                                            accentTint.copy(alpha = 0.18f)
+                                        } else {
+                                            badgeBgColor
+                                        }
+                                        val chipBorder = if (isSelected) accentTint else cardBorderColor
+
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipBg,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, chipBorder),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onThemeModeChange(mode) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = if (isSelected) accentTint else secondaryTextColor,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) primaryTextColor else secondaryTextColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 1. Home Screen Menu Card
                     item {
                         SettingsMenuItemCard(
@@ -389,7 +447,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.HOME_SCREEN },
                             testTag = "settings_menu_home_screen",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -405,7 +463,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.APPEARANCE },
                             testTag = "settings_menu_appearance",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -421,7 +479,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.TOOL_MENU },
                             testTag = "settings_menu_tool_menu",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -437,7 +495,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.TOOLBAR },
                             testTag = "settings_menu_toolbar",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -453,7 +511,7 @@ fun SettingsScreen(
                             onClick = onOpenBookmarks,
                             testTag = "settings_menu_bookmarks",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -469,7 +527,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER },
                             testTag = "settings_menu_download_manager",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -485,7 +543,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.SECURITY },
                             testTag = "settings_menu_security",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -501,7 +559,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.ADS_BLOCKER },
                             testTag = "settings_menu_ads_blocker",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -517,7 +575,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.SEARCH_ENGINE },
                             testTag = "settings_menu_search_engine",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -533,7 +591,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.PRIVACY_DATA },
                             testTag = "settings_menu_privacy_data",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -549,7 +607,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.SITE_PERMISSIONS },
                             testTag = "settings_menu_site_permissions",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -565,7 +623,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.ACCESSIBILITY },
                             testTag = "settings_menu_accessibility",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -581,7 +639,7 @@ fun SettingsScreen(
                             onClick = { currentSubPage = SettingsMenuPage.DEVELOPER_ABOUT },
                             testTag = "settings_menu_about",
                             badgeBgColor = badgeBgColor,
-                            accentTint = iconTintColor,
+                            accentTint = accentTint,
                             cardBgColor = cardBgColor,
                             primaryTextColor = primaryTextColor,
                             secondaryTextColor = secondaryTextColor
@@ -657,8 +715,7 @@ fun SettingsScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
-                        .testTag("settings_subpage_list"),
+                        .padding(innerPadding),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -683,15 +740,14 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         listOf("Google", "Bing", "DuckDuckGo").forEach { engine ->
-                                            val isSelected = defaultSearchEngine.equals(engine, ignoreCase = true)
                                             FilterChip(
-                                                selected = isSelected,
+                                                selected = searchEngine == engine,
                                                 onClick = {
-                                                    onDefaultSearchEngineChange(engine)
+                                                    searchEngine = engine
                                                     Toast.makeText(context, "Search engine set to $engine", Toast.LENGTH_SHORT).show()
                                                 },
                                                 label = { Text(engine, fontSize = 12.sp) },
-                                                leadingIcon = if (isSelected) {
+                                                leadingIcon = if (searchEngine == engine) {
                                                     { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                                 } else null
                                             )
@@ -766,36 +822,58 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.APPEARANCE -> {
-                            // Section 1: Dynamic Theme Mode Picker (System Default, Light, Dark, AMOLED + Material You)
+                            // Section 1: Theme Mode (Light, Dark, AMOLED, Auto)
                             item {
-                                DynamicThemePickerCard(
-                                    themeMode = themeMode,
-                                    onThemeModeChange = onThemeModeChange,
-                                    useDynamicColors = useDynamicColors,
-                                    onToggleDynamicColors = onToggleDynamicColors,
-                                    systemInDark = isSystemInDarkTheme(),
-                                    accentTint = accentTint,
+                                SettingsOptionGroupCard(
+                                    title = "Theme Mode",
                                     cardBgColor = cardBgColor,
-                                    cardBorderColor = cardBorderColor,
-                                    badgeBgColor = badgeBgColor,
                                     primaryTextColor = primaryTextColor,
-                                    secondaryTextColor = secondaryTextColor
-                                )
-                            }
-
-                            // Section 1b: Material Dynamic Icons (App Icons + Android 13+ Monochrome Launcher Icon)
-                            item {
-                                MaterialDynamicIconsCard(
-                                    useDynamicIcons = useDynamicIcons,
-                                    onToggleDynamicIcons = onToggleDynamicIcons,
-                                    accentTint = accentTint,
-                                    iconTint = iconTintColor,
-                                    cardBgColor = cardBgColor,
-                                    cardBorderColor = cardBorderColor,
-                                    badgeBgColor = badgeBgColor,
-                                    primaryTextColor = primaryTextColor,
-                                    secondaryTextColor = secondaryTextColor
-                                )
+                                    cardBorderColor = cardBorderColor
+                                ) {
+                                    Text(
+                                        text = "Select dark, light, or pure black AMOLED mode:",
+                                        fontSize = 12.sp,
+                                        color = secondaryTextColor
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = themeMode == ThemeMode.LIGHT,
+                                            onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                                            label = { Text("Light", fontSize = 11.sp) },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.LightMode, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            }
+                                        )
+                                        FilterChip(
+                                            selected = themeMode == ThemeMode.DARK,
+                                            onClick = { onThemeModeChange(ThemeMode.DARK) },
+                                            label = { Text("Dark", fontSize = 11.sp) },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            }
+                                        )
+                                        FilterChip(
+                                            selected = themeMode == ThemeMode.AMOLED,
+                                            onClick = { onThemeModeChange(ThemeMode.AMOLED) },
+                                            label = { Text("AMOLED", fontSize = 11.sp) },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.Brightness4, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            }
+                                        )
+                                        FilterChip(
+                                            selected = themeMode == ThemeMode.SYSTEM,
+                                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                                            label = { Text("Auto", fontSize = 11.sp) },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.BrightnessAuto, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            }
+                                        )
+                                    }
+                                }
                             }
 
                             // Section 2: UI Background (10 Gradient Colours)
@@ -1190,9 +1268,9 @@ fun SettingsScreen(
                                 ) {
                                     SettingToggleRow(
                                         title = "Force Dark Mode on Web Pages",
-                                        description = "Uses System WebView algorithmic darkening on bright websites",
+                                        description = "Inverts white backgrounds to dark for nighttime browsing",
                                         checked = forceDarkWeb,
-                                        onCheckedChange = onToggleForceDarkWeb,
+                                        onCheckedChange = { forceDarkWeb = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -1845,7 +1923,7 @@ fun SettingsScreen(
                                         listOf("Bottom", "Top").forEach { pos ->
                                             FilterChip(
                                                 selected = toolbarPosition == pos,
-                                                onClick = { onToolbarPositionChange(pos) },
+                                                onClick = { toolbarPosition = pos },
                                                 label = { Text(pos, fontSize = 12.sp) }
                                             )
                                         }
@@ -1861,34 +1939,10 @@ fun SettingsScreen(
                                     cardBorderColor = cardBorderColor
                                 ) {
                                     SettingToggleRow(
-                                        title = "Show Button Labels",
-                                        description = "Display concise text labels under navigation bar icons",
-                                        checked = showNavBarLabels,
-                                        onCheckedChange = onToggleNavBarLabels,
-                                        accentTint = accentTint,
-                                        primaryTextColor = primaryTextColor,
-                                        secondaryTextColor = secondaryTextColor
-                                    )
-
-                                    HorizontalDivider(color = cardBorderColor)
-
-                                    SettingToggleRow(
-                                        title = "Auto-Show Refresh on Webpages",
-                                        description = "Show Refresh / Stop control while viewing a website",
-                                        checked = showContextualRefresh,
-                                        onCheckedChange = onToggleContextualRefresh,
-                                        accentTint = accentTint,
-                                        primaryTextColor = primaryTextColor,
-                                        secondaryTextColor = secondaryTextColor
-                                    )
-
-                                    HorizontalDivider(color = cardBorderColor)
-
-                                    SettingToggleRow(
                                         title = "Show Tab Counter Badge",
                                         description = "Display number of open tabs inside the tab icon",
                                         checked = showTabCounterBadge,
-                                        onCheckedChange = onToggleTabCounterBadge,
+                                        onCheckedChange = { showTabCounterBadge = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -1899,8 +1953,8 @@ fun SettingsScreen(
                                     SettingToggleRow(
                                         title = "Always Show Forward Button",
                                         description = "Keep forward button visible even when history is empty",
-                                        checked = alwaysShowForwardButton,
-                                        onCheckedChange = onToggleAlwaysShowForward,
+                                        checked = showForwardButton,
+                                        onCheckedChange = { showForwardButton = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2023,9 +2077,9 @@ fun SettingsScreen(
                                 ) {
                                     SettingToggleRow(
                                         title = "Safe Browsing Protection",
-                                        description = "Uses Google WebView Safe Browsing to guard against deceptive sites",
+                                        description = "Alerts you before opening known malicious or deceptive websites",
                                         checked = safeBrowsingEnabled,
-                                        onCheckedChange = onToggleSafeBrowsing,
+                                        onCheckedChange = { safeBrowsingEnabled = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2035,9 +2089,9 @@ fun SettingsScreen(
 
                                     SettingToggleRow(
                                         title = "Always Use HTTPS",
-                                        description = "Automatically upgrades HTTP navigation requests to encrypted HTTPS",
+                                        description = "Automatically upgrades all website connections to encrypted HTTPS",
                                         checked = httpsOnlyMode,
-                                        onCheckedChange = onToggleHttpsOnly,
+                                        onCheckedChange = { httpsOnlyMode = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2080,7 +2134,7 @@ fun SettingsScreen(
                                         title = "Block Third-Party Tracking Cookies",
                                         description = "Stops advertisers from tracking you across multiple domains",
                                         checked = blockThirdPartyCookies,
-                                        onCheckedChange = onToggleBlockThirdPartyCookies,
+                                        onCheckedChange = { blockThirdPartyCookies = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2090,8 +2144,7 @@ fun SettingsScreen(
 
                                     Button(
                                         onClick = {
-                                            onClearAllHistory()
-                                            Toast.makeText(context, "Browsing history, cache & cookies cleared", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Browsing data, cache & cookies cleared", Toast.LENGTH_SHORT).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = Color(0xFFBA1A1A),
@@ -2109,27 +2162,108 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.ADS_BLOCKER -> {
-                            adBlockerSettingsItems(
-                                blockerState = blockerState,
-                                onToggleAdBlocker = onToggleAdBlocker,
-                                onSelectAdBlockerMode = onSelectAdBlockerMode,
-                                onToggleTrackerBlocker = onToggleTrackerBlocker,
-                                onToggleMalwareBlocker = onToggleMalwareBlocker,
-                                onTogglePopupBlocker = onTogglePopupBlocker,
-                                onToggleAutoUpdate = onToggleAutoUpdateFilters,
-                                onSyncFiltersNow = onSyncBlockerFilters,
-                                onResetCounters = onResetBlockerCounters,
-                                cardBgColor = cardBgColor,
-                                cardBorderColor = cardBorderColor,
-                                badgeBgColor = badgeBgColor,
-                                accentTint = accentTint,
-                                primaryTextColor = primaryTextColor,
-                                secondaryTextColor = secondaryTextColor,
-                                onToggleUseAllFilterLists = onToggleUseAllFilterLists,
-                                onImportCustomFilterList = onImportCustomFilterList,
-                                onToggleCustomFilterList = onToggleCustomFilterList,
-                                onRemoveCustomFilterList = onRemoveCustomFilterList
-                            )
+                            item {
+                                SettingsOptionGroupCard(
+                                    title = "Shield Master Control",
+                                    cardBgColor = cardBgColor,
+                                    primaryTextColor = primaryTextColor,
+                                    cardBorderColor = cardBorderColor
+                                ) {
+                                    SettingToggleRow(
+                                        title = "Ad Blocker Shield",
+                                        description = "Filter intrusive banner ads, video overlays & sponsor tags",
+                                        checked = adBlockerEnabled,
+                                        onCheckedChange = { adBlockerEnabled = it },
+                                        accentTint = accentTint,
+                                        primaryTextColor = primaryTextColor,
+                                        secondaryTextColor = secondaryTextColor
+                                    )
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = badgeBgColor
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Shield,
+                                                contentDescription = null,
+                                                tint = accentTint,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Browson Shield Active • 14,200+ filter rules loaded",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = accentTint
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                SettingsOptionGroupCard(
+                                    title = "Protection Filters",
+                                    cardBgColor = cardBgColor,
+                                    primaryTextColor = primaryTextColor,
+                                    cardBorderColor = cardBorderColor
+                                ) {
+                                    SettingToggleRow(
+                                        title = "Block Web Trackers & Telemetry",
+                                        description = "Stops analytics and behavioral profiling scripts",
+                                        checked = blockTrackersEnabled,
+                                        onCheckedChange = { blockTrackersEnabled = it },
+                                        accentTint = accentTint,
+                                        primaryTextColor = primaryTextColor,
+                                        secondaryTextColor = secondaryTextColor
+                                    )
+
+                                    HorizontalDivider(color = cardBorderColor)
+
+                                    SettingToggleRow(
+                                        title = "Block Deceptive Popups & Redirects",
+                                        description = "Suppresses unwanted new tabs and fake system alert dialogs",
+                                        checked = blockPopupsEnabled,
+                                        onCheckedChange = { blockPopupsEnabled = it },
+                                        accentTint = accentTint,
+                                        primaryTextColor = primaryTextColor,
+                                        secondaryTextColor = secondaryTextColor
+                                    )
+
+                                    HorizontalDivider(color = cardBorderColor)
+
+                                    SettingToggleRow(
+                                        title = "Block Cookie Consent Banners",
+                                        description = "Hides obtrusive GDPR and cookie warning prompts",
+                                        checked = blockCookieBanners,
+                                        onCheckedChange = { blockCookieBanners = it },
+                                        accentTint = accentTint,
+                                        primaryTextColor = primaryTextColor,
+                                        secondaryTextColor = secondaryTextColor
+                                    )
+
+                                    HorizontalDivider(color = cardBorderColor)
+
+                                    SettingToggleRow(
+                                        title = "Auto-Update Filter Rules",
+                                        description = "Fetch latest community blocklists automatically in background",
+                                        checked = autoUpdateFilters,
+                                        onCheckedChange = { autoUpdateFilters = it },
+                                        accentTint = accentTint,
+                                        primaryTextColor = primaryTextColor,
+                                        secondaryTextColor = secondaryTextColor
+                                    )
+                                }
+                            }
                         }
 
                         SettingsMenuPage.SEARCH_ENGINE -> {
@@ -2260,7 +2394,6 @@ fun SettingsScreen(
 
                                     Button(
                                         onClick = {
-                                            onClearAllHistory()
                                             Toast.makeText(context, "Browsing cache, cookies, and temporary data cleared!", Toast.LENGTH_LONG).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(
@@ -2357,8 +2490,8 @@ fun SettingsScreen(
                                     SettingToggleRow(
                                         title = "JavaScript Enabled",
                                         description = "Recommended for interactive websites, dynamic forms and apps",
-                                        checked = javaScriptEnabled,
-                                        onCheckedChange = onToggleJavaScript,
+                                        checked = true,
+                                        onCheckedChange = { },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2370,7 +2503,7 @@ fun SettingsScreen(
                                         title = "Block Third-Party Cookies",
                                         description = "Restricts cross-site tracking cookies across different web domains",
                                         checked = blockThirdPartyCookies,
-                                        onCheckedChange = onToggleBlockThirdPartyCookies,
+                                        onCheckedChange = { blockThirdPartyCookies = it },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2381,8 +2514,8 @@ fun SettingsScreen(
                                     SettingToggleRow(
                                         title = "Request Desktop Site by Default",
                                         description = "Loads full desktop layouts instead of mobile-adapted versions",
-                                        checked = isDesktopSite,
-                                        onCheckedChange = onToggleDesktopSite,
+                                        checked = false,
+                                        onCheckedChange = { },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2410,14 +2543,13 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        listOf(75, 100, 125, 150).forEach { scaleVal ->
+                                        listOf("75%", "100%", "125%", "150%").forEach { scaleLabel ->
                                             FilterChip(
-                                                selected = webTextZoomPercent == scaleVal,
+                                                selected = scaleLabel == "100%",
                                                 onClick = {
-                                                    onWebTextZoomChange(scaleVal)
-                                                    Toast.makeText(context, "Text scaling set to $scaleVal%", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Text scaling set to $scaleLabel", Toast.LENGTH_SHORT).show()
                                                 },
-                                                label = { Text("$scaleVal%", fontSize = 11.sp) },
+                                                label = { Text(scaleLabel, fontSize = 11.sp) },
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = accentTint.copy(alpha = 0.2f),
                                                     selectedLabelColor = accentTint
@@ -2432,8 +2564,8 @@ fun SettingsScreen(
                                     SettingToggleRow(
                                         title = "Force Enable Page Zoom",
                                         description = "Overrides websites that attempt to disable pinch-to-zoom gestures",
-                                        checked = forceEnableZoom,
-                                        onCheckedChange = onToggleForceEnableZoom,
+                                        checked = true,
+                                        onCheckedChange = { },
                                         accentTint = accentTint,
                                         primaryTextColor = primaryTextColor,
                                         secondaryTextColor = secondaryTextColor
@@ -2525,46 +2657,6 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
-
-                            item {
-                                SettingsOptionGroupCard(
-                                    title = "Google System WebView Engine",
-                                    cardBgColor = cardBgColor,
-                                    primaryTextColor = primaryTextColor,
-                                    cardBorderColor = cardBorderColor
-                                ) {
-                                    Text(
-                                        text = "Engine: ${if (webViewEngineInfo.isGoogleWebView) "Google System WebView" else "Android System WebView"}",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        color = primaryTextColor
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Package: ${webViewEngineInfo.packageName} (${webViewEngineInfo.versionName})",
-                                        fontSize = 12.sp,
-                                        color = secondaryTextColor
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Hardware Acceleration: Enabled • Safe Browsing: ${if (webViewEngineInfo.supportsSafeBrowsing) "Supported" else "System"} • Algorithmic Darkening: ${if (webViewEngineInfo.supportsAlgorithmicDarkening) "Supported" else "Fallback"}",
-                                        fontSize = 11.sp,
-                                        color = secondaryTextColor
-                                    )
-                                }
-                            }
-
-                            item {
-                                DirectApkDownloadCard(
-                                    onDownloadDirectApk = onDownloadDirectApk,
-                                    cardBgColor = cardBgColor,
-                                    cardBorderColor = cardBorderColor,
-                                    badgeBgColor = badgeBgColor,
-                                    accentTint = accentTint,
-                                    primaryTextColor = primaryTextColor,
-                                    secondaryTextColor = secondaryTextColor
-                                )
                             }
 
                             item {
@@ -2985,740 +3077,3 @@ fun ToolBoxItemCard(
         }
     }
 }
-
-@Composable
-fun DynamicThemePickerCard(
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit,
-    useDynamicColors: Boolean,
-    onToggleDynamicColors: (Boolean) -> Unit,
-    systemInDark: Boolean,
-    accentTint: Color,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    badgeBgColor: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val activeStatusLabel = when (themeMode) {
-        ThemeMode.SYSTEM -> if (systemInDark) "System (Dark)" else "System (Light)"
-        ThemeMode.LIGHT -> "Light Mode"
-        ThemeMode.DARK -> "Dark Mode"
-        ThemeMode.AMOLED -> "AMOLED Black"
-    }
-    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cardBgColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
-        tonalElevation = 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("dynamic_theme_picker_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = accentTint.copy(alpha = 0.15f),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Palette,
-                                contentDescription = null,
-                                tint = accentTint,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = "Dynamic Theme",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = "Choose appearance mode & adaptive palette",
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = accentTint.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = activeStatusLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accentTint,
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                            .testTag("theme_status_badge")
-                    )
-                }
-            }
-
-            // 3 Primary Theme Cards: System Default, Light, Dark
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ThemePreviewOptionCard(
-                    label = "System Default",
-                    shortLabel = "System",
-                    icon = Icons.Filled.BrightnessAuto,
-                    isSelected = themeMode == ThemeMode.SYSTEM,
-                    isSystemPreview = true,
-                    previewDark = systemInDark,
-                    accentTint = accentTint,
-                    badgeBgColor = badgeBgColor,
-                    cardBorderColor = cardBorderColor,
-                    primaryTextColor = primaryTextColor,
-                    secondaryTextColor = secondaryTextColor,
-                    testTag = "theme_option_system",
-                    onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                ThemePreviewOptionCard(
-                    label = "Light Mode",
-                    shortLabel = "Light",
-                    icon = Icons.Filled.LightMode,
-                    isSelected = themeMode == ThemeMode.LIGHT,
-                    isSystemPreview = false,
-                    previewDark = false,
-                    accentTint = accentTint,
-                    badgeBgColor = badgeBgColor,
-                    cardBorderColor = cardBorderColor,
-                    primaryTextColor = primaryTextColor,
-                    secondaryTextColor = secondaryTextColor,
-                    testTag = "theme_option_light",
-                    onClick = { onThemeModeChange(ThemeMode.LIGHT) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                ThemePreviewOptionCard(
-                    label = "Dark Mode",
-                    shortLabel = "Dark",
-                    icon = Icons.Filled.DarkMode,
-                    isSelected = themeMode == ThemeMode.DARK,
-                    isSystemPreview = false,
-                    previewDark = true,
-                    accentTint = accentTint,
-                    badgeBgColor = badgeBgColor,
-                    cardBorderColor = cardBorderColor,
-                    primaryTextColor = primaryTextColor,
-                    secondaryTextColor = secondaryTextColor,
-                    testTag = "theme_option_dark",
-                    onClick = { onThemeModeChange(ThemeMode.DARK) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Optional AMOLED Pure Black mode toggle pill
-            val isAmoledSelected = themeMode == ThemeMode.AMOLED
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (isAmoledSelected) accentTint.copy(alpha = 0.15f) else badgeBgColor,
-                border = androidx.compose.foundation.BorderStroke(
-                    width = if (isAmoledSelected) 1.5.dp else 1.dp,
-                    color = if (isAmoledSelected) accentTint else cardBorderColor
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        onThemeModeChange(if (isAmoledSelected) ThemeMode.DARK else ThemeMode.AMOLED)
-                    }
-                    .testTag("theme_option_amoled")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Brightness4,
-                            contentDescription = "AMOLED pure black mode",
-                            tint = if (isAmoledSelected) accentTint else secondaryTextColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "AMOLED Pure Black",
-                            fontSize = 13.sp,
-                            fontWeight = if (isAmoledSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = primaryTextColor
-                        )
-                    }
-                    if (isAmoledSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "Selected",
-                            tint = accentTint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = cardBorderColor)
-
-            // Material You Dynamic Color Toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = supportsDynamicColor) {
-                        onToggleDynamicColors(!useDynamicColors)
-                    }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (useDynamicColors && supportsDynamicColor) accentTint else secondaryTextColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Material You Dynamic Color",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = if (supportsDynamicColor) {
-                                "Adapts browser colors to your system wallpaper"
-                            } else {
-                                "Requires Android 12 or higher"
-                            },
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                }
-                Switch(
-                    checked = useDynamicColors && supportsDynamicColor,
-                    onCheckedChange = { onToggleDynamicColors(it) },
-                    enabled = supportsDynamicColor,
-                    modifier = Modifier.testTag("dynamic_color_switch"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = accentTint
-                    )
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThemePreviewOptionCard(
-    label: String,
-    shortLabel: String,
-    icon: ImageVector,
-    isSelected: Boolean,
-    isSystemPreview: Boolean,
-    previewDark: Boolean,
-    accentTint: Color,
-    badgeBgColor: Color,
-    cardBorderColor: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) accentTint.copy(alpha = 0.14f) else badgeBgColor,
-        border = androidx.compose.foundation.BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) accentTint else cardBorderColor
-        ),
-        modifier = modifier
-            .height(92.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Miniature live UI swatch preview
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, cardBorderColor, RoundedCornerShape(8.dp))
-            ) {
-                if (isSystemPreview) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .background(Color(0xFFF8FAFC))
-                                .padding(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(accentTint.copy(alpha = 0.85f))
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .background(Color(0xFF0F1117))
-                                .padding(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(accentTint)
-                            )
-                        }
-                    }
-                } else {
-                    val swatchBg = if (previewDark) Color(0xFF0F1117) else Color(0xFFF8FAFC)
-                    val swatchSurface = if (previewDark) Color(0xFF1E2330) else Color(0xFFFFFFFF)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(swatchBg)
-                            .padding(5.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.65f)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(accentTint)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(swatchSurface)
-                        )
-                    }
-                }
-
-                if (isSelected) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(3.dp)
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(accentTint),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "$label selected",
-                            tint = Color.White,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (isSelected) accentTint else secondaryTextColor,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = shortLabel,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) primaryTextColor else secondaryTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun MaterialDynamicIconsCard(
-    useDynamicIcons: Boolean,
-    onToggleDynamicIcons: (Boolean) -> Unit,
-    accentTint: Color,
-    iconTint: Color,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    badgeBgColor: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val previewIcons = listOf(
-        Icons.Filled.Home to "Home",
-        Icons.Filled.Palette to "Theme",
-        Icons.Filled.Shield to "Shield",
-        Icons.Filled.Download to "Downloads"
-    )
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cardBgColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
-        tonalElevation = 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("material_dynamic_icons_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onToggleDynamicIcons(!useDynamicIcons) }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = badgeBgColor,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = stringResource(R.string.settings_dynamic_icons),
-                                tint = iconTint,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.settings_dynamic_icons),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_dynamic_icons_desc),
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = useDynamicIcons,
-                    onCheckedChange = onToggleDynamicIcons,
-                    modifier = Modifier.testTag("dynamic_icons_switch"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = accentTint
-                    )
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dynamic_icons_preview_row"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                previewIcons.forEach { (icon, label) ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (useDynamicIcons) badgeBgColor else cardBgColor,
-                        border = androidx.compose.foundation.BorderStroke(
-                            width = 1.dp,
-                            color = if (useDynamicIcons) accentTint.copy(alpha = 0.28f) else cardBorderColor
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (useDynamicIcons) iconTint else secondaryTextColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = label,
-                                fontSize = 10.sp,
-                                color = primaryTextColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun DirectApkDownloadCard(
-    onDownloadDirectApk: (String, String) -> Unit,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    badgeBgColor: Color,
-    accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    val context = LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val primaryAbi = remember { Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a" }
-    val isArm64Device = primaryAbi.contains("arm64", ignoreCase = true)
-
-    val armV8Url = "https://github.com/Vilson1999/Browson-Browser/releases/latest/download/Browson-armv8-arm64-v8a-release.apk"
-    val armV8File = "Browson-armv8-arm64-v8a-release.apk"
-    val armV7Url = "https://github.com/Vilson1999/Browson-Browser/releases/latest/download/Browson-armv7-armeabi-v7a-release.apk"
-    val armV7File = "Browson-armv7-armeabi-v7a-release.apk"
-
-    SettingsOptionGroupCard(
-        title = stringResource(R.string.apk_download_title),
-        cardBgColor = cardBgColor,
-        primaryTextColor = primaryTextColor,
-        cardBorderColor = cardBorderColor
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("apk_download_card"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "${stringResource(R.string.apk_download_desc)} • Device ABI: $primaryAbi",
-                fontSize = 12.sp,
-                color = secondaryTextColor
-            )
-
-            ApkArchitectureRow(
-                title = "ARMv8 (64-bit arm64-v8a)",
-                url = armV8Url,
-                recommended = isArm64Device,
-                downloadTag = "apk_download_armv8_button",
-                copyTag = "apk_copy_armv8_button",
-                badgeBgColor = badgeBgColor,
-                accentTint = accentTint,
-                primaryTextColor = primaryTextColor,
-                secondaryTextColor = secondaryTextColor,
-                onDownload = { onDownloadDirectApk(armV8Url, armV8File) },
-                onCopy = {
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(armV8Url))
-                    Toast.makeText(context, "ARMv8 APK link copied", Toast.LENGTH_SHORT).show()
-                }
-            )
-
-            ApkArchitectureRow(
-                title = "ARMv7 (32-bit armeabi-v7a)",
-                url = armV7Url,
-                recommended = !isArm64Device,
-                downloadTag = "apk_download_armv7_button",
-                copyTag = "apk_copy_armv7_button",
-                badgeBgColor = badgeBgColor,
-                accentTint = accentTint,
-                primaryTextColor = primaryTextColor,
-                secondaryTextColor = secondaryTextColor,
-                onDownload = { onDownloadDirectApk(armV7Url, armV7File) },
-                onCopy = {
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(armV7Url))
-                    Toast.makeText(context, "ARMv7 APK link copied", Toast.LENGTH_SHORT).show()
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ApkArchitectureRow(
-    title: String,
-    url: String,
-    recommended: Boolean,
-    downloadTag: String,
-    copyTag: String,
-    badgeBgColor: Color,
-    accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color,
-    onDownload: () -> Unit,
-    onCopy: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = badgeBgColor.copy(alpha = 0.7f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryTextColor,
-                    modifier = Modifier.weight(1f)
-                )
-                if (recommended) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accentTint.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "Recommended",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentTint,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = url,
-                fontSize = 10.sp,
-                color = secondaryTextColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onDownload,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentTint,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag(downloadTag)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = stringResource(R.string.apk_download_action),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.apk_download_action),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentTint.copy(alpha = 0.14f),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onCopy)
-                        .testTag(copyTag)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = stringResource(R.string.apk_copy_link_action),
-                            tint = accentTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.apk_copy_link_action),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accentTint
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-

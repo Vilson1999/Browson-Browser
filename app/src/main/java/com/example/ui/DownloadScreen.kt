@@ -37,14 +37,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -75,10 +72,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
-import com.example.model.DownloadStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun DownloadScreen(
@@ -89,8 +87,6 @@ fun DownloadScreen(
     onResumeAll: () -> Unit,
     onClearCompleted: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
-    onOpenDownload: (DownloadItem) -> Unit = {},
-    onRetryDownload: (String) -> Unit = onPauseOrResume,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -136,12 +132,10 @@ fun DownloadScreen(
     // Metrics for active downloads:
     // User requirement: "Below row section and above downloading file show left time on right and downloading speed at right and total Downloading file size in center."
     val activeDownloads = remember(downloadItems) {
-        downloadItems.filter {
-            it.isDownloading && !it.isCompleted && it.status != DownloadStatus.FAILED
-        }
+        downloadItems.filter { it.isDownloading && it.downloadedBytes < it.totalBytes }
     }
     val totalDownloadingSize = remember(activeDownloads) {
-        activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes) }
+        activeDownloads.sumOf { it.totalBytes }
     }
     val totalSpeedBytes = remember(activeDownloads) {
         activeDownloads.sumOf { it.speedBytesPerSec }
@@ -398,7 +392,7 @@ fun DownloadScreen(
                     ) {
                         Text(
                             text = if (activeDownloads.isNotEmpty()) {
-                                BrowserDownloadManager.formatBytes(totalDownloadingSize)
+                                formatBytes(totalDownloadingSize)
                             } else {
                                 "0 MB"
                             },
@@ -434,7 +428,7 @@ fun DownloadScreen(
                             )
                             Text(
                                 text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) {
-                                    BrowserDownloadManager.formatSpeed(totalSpeedBytes)
+                                    "${formatSpeed(totalSpeedBytes)}"
                                 } else {
                                     "0 KB/s"
                                 },
@@ -504,11 +498,7 @@ fun DownloadScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (downloadItems.isEmpty()) {
-                                "Files you download from websites will appear here."
-                            } else {
-                                "No files match the selected category."
-                            },
+                            text = "No files match the selected category.",
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -525,9 +515,7 @@ fun DownloadScreen(
                     items(filteredItems, key = { it.id }) { item ->
                         DownloadItemCard(
                             item = item,
-                            onOpen = { onOpenDownload(item) },
                             onTogglePause = { onPauseOrResume(item.id) },
-                            onRetry = { onRetryDownload(item.id) },
                             onDelete = { onDeleteDownload(item.id) }
                         )
                     }
@@ -587,39 +575,23 @@ private fun ExtensionPill(
 @Composable
 private fun DownloadItemCard(
     item: DownloadItem,
-    onOpen: () -> Unit,
     onTogglePause: () -> Unit,
-    onRetry: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isComplete = item.isCompleted
-    val isFailed = item.status == DownloadStatus.FAILED
-    val hasKnownTotal = item.totalBytes > 0L
-    val progress = if (hasKnownTotal) {
+    val isComplete = item.downloadedBytes >= item.totalBytes
+    val progress = if (item.totalBytes > 0) {
         (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val percentInt = (progress * 100).toInt()
-    val displaySize = maxOf(item.totalBytes, item.downloadedBytes)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .then(
-                if (isComplete) {
-                    Modifier.clickable(onClick = onOpen)
-                } else {
-                    Modifier
-                }
-            )
             .border(
                 width = 1.dp,
-                color = if (isFailed) {
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                },
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(18.dp)
             )
             .testTag("download_card_${item.id}"),
@@ -638,13 +610,14 @@ private fun DownloadItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // File type icon badge (icon not text)
                 val (fileIcon, iconTint, iconBg) = when (item.extension.lowercase()) {
                     "video", "mp4", "mkv", "webm", "avi", "mov" -> Triple(
                         Icons.Filled.VideoFile,
                         Color(0xFFE53935),
                         Color(0xFFE53935).copy(alpha = 0.15f)
                     )
-                    "audio", "mp3", "wav", "flac", "aac", "ogg", "m4a" -> Triple(
+                    "audio", "mp3", "wav", "flac", "aac", "ogg" -> Triple(
                         Icons.Filled.AudioFile,
                         Color(0xFF8E24AA),
                         Color(0xFF8E24AA).copy(alpha = 0.15f)
@@ -654,7 +627,7 @@ private fun DownloadItemCard(
                         Color(0xFFD32F2F),
                         Color(0xFFD32F2F).copy(alpha = 0.15f)
                     )
-                    "apk", "xapk" -> Triple(
+                    "apk" -> Triple(
                         Icons.Filled.Android,
                         Color(0xFF2E7D32),
                         Color(0xFF2E7D32).copy(alpha = 0.15f)
@@ -686,7 +659,7 @@ private fun DownloadItemCard(
                 ) {
                     Icon(
                         imageVector = fileIcon,
-                        contentDescription = item.extension.ifBlank { "file" },
+                        contentDescription = item.extension,
                         tint = iconTint,
                         modifier = Modifier.size(24.dp)
                     )
@@ -694,6 +667,7 @@ private fun DownloadItemCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
+                // File name & url
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.fileName,
@@ -703,79 +677,47 @@ private fun DownloadItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subtitleText = when {
-                        isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(displaySize)}"
-                        isFailed -> "Failed${item.errorReason?.let { " • $it" } ?: ""}"
-                        item.status == DownloadStatus.QUEUED -> {
-                            val totalLabel = if (hasKnownTotal) BrowserDownloadManager.formatBytes(item.totalBytes) else "Queued"
-                            "Starting • $totalLabel"
-                        }
-                        else -> {
-                            val totalLabel = if (hasKnownTotal) BrowserDownloadManager.formatBytes(item.totalBytes) else "Unknown size"
-                            "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / $totalLabel"
-                        }
-                    }
                     Text(
-                        text = subtitleText,
+                        text = if (isComplete) {
+                            "Completed • ${formatBytes(item.totalBytes)}"
+                        } else {
+                            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
+                        },
                         fontSize = 11.sp,
-                        color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                when {
-                    isComplete -> {
-                        IconButton(
-                            onClick = onOpen,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_open_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenInNew,
-                                contentDescription = "Open ${item.fileName}",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                // Control buttons: Pause/Resume (if downloading) and Delete
+                if (!isComplete) {
+                    IconButton(
+                        onClick = onTogglePause,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("download_pause_resume_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (item.isDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (item.isDownloading) "Pause" else "Resume",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    isFailed -> {
-                        IconButton(
-                            onClick = onRetry,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_retry_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Retry ${item.fileName}",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    else -> {
-                        IconButton(
-                            onClick = onTogglePause,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_pause_resume_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (item.isDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (item.isDownloading) "Pause" else "Resume",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "Completed",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .padding(end = 4.dp)
+                    )
                 }
 
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(36.dp)
                         .testTag("download_delete_${item.id}")
                 ) {
                     Icon(
@@ -787,74 +729,43 @@ private fun DownloadItemCard(
                 }
             }
 
-            if (!isComplete && !isFailed) {
+            // If not complete: show progress bar & metrics (speed & left time)
+            if (!isComplete) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (hasKnownTotal) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    } else if (item.isDownloading) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (hasKnownTotal) "$percentInt%" else "Downloading...",
+                            text = "$percentInt%",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
 
                         val itemRemainingBytes = (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L)
-                        val itemRemainingSec = if (item.speedBytesPerSec > 0 && hasKnownTotal) {
-                            itemRemainingBytes / item.speedBytesPerSec
-                        } else {
-                            0L
-                        }
+                        val itemRemainingSec = if (item.speedBytesPerSec > 0) itemRemainingBytes / item.speedBytesPerSec else 0L
 
                         Text(
-                            text = when {
-                                item.status == DownloadStatus.QUEUED -> item.errorReason ?: "Waiting..."
-                                item.isDownloading -> "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
-                                else -> "Paused"
+                            text = if (item.isDownloading) {
+                                "${formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
+                            } else {
+                                "Paused"
                             },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-            } else if (isFailed) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Tap retry to restart download",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.error
-                    )
                 }
             }
         }
@@ -866,11 +777,43 @@ private fun matchesCategory(item: DownloadItem, category: DownloadCategory): Boo
     val fileNameExt = item.fileName.substringAfterLast(".", "").lowercase()
     return when (category) {
         DownloadCategory.ALL -> true
+        DownloadCategory.VIDEO -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.AUDIO -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.TXT -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.PDF -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.XML -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.APK -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.ZIP -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.RAR -> ext in category.extensions || fileNameExt in category.extensions
+        DownloadCategory.TAR -> ext in category.extensions || fileNameExt in category.extensions
         DownloadCategory.OTHER -> {
-            val allStandard = DownloadCategory.entries.flatMap { it.extensions }
+            val allStandard = DownloadCategory.values().flatMap { it.extensions }
             ext !in allStandard && fileNameExt !in allStandard
         }
-        else -> ext in category.extensions || fileNameExt in category.extensions
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
+        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+        kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
+        else -> "$bytes B"
+    }
+}
+
+private fun formatSpeed(bytesPerSec: Long): String {
+    if (bytesPerSec <= 0) return "0 KB/s"
+    val kb = bytesPerSec / 1024.0
+    val mb = kb / 1024.0
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB/s", mb)
+    } else {
+        String.format(Locale.US, "%.0f KB/s", kb)
     }
 }
 

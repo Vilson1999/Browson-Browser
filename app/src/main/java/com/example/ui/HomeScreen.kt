@@ -37,9 +37,6 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -107,14 +104,7 @@ fun HomeScreen(
     onOpenBookmarkMenu: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
-    isIncognito: Boolean = false,
-    onExitIncognito: () -> Unit = {},
-    defaultSearchEngine: String = "Google",
-    httpsOnlyMode: Boolean = true,
-    onVoiceSearchClick: () -> Unit = {},
-    onQrScanClick: () -> Unit = {},
-    applyStatusBarPadding: Boolean = true
+    onOpenSettings: () -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val sectionCardBg = appTheme.cardBg
@@ -132,11 +122,6 @@ fun HomeScreen(
 
     val isLightMode = !appTheme.isDark && !appTheme.isAmoled
     val homeBgModifier = when {
-        isIncognito -> Modifier.background(
-            Brush.verticalGradient(
-                listOf(Color(0xFF1A1426), Color(0xFF0F0D18))
-            )
-        )
         appTheme.uiGradientBrush != null -> Modifier.background(appTheme.uiGradientBrush!!)
         isLightMode -> Modifier.background(Color(0xFFF8FAFC))
         else -> Modifier.background(Brush.verticalGradient(wallpaperColors))
@@ -151,15 +136,13 @@ fun HomeScreen(
             .fillMaxSize()
             .then(homeBgModifier)
     ) {
-        if (applyStatusBarPadding) {
-            // Status bar area: colour matches the app searchbar or Incognito slate colour
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(if (isIncognito) Color(0xFF1A1426) else appTheme.searchBarBg)
-            )
-        }
+        // Status bar area: colour matches the app searchbar colour
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(appTheme.searchBarBg)
+        )
 
         // Responsive container for Mobile & Tablet (Tab)
         BoxWithConstraints(
@@ -178,74 +161,15 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // TOP PILL ADDRESS BAR WITH MIC & QR
                 TopAddressBar(
                     query = searchQuery,
                     onQueryChange = onSearchQueryChange,
                     onSubmit = onSearchSubmit,
-                    defaultSearchEngine = defaultSearchEngine,
-                    httpsOnlyMode = httpsOnlyMode,
-                    onVoiceSearchClick = onVoiceSearchClick,
-                    onQrScanClick = onQrScanClick,
                     modifier = Modifier.testTag("home_top_address_bar")
                 )
-
-                if (isIncognito) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF281F3D),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                            .testTag("incognito_home_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF7C3AED).copy(alpha = 0.25f),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.VisibilityOff,
-                                        contentDescription = "Incognito Active",
-                                        tint = Color(0xFFC4B5FD),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Incognito Mode Active",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "History tracking & bookmark saving disabled",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFFC4B5FD),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            TextButton(
-                                onClick = onExitIncognito,
-                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFDDD6FE)),
-                                modifier = Modifier.testTag("exit_incognito_button")
-                            ) {
-                                Text("Exit", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -257,7 +181,7 @@ fun HomeScreen(
                             pagerState.animateScrollToPage(pageIndex)
                         }
                     },
-                    isDark = appTheme.isDark || appTheme.isAmoled || isIncognito
+                    isDark = appTheme.isDark || appTheme.isAmoled
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))

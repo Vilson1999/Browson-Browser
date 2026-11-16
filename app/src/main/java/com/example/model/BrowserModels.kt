@@ -44,9 +44,7 @@ data class BrowserTab(
     val title: String,
     val url: String,
     val isHome: Boolean = true,
-    val isIncognito: Boolean = false,
-    val previewBitmap: android.graphics.Bitmap? = null,
-    val isDesktopSite: Boolean = false
+    val isIncognito: Boolean = false
 )
 
 data class HistoryItem(
@@ -70,14 +68,6 @@ enum class DownloadCategory(val label: String, val extensions: List<String>) {
     OTHER("other", emptyList())
 }
 
-enum class DownloadStatus {
-    QUEUED,
-    RUNNING,
-    PAUSED,
-    COMPLETED,
-    FAILED
-}
-
 data class DownloadItem(
     val id: String,
     val fileName: String,
@@ -87,19 +77,6 @@ data class DownloadItem(
     val speedBytesPerSec: Long = 0L,
     val isDownloading: Boolean = false,
     val extension: String = "",
-    val timestamp: Long = System.currentTimeMillis(),
-    val systemDownloadId: Long = -1L,
-    val localUri: String? = null,
-    val mimeType: String = "*/*",
-    val status: DownloadStatus = when {
-        totalBytes > 0L && downloadedBytes >= totalBytes -> DownloadStatus.COMPLETED
-        isDownloading -> DownloadStatus.RUNNING
-        else -> DownloadStatus.PAUSED
-    },
-    val errorReason: String? = null
-) {
-    val isCompleted: Boolean
-        get() = status == DownloadStatus.COMPLETED || (totalBytes > 0L && downloadedBytes >= totalBytes)
-}
-
+    val timestamp: Long = System.currentTimeMillis()
+)
 

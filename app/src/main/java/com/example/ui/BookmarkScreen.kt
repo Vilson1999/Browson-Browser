@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import com.example.webview.SystemWebViewEngine
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -126,7 +125,6 @@ fun BookmarkScreen(
     onExportJson: () -> String,
     onExportHtml: () -> String,
     onClose: () -> Unit,
-    isIncognitoMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -263,13 +261,9 @@ fun BookmarkScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = if (isIncognitoMode) {
-                                        "${filteredBookmarks.size} items • Saving disabled in Incognito"
-                                    } else {
-                                        "${filteredBookmarks.size} item${if (filteredBookmarks.size == 1) "" else "s"}"
-                                    },
+                                    text = "${filteredBookmarks.size} item${if (filteredBookmarks.size == 1) "" else "s"}",
                                     fontSize = 11.sp,
-                                    color = if (isIncognitoMode) Color(0xFFA78BFA) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -352,32 +346,20 @@ fun BookmarkScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (isIncognitoMode) "${stringResource(R.string.add_bookmark)} (Disabled in Incognito)"
-                                                else stringResource(R.string.add_bookmark)
-                                            )
-                                        },
+                                        text = { Text(stringResource(R.string.add_bookmark)) },
                                         leadingIcon = {
                                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                         },
-                                        enabled = !isIncognitoMode,
                                         onClick = {
                                             showTopOverflowMenu = false
                                             showAddDialog = true
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (isIncognitoMode) "${stringResource(R.string.bookmark_import)} (Disabled in Incognito)"
-                                                else stringResource(R.string.bookmark_import)
-                                            )
-                                        },
+                                        text = { Text(stringResource(R.string.bookmark_import)) },
                                         leadingIcon = {
                                             Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                         },
-                                        enabled = !isIncognitoMode,
                                         onClick = {
                                             showTopOverflowMenu = false
                                             showImportDialog = true
@@ -597,40 +579,31 @@ fun BookmarkScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        if (!isIncognitoMode) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
-                                    onClick = { showAddDialog = true },
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary
-                                    )
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Bookmark")
-                                }
-
-                                Button(
-                                    onClick = { showImportDialog = true },
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                ) {
-                                    Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Import")
-                                }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { showAddDialog = true },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary
+                                )
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add Bookmark")
                             }
-                        } else {
-                            Text(
-                                text = "Bookmark saving is disabled while in Incognito mode.",
-                                fontSize = 12.sp,
-                                color = Color(0xFFA78BFA),
-                                textAlign = TextAlign.Center
-                            )
+
+                            Button(
+                                onClick = { showImportDialog = true },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            ) {
+                                Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Import")
+                            }
                         }
                     }
                 }
@@ -662,7 +635,7 @@ fun BookmarkScreen(
                                     if (!selectedIds.contains(item.id)) selectedIds.add(item.id)
                                 },
                                 onSendClick = {
-                                    SystemWebViewEngine.sharePageUrl(context, item.title, item.url)
+                                    sendBookmark(context, item)
                                 },
                                 onAddToSpeedDial = {
                                     val added = onAddToSpeedDial(item)
@@ -935,7 +908,7 @@ fun BookmarkRowItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = SystemWebViewEngine.extractCleanDomain(item.url),
+                    text = cleanDomain(item.url),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -1104,7 +1077,7 @@ fun BookmarkCardItem(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = SystemWebViewEngine.extractCleanDomain(item.url),
+                                text = cleanDomain(item.url),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White.copy(alpha = 0.85f)
@@ -1126,7 +1099,7 @@ fun BookmarkCardItem(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = SystemWebViewEngine.extractCleanDomain(item.url),
+                                text = cleanDomain(item.url),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White.copy(alpha = 0.85f)
@@ -1257,7 +1230,7 @@ fun BookmarkCardItem(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = SystemWebViewEngine.extractCleanDomain(item.url),
+                        text = cleanDomain(item.url),
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -1722,4 +1695,24 @@ fun MoveBookmarkFolderDialog(
             }
         }
     )
+}
+
+// Helper to send bookmark via system share intent
+private fun sendBookmark(context: Context, item: BookmarkItem) {
+    val sendIntent = Intent().apply {
+        action = Intent.ACTION_SEND
+        putExtra(Intent.EXTRA_SUBJECT, item.title)
+        putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
+        type = "text/plain"
+    }
+    context.startActivity(Intent.createChooser(sendIntent, "Send bookmark via"))
+}
+
+// Helper to extract clean domain name
+private fun cleanDomain(url: String): String {
+    return url.replace("https://", "")
+        .replace("http://", "")
+        .replace("www.", "")
+        .split("/")
+        .firstOrNull() ?: url
 }

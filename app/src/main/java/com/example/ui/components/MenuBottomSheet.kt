@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,10 +28,8 @@ import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,24 +79,15 @@ fun MenuBottomSheet(
     onOpenHistory: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
-    onOpenAdBlockerSettings: () -> Unit = {},
-    onClearBrowsingData: () -> Unit = {},
-    onExecuteTool: (String) -> Unit = {},
-    isDesktopSite: Boolean = false,
-    isIncognitoMode: Boolean = false,
-    isFullScreenMode: Boolean = false,
-    isBlueLightFilterEnabled: Boolean = false,
-    isReaderModeActive: Boolean = false,
-    webTextZoomPercent: Int = 100,
-    adBlockerEnabled: Boolean = true,
     activeToolIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
     currentUrl: String,
-    onCustomizeToolbar: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val appTheme = LocalAppTheme.current
+
+    var isDesktopSite by remember { mutableStateOf(false) }
 
     // Colors matching active theme (80% of white for light mode, never pure white)
     val containerColor = when {
@@ -158,46 +149,11 @@ fun MenuBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Browser Tools",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = appTheme.onSurface
-                        )
-                        if (isIncognitoMode) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF7C3AED).copy(alpha = 0.2f),
-                                modifier = Modifier.testTag("tool_menu_incognito_badge")
-                            ) {
-                                Text(
-                                    text = "Incognito",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFA78BFA),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        if (isDesktopSite) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = appTheme.primary.copy(alpha = 0.16f),
-                                modifier = Modifier.testTag("tool_menu_desktop_badge")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.desktop_mode_active),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = appTheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "Browser Tools",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = appTheme.onSurface
+                    )
 
                     Surface(
                         shape = CircleShape,
@@ -231,6 +187,8 @@ fun MenuBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             // 3 Columns Grid of Active Tools
+
+            // 3 Columns Grid of Active Tools
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -242,25 +200,73 @@ fun MenuBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         rowTools.forEach { item ->
-                            val isToolActive = when (item.id) {
-                                "desktop" -> isDesktopSite
-                                "incognito" -> isIncognitoMode
-                                "full_screen" -> isFullScreenMode
-                                "night_light" -> isBlueLightFilterEnabled
-                                "reader" -> isReaderModeActive
-                                "zoom" -> webTextZoomPercent != 100
-                                "ad_block" -> adBlockerEnabled
-                                else -> false
-                            }
                             ModernToolMenuPill(
                                 item = item,
-                                backgroundColor = if (isToolActive) appTheme.primary.copy(alpha = 0.16f) else toolPillBg,
-                                borderColor = if (isToolActive) appTheme.primary else toolPillBorder,
-                                textColor = if (isToolActive) appTheme.primary else appTheme.onSurface,
+                                backgroundColor = toolPillBg,
+                                borderColor = toolPillBorder,
+                                textColor = appTheme.onSurface,
                                 iconTint = appTheme.primary,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    onExecuteTool(item.id)
+                                    when (item.id) {
+                                        "history" -> {
+                                            onDismiss()
+                                            onOpenHistory()
+                                        }
+                                        "downloads" -> {
+                                            onDismiss()
+                                            onOpenDownloads()
+                                        }
+                                        "bookmarks" -> {
+                                            onDismiss()
+                                            onOpenBookmarks()
+                                        }
+                                        "desktop" -> {
+                                            isDesktopSite = !isDesktopSite
+                                            Toast.makeText(
+                                                context,
+                                                if (isDesktopSite) "Desktop site enabled" else "Mobile site enabled",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        "dark_mode" -> {
+                                            val nextMode = when (themeMode) {
+                                                ThemeMode.LIGHT -> ThemeMode.DARK
+                                                ThemeMode.DARK -> ThemeMode.AMOLED
+                                                ThemeMode.AMOLED -> ThemeMode.LIGHT
+                                                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                            }
+                                            onThemeModeChange(nextMode)
+                                        }
+                                        "share" -> {
+                                            val sendIntent = Intent().apply {
+                                                action = Intent.ACTION_SEND
+                                                putExtra(Intent.EXTRA_TEXT, currentUrl.ifBlank { "https://www.google.com" })
+                                                type = "text/plain"
+                                            }
+                                            val shareIntent = Intent.createChooser(sendIntent, "Share via")
+                                            context.startActivity(shareIntent)
+                                        }
+                                        "offline" -> Toast.makeText(context, "Offline pages opened", Toast.LENGTH_SHORT).show()
+                                        "find" -> Toast.makeText(context, "Find on page opened", Toast.LENGTH_SHORT).show()
+                                        "translate" -> Toast.makeText(context, "Translating page...", Toast.LENGTH_SHORT).show()
+                                        "incognito" -> Toast.makeText(context, "Incognito browsing mode", Toast.LENGTH_SHORT).show()
+                                        "reader" -> Toast.makeText(context, "Reader mode activated", Toast.LENGTH_SHORT).show()
+                                        "print" -> Toast.makeText(context, "Saving page as PDF...", Toast.LENGTH_SHORT).show()
+                                        "screenshot" -> Toast.makeText(context, "Captured screenshot to gallery", Toast.LENGTH_SHORT).show()
+                                        "clear_data" -> Toast.makeText(context, "Cache and browsing data cleared", Toast.LENGTH_SHORT).show()
+                                        "zoom" -> Toast.makeText(context, "Text zoom set to 100%", Toast.LENGTH_SHORT).show()
+                                        "qr_code" -> Toast.makeText(context, "QR Scanner ready", Toast.LENGTH_SHORT).show()
+                                        "ad_block" -> Toast.makeText(context, "Ad & Tracker Blocker active", Toast.LENGTH_SHORT).show()
+                                        "full_screen" -> Toast.makeText(context, "Full screen mode enabled", Toast.LENGTH_SHORT).show()
+                                        "cookie" -> Toast.makeText(context, "Cookie permissions manager", Toast.LENGTH_SHORT).show()
+                                        "view_source" -> Toast.makeText(context, "Viewing HTML source code", Toast.LENGTH_SHORT).show()
+                                        "voice_search" -> Toast.makeText(context, "Listening for voice search...", Toast.LENGTH_SHORT).show()
+                                        "night_light" -> Toast.makeText(context, "Blue light filter enabled", Toast.LENGTH_SHORT).show()
+                                        "new_tab" -> Toast.makeText(context, "New tab created", Toast.LENGTH_SHORT).show()
+                                        "home" -> Toast.makeText(context, "Home page", Toast.LENGTH_SHORT).show()
+                                        else -> Toast.makeText(context, item.label, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                         }
@@ -283,12 +289,12 @@ fun MenuBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Bottom Shortcut Icon Pills (Bookmark, Speed Dial, Desktop Mode, Theme Toggle, Customize Bar, Settings)
+            // Bottom 4 Action Pills (Bookmark, Speed Dial, Theme Toggle, Settings)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 1. Bookmark pill
@@ -316,19 +322,7 @@ fun MenuBottomSheet(
                     onClick = onAddSpeedDial
                 )
 
-                // 3. Desktop Mode shortcut icon pill
-                ModernBottomActionPill(
-                    icon = Icons.Filled.DesktopWindows,
-                    contentDescription = stringResource(R.string.desktop_mode_shortcut),
-                    backgroundColor = if (isDesktopSite) appTheme.primary.copy(alpha = 0.2f) else bottomActionBg,
-                    iconTint = if (isDesktopSite) appTheme.primary else if (appTheme.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                    borderColor = if (isDesktopSite) appTheme.primary else null,
-                    testTag = "tool_menu_bottom_desktop",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onExecuteTool("desktop") }
-                )
-
-                // 4. Theme Icon
+                // 3. Theme Icon (only icon, left side of Settings)
                 val themeIcon = when (themeMode) {
                     ThemeMode.AMOLED -> Icons.Filled.Brightness4
                     ThemeMode.DARK -> Icons.Filled.DarkMode
@@ -359,18 +353,7 @@ fun MenuBottomSheet(
                     }
                 )
 
-                // 5. Customize Navigation Bar pill
-                ModernBottomActionPill(
-                    icon = Icons.Filled.Tune,
-                    contentDescription = stringResource(R.string.customize_nav_bar),
-                    backgroundColor = bottomActionBg,
-                    iconTint = appTheme.primary,
-                    testTag = "tool_menu_bottom_customize_bar",
-                    modifier = Modifier.weight(1f),
-                    onClick = onCustomizeToolbar
-                )
-
-                // 6. Settings pill
+                // 4. Settings pill
                 ModernBottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
@@ -447,20 +430,12 @@ fun ModernBottomActionPill(
     iconTint: Color,
     testTag: String,
     modifier: Modifier = Modifier,
-    borderColor: Color? = null,
     onClick: () -> Unit
 ) {
     Surface(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
-            .then(
-                if (borderColor != null) {
-                    Modifier.border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(16.dp))
-                } else {
-                    Modifier
-                }
-            )
             .clickable(onClick = onClick)
             .testTag(testTag),
         color = backgroundColor,
