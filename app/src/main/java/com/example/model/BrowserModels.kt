@@ -1,7 +1,5 @@
 package com.example.model
 
-import android.graphics.Bitmap
-
 data class SpeedDialItem(
     val id: String,
     val title: String,
@@ -47,7 +45,7 @@ data class BrowserTab(
     val url: String,
     val isHome: Boolean = true,
     val isIncognito: Boolean = false,
-    val previewBitmap: Bitmap? = null,
+    val previewBitmap: android.graphics.Bitmap? = null,
     val isDesktopSite: Boolean = false
 )
 
@@ -98,22 +96,9 @@ data class DownloadItem(
         isDownloading -> DownloadStatus.RUNNING
         else -> DownloadStatus.PAUSED
     },
-    val errorReason: String? = null,
-    val waitForWifi: Boolean = false
+    val errorReason: String? = null
 ) {
     val isCompleted: Boolean
         get() = status == DownloadStatus.COMPLETED || (totalBytes > 0L && downloadedBytes >= totalBytes)
-
-    val isWaitingForWifi: Boolean
-        get() = !isCompleted && waitForWifi && status == DownloadStatus.QUEUED && !isDownloading
 }
-
-data class PendingDownloadRequest(
-    val url: String,
-    val userAgent: String = "",
-    val contentDisposition: String? = null,
-    val mimeType: String? = null,
-    val contentLength: Long = -1L,
-    val suggestedFileName: String
-)
 

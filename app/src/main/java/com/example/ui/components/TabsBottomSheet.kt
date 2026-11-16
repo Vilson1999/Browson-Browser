@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -104,10 +104,12 @@ fun TabsBottomSheet(
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     isDesktopSite: Boolean = false,
     onToggleDesktopSite: () -> Unit = {},
-    onCloseAllTabs: () -> Unit = {}
+    onCloseAllTabs: () -> Unit = {},
+    onCloseOtherTabs: () -> Unit = {}
 ) {
     val activeList = if (isIncognitoMode) incognitoTabs else tabs
     val listState = rememberLazyListState()
+    var showTabOverflowMenu by remember { mutableStateOf(false) }
 
     // Dynamic color tokens for dark/light mode (80% of white for tab menu background, never pure white)
     val panelBgColor = if (isDarkTheme) Color(0xFF101411) else com.example.ui.theme.EightyPercentWhite
@@ -140,7 +142,7 @@ fun TabsBottomSheet(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenHeight = maxHeight
         val screenWidth = maxWidth
-        val panelHeight = screenHeight * 0.40f // 2. Tab menu open in 40% of screen
+        val panelHeight = maxOf(screenHeight * 0.42f, 276.dp).coerceAtMost(screenHeight * 0.65f)
 
         // Transparent dismiss area above 40% panel - clicking closes menu without altering home background UI
         Box(
@@ -196,8 +198,14 @@ fun TabsBottomSheet(
                     }
 
                     // 1. TABS POSTER AT TOP (Takes main vertical space)
-                    // 9. 2 tabs show full but the 3rd tab shows only 25%
-                    val cardWidth = if (screenWidth > 100.dp) (screenWidth - 36.dp) / 2.25f else 140.dp
+                    // 9. 2 tabs show full on phones (3rd tab shows 25%); 4 tabs cleanly on tablets
+                    val cardWidth = if (screenWidth > 600.dp) {
+                        ((screenWidth - 64.dp) / 4.2f).coerceIn(160.dp, 220.dp)
+                    } else if (screenWidth > 100.dp) {
+                        ((screenWidth - 36.dp) / 2.25f).coerceAtLeast(130.dp)
+                    } else {
+                        140.dp
+                    }
                     val isSingleTab = activeList.size <= 1
 
                     Box(
@@ -256,7 +264,8 @@ fun TabsBottomSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .clickable { onToggleIncognito(false) },
+                                    .clickable { onToggleIncognito(false) }
+                                    .testTag("tabs_mode_normal_btn"),
                                 color = if (!isIncognitoMode) pillActiveBg else Color.Transparent,
                                 shape = CircleShape
                             ) {
@@ -277,7 +286,8 @@ fun TabsBottomSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .clickable { onToggleIncognito(true) },
+                                    .clickable { onToggleIncognito(true) }
+                                    .testTag("tabs_mode_incognito_btn"),
                                 color = if (isIncognitoMode) pillActiveBg else Color.Transparent,
                                 shape = CircleShape
                             ) {
@@ -345,12 +355,11 @@ fun TabsBottomSheet(
                                 )
                             }
 
-                            // 3-dot overflow options icon
-                            var showOverflowMenu by remember { mutableStateOf(false) }
+                            // 3-dot options menu
                             Box {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(actionBtnBg)
                                         .border(
@@ -358,65 +367,80 @@ fun TabsBottomSheet(
                                             color = actionBtnBorder,
                                             shape = CircleShape
                                         )
-                                        .clickable { showOverflowMenu = true }
+                                        .clickable { showTabOverflowMenu = true }
                                         .testTag("tabs_menu_more_btn"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.MoreVert,
-                                        contentDescription = "Options",
+                                        contentDescription = "Tab Menu Options",
                                         tint = actionBtnTint,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
 
                                 DropdownMenu(
-                                    expanded = showOverflowMenu,
-                                    onDismissRequest = { showOverflowMenu = false }
+                                    expanded = showTabOverflowMenu,
+                                    onDismissRequest = { showTabOverflowMenu = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Desktop Mode",
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        },
+                                        text = { Text("New Tab") },
                                         leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.DesktopWindows,
-                                                contentDescription = null,
-                                                tint = if (isDesktopSite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            if (isDesktopSite) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
+                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                         },
                                         onClick = {
-                                            showOverflowMenu = false
-                                            onToggleDesktopSite()
+                                            showTabOverflowMenu = false
+                                            onNewTab(false)
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Close All Tabs",
-                                                fontWeight = FontWeight.Medium
-                                            )
+                                        text = { Text("New Incognito Tab") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(18.dp))
                                         },
+                                        onClick = {
+                                            showTabOverflowMenu = false
+                                            onNewTab(true)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Desktop Mode") },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Filled.Close,
-                                                contentDescription = null
+                                                imageVector = if (isDesktopSite) Icons.Filled.Check else Icons.Filled.DesktopWindows,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         onClick = {
-                                            showOverflowMenu = false
+                                            showTabOverflowMenu = false
+                                            onToggleDesktopSite()
+                                        }
+                                    )
+                                    if (activeList.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text("Close Other Tabs") },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.CloseFullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showTabOverflowMenu = false
+                                                onCloseOtherTabs()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Close All Tabs", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showTabOverflowMenu = false
                                             onCloseAllTabs()
                                         }
                                     )
@@ -623,30 +647,44 @@ fun TabPosterView(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+
+                        if (tab.isDesktopSite && !tab.isHome) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.DesktopWindows,
+                                contentDescription = "Desktop Site",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .testTag("tab_desktop_badge_${tab.id}")
+                            )
+                        }
                     }
 
                     // Close 'X' icon at right corner
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
                             .clickable {
                                 coroutineScope.launch {
                                     offsetY.animateTo(-400f, animationSpec = tween(180))
                                     isDismissed = true
                                     onClose()
                                 }
-                            },
+                            }
+                            .testTag("tab_close_btn_${tab.id}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Close Tab",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -665,35 +703,6 @@ fun TabPosterView(
                         HomeScreenPreview()
                     } else {
                         WebsitePreview(tab = tab)
-                    }
-                    if (tab.isDesktopSite) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(4.dp)
-                                .testTag("tab_desktop_badge_${tab.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DesktopWindows,
-                                    contentDescription = "Desktop Mode",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(10.dp)
-                                )
-                                Text(
-                                    text = "Desktop",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -809,7 +818,11 @@ fun HomeScreenPreview(modifier: Modifier = Modifier) {
 
 @Composable
 fun WebsitePreview(tab: BrowserTab, modifier: Modifier = Modifier) {
-    if (tab.previewBitmap != null) {
+    val faviconUrl = "https://www.google.com/s2/favicons?sz=128&domain_url=${tab.url.ifEmpty { "google.com" }}"
+    val domain = tab.url.removePrefix("https://").removePrefix("http://").removePrefix("www.").split("/").firstOrNull() ?: tab.title
+    val previewBitmap = tab.previewBitmap
+
+    if (previewBitmap != null) {
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -817,133 +830,166 @@ fun WebsitePreview(tab: BrowserTab, modifier: Modifier = Modifier) {
                 .background(MaterialTheme.colorScheme.surface)
         ) {
             Image(
-                bitmap = tab.previewBitmap.asImageBitmap(),
-                contentDescription = "${tab.title} preview",
+                bitmap = previewBitmap.asImageBitmap(),
+                contentDescription = "${tab.title.ifEmpty { domain }} preview",
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("tab_preview_image_${tab.id}")
             )
-        }
-        return
-    }
 
-    val faviconUrl = "https://www.google.com/s2/favicons?sz=128&domain_url=${tab.url.ifEmpty { "google.com" }}"
-    val domain = tab.url.removePrefix("https://").removePrefix("http://").removePrefix("www.").split("/").firstOrNull() ?: tab.title
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(6.dp)
-            .testTag("tab_preview_fallback_${tab.id}"),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Mini Browser Address Bar with lock icon
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(15.dp),
-            shape = RoundedCornerShape(7.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Row(
+            // Subtle bottom title gradient overlay for readability
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(8.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = domain,
-                    fontSize = 7.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Central Web Page Content Preview
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(faviconUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp)),
-                loading = {
-                    Icon(
-                        imageVector = Icons.Filled.Language,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.65f)
+                            )
+                        )
                     )
-                },
-                error = {
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.Filled.Language,
+                        imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color(0xFF34D399),
+                        modifier = Modifier.size(9.dp)
+                    )
+                    Text(
+                        text = tab.title.ifBlank { domain },
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            )
-
-            Spacer(modifier = Modifier.height(3.dp))
-
-            Text(
-                text = tab.title.ifEmpty { domain },
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            }
         }
-
-        // Simulated webpage content lines
+    } else {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(6.dp)
+                .testTag("tab_preview_fallback_${tab.id}"),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
+            // Mini Browser Address Bar with lock icon
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .height(3.dp)
-                    .background(
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        RoundedCornerShape(2.dp)
+                    .fillMaxWidth()
+                    .height(15.dp),
+                shape = RoundedCornerShape(7.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(8.dp)
                     )
-            )
-            Box(
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = domain,
+                        fontSize = 7.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Central Web Page Content Preview
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.6f)
-                    .height(3.dp)
-                    .background(
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                        RoundedCornerShape(2.dp)
-                    )
-            )
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(faviconUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                    loading = {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    error = {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(3.dp))
+
+                Text(
+                    text = tab.title.ifEmpty { domain },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            // Simulated webpage content lines
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .height(3.dp)
+                        .background(
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                            RoundedCornerShape(2.dp)
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.6f)
+                        .height(3.dp)
+                        .background(
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                            RoundedCornerShape(2.dp)
+                        )
+                )
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ import com.example.downloads.BrowserDownloadManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +43,10 @@ import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.BottomToolbar
 import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.CookiesPermissionsDialog
-import com.example.ui.components.DownloadPromptDialog
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.NavigationBarCustomizeSheet
 import com.example.ui.components.OfflinePagesDialog
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.ScreenshotPreviewDialog
@@ -135,14 +136,12 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(uiState.pendingShareRequest) {
                 val req = uiState.pendingShareRequest ?: return@LaunchedEffect
-                val launched = SystemWebViewEngine.sharePageUrl(
-                    context = this@MainActivity,
-                    title = req.first,
-                    url = req.second
-                )
-                if (!launched) {
-                    viewModel.postStatusNotice("No app available to share URL")
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    putExtra(Intent.EXTRA_SUBJECT, req.first)
+                    putExtra(Intent.EXTRA_TEXT, req.second)
+                    type = "text/plain"
                 }
+                startActivity(Intent.createChooser(sendIntent, "Share via"))
                 viewModel.consumePendingShareRequest()
             }
 
@@ -179,7 +178,8 @@ class MainActivity : ComponentActivity() {
                 wallpaperStyle = uiState.wallpaperStyle,
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex,
-                useDynamicColors = uiState.useDynamicColors
+                useDynamicColors = uiState.useDynamicColors,
+                useDynamicIcons = uiState.useDynamicIcons
             ) {
                 if (uiState.showSettingsScreen) {
                     SettingsScreen(
@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
                         onThemeModeChange = { viewModel.setThemeMode(it) },
                         useDynamicColors = uiState.useDynamicColors,
                         onToggleDynamicColors = { viewModel.setUseDynamicColors(it) },
+                        useDynamicIcons = uiState.useDynamicIcons,
+                        onToggleDynamicIcons = { viewModel.setUseDynamicIcons(it) },
                         onBack = { viewModel.closeSettingsScreen() },
                         reduceAnimations = uiState.reduceAnimations,
                         onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
@@ -207,6 +209,16 @@ class MainActivity : ComponentActivity() {
                         onAddToolbarTool = { viewModel.addToolToToolbar(it) },
                         onMoveToolbarTool = { from, to -> viewModel.moveToolInToolbar(from, to) },
                         onResetToolbar = { viewModel.resetToolbar() },
+                        toolbarPosition = uiState.toolbarPosition,
+                        onToolbarPositionChange = { viewModel.setToolbarPosition(it) },
+                        showNavBarLabels = uiState.showNavBarLabels,
+                        onToggleNavBarLabels = { viewModel.setShowNavBarLabels(it) },
+                        showContextualRefresh = uiState.showContextualRefresh,
+                        onToggleContextualRefresh = { viewModel.setShowContextualRefresh(it) },
+                        showTabCounterBadge = uiState.showTabCounterBadge,
+                        onToggleTabCounterBadge = { viewModel.setShowTabCounterBadge(it) },
+                        alwaysShowForwardButton = uiState.alwaysShowForwardButton,
+                        onToggleAlwaysShowForward = { viewModel.setAlwaysShowForwardButton(it) },
                         onOpenBookmarks = {
                             viewModel.closeSettingsScreen()
                             viewModel.openBookmarkScreen()
@@ -230,6 +242,10 @@ class MainActivity : ComponentActivity() {
                         onToggleMalwareBlocker = { viewModel.setMalwareBlockerEnabled(it) },
                         onTogglePopupBlocker = { viewModel.setPopupBlockerEnabled(it) },
                         onToggleAutoUpdateFilters = { viewModel.setAutoUpdateFilters(it) },
+                        onToggleUseAllFilterLists = { viewModel.setUseAllFilterLists(it) },
+                        onImportCustomFilterList = { uri, cat -> viewModel.importCustomFilterList(applicationContext, uri, cat) },
+                        onToggleCustomFilterList = { id, enabled -> viewModel.setCustomFilterListEnabled(id, enabled) },
+                        onRemoveCustomFilterList = { id -> viewModel.removeCustomFilterList(id) },
                         onSyncBlockerFilters = { viewModel.syncBlockerFilters() },
                         onResetBlockerCounters = { viewModel.resetBlockerCounters() },
                         onClearAllHistory = { viewModel.performClearBrowsingData(clearHistory = true, clearCookies = true, clearCache = true) },
@@ -249,9 +265,16 @@ class MainActivity : ComponentActivity() {
                         onToggleSafeBrowsing = { viewModel.setSafeBrowsingEnabled(it) },
                         httpsOnlyMode = uiState.httpsOnlyMode,
                         onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
-                        downloadWifiOnly = uiState.downloadWifiOnlyDefault,
-                        onToggleDownloadWifiOnly = { viewModel.setDownloadWifiOnlyDefault(it) },
-                        webViewEngineInfo = webViewEngineInfo
+                        webViewEngineInfo = webViewEngineInfo,
+                        onDownloadDirectApk = { apkUrl, fileName ->
+                            viewModel.startWebDownload(
+                                url = apkUrl,
+                                contentDisposition = "attachment; filename=\"$fileName\"",
+                                mimeType = "application/vnd.android.package-archive"
+                            )
+                            viewModel.closeSettingsScreen()
+                            viewModel.openDownloadScreen()
+                        }
                     )
                 } else if (uiState.showHistoryScreen) {
                     HistoryScreen(
@@ -288,11 +311,9 @@ class MainActivity : ComponentActivity() {
                         onClearAllDownloads = { viewModel.clearAllDownloads() },
                         onOpenDownload = { item -> viewModel.openDownloadedFile(this@MainActivity, item) },
                         onRetryDownload = { viewModel.retryDownload(it) },
-                        onToggleWaitForWifi = { id, waitForWifi -> viewModel.toggleWaitForWifi(id, waitForWifi) },
-                        isWifiConnected = uiState.isWifiConnected,
                         onOpenSettings = {
                             viewModel.closeDownloadScreen()
-                            viewModel.openSettingsScreen(com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER)
+                            viewModel.openSettingsScreen()
                         },
                         onClose = { viewModel.closeDownloadScreen() }
                     )
@@ -329,8 +350,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             ),
                         containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else MaterialTheme.colorScheme.background,
-                        bottomBar = {
-                            if (!uiState.isFullScreenMode) {
+                        topBar = {
+                            if (!uiState.isFullScreenMode && uiState.toolbarPosition == "Top") {
                                 BottomToolbar(
                                     canGoBack = uiState.canGoBack,
                                     canGoForward = uiState.canGoForward,
@@ -350,11 +371,44 @@ class MainActivity : ComponentActivity() {
                                     onOtherToolClick = { toolId -> viewModel.executeBrowserTool(toolId) },
                                     isViewingWeb = uiState.isViewingWeb,
                                     isPageLoading = uiState.isPageLoading,
+                                    onRefreshClick = { viewModel.reloadOrStopCurrentPage() },
                                     showLabels = uiState.showNavBarLabels,
-                                    alwaysShowForwardButton = uiState.alwaysShowForwardButton,
                                     showContextualRefresh = uiState.showContextualRefresh,
                                     showTabCounterBadge = uiState.showTabCounterBadge,
-                                    onRefreshClick = { viewModel.reloadOrStopCurrentPage() }
+                                    alwaysShowForwardButton = uiState.alwaysShowForwardButton,
+                                    isTopPlacement = true,
+                                    onCustomizeToolbarClick = { viewModel.openToolbarCustomizeSheet() }
+                                )
+                            }
+                        },
+                        bottomBar = {
+                            if (!uiState.isFullScreenMode && uiState.toolbarPosition != "Top") {
+                                BottomToolbar(
+                                    canGoBack = uiState.canGoBack,
+                                    canGoForward = uiState.canGoForward,
+                                    tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                    onBackClick = { viewModel.goBack() },
+                                    onForwardClick = { viewModel.goForward() },
+                                    onHomeClick = { viewModel.goHome() },
+                                    onTabsClick = { viewModel.toggleTabsSheet() },
+                                    onMenuClick = { viewModel.openMenuSheet() },
+                                    toolbarToolIds = uiState.activeToolbarToolIds,
+                                    onHistoryClick = { viewModel.openHistoryScreen() },
+                                    onDownloadsClick = { viewModel.openDownloadScreen() },
+                                    onBookmarksClick = { viewModel.openBookmarkScreen() },
+                                    onNewTabClick = { viewModel.addNewTab() },
+                                    onShareClick = { viewModel.executeBrowserTool("share") },
+                                    onDarkModeClick = { viewModel.executeBrowserTool("dark_mode") },
+                                    onOtherToolClick = { toolId -> viewModel.executeBrowserTool(toolId) },
+                                    isViewingWeb = uiState.isViewingWeb,
+                                    isPageLoading = uiState.isPageLoading,
+                                    onRefreshClick = { viewModel.reloadOrStopCurrentPage() },
+                                    showLabels = uiState.showNavBarLabels,
+                                    showContextualRefresh = uiState.showContextualRefresh,
+                                    showTabCounterBadge = uiState.showTabCounterBadge,
+                                    alwaysShowForwardButton = uiState.alwaysShowForwardButton,
+                                    isTopPlacement = false,
+                                    onCustomizeToolbarClick = { viewModel.openToolbarCustomizeSheet() }
                                 )
                             }
                         }
@@ -362,7 +416,11 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(bottom = innerPadding.calculateBottomPadding())
+                                .padding(
+                                    top = innerPadding.calculateTopPadding(),
+                                    bottom = innerPadding.calculateBottomPadding()
+                                )
+                                .consumeWindowInsets(innerPadding)
                         ) {
                             if (uiState.isViewingWeb) {
                                 val effectiveDarkWeb = isDarkTheme || uiState.forceDarkWeb
@@ -415,7 +473,7 @@ class MainActivity : ComponentActivity() {
                                         ) {
                                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                         }
-                                        viewModel.requestWebDownload(
+                                        viewModel.startWebDownload(
                                             url = dlUrl,
                                             userAgent = userAgent,
                                             contentDisposition = contentDisposition,
@@ -450,8 +508,11 @@ class MainActivity : ComponentActivity() {
                                             )
                                         )
                                     },
-                                    onTabPreviewCaptured = { bmp ->
-                                        viewModel.updateTabPreview(uiState.activeTabId, bmp)
+                                    onLoadingChanged = { loading ->
+                                        viewModel.setPageLoading(loading)
+                                    },
+                                    onTabPreviewCaptured = { capturedTabId, preview ->
+                                        viewModel.updateTabPreview(capturedTabId, preview)
                                     }
                                 )
                             } else {
@@ -481,7 +542,11 @@ class MainActivity : ComponentActivity() {
                                     onOpenDownloads = { viewModel.openDownloadScreen() },
                                     onOpenSettings = { viewModel.openSettingsScreen() },
                                     isIncognito = uiState.isIncognitoMode,
-                                    onExitIncognito = { viewModel.exitIncognitoSession() }
+                                    onExitIncognito = { viewModel.exitIncognitoSession() },
+                                    defaultSearchEngine = uiState.defaultSearchEngine,
+                                    httpsOnlyMode = uiState.httpsOnlyMode,
+                                    onVoiceSearchClick = { viewModel.executeBrowserTool("voice_search") },
+                                    onQrScanClick = { viewModel.executeBrowserTool("qr_code") }
                                 )
                             }
 
@@ -502,8 +567,9 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { viewModel.closeTabsSheet() },
                                     isDarkTheme = isDarkTheme,
                                     isDesktopSite = uiState.isDesktopSite,
-                                    onToggleDesktopSite = { viewModel.toggleDesktopSite() },
-                                    onCloseAllTabs = { viewModel.closeAllTabs() },
+                                    onToggleDesktopSite = { viewModel.executeBrowserTool("desktop") },
+                                    onCloseAllTabs = { viewModel.closeAllTabs(uiState.isIncognitoMode) },
+                                    onCloseOtherTabs = { viewModel.closeOtherTabs(uiState.activeTabId, uiState.isIncognitoMode) },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -598,7 +664,30 @@ class MainActivity : ComponentActivity() {
                                 adBlockerEnabled = blockerState.anyBlockerEnabled,
                                 activeToolIds = uiState.activeToolMenuIds,
                                 currentUrl = uiState.currentUrl,
+                                onCustomizeToolbar = { viewModel.openToolbarCustomizeSheet() },
                                 onDismiss = { viewModel.closeMenuSheet() }
+                            )
+                        }
+
+                        if (uiState.showToolbarCustomizeSheet) {
+                            NavigationBarCustomizeSheet(
+                                activeToolIds = uiState.activeToolbarToolIds,
+                                availableToolIds = uiState.availableToolbarToolIds,
+                                showLabels = uiState.showNavBarLabels,
+                                showContextualRefresh = uiState.showContextualRefresh,
+                                showTabCounterBadge = uiState.showTabCounterBadge,
+                                alwaysShowForward = uiState.alwaysShowForwardButton,
+                                toolbarPosition = uiState.toolbarPosition,
+                                onMoveTool = { from, to -> viewModel.moveToolInToolbar(from, to) },
+                                onRemoveTool = { viewModel.removeToolFromToolbar(it) },
+                                onAddTool = { viewModel.addToolToToolbar(it) },
+                                onToggleLabels = { viewModel.setShowNavBarLabels(it) },
+                                onToggleContextualRefresh = { viewModel.setShowContextualRefresh(it) },
+                                onToggleTabCounterBadge = { viewModel.setShowTabCounterBadge(it) },
+                                onToggleAlwaysShowForward = { viewModel.setAlwaysShowForwardButton(it) },
+                                onSelectPosition = { viewModel.setToolbarPosition(it) },
+                                onReset = { viewModel.resetToolbar() },
+                                onDismiss = { viewModel.closeToolbarCustomizeSheet() }
                             )
                         }
 
@@ -682,20 +771,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                }
-                uiState.pendingDownloadRequest?.let { pendingDl ->
-                    DownloadPromptDialog(
-                        request = pendingDl,
-                        defaultWaitForWifi = uiState.downloadWifiOnlyDefault,
-                        isWifiConnected = uiState.isWifiConnected,
-                        onDismiss = { viewModel.dismissPendingDownload() },
-                        onConfirm = { fileName, waitForWifi ->
-                            viewModel.confirmPendingDownload(
-                                fileName = fileName,
-                                waitForWifi = waitForWifi
-                            )
-                        }
-                    )
                 }
                 if (uiState.isBlueLightFilterEnabled) {
                     Box(

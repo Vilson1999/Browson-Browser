@@ -124,10 +124,17 @@ object BlockerFilterCatalog {
         adBlockerMode: AdBlockerMode,
         trackerEnabled: Boolean,
         malwareEnabled: Boolean,
-        popupEnabled: Boolean
+        popupEnabled: Boolean,
+        useAllFilterLists: Boolean = false
     ): List<FilterListSource> {
         val result = mutableListOf<FilterListSource>()
-        if (adBlockerEnabled) result += sourcesForAdMode(adBlockerMode)
+        if (adBlockerEnabled) {
+            if (useAllFilterLists) {
+                result += (AD_NORMAL_SOURCES + AD_EXTREME_SOURCES).distinctBy { it.url }
+            } else {
+                result += sourcesForAdMode(adBlockerMode)
+            }
+        }
         if (trackerEnabled) result += TRACKER_SOURCES
         if (malwareEnabled) result += MALWARE_SOURCES
         if (popupEnabled) result += POPUP_SOURCES
@@ -142,6 +149,28 @@ object BlockerFilterCatalog {
             POPUP_SOURCES
         ).distinctBy { it.id }
 }
+
+enum class BlockerResourceType(val mask: Int) {
+    OTHER(1 shl 0),
+    SCRIPT(1 shl 1),
+    STYLESHEET(1 shl 2),
+    IMAGE(1 shl 3),
+    XHR(1 shl 4),
+    SUBDOCUMENT(1 shl 5);
+
+    companion object {
+        const val MASK_ALL: Int = (1 shl 6) - 1
+    }
+}
+
+data class CustomFilterList(
+    val id: String,
+    val name: String,
+    val category: BlockerCategory = BlockerCategory.ADS,
+    val ruleCount: Int = 0,
+    val enabled: Boolean = true,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
 
 data class FilterSourceStatus(
     val source: FilterListSource,
@@ -159,6 +188,7 @@ data class BlockerSettingsState(
     val malwareBlockerEnabled: Boolean = true,
     val popupBlockerEnabled: Boolean = true,
     val autoUpdateFilters: Boolean = true,
+    val useAllFilterLists: Boolean = true,
     val isSyncing: Boolean = false,
     val totalRulesLoaded: Int = 0,
     val adsRulesCount: Int = 0,
@@ -173,7 +203,8 @@ data class BlockerSettingsState(
     val syncStatusMessage: String = "Baseline rules active",
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {
         FilterSourceStatus(source = it)
-    }
+    },
+    val customFilterLists: List<CustomFilterList> = emptyList()
 ) {
     val totalBlockedCount: Int
         get() = blockedAdsCount + blockedTrackersCount + blockedMalwareCount + blockedPopupsCount
@@ -185,5 +216,6 @@ data class BlockerSettingsState(
 data class BlockDecision(
     val category: BlockerCategory,
     val matchedRule: String,
-    val matchedHost: String
+    val matchedHost: String,
+    val resourceType: BlockerResourceType = BlockerResourceType.OTHER
 )

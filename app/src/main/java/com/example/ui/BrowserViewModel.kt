@@ -14,7 +14,6 @@ import com.example.model.BrowserTab
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.HistoryItem
-import com.example.model.PendingDownloadRequest
 import com.example.model.SpeedDialItem
 import com.example.webview.OfflinePageItem
 import com.example.webview.ReaderArticle
@@ -72,6 +71,7 @@ data class BrowserUiState(
     val showClosedTabPopup: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useDynamicColors: Boolean = true,
+    val useDynamicIcons: Boolean = true,
     val showSettingsScreen: Boolean = false,
     val initialSettingsPage: SettingsMenuPage? = null,
     val showHistoryScreen: Boolean = false,
@@ -79,9 +79,6 @@ data class BrowserUiState(
     val showBookmarkScreen: Boolean = false,
     val historyItems: List<HistoryItem> = emptyList(),
     val downloadItems: List<DownloadItem> = emptyList(),
-    val pendingDownloadRequest: PendingDownloadRequest? = null,
-    val downloadWifiOnlyDefault: Boolean = false,
-    val isWifiConnected: Boolean = true,
     val activeToolMenuIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
     val availableToolMenuIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
     val activeToolbarToolIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
@@ -124,12 +121,14 @@ data class BrowserUiState(
     val forceEnableZoom: Boolean = true,
     val pendingShareRequest: Pair<String, String>? = null,
     val statusNotice: String? = null,
+    // Bottom navigation bar state & customization
     val isPageLoading: Boolean = false,
     val showNavBarLabels: Boolean = true,
-    val toolbarPosition: String = "Bottom",
-    val alwaysShowForwardButton: Boolean = true,
+    val showContextualRefresh: Boolean = true,
     val showTabCounterBadge: Boolean = true,
-    val showContextualRefresh: Boolean = true
+    val alwaysShowForwardButton: Boolean = true,
+    val toolbarPosition: String = "Bottom",
+    val showToolbarCustomizeSheet: Boolean = false
 )
 
 class BrowserViewModel : ViewModel() {
@@ -217,52 +216,67 @@ class BrowserViewModel : ViewModel() {
     private var downloadManager: BrowserDownloadManager? = null
     private var themePrefs: android.content.SharedPreferences? = null
 
+    private var themeAppContext: Context? = null
+
     fun initThemePreferences(context: Context) {
         if (themePrefs != null) return
+        themeAppContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences("browson_theme_prefs", Context.MODE_PRIVATE)
         themePrefs = prefs
         val savedMode = prefs.getString("theme_mode", ThemeMode.SYSTEM.name)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
         val savedDynamic = prefs.getBoolean("use_dynamic_colors", true)
+        val savedDynamicIcons = prefs.getBoolean("use_dynamic_icons", true)
+        com.example.ui.theme.DynamicIconManager.applyDynamicLauncherIcon(context.applicationContext, savedDynamicIcons)
+        val savedActiveToolsRaw = prefs.getString("active_toolbar_tool_ids", null)
+        val allKnownToolIds = com.example.model.BrowserToolCatalog.ALL_TOOLS.map { it.id }.toSet()
+        val parsedActiveTools = savedActiveToolsRaw
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && it in allKnownToolIds }
+            ?.distinct()
+            ?.takeIf { it.size in 4..6 }
+        val defaultPool = (com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS +
+            com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS).distinct()
+        val restoredActiveTools = parsedActiveTools ?: com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS
+        val restoredAvailableTools = defaultPool.filterNot { it in restoredActiveTools }
+        val savedShowLabels = prefs.getBoolean("show_nav_bar_labels", true)
+        val savedContextualRefresh = prefs.getBoolean("show_contextual_refresh", true)
+        val savedShowTabBadge = prefs.getBoolean("show_tab_counter_badge", true)
+        val savedAlwaysForward = prefs.getBoolean("always_show_forward", true)
+        val savedPosition = prefs.getString("toolbar_position", "Bottom")
+            ?.takeIf { it == "Bottom" || it == "Top" }
+            ?: "Bottom"
+        val savedDesktopSite = prefs.getBoolean("is_desktop_site", false)
         _uiState.update {
             it.copy(
                 themeMode = savedMode,
-                useDynamicColors = savedDynamic
+                useDynamicColors = savedDynamic,
+                useDynamicIcons = savedDynamicIcons,
+                activeToolbarToolIds = restoredActiveTools,
+                availableToolbarToolIds = restoredAvailableTools,
+                showNavBarLabels = savedShowLabels,
+                showContextualRefresh = savedContextualRefresh,
+                showTabCounterBadge = savedShowTabBadge,
+                alwaysShowForwardButton = savedAlwaysForward,
+                toolbarPosition = savedPosition,
+                isDesktopSite = savedDesktopSite
             )
         }
     }
 
     fun initDownloadsManager(context: Context) {
         if (downloadManager != null) return
-        val appCtx = context.applicationContext
-        val dlPrefs = appCtx.getSharedPreferences("browson_download_prefs", Context.MODE_PRIVATE)
-        val savedWifiOnly = dlPrefs.getBoolean("download_wifi_only_default", false)
-        val wifiConnectedNow = BrowserDownloadManager.isWifiConnected(appCtx)
-        _uiState.update {
-            it.copy(
-                downloadWifiOnlyDefault = savedWifiOnly,
-                isWifiConnected = wifiConnectedNow
-            )
-        }
-        val db = BrowsonDatabase.getInstance(appCtx)
+        val db = BrowsonDatabase.getInstance(context)
         val repo = DownloadRepository(db.downloadDao())
         attachDownloadRepository(repo)
         downloadManager = BrowserDownloadManager(
-            context = appCtx,
+            context = context.applicationContext,
             repository = repo,
-            onStatusNotice = { notice -> postStatusNotice(notice) },
-            onWifiStateChanged = { connected ->
-                _uiState.update { it.copy(isWifiConnected = connected) }
-            }
-        ).apply {
-            wifiOnlyDownloads = savedWifiOnly
-        }
-        themePrefs = themePrefs ?: appCtx.getSharedPreferences("browson_theme_prefs", Context.MODE_PRIVATE)
-        downloadPrefs = dlPrefs
+            onStatusNotice = { notice -> postStatusNotice(notice) }
+        )
     }
-
-    private var downloadPrefs: android.content.SharedPreferences? = null
 
     fun attachDownloadRepository(repository: DownloadRepository) {
         downloadRepository = repository
@@ -405,19 +419,36 @@ class BrowserViewModel : ViewModel() {
         state: BrowserUiState,
         url: String,
         title: String,
-        isHome: Boolean
+        isHome: Boolean,
+        clearPreview: Boolean = false
     ): BrowserUiState {
         val tabId = state.activeTabId
         return if (state.isIncognitoMode) {
             state.copy(
                 incognitoTabs = state.incognitoTabs.map {
-                    if (it.id == tabId) it.copy(url = url, title = title, isHome = isHome) else it
+                    if (it.id == tabId) {
+                        it.copy(
+                            url = url,
+                            title = title,
+                            isHome = isHome,
+                            previewBitmap = if (clearPreview) null else it.previewBitmap,
+                            isDesktopSite = if (isHome) false else state.isDesktopSite
+                        )
+                    } else it
                 }
             )
         } else {
             state.copy(
                 tabs = state.tabs.map {
-                    if (it.id == tabId) it.copy(url = url, title = title, isHome = isHome) else it
+                    if (it.id == tabId) {
+                        it.copy(
+                            url = url,
+                            title = title,
+                            isHome = isHome,
+                            previewBitmap = if (clearPreview) null else it.previewBitmap,
+                            isDesktopSite = if (isHome) false else state.isDesktopSite
+                        )
+                    } else it
                 }
             )
         }
@@ -471,7 +502,7 @@ class BrowserViewModel : ViewModel() {
 
     fun goHome() {
         _uiState.update { state ->
-            updateActiveTabInState(state, url = "", title = "Home", isHome = true).copy(
+            updateActiveTabInState(state, url = "", title = "Home", isHome = true, clearPreview = true).copy(
                 currentUrl = "",
                 searchInput = "",
                 isViewingWeb = false,
@@ -483,12 +514,7 @@ class BrowserViewModel : ViewModel() {
                 showFindInPage = false,
                 showZoomBar = false,
                 isFullScreenMode = false
-            ).let { updated ->
-                updated.copy(
-                    tabs = updated.tabs.map { if (it.id == updated.activeTabId) it.copy(previewBitmap = null) else it },
-                    incognitoTabs = updated.incognitoTabs.map { if (it.id == updated.activeTabId) it.copy(previewBitmap = null) else it }
-                )
-            }
+            )
         }
     }
 
@@ -510,17 +536,20 @@ class BrowserViewModel : ViewModel() {
         }
     }
 
-    fun setPageLoading(loading: Boolean) {
-        _uiState.update { it.copy(isPageLoading = loading) }
+    fun reloadOrStopCurrentPage() {
+        if (_uiState.value.isViewingWeb) {
+            if (_uiState.value.isPageLoading) {
+                _webViewCommands.tryEmit(WebViewCommand.StopLoading)
+                _uiState.update { it.copy(isPageLoading = false) }
+            } else {
+                _webViewCommands.tryEmit(WebViewCommand.Reload)
+            }
+        }
     }
 
-    fun reloadOrStopCurrentPage() {
-        if (!_uiState.value.isViewingWeb) return
-        if (_uiState.value.isPageLoading) {
-            _uiState.update { it.copy(isPageLoading = false) }
-            _webViewCommands.tryEmit(WebViewCommand.StopLoading)
-        } else {
-            _webViewCommands.tryEmit(WebViewCommand.Reload)
+    fun setPageLoading(loading: Boolean) {
+        _uiState.update { state ->
+            if (state.isPageLoading == loading) state else state.copy(isPageLoading = loading)
         }
     }
 
@@ -1113,14 +1142,7 @@ class BrowserViewModel : ViewModel() {
     fun openDownloadScreen() {
         _uiState.update { it.copy(showDownloadScreen = true, showMenuSheet = false, showTabsSheet = false) }
         viewModelScope.launch {
-            downloadManager?.let { dm ->
-                val connected = dm.checkWifiConnected()
-                _uiState.update { it.copy(isWifiConnected = connected) }
-                if (connected) {
-                    dm.processWifiConnectedQueue()
-                }
-                dm.syncActiveDownloads()
-            }
+            downloadManager?.syncActiveDownloads()
         }
     }
 
@@ -1128,69 +1150,12 @@ class BrowserViewModel : ViewModel() {
         _uiState.update { it.copy(showDownloadScreen = false) }
     }
 
-    fun setDownloadWifiOnlyDefault(enabled: Boolean) {
-        downloadPrefs?.edit()?.putBoolean("download_wifi_only_default", enabled)?.apply()
-        downloadManager?.wifiOnlyDownloads = enabled
-        _uiState.update { it.copy(downloadWifiOnlyDefault = enabled) }
-    }
-
-    fun setWifiConnectedForTesting(connected: Boolean) {
-        _uiState.update { it.copy(isWifiConnected = connected) }
-    }
-
-    fun requestWebDownload(
-        url: String,
-        userAgent: String = "",
-        contentDisposition: String? = null,
-        mimeType: String? = null,
-        contentLength: Long = -1L
-    ) {
-        val suggested = BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
-        val wifiConnectedNow = downloadManager?.checkWifiConnected() ?: _uiState.value.isWifiConnected
-        _uiState.update {
-            it.copy(
-                isWifiConnected = wifiConnectedNow,
-                pendingDownloadRequest = PendingDownloadRequest(
-                    url = url,
-                    userAgent = userAgent,
-                    contentDisposition = contentDisposition,
-                    mimeType = mimeType,
-                    contentLength = contentLength,
-                    suggestedFileName = suggested
-                )
-            )
-        }
-    }
-
-    fun dismissPendingDownload() {
-        _uiState.update { it.copy(pendingDownloadRequest = null) }
-    }
-
-    fun confirmPendingDownload(
-        fileName: String,
-        waitForWifi: Boolean
-    ) {
-        val pending = _uiState.value.pendingDownloadRequest ?: return
-        _uiState.update { it.copy(pendingDownloadRequest = null) }
-        startWebDownload(
-            url = pending.url,
-            userAgent = pending.userAgent,
-            contentDisposition = pending.contentDisposition,
-            mimeType = pending.mimeType,
-            contentLength = pending.contentLength,
-            fileNameOverride = fileName.ifBlank { pending.suggestedFileName },
-            waitForWifi = waitForWifi
-        )
-    }
-
     fun startWebDownload(
         url: String,
         userAgent: String = "",
         contentDisposition: String? = null,
         mimeType: String? = null,
-        contentLength: Long = -1L,
-        fileNameOverride: String? = null,
-        waitForWifi: Boolean = _uiState.value.downloadWifiOnlyDefault
+        contentLength: Long = -1L
     ) {
         val dm = downloadManager
         if (dm != null) {
@@ -1200,86 +1165,13 @@ class BrowserViewModel : ViewModel() {
                     userAgent = userAgent,
                     contentDisposition = contentDisposition,
                     mimeType = mimeType,
-                    contentLength = contentLength,
-                    fileNameOverride = fileNameOverride,
-                    waitForWifi = waitForWifi
+                    contentLength = contentLength
                 )
             }
         } else {
-            val resolvedName = fileNameOverride?.trim()?.takeIf { it.isNotBlank() }
-                ?: BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
-            val ext = resolvedName.substringAfterLast('.', "").lowercase()
-            val waitingNow = waitForWifi && !_uiState.value.isWifiConnected
-            addDownloadItem(
-                fileName = resolvedName,
-                url = url,
-                totalBytes = contentLength.coerceAtLeast(0L),
-                extension = ext,
-                isDownloading = !waitingNow,
-                status = if (waitingNow) DownloadStatus.QUEUED else DownloadStatus.RUNNING,
-                waitForWifi = waitForWifi,
-                errorReason = if (waitingNow) BrowserDownloadManager.WAIT_FOR_WIFI_REASON else null
-            )
-        }
-    }
-
-    fun toggleWaitForWifi(id: String, waitForWifi: Boolean) {
-        val target = _uiState.value.downloadItems.firstOrNull { it.id == id } ?: return
-        if (target.isCompleted) return
-        val dm = downloadManager
-        if (dm != null) {
-            viewModelScope.launch { dm.setWaitForWifi(target, waitForWifi) }
-            return
-        }
-        val wifiNow = _uiState.value.isWifiConnected
-        val nextDownloading: Boolean
-        val nextStatus: DownloadStatus
-        val nextError: String?
-        if (waitForWifi) {
-            if (!wifiNow) {
-                nextDownloading = false
-                nextStatus = DownloadStatus.QUEUED
-                nextError = BrowserDownloadManager.WAIT_FOR_WIFI_REASON
-            } else {
-                nextDownloading = target.isDownloading
-                nextStatus = target.status
-                nextError = target.errorReason
-            }
-        } else {
-            nextDownloading = true
-            nextStatus = DownloadStatus.RUNNING
-            nextError = null
-        }
-        val repo = downloadRepository
-        if (repo != null) {
-            viewModelScope.launch {
-                repo.updateQueueState(
-                    id = id,
-                    status = nextStatus,
-                    isDownloading = nextDownloading,
-                    waitForWifi = waitForWifi,
-                    systemId = if (nextDownloading) target.systemDownloadId else -1L,
-                    errorReason = nextError
-                )
-            }
-        } else {
-            _uiState.update { state ->
-                state.copy(
-                    downloadItems = state.downloadItems.map { item ->
-                        if (item.id == id) {
-                            item.copy(
-                                waitForWifi = waitForWifi,
-                                isDownloading = nextDownloading,
-                                speedBytesPerSec = if (nextDownloading) item.speedBytesPerSec else 0L,
-                                status = nextStatus,
-                                errorReason = nextError
-                            )
-                        } else {
-                            item
-                        }
-                    }
-                )
-            }
+            val guessedName = BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
+            val ext = guessedName.substringAfterLast('.', "").lowercase()
+            addDownloadItem(guessedName, url, contentLength.coerceAtLeast(0L), ext)
         }
     }
 
@@ -1465,9 +1357,7 @@ class BrowserViewModel : ViewModel() {
         isDownloading: Boolean = true,
         status: DownloadStatus = if (totalBytes > 0L && downloadedBytes >= totalBytes) DownloadStatus.COMPLETED else if (isDownloading) DownloadStatus.RUNNING else DownloadStatus.PAUSED,
         localUri: String? = null,
-        mimeType: String = "*/*",
-        waitForWifi: Boolean = false,
-        errorReason: String? = null
+        mimeType: String = "*/*"
     ): String {
         val id = UUID.randomUUID().toString()
         val item = DownloadItem(
@@ -1481,9 +1371,7 @@ class BrowserViewModel : ViewModel() {
             extension = extension,
             localUri = localUri,
             mimeType = mimeType,
-            status = status,
-            errorReason = errorReason,
-            waitForWifi = waitForWifi
+            status = status
         )
         val repo = downloadRepository
         if (repo != null) {
@@ -1560,6 +1448,52 @@ class BrowserViewModel : ViewModel() {
     }
 
     // Toolbar Customization (Min 4, Max 6)
+    private fun persistToolbarPreferences() {
+        val state = _uiState.value
+        themePrefs?.edit()
+            ?.putString("active_toolbar_tool_ids", state.activeToolbarToolIds.joinToString(","))
+            ?.putBoolean("show_nav_bar_labels", state.showNavBarLabels)
+            ?.putBoolean("show_contextual_refresh", state.showContextualRefresh)
+            ?.putBoolean("show_tab_counter_badge", state.showTabCounterBadge)
+            ?.putBoolean("always_show_forward", state.alwaysShowForwardButton)
+            ?.putString("toolbar_position", state.toolbarPosition)
+            ?.apply()
+    }
+
+    fun openToolbarCustomizeSheet() {
+        _uiState.update { it.copy(showToolbarCustomizeSheet = true, showMenuSheet = false, showTabsSheet = false) }
+    }
+
+    fun closeToolbarCustomizeSheet() {
+        _uiState.update { it.copy(showToolbarCustomizeSheet = false) }
+    }
+
+    fun setShowNavBarLabels(enabled: Boolean) {
+        _uiState.update { it.copy(showNavBarLabels = enabled) }
+        persistToolbarPreferences()
+    }
+
+    fun setShowContextualRefresh(enabled: Boolean) {
+        _uiState.update { it.copy(showContextualRefresh = enabled) }
+        persistToolbarPreferences()
+    }
+
+    fun setShowTabCounterBadge(enabled: Boolean) {
+        _uiState.update { it.copy(showTabCounterBadge = enabled) }
+        persistToolbarPreferences()
+    }
+
+    fun setAlwaysShowForwardButton(enabled: Boolean) {
+        _uiState.update { it.copy(alwaysShowForwardButton = enabled) }
+        persistToolbarPreferences()
+    }
+
+    fun setToolbarPosition(position: String) {
+        val normalized = if (position.equals("Top", ignoreCase = true)) "Top" else "Bottom"
+        _uiState.update { it.copy(toolbarPosition = normalized) }
+        persistToolbarPreferences()
+    }
+
     fun removeToolFromToolbar(toolId: String): Boolean {
         var removed = false
         _uiState.update { state ->
@@ -1573,6 +1507,7 @@ class BrowserViewModel : ViewModel() {
                 state
             }
         }
+        if (removed) persistToolbarPreferences()
         return removed
     }
 
@@ -1589,6 +1524,7 @@ class BrowserViewModel : ViewModel() {
                 state
             }
         }
+        if (added) persistToolbarPreferences()
         return added
     }
 
@@ -1603,6 +1539,7 @@ class BrowserViewModel : ViewModel() {
                 state
             }
         }
+        persistToolbarPreferences()
     }
 
     fun resetToolbar() {
@@ -1611,32 +1548,13 @@ class BrowserViewModel : ViewModel() {
                 activeToolbarToolIds = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
                 availableToolbarToolIds = com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
                 showNavBarLabels = true,
-                toolbarPosition = "Bottom",
-                alwaysShowForwardButton = true,
+                showContextualRefresh = true,
                 showTabCounterBadge = true,
-                showContextualRefresh = true
+                alwaysShowForwardButton = true,
+                toolbarPosition = "Bottom"
             )
         }
-    }
-
-    fun setShowNavBarLabels(show: Boolean) {
-        _uiState.update { it.copy(showNavBarLabels = show) }
-    }
-
-    fun setToolbarPosition(position: String) {
-        _uiState.update { it.copy(toolbarPosition = position) }
-    }
-
-    fun setAlwaysShowForwardButton(always: Boolean) {
-        _uiState.update { it.copy(alwaysShowForwardButton = always) }
-    }
-
-    fun setShowTabCounterBadge(show: Boolean) {
-        _uiState.update { it.copy(showTabCounterBadge = show) }
-    }
-
-    fun setShowContextualRefresh(show: Boolean) {
-        _uiState.update { it.copy(showContextualRefresh = show) }
+        persistToolbarPreferences()
     }
 
     // Tabs Sheet
@@ -1652,21 +1570,88 @@ class BrowserViewModel : ViewModel() {
     }
 
     fun toggleTabsSheet() {
-        val nextState = !_uiState.value.showTabsSheet
-        if (nextState && _uiState.value.isViewingWeb) {
+        val opening = !_uiState.value.showTabsSheet
+        if (opening && _uiState.value.isViewingWeb) {
             _webViewCommands.tryEmit(WebViewCommand.CaptureTabPreview)
         }
         _uiState.update { state ->
+            val nextState = !state.showTabsSheet
             state.copy(showTabsSheet = nextState, showMenuSheet = false)
         }
     }
 
-    fun updateTabPreview(tabId: String, bitmap: android.graphics.Bitmap?) {
+    fun updateTabPreview(tabId: String, preview: android.graphics.Bitmap) {
         _uiState.update { state ->
             state.copy(
-                tabs = state.tabs.map { if (it.id == tabId) it.copy(previewBitmap = bitmap) else it },
-                incognitoTabs = state.incognitoTabs.map { if (it.id == tabId) it.copy(previewBitmap = bitmap) else it }
+                tabs = state.tabs.map { tab ->
+                    if (tab.id == tabId && !tab.isHome) tab.copy(previewBitmap = preview) else tab
+                },
+                incognitoTabs = state.incognitoTabs.map { tab ->
+                    if (tab.id == tabId && !tab.isHome) tab.copy(previewBitmap = preview) else tab
+                }
             )
+        }
+    }
+
+    fun closeAllTabs(isIncognito: Boolean = _uiState.value.isIncognitoMode) {
+        if (isIncognito) {
+            exitIncognitoSession(clearTabs = true)
+            _uiState.update { it.copy(showTabsSheet = false) }
+            return
+        }
+        val freshTab = BrowserTab("tab-1-${UUID.randomUUID().toString().take(4)}", "Home", "", isHome = true)
+        _uiState.update { state ->
+            state.copy(
+                tabs = listOf(freshTab),
+                activeTabId = freshTab.id,
+                isViewingWeb = false,
+                currentUrl = "",
+                searchInput = "",
+                webPageTitle = "Home",
+                canGoBack = false,
+                canGoForward = false,
+                isReaderModeActive = false,
+                readerArticle = null,
+                showFindInPage = false,
+                showTabsSheet = false,
+                lastClosedTab = null,
+                showClosedTabPopup = false
+            )
+        }
+    }
+
+    fun closeOtherTabs(keepTabId: String = _uiState.value.activeTabId, isIncognito: Boolean = _uiState.value.isIncognitoMode) {
+        _uiState.update { state ->
+            if (isIncognito) {
+                val kept = state.incognitoTabs.firstOrNull { it.id == keepTabId } ?: state.incognitoTabs.lastOrNull()
+                val updated = if (kept != null) listOf(kept) else emptyList()
+                if (kept == null) {
+                    state
+                } else {
+                    state.copy(
+                        incognitoTabs = updated,
+                        activeTabId = kept.id,
+                        isViewingWeb = !kept.isHome,
+                        currentUrl = kept.url,
+                        searchInput = kept.url,
+                        webPageTitle = kept.title
+                    )
+                }
+            } else {
+                val kept = state.tabs.firstOrNull { it.id == keepTabId } ?: state.tabs.lastOrNull()
+                if (kept == null) {
+                    state
+                } else {
+                    state.copy(
+                        tabs = listOf(kept),
+                        activeTabId = kept.id,
+                        isViewingWeb = !kept.isHome,
+                        currentUrl = kept.url,
+                        searchInput = kept.url,
+                        webPageTitle = kept.title
+                    )
+                }
+            }
         }
     }
 
@@ -1842,54 +1827,6 @@ class BrowserViewModel : ViewModel() {
         }
     }
 
-    fun closeAllTabs() {
-        var clearedAllIncognito = false
-        _uiState.update { state ->
-            if (state.isIncognitoMode) {
-                clearedAllIncognito = true
-                val normalTab = state.tabs.lastOrNull() ?: BrowserTab("tab-1", "Home", "", isHome = true)
-                val ensuredTabs = if (state.tabs.isEmpty()) listOf(normalTab) else state.tabs
-                state.copy(
-                    tabs = ensuredTabs,
-                    incognitoTabs = emptyList(),
-                    activeTabId = normalTab.id,
-                    isIncognitoMode = false,
-                    isViewingWeb = !normalTab.isHome,
-                    currentUrl = normalTab.url,
-                    searchInput = normalTab.url,
-                    webPageTitle = normalTab.title,
-                    isDesktopSite = normalTab.isDesktopSite,
-                    isReaderModeActive = false,
-                    readerArticle = null,
-                    showFindInPage = false,
-                    showTabsSheet = false,
-                    lastClosedTab = null,
-                    showClosedTabPopup = false
-                )
-            } else {
-                val freshTab = BrowserTab("tab-1", "Home", "", isHome = true)
-                state.copy(
-                    tabs = listOf(freshTab),
-                    activeTabId = "tab-1",
-                    isViewingWeb = false,
-                    currentUrl = "",
-                    searchInput = "",
-                    webPageTitle = "Home",
-                    isDesktopSite = false,
-                    isReaderModeActive = false,
-                    readerArticle = null,
-                    showFindInPage = false,
-                    showTabsSheet = false,
-                    lastClosedTab = null,
-                    showClosedTabPopup = false
-                )
-            }
-        }
-        if (clearedAllIncognito) {
-            _webViewCommands.tryEmit(WebViewCommand.ClearPrivateSession)
-        }
-    }
-
     fun undoCloseTab() {
         val closed = _uiState.value.lastClosedTab ?: return
         _uiState.update { state ->
@@ -1925,6 +1862,14 @@ class BrowserViewModel : ViewModel() {
     fun setUseDynamicColors(enabled: Boolean) {
         themePrefs?.edit()?.putBoolean("use_dynamic_colors", enabled)?.apply()
         _uiState.update { it.copy(useDynamicColors = enabled) }
+    }
+
+    fun setUseDynamicIcons(enabled: Boolean) {
+        themePrefs?.edit()?.putBoolean("use_dynamic_icons", enabled)?.apply()
+        themeAppContext?.let { ctx ->
+            com.example.ui.theme.DynamicIconManager.applyDynamicLauncherIcon(ctx, enabled)
+        }
+        _uiState.update { it.copy(useDynamicIcons = enabled) }
     }
 
     fun setReduceAnimations(reduce: Boolean) {
@@ -2002,6 +1947,31 @@ class BrowserViewModel : ViewModel() {
         com.example.blocker.ContentBlockerEngine.setAutoUpdateFilters(enabled)
     }
 
+    fun setUseAllFilterLists(enabled: Boolean) {
+        com.example.blocker.ContentBlockerEngine.setUseAllFilterLists(enabled)
+    }
+
+    fun importCustomFilterList(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        category: com.example.blocker.BlockerCategory
+    ) {
+        val result = com.example.blocker.ContentBlockerEngine.importCustomFilterList(context, uri, category)
+        result.onSuccess { imported ->
+            postStatusNotice("Imported ${imported.name} (${imported.ruleCount} rules)")
+        }.onFailure { err ->
+            postStatusNotice(err.message ?: "Failed to import filter list")
+        }
+    }
+
+    fun setCustomFilterListEnabled(id: String, enabled: Boolean) {
+        com.example.blocker.ContentBlockerEngine.setCustomFilterListEnabled(id, enabled)
+    }
+
+    fun removeCustomFilterList(id: String) {
+        com.example.blocker.ContentBlockerEngine.removeCustomFilterList(id)
+    }
+
     fun syncBlockerFilters() {
         com.example.blocker.ContentBlockerEngine.syncFilterLists(forceRefresh = true)
     }
@@ -2032,14 +2002,9 @@ class BrowserViewModel : ViewModel() {
             }
             "share" -> {
                 closeMenuSheet()
-                val targetUrl = state.currentUrl.trim()
-                    .ifBlank { if (state.isViewingWeb) state.searchInput.trim() else "" }
-                if (targetUrl.isNotBlank()) {
-                    val targetTitle = state.webPageTitle.ifBlank { targetUrl }
-                    _uiState.update { it.copy(pendingShareRequest = targetTitle to targetUrl) }
-                } else {
-                    postStatusNotice("Open a webpage to share its URL")
-                }
+                val targetUrl = state.currentUrl.ifBlank { "https://www.google.com" }
+                val targetTitle = state.webPageTitle.ifBlank { "Browson Browser" }
+                _uiState.update { it.copy(pendingShareRequest = targetTitle to targetUrl) }
             }
             "dark_mode" -> {
                 val nextMode = when (state.themeMode) {
@@ -2149,6 +2114,7 @@ class BrowserViewModel : ViewModel() {
             }
             "nav_back" -> goBack()
             "nav_forward" -> goForward()
+            "nav_refresh" -> reloadOrStopCurrentPage()
             "nav_home" -> goHome()
             "nav_tabs" -> toggleTabsSheet()
             "nav_menu" -> openMenuSheet()
@@ -2157,11 +2123,28 @@ class BrowserViewModel : ViewModel() {
 
     fun toggleDesktopSite() {
         val next = !_uiState.value.isDesktopSite
+        themePrefs?.edit()?.putBoolean("is_desktop_site", next)?.apply()
         _uiState.update { state ->
-            state.copy(
+            val updatedTabs = if (state.isIncognitoMode) {
+                state
+            } else {
+                state.copy(
+                    tabs = state.tabs.map { tab ->
+                        if (tab.id == state.activeTabId && !tab.isHome) tab.copy(isDesktopSite = next) else tab
+                    }
+                )
+            }
+            val syncedState = if (state.isIncognitoMode) {
+                updatedTabs.copy(
+                    incognitoTabs = state.incognitoTabs.map { tab ->
+                        if (tab.id == state.activeTabId && !tab.isHome) tab.copy(isDesktopSite = next) else tab
+                    }
+                )
+            } else {
+                updatedTabs
+            }
+            syncedState.copy(
                 isDesktopSite = next,
-                tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = next) else it },
-                incognitoTabs = state.incognitoTabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = next) else it },
                 statusNotice = if (next) "Desktop site enabled" else "Mobile site enabled"
             )
         }
@@ -2171,11 +2154,16 @@ class BrowserViewModel : ViewModel() {
     }
 
     fun setDesktopSite(enabled: Boolean) {
+        themePrefs?.edit()?.putBoolean("is_desktop_site", enabled)?.apply()
         _uiState.update { state ->
             state.copy(
                 isDesktopSite = enabled,
-                tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = enabled) else it },
-                incognitoTabs = state.incognitoTabs.map { if (it.id == state.activeTabId) it.copy(isDesktopSite = enabled) else it }
+                tabs = state.tabs.map { tab ->
+                    if (tab.id == state.activeTabId && !tab.isHome) tab.copy(isDesktopSite = enabled) else tab
+                },
+                incognitoTabs = state.incognitoTabs.map { tab ->
+                    if (tab.id == state.activeTabId && !tab.isHome) tab.copy(isDesktopSite = enabled) else tab
+                }
             )
         }
         if (_uiState.value.isViewingWeb) {

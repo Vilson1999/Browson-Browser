@@ -28,8 +28,7 @@ data class DownloadEntity(
     val localUri: String?,
     val mimeType: String,
     val status: String,
-    val errorReason: String?,
-    val waitForWifi: Boolean = false
+    val errorReason: String?
 ) {
     fun toDownloadItem(): DownloadItem {
         val parsedStatus = runCatching { DownloadStatus.valueOf(status) }
@@ -48,8 +47,7 @@ data class DownloadEntity(
             localUri = localUri,
             mimeType = mimeType,
             status = parsedStatus,
-            errorReason = errorReason,
-            waitForWifi = waitForWifi
+            errorReason = errorReason
         )
     }
 }
@@ -68,6 +66,5 @@ fun DownloadItem.toEntity(): DownloadEntity = DownloadEntity(
     localUri = localUri,
     mimeType = mimeType,
     status = status.name,
-    errorReason = errorReason,
-    waitForWifi = waitForWifi
+    errorReason = errorReason
 )

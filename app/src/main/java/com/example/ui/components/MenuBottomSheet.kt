@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +93,7 @@ fun MenuBottomSheet(
     adBlockerEnabled: Boolean = true,
     activeToolIds: List<String> = com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
     currentUrl: String,
+    onCustomizeToolbar: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -186,11 +187,11 @@ fun MenuBottomSheet(
                         if (isDesktopSite) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = appTheme.primary.copy(alpha = 0.2f),
+                                color = appTheme.primary.copy(alpha = 0.16f),
                                 modifier = Modifier.testTag("tool_menu_desktop_badge")
                             ) {
                                 Text(
-                                    text = "Desktop",
+                                    text = stringResource(R.string.desktop_mode_active),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = appTheme.primary,
@@ -200,48 +201,23 @@ fun MenuBottomSheet(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = toolPillBg,
+                        modifier = Modifier.size(34.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = toolPillBg,
-                            modifier = Modifier.size(48.dp)
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("tool_menu_close_button")
                         ) {
-                            IconButton(
-                                onClick = { onExecuteTool("share") },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("tool_menu_share_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = stringResource(R.string.tool_share),
-                                    tint = if (currentUrl.isNotBlank()) appTheme.primary else appTheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = toolPillBg,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("tool_menu_close_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Close",
-                                    tint = appTheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close",
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -311,12 +287,12 @@ fun MenuBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Bottom 4 Action Pills (Bookmark, Speed Dial, Theme Toggle, Settings)
+            // Bottom Shortcut Icon Pills (Bookmark, Speed Dial, Desktop Mode, Theme Toggle, Customize Bar, Settings)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 1. Bookmark pill
@@ -344,18 +320,19 @@ fun MenuBottomSheet(
                     onClick = onAddSpeedDial
                 )
 
-                // 3. Desktop Site toggle pill
+                // 3. Desktop Mode shortcut icon pill
                 ModernBottomActionPill(
                     icon = Icons.Filled.DesktopWindows,
-                    contentDescription = stringResource(R.string.tool_desktop),
+                    contentDescription = stringResource(R.string.desktop_mode_shortcut),
                     backgroundColor = if (isDesktopSite) appTheme.primary.copy(alpha = 0.2f) else bottomActionBg,
-                    iconTint = if (isDesktopSite) appTheme.primary else appTheme.onSurfaceVariant,
+                    iconTint = if (isDesktopSite) appTheme.primary else if (appTheme.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                    borderColor = if (isDesktopSite) appTheme.primary else null,
                     testTag = "tool_menu_bottom_desktop",
                     modifier = Modifier.weight(1f),
                     onClick = { onExecuteTool("desktop") }
                 )
 
-                // 4. Theme Icon (only icon, left side of Settings)
+                // 4. Theme Icon
                 val themeIcon = when (themeMode) {
                     ThemeMode.AMOLED -> Icons.Filled.Brightness4
                     ThemeMode.DARK -> Icons.Filled.DarkMode
@@ -386,7 +363,18 @@ fun MenuBottomSheet(
                     }
                 )
 
-                // 4. Settings pill
+                // 5. Customize Navigation Bar pill
+                ModernBottomActionPill(
+                    icon = Icons.Filled.Tune,
+                    contentDescription = stringResource(R.string.customize_nav_bar),
+                    backgroundColor = bottomActionBg,
+                    iconTint = appTheme.primary,
+                    testTag = "tool_menu_bottom_customize_bar",
+                    modifier = Modifier.weight(1f),
+                    onClick = onCustomizeToolbar
+                )
+
+                // 6. Settings pill
                 ModernBottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
@@ -463,12 +451,20 @@ fun ModernBottomActionPill(
     iconTint: Color,
     testTag: String,
     modifier: Modifier = Modifier,
+    borderColor: Color? = null,
     onClick: () -> Unit
 ) {
     Surface(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (borderColor != null) {
+                    Modifier.border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(16.dp))
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
             .testTag(testTag),
         color = backgroundColor,

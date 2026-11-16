@@ -109,7 +109,11 @@ fun HomeScreen(
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     isIncognito: Boolean = false,
-    onExitIncognito: () -> Unit = {}
+    onExitIncognito: () -> Unit = {},
+    defaultSearchEngine: String = "Google",
+    httpsOnlyMode: Boolean = true,
+    onVoiceSearchClick: () -> Unit = {},
+    onQrScanClick: () -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val sectionCardBg = appTheme.cardBg
@@ -178,6 +182,10 @@ fun HomeScreen(
                     query = searchQuery,
                     onQueryChange = onSearchQueryChange,
                     onSubmit = onSearchSubmit,
+                    defaultSearchEngine = defaultSearchEngine,
+                    httpsOnlyMode = httpsOnlyMode,
+                    onVoiceSearchClick = onVoiceSearchClick,
+                    onQrScanClick = onQrScanClick,
                     modifier = Modifier.testTag("home_top_address_bar")
                 )
 

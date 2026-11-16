@@ -19,12 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -97,11 +98,11 @@ fun NavigationBarCustomizeSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ExpressiveIconBadge(
-                        icon = Icons.Rounded.Tune,
-                        accentColor = appTheme.primary,
-                        size = 36.dp,
-                        iconSize = 18.dp
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = stringResource(R.string.customize_nav_bar),
@@ -116,7 +117,7 @@ fun NavigationBarCustomizeSheet(
                     modifier = Modifier.testTag("nav_bar_reset_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.RestartAlt,
+                        imageVector = Icons.Filled.RestartAlt,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -132,79 +133,83 @@ fun NavigationBarCustomizeSheet(
             )
 
             // Active Buttons List with Move Left/Right & Remove
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 activeToolIds.forEachIndexed { index, toolId ->
                     val tool = BrowserToolCatalog.getTool(toolId)
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = appTheme.cardBg,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                            .testTag("customize_active_$toolId"),
-                        verticalAlignment = Alignment.CenterVertically
+                            .border(1.dp, appTheme.cardBorder, RoundedCornerShape(14.dp))
+                            .testTag("customize_active_$toolId")
                     ) {
-                        ExpressiveIconBadge(
-                            icon = tool.icon,
-                            accentColor = appTheme.primary,
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            contentDescription = tool.label
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = tool.label,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        IconButton(
-                            onClick = { if (index > 0) onMoveTool(index, index - 1) },
-                            enabled = index > 0,
+                        Row(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("customize_move_left_$toolId")
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = "Move Left",
-                                tint = if (index > 0) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                imageVector = tool.icon,
+                                contentDescription = tool.label,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
-                        }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = tool.label,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
 
-                        IconButton(
-                            onClick = { if (index < activeToolIds.lastIndex) onMoveTool(index, index + 1) },
-                            enabled = index < activeToolIds.lastIndex,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("customize_move_right_$toolId")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = "Move Right",
-                                tint = if (index < activeToolIds.lastIndex) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                        }
+                            IconButton(
+                                onClick = { if (index > 0) onMoveTool(index, index - 1) },
+                                enabled = index > 0,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("customize_move_left_$toolId")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "Move Left",
+                                    tint = if (index > 0) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                )
+                            }
 
-                        IconButton(
-                            onClick = { onRemoveTool(toolId) },
-                            enabled = activeToolIds.size > 4,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("customize_remove_$toolId")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Remove ${tool.label}",
-                                tint = if (activeToolIds.size > 4) MaterialTheme.colorScheme.error else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            IconButton(
+                                onClick = { if (index < activeToolIds.lastIndex) onMoveTool(index, index + 1) },
+                                enabled = index < activeToolIds.lastIndex,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("customize_move_right_$toolId")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Move Right",
+                                    tint = if (index < activeToolIds.lastIndex) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onRemoveTool(toolId) },
+                                enabled = activeToolIds.size > 4,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("customize_remove_$toolId")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Remove ${tool.label}",
+                                    tint = if (activeToolIds.size > 4) MaterialTheme.colorScheme.error else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                    if (index < activeToolIds.lastIndex) {
-                        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.4f))
                     }
                 }
             }
@@ -227,9 +232,10 @@ fun NavigationBarCustomizeSheet(
                         val canAdd = activeToolIds.size < 6
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = appTheme.primary.copy(alpha = if (canAdd) 0.10f else 0.04f),
+                            color = appTheme.cardBg,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, appTheme.cardBorder, RoundedCornerShape(12.dp))
                                 .clickable(enabled = canAdd) { onAddTool(toolId) }
                                 .testTag("customize_add_$toolId")
                         ) {
@@ -251,7 +257,7 @@ fun NavigationBarCustomizeSheet(
                                     color = if (canAdd) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.4f)
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.Add,
+                                    imageVector = Icons.Filled.Add,
                                     contentDescription = "Add ${tool.label}",
                                     tint = if (canAdd) appTheme.primary else appTheme.onSurfaceVariant.copy(alpha = 0.4f),
                                     modifier = Modifier.size(14.dp)
@@ -348,10 +354,9 @@ private fun CustomizeSwitchRow(
                 color = appTheme.onSurfaceVariant
             )
         }
-        ExpressiveSwitch(
+        Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            accentTint = appTheme.primary,
             modifier = Modifier.testTag(testTag)
         )
     }

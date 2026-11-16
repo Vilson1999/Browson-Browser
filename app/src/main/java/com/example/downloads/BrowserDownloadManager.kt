@@ -12,10 +12,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.Cursor
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -48,9 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
 class BrowserDownloadManager(
     private val context: Context,
     private val repository: DownloadRepository,
-    private val onStatusNotice: (String) -> Unit = {},
-    private val onWifiStateChanged: (Boolean) -> Unit = {},
-    private val wifiConnectedChecker: (() -> Boolean)? = null
+    private val onStatusNotice: (String) -> Unit = {}
 ) {
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,7 +54,6 @@ class BrowserDownloadManager(
 
     private var pollingJob: Job? = null
     private var receiverRegistered = false
-    private var networkCallbackRegistered = false
 
     @Volatile
     var wifiOnlyDownloads: Boolean = false
@@ -80,55 +73,10 @@ class BrowserDownloadManager(
         }
     }
 
-    private val wifiNetworkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            handleConnectivityChange()
-        }
-
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            handleConnectivityChange()
-        }
-
-        override fun onLost(network: Network) {
-            handleConnectivityChange()
-        }
-    }
-
     init {
         ensureNotificationChannels(appContext)
         registerDownloadCompleteReceiver()
-        registerWifiNetworkCallback()
         resumeTrackingIfNeeded()
-    }
-
-    fun checkWifiConnected(): Boolean =
-        wifiConnectedChecker?.invoke() ?: isWifiConnected(appContext)
-
-    private fun handleConnectivityChange() {
-        val connected = checkWifiConnected()
-        scope.launch {
-            withContext(Dispatchers.Main) {
-                onWifiStateChanged(connected)
-            }
-            if (connected) {
-                processWifiConnectedQueue()
-            } else {
-                pauseWifiOnlyDownloadsOnWifiLoss()
-            }
-        }
-    }
-
-    private fun registerWifiNetworkCallback() {
-        if (networkCallbackRegistered) return
-        runCatching {
-            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return
-            val request = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build()
-            cm.registerNetworkCallback(request, wifiNetworkCallback)
-            networkCallbackRegistered = true
-        }
     }
 
     private fun registerDownloadCompleteReceiver() {
@@ -151,26 +99,12 @@ class BrowserDownloadManager(
             runCatching { appContext.unregisterReceiver(completeReceiver) }
             receiverRegistered = false
         }
-        if (networkCallbackRegistered) {
-            runCatching {
-                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                cm?.unregisterNetworkCallback(wifiNetworkCallback)
-            }
-            networkCallbackRegistered = false
-        }
     }
 
     private fun resumeTrackingIfNeeded() {
         scope.launch {
-            val wifiNow = checkWifiConnected()
-            withContext(Dispatchers.Main) {
-                onWifiStateChanged(wifiNow)
-            }
-            if (wifiNow) {
-                processWifiConnectedQueue()
-            }
             val active = repository.getActiveOnce()
-            if (active.any { it.systemDownloadId > 0L }) {
+            if (active.isNotEmpty()) {
                 syncActiveDownloads()
                 ensurePollingLoop()
             }
@@ -182,15 +116,10 @@ class BrowserDownloadManager(
         userAgent: String = "",
         contentDisposition: String? = null,
         mimeType: String? = null,
-        contentLength: Long = -1L,
-        fileNameOverride: String? = null,
-        waitForWifi: Boolean = wifiOnlyDownloads
+        contentLength: Long = -1L
     ): DownloadItem {
         val resolvedMime = resolveMimeType(url, mimeType)
-        val rawFileName = fileNameOverride?.trim()
-            ?.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            ?.takeIf { it.isNotBlank() }
-            ?: guessSafeFileName(url, contentDisposition, resolvedMime)
+        val rawFileName = guessSafeFileName(url, contentDisposition, resolvedMime)
         val uniqueFileName = deduplicateFileName(appContext, rawFileName)
         val ext = uniqueFileName.substringAfterLast('.', "").lowercase(Locale.US)
         val id = UUID.randomUUID().toString()
@@ -199,33 +128,6 @@ class BrowserDownloadManager(
         // Handle inline data: URIs directly without needing DownloadManager HTTP/HTTPS support
         if (url.startsWith("data:", ignoreCase = true)) {
             return handleDataUriDownload(id, uniqueFileName, url, resolvedMime, ext)
-        }
-
-        val wifiConnectedNow = checkWifiConnected()
-        if (waitForWifi && !wifiConnectedNow) {
-            val waitingItem = DownloadItem(
-                id = id,
-                fileName = uniqueFileName,
-                url = url,
-                totalBytes = expectedBytes,
-                downloadedBytes = 0L,
-                speedBytesPerSec = 0L,
-                isDownloading = false,
-                extension = ext,
-                timestamp = System.currentTimeMillis(),
-                systemDownloadId = -1L,
-                localUri = null,
-                mimeType = resolvedMime,
-                status = DownloadStatus.QUEUED,
-                errorReason = WAIT_FOR_WIFI_REASON,
-                waitForWifi = true
-            )
-            repository.upsert(waitingItem)
-            postProgressNotification(waitingItem)
-            withContext(Dispatchers.Main) {
-                onStatusNotice("Queued for Wi-Fi: $uniqueFileName")
-            }
-            return waitingItem
         }
 
         val initialItem = DownloadItem(
@@ -242,19 +144,12 @@ class BrowserDownloadManager(
             localUri = null,
             mimeType = resolvedMime,
             status = DownloadStatus.QUEUED,
-            errorReason = null,
-            waitForWifi = waitForWifi
+            errorReason = null
         )
         repository.upsert(initialItem)
         postProgressNotification(initialItem)
 
-        val systemId = enqueueSystemDownload(
-            url = url,
-            userAgent = userAgent,
-            fileName = uniqueFileName,
-            mimeType = resolvedMime,
-            allowMetered = !waitForWifi
-        )
+        val systemId = enqueueSystemDownload(url, userAgent, uniqueFileName, resolvedMime)
         return if (systemId > 0L) {
             val updated = initialItem.copy(systemDownloadId = systemId)
             repository.updateSystemDownloadId(
@@ -360,8 +255,7 @@ class BrowserDownloadManager(
         url: String,
         userAgent: String,
         fileName: String,
-        mimeType: String,
-        allowMetered: Boolean = !wifiOnlyDownloads
+        mimeType: String
     ): Long {
         if (!url.startsWith("http://", ignoreCase = true) &&
             !url.startsWith("https://", ignoreCase = true)
@@ -385,8 +279,8 @@ class BrowserDownloadManager(
                 setTitle(fileName)
                 setDescription("Downloading via Browson")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                setAllowedOverMetered(allowMetered)
-                setAllowedOverRoaming(allowMetered)
+                setAllowedOverMetered(!wifiOnlyDownloads)
+                setAllowedOverRoaming(!wifiOnlyDownloads)
                 setDestinationInExternalFilesDir(
                     appContext,
                     Environment.DIRECTORY_DOWNLOADS,
@@ -595,191 +489,30 @@ class BrowserDownloadManager(
 
     suspend fun pauseOrResume(item: DownloadItem) {
         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-        if (item.isWaitingForWifi) {
-            if (checkWifiConnected()) {
-                retryOrResume(item)
-            } else {
-                withContext(Dispatchers.Main) {
-                    onStatusNotice("Waiting for Wi-Fi. Tap Download now to start on current network")
-                }
-            }
-            return
-        }
         if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED) {
             if (item.systemDownloadId > 0L) {
                 runCatching { dm?.remove(item.systemDownloadId) }
             }
             speedTracker.remove(item.id)
             cancelProgressNotification(item.id)
-            repository.updateQueueState(
+            repository.updateProgress(
                 id = item.id,
-                status = DownloadStatus.PAUSED,
+                downloadedBytes = item.downloadedBytes,
+                totalBytes = item.totalBytes,
+                speedBytesPerSec = 0L,
                 isDownloading = false,
-                waitForWifi = item.waitForWifi,
-                systemId = -1L,
+                status = DownloadStatus.PAUSED,
+                localUri = item.localUri,
                 errorReason = null
             )
+            repository.updateSystemDownloadId(item.id, -1L, DownloadStatus.PAUSED, false)
         } else if (!item.isCompleted) {
             retryOrResume(item)
         }
     }
 
-    suspend fun setWaitForWifi(item: DownloadItem, enabled: Boolean) {
-        if (item.isCompleted) return
-        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-        val wifiConnectedNow = checkWifiConnected()
-
-        if (enabled) {
-            if (!wifiConnectedNow) {
-                if (item.systemDownloadId > 0L) {
-                    runCatching { dm?.remove(item.systemDownloadId) }
-                }
-                speedTracker.remove(item.id)
-                repository.updateQueueState(
-                    id = item.id,
-                    status = DownloadStatus.QUEUED,
-                    isDownloading = false,
-                    waitForWifi = true,
-                    systemId = -1L,
-                    errorReason = WAIT_FOR_WIFI_REASON
-                )
-                postProgressNotification(
-                    item.copy(
-                        status = DownloadStatus.QUEUED,
-                        isDownloading = false,
-                        waitForWifi = true,
-                        systemDownloadId = -1L,
-                        speedBytesPerSec = 0L,
-                        errorReason = WAIT_FOR_WIFI_REASON
-                    )
-                )
-                withContext(Dispatchers.Main) {
-                    onStatusNotice("Queued for Wi-Fi: ${item.fileName}")
-                }
-            } else {
-                repository.updateWaitForWifi(item.id, true)
-                withContext(Dispatchers.Main) {
-                    onStatusNotice("${item.fileName} will only download on Wi-Fi")
-                }
-            }
-        } else {
-            repository.updateWaitForWifi(item.id, false)
-            val updatedItem = item.copy(waitForWifi = false)
-            if (item.status == DownloadStatus.QUEUED && item.systemDownloadId <= 0L) {
-                retryOrResume(updatedItem)
-            } else if (item.status == DownloadStatus.PAUSED) {
-                retryOrResume(updatedItem)
-            } else {
-                withContext(Dispatchers.Main) {
-                    onStatusNotice("Wi-Fi restriction removed for ${item.fileName}")
-                }
-            }
-        }
-    }
-
-    suspend fun processWifiConnectedQueue() {
-        if (!checkWifiConnected()) return
-        val queued = repository.getWifiQueuedOnce()
-        for (item in queued) {
-            if (!checkWifiConnected()) break
-            val newSystemId = enqueueSystemDownload(
-                url = item.url,
-                userAgent = "",
-                fileName = item.fileName,
-                mimeType = item.mimeType,
-                allowMetered = false
-            )
-            if (newSystemId > 0L) {
-                repository.updateQueueState(
-                    id = item.id,
-                    status = DownloadStatus.QUEUED,
-                    isDownloading = true,
-                    waitForWifi = true,
-                    systemId = newSystemId,
-                    errorReason = null
-                )
-                postProgressNotification(
-                    item.copy(
-                        systemDownloadId = newSystemId,
-                        isDownloading = true,
-                        status = DownloadStatus.QUEUED,
-                        waitForWifi = true,
-                        errorReason = null
-                    )
-                )
-                ensurePollingLoop()
-            }
-        }
-        if (queued.isNotEmpty()) {
-            withContext(Dispatchers.Main) {
-                onStatusNotice("Wi-Fi connected • Starting ${queued.size} queued download(s)")
-            }
-        }
-    }
-
-    suspend fun pauseWifiOnlyDownloadsOnWifiLoss() {
-        if (checkWifiConnected()) return
-        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-        val activeWifiOnly = repository.getActiveOnce().filter {
-            it.waitForWifi && !it.isCompleted && (it.isDownloading || it.systemDownloadId > 0L)
-        }
-        for (item in activeWifiOnly) {
-            if (item.systemDownloadId > 0L) {
-                runCatching { dm?.remove(item.systemDownloadId) }
-            }
-            speedTracker.remove(item.id)
-            repository.updateQueueState(
-                id = item.id,
-                status = DownloadStatus.QUEUED,
-                isDownloading = false,
-                waitForWifi = true,
-                systemId = -1L,
-                errorReason = WAIT_FOR_WIFI_REASON
-            )
-            postProgressNotification(
-                item.copy(
-                    status = DownloadStatus.QUEUED,
-                    isDownloading = false,
-                    waitForWifi = true,
-                    systemDownloadId = -1L,
-                    speedBytesPerSec = 0L,
-                    errorReason = WAIT_FOR_WIFI_REASON
-                )
-            )
-        }
-    }
-
     suspend fun retryOrResume(item: DownloadItem) {
-        if (item.waitForWifi && !checkWifiConnected()) {
-            repository.updateQueueState(
-                id = item.id,
-                status = DownloadStatus.QUEUED,
-                isDownloading = false,
-                waitForWifi = true,
-                systemId = -1L,
-                errorReason = WAIT_FOR_WIFI_REASON
-            )
-            postProgressNotification(
-                item.copy(
-                    status = DownloadStatus.QUEUED,
-                    isDownloading = false,
-                    waitForWifi = true,
-                    systemDownloadId = -1L,
-                    errorReason = WAIT_FOR_WIFI_REASON
-                )
-            )
-            withContext(Dispatchers.Main) {
-                onStatusNotice("Queued for Wi-Fi: ${item.fileName}")
-            }
-            return
-        }
-        val newSystemId = enqueueSystemDownload(
-            url = item.url,
-            userAgent = "",
-            fileName = item.fileName,
-            mimeType = item.mimeType,
-            allowMetered = !item.waitForWifi
-        )
+        val newSystemId = enqueueSystemDownload(item.url, "", item.fileName, item.mimeType)
         if (newSystemId > 0L) {
             repository.updateSystemDownloadId(item.id, newSystemId, DownloadStatus.QUEUED, true)
             postProgressNotification(item.copy(systemDownloadId = newSystemId, isDownloading = true, status = DownloadStatus.QUEUED))
@@ -799,19 +532,14 @@ class BrowserDownloadManager(
     }
 
     suspend fun pauseAll() {
-        val items = repository.getActiveOnce().filter { it.isDownloading || it.systemDownloadId > 0L }
+        val items = repository.getActiveOnce()
         items.forEach { pauseOrResume(it) }
     }
 
     suspend fun resumeAll() {
-        val wifiNow = checkWifiConnected()
         val items = repository.getAllOnce()
-            .filter { !it.isCompleted && (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED || it.isWaitingForWifi) }
-        items.forEach { item ->
-            if (!item.waitForWifi || wifiNow) {
-                retryOrResume(item)
-            }
-        }
+            .filter { !it.isCompleted && (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED) }
+        items.forEach { retryOrResume(it) }
     }
 
     suspend fun deleteDownload(item: DownloadItem) {
@@ -862,50 +590,32 @@ class BrowserDownloadManager(
     fun postProgressNotification(item: DownloadItem) {
         if (!canPostNotifications(appContext)) return
         ensureNotificationChannels(appContext)
-        val isQueuedForWifi = item.isWaitingForWifi
         val percent = if (item.totalBytes > 0L) {
             ((item.downloadedBytes * 100L) / item.totalBytes).toInt().coerceIn(0, 100)
         } else {
             0
         }
-        val indeterminate = !isQueuedForWifi && item.totalBytes <= 0L
-        val statusText = when {
-            isQueuedForWifi -> {
-                val totalLabel = if (item.totalBytes > 0L) " • ${formatBytes(item.totalBytes)}" else ""
-                "Waiting for Wi-Fi$totalLabel"
-            }
-            !indeterminate -> buildString {
+        val indeterminate = item.totalBytes <= 0L
+        val statusText = buildString {
+            if (!indeterminate) {
                 append("$percent% • ")
                 append("${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}")
-                if (item.speedBytesPerSec > 0L) {
-                    append(" • ${formatSpeed(item.speedBytesPerSec)}")
-                }
-            }
-            else -> buildString {
+            } else {
                 append("Downloading • ${formatBytes(item.downloadedBytes)}")
-                if (item.speedBytesPerSec > 0L) {
-                    append(" • ${formatSpeed(item.speedBytesPerSec)}")
-                }
+            }
+            if (item.speedBytesPerSec > 0L) {
+                append(" • ${formatSpeed(item.speedBytesPerSec)}")
             }
         }
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_PROGRESS_ID)
-            .setSmallIcon(
-                if (isQueuedForWifi) android.R.drawable.stat_sys_warning
-                else android.R.drawable.stat_sys_download
-            )
+            .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(item.fileName)
             .setContentText(statusText)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(!isQueuedForWifi)
+            .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .apply {
-                if (isQueuedForWifi) {
-                    setProgress(0, 0, false)
-                } else {
-                    setProgress(100, percent, indeterminate)
-                }
-            }
+            .setProgress(100, percent, indeterminate)
             .setContentIntent(buildOpenDownloadsPendingIntent(appContext, item.id.hashCode()))
             .build()
 
@@ -970,19 +680,9 @@ class BrowserDownloadManager(
         const val CHANNEL_PROGRESS_ID = "browson_downloads_progress"
         const val CHANNEL_COMPLETE_ID = "browson_downloads_complete"
         const val EXTRA_OPEN_DOWNLOADS = "com.example.EXTRA_OPEN_DOWNLOADS"
-        const val WAIT_FOR_WIFI_REASON = "Waiting for Wi-Fi"
 
         fun progressNotificationId(id: String): Int = (id.hashCode() and 0x7FFFFFFF)
         fun completionNotificationId(id: String): Int = ((id.hashCode() xor 0x5A5A5A5A) and 0x7FFFFFFF)
-
-        fun isWifiConnected(context: Context): Boolean {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return false
-            val activeNetwork = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
-            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
 
         fun getDownloadsDirectory(context: Context): File =
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)

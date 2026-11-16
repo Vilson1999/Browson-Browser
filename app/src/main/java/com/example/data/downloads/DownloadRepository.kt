@@ -17,9 +17,6 @@ class DownloadRepository(private val downloadDao: DownloadDao) {
     suspend fun getActiveOnce(): List<DownloadItem> =
         downloadDao.getActiveOnce().map { it.toDownloadItem() }
 
-    suspend fun getWifiQueuedOnce(): List<DownloadItem> =
-        downloadDao.getWifiQueuedOnce().map { it.toDownloadItem() }
-
     suspend fun getById(id: String): DownloadItem? =
         downloadDao.getById(id)?.toDownloadItem()
 
@@ -63,28 +60,6 @@ class DownloadRepository(private val downloadDao: DownloadDao) {
             systemId = systemId,
             status = status.name,
             isDownloading = isDownloading
-        )
-    }
-
-    suspend fun updateWaitForWifi(id: String, waitForWifi: Boolean) {
-        downloadDao.updateWaitForWifi(id, waitForWifi)
-    }
-
-    suspend fun updateQueueState(
-        id: String,
-        status: DownloadStatus,
-        isDownloading: Boolean,
-        waitForWifi: Boolean,
-        systemId: Long,
-        errorReason: String? = null
-    ) {
-        downloadDao.updateQueueState(
-            id = id,
-            status = status.name,
-            isDownloading = isDownloading,
-            waitForWifi = waitForWifi,
-            systemId = systemId,
-            errorReason = errorReason
         )
     }
 

@@ -1,6 +1,9 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -53,10 +56,43 @@ data class AppThemeColors(
     val customPrimaryColor: Color? = null,
     val customIconBgColor: Color? = null,
     val useDynamicColors: Boolean = true,
-    val materialExpressiveEnabled: Boolean = true
+    val useDynamicIcons: Boolean = true,
+    val dynamicIconTint: Color = BrowsonRed
 ) {
     val uiGradientBrush: Brush?
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }
+}
+
+object DynamicIconManager {
+    private const val DYNAMIC_ALIAS = "com.example.MainActivityDynamicLauncher"
+    private const val CLASSIC_ALIAS = "com.example.MainActivityClassicLauncher"
+
+    fun applyDynamicLauncherIcon(context: Context, enabled: Boolean) {
+        runCatching {
+            val pm = context.applicationContext.packageManager
+            val pkg = context.applicationContext.packageName
+            val dynamicState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            val classicState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            }
+            pm.setComponentEnabledSetting(
+                ComponentName(pkg, DYNAMIC_ALIAS),
+                dynamicState,
+                PackageManager.DONT_KILL_APP
+            )
+            pm.setComponentEnabledSetting(
+                ComponentName(pkg, CLASSIC_ALIAS),
+                classicState,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+    }
 }
 
 val LocalAppTheme = staticCompositionLocalOf {
@@ -106,6 +142,7 @@ fun BrowsonTheme(
     customPrimaryHex: Long? = null,
     customIconBgHex: Long? = null,
     useDynamicColors: Boolean = true,
+    useDynamicIcons: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -182,30 +219,6 @@ fun BrowsonTheme(
         isDark -> SearchBarOutlineDark
         else -> SearchBarOutlineLight
     }
-    val baseIconBg = when {
-        isAmoled -> SectionIconBgAmoled
-        dynamicScheme != null -> dynamicScheme.primaryContainer.copy(alpha = 0.55f)
-        isDark -> SectionIconBgDark
-        else -> SectionIconBgLight
-    }
-    val baseIconBorder = when {
-        isAmoled -> SectionIconOutlineAmoled
-        dynamicScheme != null -> dynamicScheme.outlineVariant
-        isDark -> SectionIconOutlineDark
-        else -> SectionIconOutlineLight
-    }
-    val baseToolbarBg = when {
-        isAmoled -> AmoledBackground
-        dynamicScheme != null -> dynamicScheme.surfaceContainer
-        isDark -> DarkSurface
-        else -> LightSurface
-    }
-    val baseToolbarBorder = when {
-        isAmoled -> AmoledOutline
-        dynamicScheme != null -> dynamicScheme.outlineVariant
-        isDark -> DarkOutline
-        else -> LightOutline
-    }
     val basePrimary = when {
         dynamicScheme != null -> dynamicScheme.primary
         isAmoled -> AmoledPrimary
@@ -230,17 +243,51 @@ fun BrowsonTheme(
         isDark -> DarkOnSurfaceVariant
         else -> LightOnSurfaceVariant
     }
+    val baseIconBg = when {
+        useDynamicIcons && dynamicScheme != null -> dynamicScheme.primaryContainer.copy(alpha = if (isAmoled) 0.42f else 0.72f)
+        useDynamicIcons -> basePrimary.copy(alpha = if (isDark) 0.22f else 0.14f)
+        isAmoled -> SectionIconBgAmoled
+        isDark -> SectionIconBgDark
+        else -> SectionIconBgLight
+    }
+    val baseIconBorder = when {
+        useDynamicIcons && dynamicScheme != null -> dynamicScheme.primary.copy(alpha = 0.28f)
+        isAmoled -> SectionIconOutlineAmoled
+        dynamicScheme != null -> dynamicScheme.outlineVariant
+        isDark -> SectionIconOutlineDark
+        else -> SectionIconOutlineLight
+    }
+    val baseToolbarBg = when {
+        isAmoled -> AmoledBackground
+        dynamicScheme != null -> dynamicScheme.surfaceContainer
+        isDark -> DarkSurface
+        else -> LightSurface
+    }
+    val baseToolbarBorder = when {
+        isAmoled -> AmoledOutline
+        dynamicScheme != null -> dynamicScheme.outlineVariant
+        isDark -> DarkOutline
+        else -> LightOutline
+    }
 
     // Custom Primary & Icon Background colors (from Normal or Dual Colour options)
     val customPrimary = customPrimaryHex?.let { Color(it) }
     val customIconBg = customIconBgHex?.let { Color(it) }
 
     val effectivePrimary = customPrimary ?: basePrimary
-    val effectiveIconBg = customIconBg ?: baseIconBg
+    val effectiveIconBg = customIconBg ?: when {
+        useDynamicIcons && customPrimary != null -> customPrimary.copy(alpha = if (isDark) 0.24f else 0.14f)
+        else -> baseIconBg
+    }
     val effectiveIconBorder = if (customIconBg != null) {
         effectivePrimary.copy(alpha = 0.35f)
     } else {
         baseIconBorder
+    }
+    val effectiveDynamicIconTint = when {
+        useDynamicIcons && customPrimary == null && dynamicScheme != null -> dynamicScheme.onPrimaryContainer
+        useDynamicIcons -> effectivePrimary
+        else -> baseOnSurfaceVariant
     }
 
     val effectiveBackground = if (resolvedGradient != null) resolvedGradient.first() else baseBackground
@@ -280,7 +327,9 @@ fun BrowsonTheme(
         wallpaperStyle = wallpaperStyle,
         customPrimaryColor = customPrimary,
         customIconBgColor = customIconBg,
-        useDynamicColors = dynamicActive
+        useDynamicColors = dynamicActive,
+        useDynamicIcons = useDynamicIcons,
+        dynamicIconTint = effectiveDynamicIconTint
     )
 
     val colorScheme: ColorScheme = when {

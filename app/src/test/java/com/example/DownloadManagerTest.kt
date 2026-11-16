@@ -1,7 +1,5 @@
 package com.example
 
-import android.Manifest
-import android.app.Application
 import android.app.DownloadManager
 import android.app.NotificationManager
 import android.content.Context
@@ -51,7 +49,6 @@ class DownloadManagerTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
-        Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         database = Room.inMemoryDatabaseBuilder(context, BrowsonDatabase::class.java)
             .allowMainThreadQueries()
             .build()

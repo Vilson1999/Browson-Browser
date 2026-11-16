@@ -16,20 +16,6 @@ class BookmarkRepository(
     val allFolders: Flow<List<BookmarkFolder>> = bookmarkDao.observeAllFolders()
         .map { entities -> entities.map { it.toModel() } }
 
-    fun observeBookmarksByFolder(folderId: String): Flow<List<BookmarkItem>> =
-        bookmarkDao.observeBookmarksByFolder(folderId)
-            .map { entities -> entities.map { it.toModel() } }
-
-    fun searchBookmarks(query: String): Flow<List<BookmarkItem>> =
-        bookmarkDao.searchBookmarks(query.trim())
-            .map { entities -> entities.map { it.toModel() } }
-
-    fun observeIsBookmarked(url: String): Flow<Boolean> =
-        bookmarkDao.observeIsBookmarked(url.trim())
-
-    suspend fun getBookmarkByUrl(url: String): BookmarkItem? =
-        bookmarkDao.getBookmarkByUrl(url.trim())?.toModel()
-
     suspend fun saveBookmark(bookmark: BookmarkItem) {
         bookmarkDao.insertBookmark(bookmark.toEntity())
     }
@@ -59,10 +45,6 @@ class BookmarkRepository(
 
     suspend fun deleteBookmarkById(id: String) {
         bookmarkDao.deleteBookmarkById(id)
-    }
-
-    suspend fun deleteBookmarkByUrl(url: String) {
-        bookmarkDao.deleteBookmarkByUrl(url.trim())
     }
 
     suspend fun deleteBookmarksByIds(ids: Set<String>) {

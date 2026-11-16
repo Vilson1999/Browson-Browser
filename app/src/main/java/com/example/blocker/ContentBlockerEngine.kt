@@ -2,6 +2,10 @@ package com.example.blocker
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,9 +18,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileReader
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private data class ActiveBucketsSnapshot(
@@ -34,8 +44,28 @@ object ContentBlockerEngine {
     private const val KEY_MALWARE_ENABLED = "malware_blocker_enabled"
     private const val KEY_POPUP_ENABLED = "popup_blocker_enabled"
     private const val KEY_AUTO_UPDATE = "auto_update_filters"
+    private const val KEY_USE_ALL_FILTERS = "use_all_filter_lists"
+    private const val KEY_CUSTOM_LISTS_JSON = "custom_filter_lists_json"
     private const val KEY_LAST_SYNC = "last_sync_millis"
     private const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_CUSTOM_FILTER_BYTES = 15L * 1024L * 1024L
+
+    // 1x1 transparent GIF so blocked ad image slots collapse cleanly without broken-image icons
+    private val TRANSPARENT_GIF_BYTES = byteArrayOf(
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00,
+        0x01, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x21, 0xF9.toByte(), 0x04, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44,
+        0x01, 0x00, 0x3B
+    )
+    private val EMPTY_BYTES = ByteArray(0)
+    private val EMPTY_JSON_BYTES = "{}".toByteArray(Charsets.UTF_8)
+    private val EMPTY_HTML_BYTES = "<html></html>".toByteArray(Charsets.UTF_8)
+    private val CORS_HEADERS = mapOf(
+        "Access-Control-Allow-Origin" to "*",
+        "Cache-Control" to "no-store"
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -43,6 +73,10 @@ object ContentBlockerEngine {
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
     private var filtersDir: File? = null
+    private var customFiltersDir: File? = null
+
+    // Fallback in-memory storage when called in unit tests before init(context)
+    private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -83,6 +117,9 @@ object ContentBlockerEngine {
         filtersDir = File(ctx.filesDir, "blocker_filters").apply {
             if (!exists()) mkdirs()
         }
+        customFiltersDir = File(filtersDir, "custom").apply {
+            if (!exists()) mkdirs()
+        }
 
         val p = prefs!!
         val savedMode = try {
@@ -90,6 +127,7 @@ object ContentBlockerEngine {
         } catch (_: Exception) {
             AdBlockerMode.NORMAL
         }
+        val savedCustomLists = loadCustomListsMetadata(p)
 
         _state.update {
             it.copy(
@@ -99,7 +137,9 @@ object ContentBlockerEngine {
                 malwareBlockerEnabled = p.getBoolean(KEY_MALWARE_ENABLED, true),
                 popupBlockerEnabled = p.getBoolean(KEY_POPUP_ENABLED, true),
                 autoUpdateFilters = p.getBoolean(KEY_AUTO_UPDATE, true),
-                lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L)
+                useAllFilterLists = p.getBoolean(KEY_USE_ALL_FILTERS, true),
+                lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L),
+                customFilterLists = savedCustomLists
             )
         }
 
@@ -192,6 +232,120 @@ object ContentBlockerEngine {
         }
     }
 
+    fun setUseAllFilterLists(enabled: Boolean) {
+        prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, enabled)?.apply()
+        _state.update { it.copy(useAllFilterLists = enabled) }
+        if (filtersDir == null) {
+            reloadFromCache()
+        } else {
+            scope.launch {
+                reloadFromCache()
+                if (enabled && _state.value.autoUpdateFilters) {
+                    syncMissingActiveSources()
+                }
+            }
+        }
+    }
+
+    fun importCustomFilterList(
+        context: Context,
+        uri: Uri,
+        category: BlockerCategory = BlockerCategory.ADS
+    ): Result<CustomFilterList> {
+        return try {
+            init(context.applicationContext)
+            val resolver = context.contentResolver
+            var displayName = "Custom Filter List"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val raw = cursor.getString(idx)
+                        if (!raw.isNullOrBlank()) displayName = raw
+                    }
+                }
+            }
+
+            val contentBytes = resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                val out = java.io.ByteArrayOutputStream()
+                var totalRead = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    totalRead += read
+                    if (totalRead > MAX_CUSTOM_FILTER_BYTES) {
+                        return Result.failure(IllegalArgumentException("Filter file exceeds 15 MB limit"))
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            } ?: return Result.failure(IllegalStateException("Unable to open filter file"))
+
+            val text = contentBytes.toString(Charsets.UTF_8)
+            val created = importCustomFilterListText(
+                name = displayName,
+                content = text,
+                category = category
+            )
+            Result.success(created)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun importCustomFilterListText(
+        name: String,
+        content: String,
+        category: BlockerCategory = BlockerCategory.ADS
+    ): CustomFilterList {
+        val cleanName = name.trim().ifBlank { "Custom Filter List" }
+        val id = "custom_${UUID.randomUUID().toString().take(8)}"
+        val parsed = FilterListParser.parseText(content)
+        val item = CustomFilterList(
+            id = id,
+            name = cleanName,
+            category = category,
+            ruleCount = parsed.totalRuleCount,
+            enabled = true,
+            addedAtMillis = System.currentTimeMillis()
+        )
+
+        val customDir = customFiltersDir
+        if (customDir != null) {
+            if (!customDir.exists()) customDir.mkdirs()
+            File(customDir, "$id.txt").writeText(content, Charsets.UTF_8)
+        } else {
+            inMemoryCustomContents[id] = content
+        }
+
+        val updatedList = (_state.value.customFilterLists + item)
+        prefs?.let { saveCustomListsMetadata(it, updatedList) }
+        _state.update { it.copy(customFilterLists = updatedList) }
+        reloadFromCache()
+        return item
+    }
+
+    fun setCustomFilterListEnabled(id: String, enabled: Boolean) {
+        val updatedList = _state.value.customFilterLists.map {
+            if (it.id == id) it.copy(enabled = enabled) else it
+        }
+        prefs?.let { saveCustomListsMetadata(it, updatedList) }
+        _state.update { it.copy(customFilterLists = updatedList) }
+        reloadFromCache()
+    }
+
+    fun removeCustomFilterList(id: String) {
+        inMemoryCustomContents.remove(id)
+        customFiltersDir?.let { dir ->
+            File(dir, "$id.txt").delete()
+        }
+        val updatedList = _state.value.customFilterLists.filterNot { it.id == id }
+        prefs?.let { saveCustomListsMetadata(it, updatedList) }
+        _state.update { it.copy(customFilterLists = updatedList) }
+        reloadFromCache()
+    }
+
     fun syncFilterLists(forceRefresh: Boolean = true) {
         scope.launch {
             performSync(forceRefresh = forceRefresh)
@@ -214,11 +368,144 @@ object ContentBlockerEngine {
     }
 
     /**
+     * Full WebResourceRequest interception entry point for WebViewClient.shouldInterceptRequest.
+     * Inspects URL, main-frame flag, Referer/Origin headers, and Sec-Fetch-Dest / Accept resource hints,
+     * returning a MIME-matched, CORS-safe empty WebResourceResponse when blocked to speed up page loads.
+     */
+    fun shouldInterceptWebResource(request: WebResourceRequest, pageUrl: String): WebResourceResponse? {
+        if (request.isForMainFrame) return null
+        val reqUrl = request.url?.toString() ?: return null
+        val headers = request.requestHeaders
+        val effectivePageUrl = resolveEffectivePageUrl(pageUrl, headers)
+        val resourceType = inferResourceType(reqUrl, headers)
+        val decision = shouldBlockResource(
+            requestUrl = reqUrl,
+            pageUrl = effectivePageUrl,
+            resourceType = resourceType
+        ) ?: return null
+        return buildBlockedResponse(decision.resourceType)
+    }
+
+    internal fun resolveEffectivePageUrl(pageUrl: String, headers: Map<String, String>?): String {
+        if (pageUrl.isNotBlank() && !pageUrl.equals("about:blank", ignoreCase = true)) {
+            return pageUrl
+        }
+        if (headers.isNullOrEmpty()) return pageUrl
+        for ((key, value) in headers) {
+            if (key.equals("Referer", ignoreCase = true) || key.equals("Origin", ignoreCase = true)) {
+                if (value.isNotBlank()) return value
+            }
+        }
+        return pageUrl
+    }
+
+    internal fun inferResourceType(requestUrl: String, headers: Map<String, String>?): BlockerResourceType {
+        if (!headers.isNullOrEmpty()) {
+            var fetchDest: String? = null
+            var accept: String? = null
+            var xRequestedWith: String? = null
+            for ((k, v) in headers) {
+                when {
+                    k.equals("Sec-Fetch-Dest", ignoreCase = true) -> fetchDest = v.lowercase(Locale.US)
+                    k.equals("Accept", ignoreCase = true) -> accept = v.lowercase(Locale.US)
+                    k.equals("X-Requested-With", ignoreCase = true) -> xRequestedWith = v
+                }
+            }
+            when (fetchDest) {
+                "script" -> return BlockerResourceType.SCRIPT
+                "style" -> return BlockerResourceType.STYLESHEET
+                "image" -> return BlockerResourceType.IMAGE
+                "iframe", "frame" -> return BlockerResourceType.SUBDOCUMENT
+                "empty" -> return BlockerResourceType.XHR
+            }
+            if (!xRequestedWith.isNullOrBlank()) return BlockerResourceType.XHR
+            if (accept != null) {
+                when {
+                    accept.contains("text/css") -> return BlockerResourceType.STYLESHEET
+                    accept.contains("image/") -> return BlockerResourceType.IMAGE
+                    accept.contains("application/json") -> return BlockerResourceType.XHR
+                    accept.contains("javascript") -> return BlockerResourceType.SCRIPT
+                }
+            }
+        }
+
+        val path = requestUrl.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        return when {
+            path.endsWith(".js") || path.endsWith(".mjs") -> BlockerResourceType.SCRIPT
+            path.endsWith(".css") -> BlockerResourceType.STYLESHEET
+            path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+                path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".svg") ||
+                path.endsWith(".ico") -> BlockerResourceType.IMAGE
+            path.contains("/collect") || path.contains("/beacon") || path.contains("/telemetry") ->
+                BlockerResourceType.XHR
+            else -> BlockerResourceType.OTHER
+        }
+    }
+
+    internal fun buildBlockedResponse(resourceType: BlockerResourceType): WebResourceResponse {
+        return when (resourceType) {
+            BlockerResourceType.SCRIPT -> WebResourceResponse(
+                "application/javascript",
+                "UTF-8",
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(EMPTY_BYTES)
+            )
+            BlockerResourceType.STYLESHEET -> WebResourceResponse(
+                "text/css",
+                "UTF-8",
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(EMPTY_BYTES)
+            )
+            BlockerResourceType.IMAGE -> WebResourceResponse(
+                "image/gif",
+                null,
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(TRANSPARENT_GIF_BYTES)
+            )
+            BlockerResourceType.XHR -> WebResourceResponse(
+                "application/json",
+                "UTF-8",
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(EMPTY_JSON_BYTES)
+            )
+            BlockerResourceType.SUBDOCUMENT -> WebResourceResponse(
+                "text/html",
+                "UTF-8",
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(EMPTY_HTML_BYTES)
+            )
+            BlockerResourceType.OTHER -> WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                200,
+                "OK",
+                CORS_HEADERS,
+                ByteArrayInputStream(EMPTY_BYTES)
+            )
+        }
+    }
+
+    /**
      * Checks sub-resource requests (scripts, images, XHR, frames) from WebView.shouldInterceptRequest.
      */
-    fun shouldBlockResource(requestUrl: String, pageUrl: String): BlockDecision? {
+    @JvmOverloads
+    fun shouldBlockResource(
+        requestUrl: String,
+        pageUrl: String,
+        resourceType: BlockerResourceType = BlockerResourceType.OTHER
+    ): BlockDecision? {
         if (requestUrl.isBlank()) return null
-        val lowerUrl = requestUrl.lowercase()
+        val lowerUrl = requestUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 
         val current = _state.value
@@ -232,33 +519,61 @@ object ContentBlockerEngine {
 
         // 1. Malware & Security (highest priority, applies to 1st & 3rd party)
         if (current.malwareBlockerEnabled) {
-            snap.malwareBucket.matches(reqHost, lowerUrl, isThirdParty, isPopupContext = false)?.let { rule ->
+            snap.malwareBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = resourceType,
+                isPopupContext = false
+            )?.let { rule ->
                 _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
-                return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
+                return BlockDecision(BlockerCategory.MALWARE, rule, reqHost, resourceType)
             }
         }
 
         // 2. Ad Blocker
         if (current.adBlockerEnabled) {
-            snap.adsBucket.matches(reqHost, lowerUrl, isThirdParty, isPopupContext = false)?.let { rule ->
+            snap.adsBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = resourceType,
+                isPopupContext = false
+            )?.let { rule ->
                 _state.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
-                return BlockDecision(BlockerCategory.ADS, rule, reqHost)
+                return BlockDecision(BlockerCategory.ADS, rule, reqHost, resourceType)
             }
         }
 
         // 3. Tracker Blocker
         if (current.trackerBlockerEnabled) {
-            snap.trackerBucket.matches(reqHost, lowerUrl, isThirdParty, isPopupContext = false)?.let { rule ->
+            snap.trackerBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = resourceType,
+                isPopupContext = false
+            )?.let { rule ->
                 _state.update { it.copy(blockedTrackersCount = it.blockedTrackersCount + 1) }
-                return BlockDecision(BlockerCategory.TRACKERS, rule, reqHost)
+                return BlockDecision(BlockerCategory.TRACKERS, rule, reqHost, resourceType)
             }
         }
 
         // 4. Pop-ups Blocker (domain-level ad/popup scripts)
         if (current.popupBlockerEnabled) {
-            snap.popupBucket.matches(reqHost, lowerUrl, isThirdParty, isPopupContext = false)?.let { rule ->
+            snap.popupBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = resourceType,
+                isPopupContext = false
+            )?.let { rule ->
                 _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
-                return BlockDecision(BlockerCategory.POPUPS, rule, reqHost)
+                return BlockDecision(BlockerCategory.POPUPS, rule, reqHost, resourceType)
             }
         }
 
@@ -270,7 +585,7 @@ object ContentBlockerEngine {
      */
     fun shouldBlockNavigation(targetUrl: String, currentPageUrl: String): BlockDecision? {
         if (targetUrl.isBlank()) return null
-        val lowerUrl = targetUrl.lowercase()
+        val lowerUrl = targetUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 
         val current = _state.value
@@ -326,7 +641,8 @@ object ContentBlockerEngine {
             adBlockerMode = s.adBlockerMode,
             trackerEnabled = s.trackerBlockerEnabled,
             malwareEnabled = s.malwareBlockerEnabled,
-            popupEnabled = s.popupBlockerEnabled
+            popupEnabled = s.popupBlockerEnabled,
+            useAllFilterLists = s.useAllFilterLists
         )
         return active.any { !cacheFileForUrl(dir, it.url).exists() }
     }
@@ -349,7 +665,8 @@ object ContentBlockerEngine {
                 adBlockerMode = s.adBlockerMode,
                 trackerEnabled = s.trackerBlockerEnabled,
                 malwareEnabled = s.malwareBlockerEnabled,
-                popupEnabled = s.popupBlockerEnabled
+                popupEnabled = s.popupBlockerEnabled,
+                useAllFilterLists = s.useAllFilterLists
             )
             // Parse unique cached files for active sources
             activeSources.distinctBy { it.url to it.category }.forEach { source ->
@@ -367,6 +684,40 @@ object ContentBlockerEngine {
                     } catch (_: Exception) {
                         // Fall back to baseline if file is unreadable
                     }
+                }
+            }
+        }
+
+        // Load and merge all enabled uploaded / custom filter lists
+        val customDir = customFiltersDir
+        s.customFilterLists.filter { it.enabled }.forEach { custom ->
+            val categoryEnabled = when (custom.category) {
+                BlockerCategory.ADS -> s.adBlockerEnabled
+                BlockerCategory.TRACKERS -> s.trackerBlockerEnabled
+                BlockerCategory.MALWARE -> s.malwareBlockerEnabled
+                BlockerCategory.POPUPS -> s.popupBlockerEnabled
+            }
+            if (!categoryEnabled) return@forEach
+
+            val parsed = try {
+                val diskFile = customDir?.let { File(it, "${custom.id}.txt") }
+                when {
+                    diskFile != null && diskFile.exists() && diskFile.length() > 0L ->
+                        FileReader(diskFile).use { FilterListParser.parse(it) }
+                    inMemoryCustomContents.containsKey(custom.id) ->
+                        FilterListParser.parseText(inMemoryCustomContents[custom.id].orEmpty())
+                    else -> null
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            if (parsed != null) {
+                when (custom.category) {
+                    BlockerCategory.ADS -> adsBucket.mergeFrom(parsed)
+                    BlockerCategory.TRACKERS -> trackerBucket.mergeFrom(parsed)
+                    BlockerCategory.MALWARE -> malwareBucket.mergeFrom(parsed)
+                    BlockerCategory.POPUPS -> popupBucket.mergeFrom(parsed)
                 }
             }
         }
@@ -403,10 +754,12 @@ object ContentBlockerEngine {
         }
 
         val cachedCount = updatedStatuses.count { it.isCached }
-        val statusMsg = if (cachedCount > 0) {
-            "Shield active • $total rules loaded"
-        } else {
-            "Baseline rules active ($total rules)"
+        val customEnabledCount = s.customFilterLists.count { it.enabled }
+        val statusMsg = when {
+            cachedCount > 0 || customEnabledCount > 0 ->
+                "Shield active • $total rules loaded"
+            else ->
+                "Baseline rules active ($total rules)"
         }
 
         _state.update {
@@ -431,7 +784,8 @@ object ContentBlockerEngine {
                 adBlockerMode = s.adBlockerMode,
                 trackerEnabled = s.trackerBlockerEnabled,
                 malwareEnabled = s.malwareBlockerEnabled,
-                popupEnabled = s.popupBlockerEnabled
+                popupEnabled = s.popupBlockerEnabled,
+                useAllFilterLists = s.useAllFilterLists
             ).distinctBy { it.url }
 
             if (activeSources.isEmpty()) {
@@ -548,6 +902,53 @@ object ContentBlockerEngine {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun loadCustomListsMetadata(p: SharedPreferences): List<CustomFilterList> {
+        val raw = p.getString(KEY_CUSTOM_LISTS_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    val cat = try {
+                        BlockerCategory.valueOf(obj.optString("category", BlockerCategory.ADS.name))
+                    } catch (_: Exception) {
+                        BlockerCategory.ADS
+                    }
+                    add(
+                        CustomFilterList(
+                            id = id,
+                            name = name,
+                            category = cat,
+                            ruleCount = obj.optInt("ruleCount", 0),
+                            enabled = obj.optBoolean("enabled", true),
+                            addedAtMillis = obj.optLong("addedAtMillis", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveCustomListsMetadata(p: SharedPreferences, lists: List<CustomFilterList>) {
+        val arr = JSONArray()
+        lists.forEach { item ->
+            val obj = JSONObject()
+                .put("id", item.id)
+                .put("name", item.name)
+                .put("category", item.category.name)
+                .put("ruleCount", item.ruleCount)
+                .put("enabled", item.enabled)
+                .put("addedAtMillis", item.addedAtMillis)
+            arr.put(obj)
+        }
+        p.edit().putString(KEY_CUSTOM_LISTS_JSON, arr.toString()).apply()
     }
 
     private fun cacheFileForUrl(dir: File, url: String): File {

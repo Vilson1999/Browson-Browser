@@ -69,10 +69,10 @@ object BrowserToolCatalog {
         // Toolbar specific navigation tools
         BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back", "Go back to previous page"),
         BrowserTool("nav_forward", Icons.AutoMirrored.Filled.ArrowForward, "Forward", "Go forward to next page"),
+        BrowserTool("nav_refresh", Icons.Filled.Refresh, "Refresh", "Reload or stop current webpage"),
         BrowserTool("nav_home", Icons.Filled.Home, "Home", "Return to home page"),
         BrowserTool("nav_tabs", Icons.Filled.AddBox, "Tabs", "View and manage open tabs"),
-        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu", "Open tool menu"),
-        BrowserTool("nav_refresh", Icons.Filled.Refresh, "Refresh", "Reload or stop loading current page")
+        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu", "Open tool menu")
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(

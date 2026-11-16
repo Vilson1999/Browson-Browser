@@ -1,34 +1,16 @@
 package com.example.data.bookmarks
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BookmarkDao {
     @Query("SELECT * FROM bookmarks ORDER BY timestamp DESC")
     fun observeAllBookmarks(): Flow<List<BookmarkEntity>>
-
-    @Query("SELECT * FROM bookmarks WHERE folderId = :folderId ORDER BY timestamp DESC")
-    fun observeBookmarksByFolder(folderId: String): Flow<List<BookmarkEntity>>
-
-    @Query(
-        "SELECT * FROM bookmarks " +
-            "WHERE title LIKE '%' || :query || '%' OR url LIKE '%' || :query || '%' " +
-            "ORDER BY timestamp DESC"
-    )
-    fun searchBookmarks(query: String): Flow<List<BookmarkEntity>>
-
-    @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE LOWER(url) = LOWER(:url))")
-    fun observeIsBookmarked(url: String): Flow<Boolean>
-
-    @Query("SELECT * FROM bookmarks WHERE LOWER(url) = LOWER(:url) LIMIT 1")
-    suspend fun getBookmarkByUrl(url: String): BookmarkEntity?
 
     @Query("SELECT * FROM bookmark_folders ORDER BY sortOrder ASC, name ASC")
     fun observeAllFolders(): Flow<List<BookmarkFolderEntity>>
@@ -64,17 +46,8 @@ interface BookmarkDao {
     @Query("UPDATE bookmarks SET showOnHomeScreen = :show WHERE id = :bookmarkId")
     suspend fun setShowOnHomeScreen(bookmarkId: String, show: Boolean)
 
-    @Update
-    suspend fun updateBookmark(bookmark: BookmarkEntity)
-
-    @Delete
-    suspend fun deleteBookmark(bookmark: BookmarkEntity)
-
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmarkById(id: String)
-
-    @Query("DELETE FROM bookmarks WHERE LOWER(url) = LOWER(:url)")
-    suspend fun deleteBookmarkByUrl(url: String)
 
     @Query("DELETE FROM bookmarks WHERE id IN (:ids)")
     suspend fun deleteBookmarksByIds(ids: List<String>)

@@ -18,9 +18,6 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'RUNNING') ORDER BY timestamp DESC")
     suspend fun getActiveOnce(): List<DownloadEntity>
 
-    @Query("SELECT * FROM downloads WHERE waitForWifi = 1 AND status = 'QUEUED' AND systemDownloadId <= 0 AND isDownloading = 0 ORDER BY timestamp ASC")
-    suspend fun getWifiQueuedOnce(): List<DownloadEntity>
-
     @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): DownloadEntity?
 
@@ -60,30 +57,6 @@ interface DownloadDao {
         systemId: Long,
         status: String,
         isDownloading: Boolean
-    )
-
-    @Query("UPDATE downloads SET waitForWifi = :waitForWifi WHERE id = :id")
-    suspend fun updateWaitForWifi(id: String, waitForWifi: Boolean)
-
-    @Query(
-        """
-        UPDATE downloads
-        SET status = :status,
-            isDownloading = :isDownloading,
-            waitForWifi = :waitForWifi,
-            systemDownloadId = :systemId,
-            speedBytesPerSec = 0,
-            errorReason = :errorReason
-        WHERE id = :id
-        """
-    )
-    suspend fun updateQueueState(
-        id: String,
-        status: String,
-        isDownloading: Boolean,
-        waitForWifi: Boolean,
-        systemId: Long,
-        errorReason: String?
     )
 
     @Query("DELETE FROM downloads WHERE id = :id")

@@ -50,9 +50,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -96,8 +93,6 @@ fun DownloadScreen(
     onClearAllDownloads: () -> Unit = {},
     onOpenDownload: (DownloadItem) -> Unit = {},
     onRetryDownload: (String) -> Unit = onPauseOrResume,
-    onToggleWaitForWifi: (String, Boolean) -> Unit = { _, _ -> },
-    isWifiConnected: Boolean = true,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -146,9 +141,6 @@ fun DownloadScreen(
         downloadItems.filter {
             it.isDownloading && !it.isCompleted && it.status != DownloadStatus.FAILED
         }
-    }
-    val waitingForWifiDownloads = remember(downloadItems) {
-        downloadItems.filter { it.isWaitingForWifi }
     }
     val totalDownloadingSize = remember(activeDownloads) {
         activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes) }
@@ -394,20 +386,10 @@ fun DownloadScreen(
                             )
                         }
                         Text(
-                            text = when {
-                                activeDownloads.isNotEmpty() && waitingForWifiDownloads.isNotEmpty() ->
-                                    "${activeDownloads.size} active • ${waitingForWifiDownloads.size} Wi-Fi"
-                                activeDownloads.isNotEmpty() -> "${activeDownloads.size} active"
-                                waitingForWifiDownloads.isNotEmpty() -> "${waitingForWifiDownloads.size} Wi-Fi queue"
-                                else -> "Idle"
-                            },
+                            text = if (activeDownloads.isNotEmpty()) "${activeDownloads.size} active" else "Idle",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (waitingForWifiDownloads.isNotEmpty() && !isWifiConnected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -545,11 +527,9 @@ fun DownloadScreen(
                     items(filteredItems, key = { it.id }) { item ->
                         DownloadItemCard(
                             item = item,
-                            isWifiConnected = isWifiConnected,
                             onOpen = { onOpenDownload(item) },
                             onTogglePause = { onPauseOrResume(item.id) },
                             onRetry = { onRetryDownload(item.id) },
-                            onToggleWaitForWifi = { enabled -> onToggleWaitForWifi(item.id, enabled) },
                             onDelete = { onDeleteDownload(item.id) }
                         )
                     }
@@ -609,18 +589,14 @@ private fun ExtensionPill(
 @Composable
 private fun DownloadItemCard(
     item: DownloadItem,
-    isWifiConnected: Boolean,
     onOpen: () -> Unit,
     onTogglePause: () -> Unit,
     onRetry: () -> Unit,
-    onToggleWaitForWifi: (Boolean) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showItemMenu by remember { mutableStateOf(false) }
     val isComplete = item.isCompleted
     val isFailed = item.status == DownloadStatus.FAILED
-    val isQueuedForWifi = item.isWaitingForWifi
     val hasKnownTotal = item.totalBytes > 0L
     val progress = if (hasKnownTotal) {
         (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -641,10 +617,10 @@ private fun DownloadItemCard(
             )
             .border(
                 width = 1.dp,
-                color = when {
-                    isFailed -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                    isQueuedForWifi -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                color = if (isFailed) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                 },
                 shape = RoundedCornerShape(18.dp)
             )
@@ -732,10 +708,6 @@ private fun DownloadItemCard(
                     val subtitleText = when {
                         isComplete -> "Completed • ${formatBytes(displaySize)}"
                         isFailed -> "Failed${item.errorReason?.let { " • $it" } ?: ""}"
-                        isQueuedForWifi -> {
-                            val totalLabel = if (hasKnownTotal) formatBytes(item.totalBytes) else "Unknown size"
-                            "Waiting for Wi-Fi • $totalLabel"
-                        }
                         item.status == DownloadStatus.QUEUED -> {
                             val totalLabel = if (hasKnownTotal) formatBytes(item.totalBytes) else "Queued"
                             "Starting • $totalLabel"
@@ -748,11 +720,7 @@ private fun DownloadItemCard(
                     Text(
                         text = subtitleText,
                         fontSize = 11.sp,
-                        color = when {
-                            isFailed -> MaterialTheme.colorScheme.error
-                            isQueuedForWifi -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -789,21 +757,6 @@ private fun DownloadItemCard(
                             )
                         }
                     }
-                    isQueuedForWifi -> {
-                        IconButton(
-                            onClick = { onToggleWaitForWifi(false) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_pause_resume_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Download now without waiting for Wi-Fi",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
                     else -> {
                         IconButton(
                             onClick = onTogglePause,
@@ -821,115 +774,23 @@ private fun DownloadItemCard(
                     }
                 }
 
-                if (!isComplete) {
-                    Box {
-                        IconButton(
-                            onClick = { showItemMenu = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_item_menu_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Options for ${item.fileName}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showItemMenu,
-                            onDismissRequest = { showItemMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (item.waitForWifi) "Wait for Wi-Fi (On)" else "Wait for Wi-Fi")
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (item.waitForWifi) Icons.Filled.CheckCircle else Icons.Filled.Wifi,
-                                        contentDescription = null,
-                                        tint = if (item.waitForWifi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showItemMenu = false
-                                    onToggleWaitForWifi(!item.waitForWifi)
-                                },
-                                modifier = Modifier.testTag("download_item_menu_wait_wifi_${item.id}")
-                            )
-                            if (item.waitForWifi || item.status == DownloadStatus.PAUSED) {
-                                DropdownMenuItem(
-                                    text = { Text("Download now") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showItemMenu = false
-                                        onToggleWaitForWifi(false)
-                                    },
-                                    modifier = Modifier.testTag("download_item_menu_download_now_${item.id}")
-                                )
-                            }
-                            if (!isFailed && !isQueuedForWifi) {
-                                DropdownMenuItem(
-                                    text = { Text(if (item.isDownloading) "Pause" else "Resume") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (item.isDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showItemMenu = false
-                                        onTogglePause()
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showItemMenu = false
-                                    onDelete()
-                                },
-                                modifier = Modifier.testTag("download_item_menu_delete_${item.id}")
-                            )
-                        }
-                    }
-                } else {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("download_delete_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Delete download",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("download_delete_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Delete download",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             if (!isComplete && !isFailed) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (hasKnownTotal) {
                         LinearProgressIndicator(
                             progress = { progress },
@@ -937,7 +798,7 @@ private fun DownloadItemCard(
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(3.dp)),
-                            color = if (isQueuedForWifi) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     } else if (item.isDownloading) {
@@ -949,30 +810,14 @@ private fun DownloadItemCard(
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
-                    } else if (isQueuedForWifi) {
-                        LinearProgressIndicator(
-                            progress = { 0f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = MaterialTheme.colorScheme.secondary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = when {
-                                isQueuedForWifi -> "Queued for Wi-Fi"
-                                hasKnownTotal -> "$percentInt%"
-                                item.isDownloading -> "Downloading..."
-                                else -> "Paused"
-                            },
+                            text = if (hasKnownTotal) "$percentInt%" else "Downloading...",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -987,7 +832,6 @@ private fun DownloadItemCard(
 
                         Text(
                             text = when {
-                                isQueuedForWifi -> if (isWifiConnected) "Starting on Wi-Fi..." else "Waiting for Wi-Fi"
                                 item.status == DownloadStatus.QUEUED -> item.errorReason ?: "Waiting..."
                                 item.isDownloading -> "${formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
                                 else -> "Paused"
@@ -996,129 +840,23 @@ private fun DownloadItemCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
-                    // Per-file Wait for Wi-Fi option chip & Remove action
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .clickable { onToggleWaitForWifi(!item.waitForWifi) }
-                                .border(
-                                    width = 1.dp,
-                                    color = if (item.waitForWifi) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
-                                    shape = RoundedCornerShape(24.dp)
-                                )
-                                .testTag("download_wait_wifi_toggle_${item.id}"),
-                            shape = RoundedCornerShape(24.dp),
-                            color = if (item.waitForWifi) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (item.waitForWifi && !isWifiConnected) Icons.Filled.WifiOff else Icons.Filled.Wifi,
-                                    contentDescription = "Wait for Wi-Fi",
-                                    tint = if (item.waitForWifi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (item.waitForWifi) "Waiting for Wi-Fi • Tap to start" else "Wait for Wi-Fi",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (item.waitForWifi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("download_delete_${item.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Delete download",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                 }
             } else if (isFailed) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Tap retry or queue for Wi-Fi",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable { onToggleWaitForWifi(!item.waitForWifi) }
-                            .border(
-                                width = 1.dp,
-                                color = if (item.waitForWifi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(24.dp)
-                            )
-                            .testTag("download_wait_wifi_toggle_${item.id}"),
-                        shape = RoundedCornerShape(24.dp),
-                        color = if (item.waitForWifi) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Wifi,
-                                contentDescription = "Wait for Wi-Fi",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Wait for Wi-Fi",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Tap retry to restart download",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

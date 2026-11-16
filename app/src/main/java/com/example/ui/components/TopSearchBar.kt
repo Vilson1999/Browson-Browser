@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -149,6 +151,16 @@ fun TopSearchBar(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .shadow(
+                    elevation = if (appTheme.isAmoled) 0.dp else 4.dp,
+                    shape = RoundedCornerShape(28.dp),
+                    spotColor = Color.Black.copy(alpha = if (appTheme.isDark) 0.35f else 0.08f)
+                )
+                .border(
+                    width = if (isError || isFocused || appTheme.isAmoled) 1.5.dp else 1.dp,
+                    color = borderColor,
+                    shape = RoundedCornerShape(28.dp)
+                )
                 .onFocusChanged { focusState ->
                     isFocused = focusState.isFocused
                     onFocusChanged?.invoke(focusState.isFocused)
@@ -181,9 +193,9 @@ fun TopSearchBar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = when {
-                                isError -> Icons.Rounded.ErrorOutline
-                                isValidSite -> Icons.Rounded.Language
-                                else -> Icons.Rounded.Search
+                                isError -> Icons.Filled.ErrorOutline
+                                isValidSite -> Icons.Filled.Language
+                                else -> Icons.Filled.Search
                             },
                             contentDescription = when {
                                 isError -> stringResource(R.string.error_invalid_website)
@@ -219,7 +231,7 @@ fun TopSearchBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Clear,
+                                        imageVector = Icons.Filled.Clear,
                                         contentDescription = stringResource(R.string.action_clear_input),
                                         tint = appTheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -241,7 +253,7 @@ fun TopSearchBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                         contentDescription = stringResource(R.string.action_go),
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp)

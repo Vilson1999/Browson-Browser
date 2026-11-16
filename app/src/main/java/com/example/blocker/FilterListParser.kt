@@ -5,6 +5,14 @@ import java.io.BufferedReader
 import java.io.Reader
 import java.util.Locale
 
+data class SubstringRule(
+    val pattern: String,
+    val thirdPartyOnly: Boolean = false,
+    val typeMask: Int = BlockerResourceType.MASK_ALL,
+    val includeDomains: Set<String> = emptySet(),
+    val excludeDomains: Set<String> = emptySet()
+)
+
 /**
  * Memory-efficient parser & matcher for Hosts files, EasyList/EasyPrivacy, and AdGuard/uBlock filter lists.
  */
@@ -13,8 +21,16 @@ class ParsedFilterBucket {
     val thirdPartyDomains: HashSet<String> = HashSet()
     val popupDomains: HashSet<String> = HashSet()
     val exceptionDomains: HashSet<String> = HashSet()
+    val exceptionSubstrings: ArrayList<String> = ArrayList()
     val urlSubstrings: ArrayList<String> = ArrayList()
     val popupSubstrings: ArrayList<String> = ArrayList()
+    val substringRules: ArrayList<SubstringRule> = ArrayList()
+    val domainTypeMasks: HashMap<String, Int> = HashMap()
+
+    private val seenUrlSubstrings: HashSet<String> = HashSet()
+    private val seenPopupSubstrings: HashSet<String> = HashSet()
+    private val seenExceptionSubstrings: HashSet<String> = HashSet()
+    private val seenRuleKeys: HashSet<String> = HashSet()
 
     var totalRuleCount: Int = 0
         private set
@@ -24,12 +40,48 @@ class ParsedFilterBucket {
         thirdPartyDomains.addAll(other.thirdPartyDomains)
         popupDomains.addAll(other.popupDomains)
         exceptionDomains.addAll(other.exceptionDomains)
-        urlSubstrings.addAll(other.urlSubstrings)
-        popupSubstrings.addAll(other.popupSubstrings)
+
+        other.domainTypeMasks.forEach { (domain, mask) ->
+            val existing = domainTypeMasks[domain]
+            domainTypeMasks[domain] = if (existing == null) mask else (existing or mask)
+        }
+
+        other.exceptionSubstrings.forEach { sub ->
+            if (exceptionSubstrings.size < MAX_SUBSTRING_RULES && seenExceptionSubstrings.add(sub)) {
+                exceptionSubstrings.add(sub)
+            }
+        }
+
+        other.urlSubstrings.forEach { sub ->
+            if (urlSubstrings.size < MAX_SUBSTRING_RULES && seenUrlSubstrings.add(sub)) {
+                urlSubstrings.add(sub)
+            }
+        }
+
+        other.popupSubstrings.forEach { sub ->
+            if (popupSubstrings.size < MAX_SUBSTRING_RULES && seenPopupSubstrings.add(sub)) {
+                popupSubstrings.add(sub)
+            }
+        }
+
+        other.substringRules.forEach { rule ->
+            if (substringRules.size < MAX_SUBSTRING_RULES) {
+                val key = "${rule.pattern}|${rule.thirdPartyOnly}|${rule.typeMask}"
+                if (seenRuleKeys.add(key)) {
+                    substringRules.add(rule)
+                }
+            }
+        }
+
         totalRuleCount += other.totalRuleCount
     }
 
-    fun addDomainRule(domain: String, thirdPartyOnly: Boolean = false, isPopup: Boolean = false) {
+    fun addDomainRule(
+        domain: String,
+        thirdPartyOnly: Boolean = false,
+        isPopup: Boolean = false,
+        typeMask: Int = BlockerResourceType.MASK_ALL
+    ) {
         val clean = normalizeDomain(domain) ?: return
         if (isPopup) {
             popupDomains.add(clean)
@@ -37,6 +89,12 @@ class ParsedFilterBucket {
             thirdPartyDomains.add(clean)
         } else {
             allPartyDomains.add(clean)
+        }
+        if (typeMask != BlockerResourceType.MASK_ALL) {
+            val existing = domainTypeMasks[clean]
+            domainTypeMasks[clean] = if (existing == null) typeMask else (existing or typeMask)
+        } else {
+            domainTypeMasks.remove(clean)
         }
         totalRuleCount++
     }
@@ -47,17 +105,45 @@ class ParsedFilterBucket {
         totalRuleCount++
     }
 
+    fun addExceptionSubstring(pattern: String) {
+        val clean = pattern.trim().lowercase(Locale.US)
+        if (clean.length < 5) return
+        if (exceptionSubstrings.size < MAX_SUBSTRING_RULES && seenExceptionSubstrings.add(clean)) {
+            exceptionSubstrings.add(clean)
+            totalRuleCount++
+        }
+    }
+
     fun addUrlSubstring(pattern: String, isPopup: Boolean = false) {
         val clean = pattern.trim().lowercase(Locale.US)
         if (clean.length < 5) return
         if (isPopup) {
-            if (popupSubstrings.size < MAX_SUBSTRING_RULES) {
+            if (popupSubstrings.size < MAX_SUBSTRING_RULES && seenPopupSubstrings.add(clean)) {
                 popupSubstrings.add(clean)
                 totalRuleCount++
             }
         } else {
-            if (urlSubstrings.size < MAX_SUBSTRING_RULES) {
+            if (urlSubstrings.size < MAX_SUBSTRING_RULES && seenUrlSubstrings.add(clean)) {
                 urlSubstrings.add(clean)
+                totalRuleCount++
+            }
+        }
+    }
+
+    fun addStructuredSubstringRule(rule: SubstringRule) {
+        if (rule.pattern.length < 5) return
+        if (rule.includeDomains.isEmpty() &&
+            rule.excludeDomains.isEmpty() &&
+            !rule.thirdPartyOnly &&
+            rule.typeMask == BlockerResourceType.MASK_ALL
+        ) {
+            addUrlSubstring(rule.pattern, isPopup = false)
+            return
+        }
+        if (substringRules.size < MAX_SUBSTRING_RULES) {
+            val key = "${rule.pattern}|${rule.thirdPartyOnly}|${rule.typeMask}|${rule.includeDomains.size}"
+            if (seenRuleKeys.add(key)) {
+                substringRules.add(rule)
                 totalRuleCount++
             }
         }
@@ -69,11 +155,34 @@ class ParsedFilterBucket {
         isThirdParty: Boolean,
         isPopupContext: Boolean = false
     ): String? {
+        return matches(
+            requestHost = requestHost,
+            requestUrlLower = requestUrlLower,
+            pageHost = "",
+            isThirdParty = isThirdParty,
+            resourceType = BlockerResourceType.OTHER,
+            isPopupContext = isPopupContext
+        )
+    }
+
+    fun matches(
+        requestHost: String,
+        requestUrlLower: String,
+        pageHost: String,
+        isThirdParty: Boolean,
+        resourceType: BlockerResourceType,
+        isPopupContext: Boolean = false
+    ): String? {
         if (requestHost.isBlank()) return null
 
         // Check exception allowlist first
         if (matchesDomainSet(requestHost, exceptionDomains) != null) {
             return null
+        }
+        for (i in 0 until exceptionSubstrings.size) {
+            if (requestUrlLower.contains(exceptionSubstrings[i])) {
+                return null
+            }
         }
 
         if (isPopupContext) {
@@ -84,10 +193,20 @@ class ParsedFilterBucket {
             }
         }
 
-        matchesDomainSet(requestHost, allPartyDomains)?.let { return "||$it^" }
+        matchesDomainSet(requestHost, allPartyDomains)?.let { matched ->
+            val allowedMask = domainTypeMasks[matched] ?: BlockerResourceType.MASK_ALL
+            if (resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0) {
+                return "||$matched^"
+            }
+        }
 
         if (isThirdParty) {
-            matchesDomainSet(requestHost, thirdPartyDomains)?.let { return "||$it^\$third-party" }
+            matchesDomainSet(requestHost, thirdPartyDomains)?.let { matched ->
+                val allowedMask = domainTypeMasks[matched] ?: BlockerResourceType.MASK_ALL
+                if (resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0) {
+                    return "||$matched^\$third-party"
+                }
+            }
         }
 
         if (isThirdParty || !isPopupContext) {
@@ -95,13 +214,33 @@ class ParsedFilterBucket {
                 val sub = urlSubstrings[i]
                 if (requestUrlLower.contains(sub)) return sub
             }
+            for (i in 0 until substringRules.size) {
+                val rule = substringRules[i]
+                if (rule.thirdPartyOnly && !isThirdParty) continue
+                if (resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
+                    continue
+                }
+                if (rule.includeDomains.isNotEmpty()) {
+                    if (pageHost.isBlank() || matchesDomainSet(pageHost, rule.includeDomains) == null) {
+                        continue
+                    }
+                }
+                if (rule.excludeDomains.isNotEmpty() && pageHost.isNotBlank()) {
+                    if (matchesDomainSet(pageHost, rule.excludeDomains) != null) {
+                        continue
+                    }
+                }
+                if (requestUrlLower.contains(rule.pattern)) {
+                    return rule.pattern
+                }
+            }
         }
 
         return null
     }
 
     companion object {
-        private const val MAX_SUBSTRING_RULES = 2500
+        private const val MAX_SUBSTRING_RULES = 4000
 
         private fun matchesDomainSet(host: String, domainSet: Set<String>): String? {
             if (domainSet.isEmpty()) return null
@@ -179,9 +318,18 @@ object FilterListParser {
         if (trimmed.startsWith("@@")) {
             val ruleBody = trimmed.removePrefix("@@").substringBefore('$')
             if (ruleBody.startsWith("||")) {
-                val hostPart = extractAnchoredHost(ruleBody)
-                if (hostPart != null) {
-                    bucket.addExceptionDomain(hostPart)
+                val after = ruleBody.removePrefix("||")
+                val sepIdx = after.indexOfAny(charArrayOf('^', '/', '*', '?'))
+                if (sepIdx < 0 || after.substring(sepIdx) in setOf("^", "^*", "/")) {
+                    val hostPart = extractAnchoredHost(ruleBody)
+                    if (hostPart != null) {
+                        bucket.addExceptionDomain(hostPart)
+                    }
+                } else {
+                    val clean = after.replace("^", "").replace("*", "").trim()
+                    if (clean.length >= 6) {
+                        bucket.addExceptionSubstring(clean)
+                    }
                 }
             }
             return
@@ -192,39 +340,126 @@ object FilterListParser {
         val patternPart = if (dollarIdx >= 0) trimmed.substring(0, dollarIdx) else trimmed
         val optionsPart = if (dollarIdx >= 0) trimmed.substring(dollarIdx + 1).lowercase(Locale.US) else ""
 
-        // Ignore unsupported negated/complex options or pure cosmetic/csp rules
-        if (optionsPart.contains("badfilter") || optionsPart.contains("removeparam")) return
+        // Ignore unsupported modifiers or pure cosmetic/csp rules
+        if (optionsPart.contains("badfilter") || optionsPart.contains("removeparam") || optionsPart.contains("csp=")) return
 
-        val isThirdParty = optionsPart.contains("third-party") || optionsPart.contains("3p")
-        val isPopup = optionsPart.contains("popup")
+        var isThirdParty = false
+        var isPopup = false
+        var typeMask = 0
+        var hasExplicitType = false
+        val includeDomains = HashSet<String>()
+        val excludeDomains = HashSet<String>()
+
+        if (optionsPart.isNotEmpty()) {
+            optionsPart.split(',').forEach { rawOpt ->
+                val opt = rawOpt.trim()
+                when {
+                    opt == "third-party" || opt == "3p" -> isThirdParty = true
+                    opt == "popup" || opt == "popunder" -> isPopup = true
+                    opt == "script" -> {
+                        hasExplicitType = true
+                        typeMask = typeMask or BlockerResourceType.SCRIPT.mask
+                    }
+                    opt == "xmlhttprequest" || opt == "xhr" || opt == "fetch" -> {
+                        hasExplicitType = true
+                        typeMask = typeMask or BlockerResourceType.XHR.mask
+                    }
+                    opt == "image" || opt == "media" -> {
+                        hasExplicitType = true
+                        typeMask = typeMask or BlockerResourceType.IMAGE.mask
+                    }
+                    opt == "stylesheet" || opt == "css" -> {
+                        hasExplicitType = true
+                        typeMask = typeMask or BlockerResourceType.STYLESHEET.mask
+                    }
+                    opt == "subdocument" || opt == "frame" -> {
+                        hasExplicitType = true
+                        typeMask = typeMask or BlockerResourceType.SUBDOCUMENT.mask
+                    }
+                    opt.startsWith("domain=") -> {
+                        opt.removePrefix("domain=").split('|').forEach { d ->
+                            if (d.startsWith("~")) {
+                                ParsedFilterBucket.normalizeDomain(d.removePrefix("~"))?.let { excludeDomains.add(it) }
+                            } else {
+                                ParsedFilterBucket.normalizeDomain(d)?.let { includeDomains.add(it) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val effectiveMask = if (hasExplicitType && typeMask != 0) typeMask else BlockerResourceType.MASK_ALL
 
         // Domain anchor syntax: ||example.com^ or ||example.com/path
         if (patternPart.startsWith("||")) {
             val afterAnchor = patternPart.removePrefix("||")
             val sepIdx = afterAnchor.indexOfAny(charArrayOf('^', '/', '*', '?'))
             if (sepIdx < 0) {
-                bucket.addDomainRule(afterAnchor, thirdPartyOnly = isThirdParty, isPopup = isPopup)
+                if (includeDomains.isEmpty()) {
+                    bucket.addDomainRule(afterAnchor, thirdPartyOnly = isThirdParty, isPopup = isPopup, typeMask = effectiveMask)
+                } else {
+                    bucket.addStructuredSubstringRule(
+                        SubstringRule(
+                            pattern = afterAnchor.lowercase(Locale.US),
+                            thirdPartyOnly = isThirdParty,
+                            typeMask = effectiveMask,
+                            includeDomains = includeDomains,
+                            excludeDomains = excludeDomains
+                        )
+                    )
+                }
                 return
             }
             val host = afterAnchor.substring(0, sepIdx)
             val tail = afterAnchor.substring(sepIdx)
-            if (tail == "^" || tail == "^*" || tail.isEmpty() || tail == "/") {
-                bucket.addDomainRule(host, thirdPartyOnly = isThirdParty, isPopup = isPopup)
+            if ((tail == "^" || tail == "^*" || tail.isEmpty() || tail == "/") && includeDomains.isEmpty()) {
+                bucket.addDomainRule(host, thirdPartyOnly = isThirdParty, isPopup = isPopup, typeMask = effectiveMask)
             } else {
                 // Pattern includes a specific path on the host (e.g. ||example.com/ads/*)
-                val cleanPattern = (host + tail).replace("^", "").replace("*", "")
+                val cleanPattern = (host + tail).replace("^", "").replace("*", "").lowercase(Locale.US)
                 if (cleanPattern.length >= 6 && !cleanPattern.contains('$')) {
-                    bucket.addUrlSubstring(cleanPattern, isPopup = isPopup)
+                    if (isPopup) {
+                        bucket.addUrlSubstring(cleanPattern, isPopup = true)
+                    } else {
+                        bucket.addStructuredSubstringRule(
+                            SubstringRule(
+                                pattern = cleanPattern,
+                                thirdPartyOnly = isThirdParty,
+                                typeMask = effectiveMask,
+                                includeDomains = includeDomains,
+                                excludeDomains = excludeDomains
+                            )
+                        )
+                    }
                 }
             }
             return
         }
 
-        // Generic URL path/substring rule (e.g. /pagead/ or /adservice.)
-        if (!patternPart.startsWith("/") && !patternPart.startsWith("|")) {
-            val clean = patternPart.replace("^", "").replace("*", "").trim()
-            if (clean.length >= 8 && (clean.contains('/') || clean.contains('.'))) {
-                bucket.addUrlSubstring(clean, isPopup = isPopup)
+        // Ignore regex rules like /regex/ while supporting path prefix/substring rules like /pagead/* or /analytics.js
+        val isRegexLike = patternPart.length >= 2 && patternPart.startsWith("/") && patternPart.endsWith("/") &&
+            (patternPart.contains('[') || patternPart.contains('(') || patternPart.contains('\\') || patternPart.contains('+'))
+        if (isRegexLike) return
+
+        // Generic URL path/substring rule (e.g. /pagead/*, /adservice., /gtag/js)
+        if (!patternPart.startsWith("|")) {
+            val clean = patternPart.replace("^", "").replace("*", "").trim().lowercase(Locale.US)
+            val minLen = if (clean.startsWith("/")) 7 else 8
+            if (clean.length >= minLen && (clean.contains('/') || clean.contains('.'))) {
+                if (isPopup) {
+                    bucket.addUrlSubstring(clean, isPopup = true)
+                } else {
+                    bucket.addStructuredSubstringRule(
+                        SubstringRule(
+                            pattern = clean,
+                            thirdPartyOnly = isThirdParty || clean.startsWith("/"),
+                            typeMask = effectiveMask,
+                            includeDomains = includeDomains,
+                            excludeDomains = excludeDomains
+                        )
+                    )
+                }
             }
         }
     }
@@ -288,6 +523,7 @@ object BuiltInBaselineFilters {
                     "googleadservices.com",
                     "adservice.google.com",
                     "pagead2.googlesyndication.com",
+                    "tpc.googlesyndication.com",
                     "ads.yahoo.com",
                     "adnxs.com",
                     "adsrvr.org",
@@ -296,6 +532,7 @@ object BuiltInBaselineFilters {
                     "rubiconproject.com",
                     "openx.net",
                     "criteo.com",
+                    "criteo.net",
                     "outbrain.com",
                     "taboola.com",
                     "amazon-adsystem.com",
@@ -305,9 +542,35 @@ object BuiltInBaselineFilters {
                     "applovin.com",
                     "admob.com",
                     "ads-twitter.com",
-                    "adcolony.com"
+                    "ads.tiktok.com",
+                    "adcolony.com",
+                    "adform.net",
+                    "adroll.com",
+                    "moatads.com",
+                    "serving-sys.com",
+                    "2mdn.net",
+                    "bidvertiser.com",
+                    "buysellads.com",
+                    "carbonads.com",
+                    "chartboost.com",
+                    "inmobi.com",
+                    "vungle.com",
+                    "tapjoy.com",
+                    "zemanta.com"
                 )
                 baseAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+
+                val baseAdPaths = listOf(
+                    "/pagead/js/adsbygoogle.js",
+                    "/pagead/show_ads.js",
+                    "/adserver/",
+                    "/banner_ads/"
+                )
+                baseAdPaths.forEach {
+                    bucket.addStructuredSubstringRule(
+                        SubstringRule(pattern = it, thirdPartyOnly = true)
+                    )
+                }
 
                 if (adMode == AdBlockerMode.EXTREME) {
                     val extremeAdDomains = listOf(
@@ -322,12 +585,16 @@ object BuiltInBaselineFilters {
                         "triplelift.com",
                         "indexexchange.com",
                         "spotxchange.com",
-                        "teads.tv"
+                        "teads.tv",
+                        "3lift.com",
+                        "lijit.com",
+                        "contextweb.com",
+                        "undertone.com",
+                        "sonobi.com"
                     )
                     extremeAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
                     bucket.addUrlSubstring("/pagead/")
-                    bucket.addUrlSubstring("/adserver/")
-                    bucket.addUrlSubstring("/banner_ads/")
+                    bucket.addUrlSubstring("/ads/prebid")
                 }
             }
 
@@ -338,6 +605,10 @@ object BuiltInBaselineFilters {
                     "connect.facebook.net",
                     "pixel.facebook.com",
                     "analytics.twitter.com",
+                    "analytics.tiktok.com",
+                    "bat.bing.com",
+                    "snap.licdn.com",
+                    "sc-static.net",
                     "scorecardresearch.com",
                     "quantserve.com",
                     "hotjar.com",
@@ -354,9 +625,37 @@ object BuiltInBaselineFilters {
                     "demdex.net",
                     "krxd.net",
                     "bluekai.com",
-                    "adsymptotic.com"
+                    "adsymptotic.com",
+                    "fullstory.com",
+                    "mouseflow.com",
+                    "luckyorange.com",
+                    "crazyegg.com",
+                    "imrworldwide.com",
+                    "rlcdn.com",
+                    "liadm.com",
+                    "pippio.com",
+                    "mathtag.com",
+                    "turn.com",
+                    "exelator.com",
+                    "eyeota.net"
                 )
                 trackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+
+                val trackerScriptPaths = listOf(
+                    "/gtag/js",
+                    "/analytics.js",
+                    "/fbevents.js",
+                    "/uwt.js"
+                )
+                trackerScriptPaths.forEach {
+                    bucket.addStructuredSubstringRule(
+                        SubstringRule(
+                            pattern = it,
+                            thirdPartyOnly = true,
+                            typeMask = BlockerResourceType.SCRIPT.mask or BlockerResourceType.XHR.mask
+                        )
+                    )
+                }
             }
 
             BlockerCategory.MALWARE -> {
@@ -370,7 +669,9 @@ object BuiltInBaselineFilters {
                     "cryptoloot.pro",
                     "jsecoin.com",
                     "minero.cc",
-                    "webminepool.com"
+                    "webminepool.com",
+                    "coinerra.com",
+                    "minr.pw"
                 )
                 malwareDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
             }
@@ -389,7 +690,9 @@ object BuiltInBaselineFilters {
                     "trafficjunky.net",
                     "adsterra.com",
                     "onclkds.com",
-                    "pushengage.com"
+                    "pushengage.com",
+                    "popunderjs.com",
+                    "onclickalgo.com"
                 )
                 popupDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true) }
             }

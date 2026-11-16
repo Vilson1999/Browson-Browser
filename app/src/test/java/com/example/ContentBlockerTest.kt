@@ -1,8 +1,11 @@
 package com.example
 
+import android.net.Uri
+import android.webkit.WebResourceRequest
 import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerFilterCatalog
+import com.example.blocker.BlockerResourceType
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.FilterListParser
 import org.junit.Assert.assertEquals
@@ -17,6 +20,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ContentBlockerTest {
+
+    private fun fakeWebResourceRequest(
+        url: String,
+        isMainFrame: Boolean = false,
+        headers: Map<String, String> = emptyMap()
+    ): WebResourceRequest {
+        return object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(url)
+            override fun isForMainFrame(): Boolean = isMainFrame
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = false
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): Map<String, String> = headers
+        }
+    }
 
     @Test
     fun `verify exact filter list URLs match requirements`() {
@@ -61,10 +79,21 @@ class ContentBlockerTest {
             listOf("https://filters.adtidy.org/extension/ublock/filters/3.txt"),
             popupUrls
         )
+
+        // All-lists mode includes all 8 unique catalog sources together
+        val allActive = BlockerFilterCatalog.activeSources(
+            adBlockerEnabled = true,
+            adBlockerMode = AdBlockerMode.NORMAL,
+            trackerEnabled = true,
+            malwareEnabled = true,
+            popupEnabled = true,
+            useAllFilterLists = true
+        )
+        assertEquals(8, allActive.distinctBy { it.url }.size)
     }
 
     @Test
-    fun `verify parser handles hosts, adblock rules, popups, and exceptions`() {
+    fun `verify parser handles hosts, adblock rules, popups, script options, domain scope, and exceptions`() {
         val sampleRules = """
             ! Title: Sample Combined Filter List
             # Hosts entries
@@ -74,8 +103,10 @@ class ContentBlockerTest {
 
             ! Adblock rules
             ||ads.example.com^
-            ||tracker.thirdparty.io^${'$'}third-party
+            ||tracker.thirdparty.io^${'$'}third-party,script
             ||popup.spammer.biz^${'$'}popup
+            /ads/prebid-loader.js${'$'}script
+            ||scoped.tracker.com^${'$'}domain=news.example.com
             @@||safe.ads.example.com^
             example.org##.ad-banner
         """.trimIndent()
@@ -100,12 +131,56 @@ class ContentBlockerTest {
             bucket.matches("safe.ads.example.com", "https://safe.ads.example.com/ok.js", isThirdParty = true)
         )
 
-        // Third-party only rule blocks third-party but allows first-party
+        // Third-party + script rule blocks third-party scripts, allows images & first-party
         assertNotNull(
-            bucket.matches("tracker.thirdparty.io", "https://tracker.thirdparty.io/t.js", isThirdParty = true)
+            bucket.matches(
+                requestHost = "tracker.thirdparty.io",
+                requestUrlLower = "https://tracker.thirdparty.io/t.js",
+                pageHost = "news.example.com",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNull(
+            bucket.matches(
+                requestHost = "tracker.thirdparty.io",
+                requestUrlLower = "https://tracker.thirdparty.io/pixel.png",
+                pageHost = "news.example.com",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.IMAGE
+            )
         )
         assertNull(
             bucket.matches("tracker.thirdparty.io", "https://tracker.thirdparty.io/t.js", isThirdParty = false)
+        )
+
+        // Path-anchored rule and domain= scoping
+        assertNotNull(
+            bucket.matches(
+                requestHost = "cdn.other.com",
+                requestUrlLower = "https://cdn.other.com/ads/prebid-loader.js",
+                pageHost = "news.example.com",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            bucket.matches(
+                requestHost = "scoped.tracker.com",
+                requestUrlLower = "https://scoped.tracker.com/collect",
+                pageHost = "news.example.com",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.XHR
+            )
+        )
+        assertNull(
+            bucket.matches(
+                requestHost = "scoped.tracker.com",
+                requestUrlLower = "https://scoped.tracker.com/collect",
+                pageHost = "other-site.org",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.XHR
+            )
         )
 
         // Popup rule matches in popup context
@@ -174,5 +249,92 @@ class ContentBlockerTest {
         // Restore defaults
         ContentBlockerEngine.setAdBlockerEnabled(true)
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+    }
+
+    @Test
+    fun `verify WebResourceRequest interception returns MIME-matched responses and respects main frame`() {
+        ContentBlockerEngine.setAdBlockerEnabled(true)
+        ContentBlockerEngine.setTrackerBlockerEnabled(true)
+
+        // Main frame request is not blocked by subresource interceptor
+        val mainFrameReq = fakeWebResourceRequest(
+            url = "https://news.example.com/article",
+            isMainFrame = true
+        )
+        assertNull(ContentBlockerEngine.shouldInterceptWebResource(mainFrameReq, "https://news.example.com"))
+
+        // Tracking script returns application/javascript with CORS header
+        val scriptReq = fakeWebResourceRequest(
+            url = "https://connect.facebook.net/en_US/fbevents.js",
+            headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to "https://shop.example.com/")
+        )
+        val scriptResp = ContentBlockerEngine.shouldInterceptWebResource(scriptReq, "")
+        assertNotNull(scriptResp)
+        assertEquals("application/javascript", scriptResp?.mimeType)
+        assertEquals(200, scriptResp?.statusCode)
+        assertEquals("*", scriptResp?.responseHeaders?.get("Access-Control-Allow-Origin"))
+
+        // Ad tracking pixel image returns 1x1 transparent GIF
+        val imgReq = fakeWebResourceRequest(
+            url = "https://pixel.facebook.com/tr?id=12345",
+            headers = mapOf("Sec-Fetch-Dest" to "image")
+        )
+        val imgResp = ContentBlockerEngine.shouldInterceptWebResource(imgReq, "https://shop.example.com/")
+        assertNotNull(imgResp)
+        assertEquals("image/gif", imgResp?.mimeType)
+
+        // Legitimate first-party script is allowed through
+        val cleanReq = fakeWebResourceRequest(
+            url = "https://shop.example.com/assets/app.js",
+            headers = mapOf("Sec-Fetch-Dest" to "script")
+        )
+        assertNull(ContentBlockerEngine.shouldInterceptWebResource(cleanReq, "https://shop.example.com/"))
+    }
+
+    @Test
+    fun `verify uploaded custom filter lists can be imported, toggled, and removed`() {
+        ContentBlockerEngine.setAdBlockerEnabled(true)
+        val custom = ContentBlockerEngine.importCustomFilterListText(
+            name = "my_custom_ads.txt",
+            content = """
+                ! Custom Uploaded List
+                ||uploaded-ad-network.example^
+                0.0.0.0 custom-tracker-host.invalid
+            """.trimIndent(),
+            category = BlockerCategory.ADS
+        )
+
+        assertTrue(custom.ruleCount >= 2)
+        assertNotNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://cdn.uploaded-ad-network.example/banner.js",
+                pageUrl = "https://example.org"
+            )
+        )
+
+        // Disabling custom list stops blocking its rules
+        ContentBlockerEngine.setCustomFilterListEnabled(custom.id, false)
+        assertNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://cdn.uploaded-ad-network.example/banner.js",
+                pageUrl = "https://example.org"
+            )
+        )
+
+        // Re-enabling and then removing
+        ContentBlockerEngine.setCustomFilterListEnabled(custom.id, true)
+        assertNotNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://custom-tracker-host.invalid/hit",
+                pageUrl = "https://example.org"
+            )
+        )
+        ContentBlockerEngine.removeCustomFilterList(custom.id)
+        assertNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://custom-tracker-host.invalid/hit",
+                pageUrl = "https://example.org"
+            )
+        )
     }
 }

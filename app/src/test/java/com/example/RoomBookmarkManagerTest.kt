@@ -205,28 +205,4 @@ class RoomBookmarkManagerTest {
         }
         assertFalse(viewModel.uiState.value.bookmarks.any { it.id == savedBookmark.id })
     }
-
-    @Test
-    fun `query bookmarks by folder search text and url lookup`() = runBlocking {
-        repository.saveBookmarks(
-            listOf(
-                BookmarkItem("q-1", "Android Jetpack", "https://developer.android.com/jetpack", folderId = "folder-tools", folderName = "Work & Tools", timestamp = 100L),
-                BookmarkItem("q-2", "Kotlin Coroutines", "https://kotlinlang.org/docs/coroutines-overview.html", folderId = "folder-reading", folderName = "Reading List", timestamp = 200L)
-            )
-        )
-
-        val readingItems = repository.observeBookmarksByFolder("folder-reading").first()
-        assertEquals(1, readingItems.size)
-        assertEquals("q-2", readingItems.first().id)
-
-        val searchHits = repository.searchBookmarks("Jetpack").first()
-        assertEquals(1, searchHits.size)
-        assertEquals("q-1", searchHits.first().id)
-
-        assertTrue(repository.observeIsBookmarked("https://developer.android.com/jetpack").first())
-        assertEquals("q-1", repository.getBookmarkByUrl("https://developer.android.com/jetpack")?.id)
-
-        repository.deleteBookmarkByUrl("https://developer.android.com/jetpack")
-        assertFalse(repository.observeIsBookmarked("https://developer.android.com/jetpack").first())
-    }
 }
