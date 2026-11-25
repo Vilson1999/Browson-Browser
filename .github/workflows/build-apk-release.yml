@@ -34,11 +34,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Set up JDK 21 LTS (Temurin)
+      - name: Set up Latest JDK 25 LTS (Temurin)
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - name: Set up Latest Gradle (9.9.2)
         uses: gradle/actions/setup-gradle@v6
@@ -86,21 +86,27 @@ jobs:
       - name: Run unit tests
         run: |
           ROBO_DIR="$HOME/.robolectric-deps"
+          ROBO_REL_DIR="org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
           ROBO_JAR="android-all-instrumented-16-robolectric-13921718-i7.jar"
-          mkdir -p "$ROBO_DIR"
+          mkdir -p "$ROBO_DIR/$ROBO_REL_DIR"
           if [ ! -s "$ROBO_DIR/$ROBO_JAR" ]; then
             curl -fL --retry 5 --retry-delay 3 \
-              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7/$ROBO_JAR" \
+              "https://maven-central.storage-download.googleapis.com/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || \
             curl -fL --retry 5 --retry-delay 5 \
-              "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7/$ROBO_JAR" \
+              "https://repo.maven.apache.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
+              -o "$ROBO_DIR/$ROBO_JAR" || \
+            curl -fL --retry 5 --retry-delay 5 \
+              "https://repo1.maven.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || rm -f "$ROBO_DIR/$ROBO_JAR"
           fi
           ROBO_ARGS=""
           if [ -s "$ROBO_DIR/$ROBO_JAR" ]; then
+            ln -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR" 2>/dev/null || \
+              cp -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR"
             ROBO_ARGS="-Drobolectric.offline=true -Drobolectric.dependency.dir=$ROBO_DIR"
           fi
-          if ! ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace $ROBO_ARGS; then
+          if ! ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain $ROBO_ARGS; then
             echo "=== Failed test summary ==="
             grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
             exit 1
