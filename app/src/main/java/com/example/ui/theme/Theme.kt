@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.example.ui.ThemeMode
 
@@ -96,6 +97,7 @@ fun BrowsonTheme(
     wallpaperStyle: String = "mesh_prism",
     customPrimaryHex: Long? = null,
     customIconBgHex: Long? = null,
+    useTopBarForStatusBar: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -269,14 +271,14 @@ fun BrowsonTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                val activeStatusColor = if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
                 @Suppress("DEPRECATION")
-                window.statusBarColor = appThemeColors.searchBarBg.toArgb()
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = appThemeColors.toolbarBg.toArgb()
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
                 val insetsController = WindowCompat.getInsetsController(window, view)
-                val lightThemeContent = !isDark && resolvedGradient == null
-                insetsController.isAppearanceLightStatusBars = lightThemeContent
-                insetsController.isAppearanceLightNavigationBars = lightThemeContent
+                insetsController.isAppearanceLightStatusBars = ColorUtils.calculateLuminance(activeStatusColor.toArgb()) > 0.5
+                insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(appThemeColors.toolbarBg.toArgb()) > 0.5
             }
         }
     }

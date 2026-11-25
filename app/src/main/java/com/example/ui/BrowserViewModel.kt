@@ -1,6 +1,10 @@
 package com.example.ui
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
+import com.example.dns.CustomDnsServer
+import com.example.dns.CustomDnsStore
+import com.example.dns.CustomDnsValidator
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
@@ -89,6 +93,8 @@ data class BrowserUiState(
     val readerModeActive: Boolean = false,
     val clearCacheTrigger: Int = 0,
     val dnsProvider: DnsProvider = DnsProvider.ADGUARD,
+    val customDnsServers: List<CustomDnsServer> = emptyList(),
+    val activeCustomDnsId: String? = null,
     val safeBrowsingEnabled: Boolean = true,
     val httpsOnlyMode: Boolean = false,
     val adsBlockedCount: Int = 0,
@@ -97,8 +103,17 @@ data class BrowserUiState(
     val lastResolvedIp: String? = null,
     val lastDnsLatencyMs: Long = 0L,
     val navigationTriggerId: Long = 0L,
-    val webCommand: Pair<Long, String>? = null
-)
+    val webCommand: Pair<Long, String>? = null,
+    val hideBarsOnScroll: Boolean = true,
+    val areWebBarsVisible: Boolean = true,
+    val tabPreviews: Map<String, Bitmap> = emptyMap()
+) {
+    val activeCustomDns: CustomDnsServer?
+        get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
+
+    val activeDnsLabel: String
+        get() = activeCustomDns?.name ?: dnsProvider.label
+}
 
 class BrowserViewModel : ViewModel() {
 
@@ -168,7 +183,9 @@ class BrowserViewModel : ViewModel() {
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(updateTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
                 readerModeActive = false,
-                navigationTriggerId = state.navigationTriggerId + 1
+                areWebBarsVisible = true,
+                navigationTriggerId = state.navigationTriggerId + 1,
+                tabPreviews = state.tabPreviews - state.activeTabId
             )
         }
     }
@@ -218,8 +235,10 @@ class BrowserViewModel : ViewModel() {
                 canGoBack = false,
                 canGoForward = false,
                 readerModeActive = false,
+                areWebBarsVisible = true,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(resetTab),
-                incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs
+                incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
+                tabPreviews = state.tabPreviews - state.activeTabId
             )
         }
     }
@@ -655,6 +674,7 @@ class BrowserViewModel : ViewModel() {
                 isViewingWeb = false,
                 currentUrl = "",
                 searchInput = "",
+                areWebBarsVisible = true,
                 showTabsSheet = false,
                 showMenuSheet = false
             )
@@ -675,6 +695,7 @@ class BrowserViewModel : ViewModel() {
                 isViewingWeb = !tab.isHome,
                 currentUrl = tab.url,
                 searchInput = tab.url,
+                areWebBarsVisible = true,
                 navigationTriggerId = it.navigationTriggerId + 1,
                 showTabsSheet = false
             )
@@ -683,6 +704,8 @@ class BrowserViewModel : ViewModel() {
 
     fun closeTab(tabId: String) {
         _uiState.update { state ->
+            val staleClosedId = state.lastClosedTab?.id?.takeIf { it != tabId }
+            val prunedPreviews = if (staleClosedId != null) state.tabPreviews - staleClosedId else state.tabPreviews
             if (state.isIncognitoMode) {
                 val closed = state.incognitoTabs.firstOrNull { it.id == tabId }
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
@@ -692,7 +715,8 @@ class BrowserViewModel : ViewModel() {
                     activeTabId = nextActive,
                     isIncognitoMode = remaining.isNotEmpty(),
                     lastClosedTab = closed,
-                    showClosedTabPopup = closed != null
+                    showClosedTabPopup = closed != null,
+                    tabPreviews = prunedPreviews
                 )
             } else {
                 val closed = state.tabs.firstOrNull { it.id == tabId }
@@ -707,7 +731,8 @@ class BrowserViewModel : ViewModel() {
                         currentUrl = "",
                         webPageTitle = "New Tab",
                         lastClosedTab = closed,
-                        showClosedTabPopup = closed != null
+                        showClosedTabPopup = closed != null,
+                        tabPreviews = prunedPreviews
                     )
                 } else {
                     val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
@@ -718,7 +743,8 @@ class BrowserViewModel : ViewModel() {
                         isViewingWeb = activeTab?.isHome == false,
                         currentUrl = activeTab?.url ?: "",
                         lastClosedTab = closed,
-                        showClosedTabPopup = closed != null
+                        showClosedTabPopup = closed != null,
+                        tabPreviews = prunedPreviews
                     )
                 }
             }
@@ -736,13 +762,29 @@ class BrowserViewModel : ViewModel() {
                 isViewingWeb = !closed.isHome,
                 currentUrl = closed.url,
                 webPageTitle = closed.title,
+                areWebBarsVisible = true,
                 lastClosedTab = null,
                 showClosedTabPopup = false
             )
         }
     }
 
-    fun dismissClosedTabPopup() = _uiState.update { it.copy(showClosedTabPopup = false) }
+    fun dismissClosedTabPopup() = _uiState.update { state ->
+        val closedId = state.lastClosedTab?.id
+        val isStillOpen = closedId != null && (state.tabs.any { it.id == closedId } || state.incognitoTabs.any { it.id == closedId })
+        state.copy(
+            showClosedTabPopup = false,
+            lastClosedTab = null,
+            tabPreviews = if (closedId != null && !isStillOpen) state.tabPreviews - closedId else state.tabPreviews
+        )
+    }
+
+    fun updateTabPreview(tabId: String, preview: Bitmap) {
+        if (tabId.isBlank()) return
+        _uiState.update { state ->
+            state.copy(tabPreviews = state.tabPreviews + (tabId to preview))
+        }
+    }
 
     // Settings & Preferences
     fun setThemeMode(mode: ThemeMode) = _uiState.update { it.copy(themeMode = mode) }
@@ -769,6 +811,13 @@ class BrowserViewModel : ViewModel() {
     fun setShowSpeedDialsOnHome(show: Boolean) = _uiState.update { it.copy(showSpeedDialsOnHome = show) }
     fun setShowBookmarksOnHome(show: Boolean) = _uiState.update { it.copy(showBookmarksOnHome = show) }
     fun setShowRecentOnHome(show: Boolean) = _uiState.update { it.copy(showRecentOnHome = show) }
+    fun setHideBarsOnScroll(hide: Boolean) = _uiState.update {
+        it.copy(hideBarsOnScroll = hide, areWebBarsVisible = if (!hide) true else it.areWebBarsVisible)
+    }
+    fun setWebBarsVisible(visible: Boolean) = _uiState.update { state ->
+        val resolved = if (state.hideBarsOnScroll) visible else true
+        if (state.areWebBarsVisible == resolved) state else state.copy(areWebBarsVisible = resolved)
+    }
     fun toggleDesktopMode() = _uiState.update { it.copy(desktopMode = !it.desktopMode) }
     fun setDesktopMode(enabled: Boolean) = _uiState.update { it.copy(desktopMode = enabled) }
     fun setJavaScriptEnabled(enabled: Boolean) = _uiState.update { it.copy(javaScriptEnabled = enabled) }
@@ -779,10 +828,76 @@ class BrowserViewModel : ViewModel() {
     fun toggleFullscreen() = _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
     fun requestFindInPage(show: Boolean = true) = _uiState.update { it.copy(findInPageRequested = show) }
     fun toggleReaderMode() = _uiState.update { it.copy(readerModeActive = !it.readerModeActive) }
+    fun loadPersistedDnsSettings() {
+        if (!CustomDnsStore.isInitialized()) return
+        val savedServers = CustomDnsStore.loadCustomServers()
+        val savedActiveId = CustomDnsStore.loadActiveCustomId()?.takeIf { id ->
+            savedServers.any { it.id == id }
+        }
+        val savedProvider = CustomDnsStore.loadProvider()
+        WebViewDnsResolver.clearCache()
+        _uiState.update {
+            it.copy(
+                dnsProvider = savedProvider,
+                customDnsServers = savedServers,
+                activeCustomDnsId = savedActiveId
+            )
+        }
+    }
+
     fun setDnsProvider(provider: DnsProvider) {
         WebViewDnsResolver.clearCache()
-        _uiState.update { it.copy(dnsProvider = provider) }
+        CustomDnsStore.saveProvider(provider)
+        CustomDnsStore.saveActiveCustomId(null)
+        _uiState.update { it.copy(dnsProvider = provider, activeCustomDnsId = null) }
     }
+
+    fun addCustomDns(name: String, address: String, forceDoh: Boolean? = null): Result<CustomDnsServer> {
+        val parsed = CustomDnsValidator.parseAndValidate(name, address, forceDoh)
+        val newServer = parsed.getOrElse { return Result.failure(it) }
+        val existing = _uiState.value.customDnsServers.firstOrNull {
+            it.address.equals(newServer.address, ignoreCase = true)
+        }
+        val finalServer = existing?.copy(name = if (name.isNotBlank()) newServer.name else existing.name) ?: newServer
+        WebViewDnsResolver.clearCache()
+        _uiState.update { state ->
+            val updatedList = if (existing != null) {
+                state.customDnsServers.map { if (it.id == existing.id) finalServer else it }
+            } else {
+                listOf(finalServer) + state.customDnsServers
+            }
+            CustomDnsStore.saveCustomServers(updatedList)
+            CustomDnsStore.saveActiveCustomId(finalServer.id)
+            state.copy(
+                customDnsServers = updatedList,
+                activeCustomDnsId = finalServer.id
+            )
+        }
+        return Result.success(finalServer)
+    }
+
+    fun selectCustomDns(id: String) {
+        val exists = _uiState.value.customDnsServers.any { it.id == id }
+        if (!exists) return
+        WebViewDnsResolver.clearCache()
+        CustomDnsStore.saveActiveCustomId(id)
+        _uiState.update { it.copy(activeCustomDnsId = id) }
+    }
+
+    fun removeCustomDns(id: String) {
+        WebViewDnsResolver.clearCache()
+        _uiState.update { state ->
+            val updated = state.customDnsServers.filterNot { it.id == id }
+            val nextActive = if (state.activeCustomDnsId == id) null else state.activeCustomDnsId
+            CustomDnsStore.saveCustomServers(updated)
+            CustomDnsStore.saveActiveCustomId(nextActive)
+            state.copy(
+                customDnsServers = updated,
+                activeCustomDnsId = nextActive
+            )
+        }
+    }
+
     fun setSafeBrowsingEnabled(enabled: Boolean) = _uiState.update { it.copy(safeBrowsingEnabled = enabled) }
     fun setHttpsOnlyMode(enabled: Boolean) = _uiState.update { it.copy(httpsOnlyMode = enabled) }
     fun incrementAdsBlocked() = _uiState.update { it.copy(adsBlockedCount = it.adsBlockedCount + 1) }
@@ -798,6 +913,7 @@ class BrowserViewModel : ViewModel() {
                 historyItems = emptyList(),
                 adsBlockedCount = 0,
                 dnsBlockedCount = 0,
+                tabPreviews = emptyMap(),
                 clearCacheTrigger = it.clearCacheTrigger + 1
             )
         }
@@ -805,6 +921,8 @@ class BrowserViewModel : ViewModel() {
 
     fun resetAllSettings() {
         WebViewDnsResolver.clearCache()
+        CustomDnsStore.saveProvider(DnsProvider.ADGUARD)
+        CustomDnsStore.saveActiveCustomId(null)
         _uiState.update {
             it.copy(
                 themeMode = ThemeMode.SYSTEM,
@@ -821,11 +939,14 @@ class BrowserViewModel : ViewModel() {
                 showSpeedDialsOnHome = true,
                 showBookmarksOnHome = true,
                 showRecentOnHome = true,
+                hideBarsOnScroll = true,
+                areWebBarsVisible = true,
                 desktopMode = false,
                 javaScriptEnabled = true,
                 blockThirdPartyCookies = true,
                 adBlockEnabled = true,
                 dnsProvider = DnsProvider.ADGUARD,
+                activeCustomDnsId = null,
                 safeBrowsingEnabled = true,
                 httpsOnlyMode = false,
                 forceDarkWeb = false,

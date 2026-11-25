@@ -74,7 +74,7 @@ fun BottomToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(60.dp)
+                .height(48.dp)
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
@@ -90,7 +90,7 @@ fun BottomToolbar(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.nav_back),
                             tint = if (canGoBack) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(25.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -103,7 +103,7 @@ fun BottomToolbar(
                             Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = stringResource(R.string.nav_forward),
                             tint = if (canGoForward) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(25.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -115,7 +115,7 @@ fun BottomToolbar(
                             Icons.Filled.Home,
                             contentDescription = stringResource(R.string.nav_home),
                             tint = if (isMaterialUi) appTheme.primary else iconColor,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(23.dp)
                         )
                     }
 
@@ -125,12 +125,12 @@ fun BottomToolbar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .border(2.dp, iconColor, RoundedCornerShape(6.dp)),
+                                .size(21.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .border(1.8.dp, iconColor, RoundedCornerShape(5.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(tabsCount.toString(), fontSize = 12.sp, fontWeight = FontWeight.Black, color = iconColor)
+                            Text(tabsCount.toString(), fontSize = 11.sp, fontWeight = FontWeight.Black, color = iconColor)
                         }
                     }
 
@@ -140,16 +140,16 @@ fun BottomToolbar(
                     ) {
                         if (isMaterialUi) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = appTheme.primary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = appTheme.primary, modifier = Modifier.size(22.dp))
+                                    Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = appTheme.primary, modifier = Modifier.size(19.dp))
                                 }
                             }
                         } else {
-                            Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = iconColor, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = iconColor, modifier = Modifier.size(23.dp))
                         }
                     }
 
@@ -167,7 +167,7 @@ fun BottomToolbar(
                             appTheme.isDark -> Color(0xFF90CAF9)
                             else -> Color(0xFFF59E0B)
                         }
-                        Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(25.dp))
+                        Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(22.dp))
                     }
 
                     else -> {
@@ -176,7 +176,7 @@ fun BottomToolbar(
                             onClick = { onToolAction(toolId) },
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_$toolId")
                         ) {
-                            Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(25.dp))
+                            Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(22.dp))
                         }
                     }
                 }

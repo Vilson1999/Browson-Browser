@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -7,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,7 +40,6 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
@@ -64,7 +65,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,7 +98,8 @@ fun TabsBottomSheet(
     onDismissClosedTabPopup: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    isDarkTheme: Boolean = isSystemInDarkTheme()
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    tabPreviews: Map<String, Bitmap> = emptyMap()
 ) {
     val activeList = if (isIncognitoMode) incognitoTabs else tabs
     val listState = rememberLazyListState()
@@ -170,6 +175,7 @@ fun TabsBottomSheet(
                                     tab = tab,
                                     isSelected = tab.id == activeTabId,
                                     cardWidth = cardWidth,
+                                    previewBitmap = tabPreviews[tab.id],
                                     onClick = { onSelectTab(tab.id) },
                                     onClose = { onCloseTab(tab.id) },
                                     modifier = Modifier.testTag("tab_poster_${tab.id}")
@@ -311,6 +317,7 @@ private fun TabPosterView(
     tab: BrowserTab,
     isSelected: Boolean,
     cardWidth: Dp,
+    previewBitmap: Bitmap?,
     onClick: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -407,7 +414,11 @@ private fun TabPosterView(
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    if (tab.isHome || tab.url.isBlank()) HomeScreenPreview() else WebsitePreview(tab = tab)
+                    if (tab.isHome || tab.url.isBlank()) {
+                        HomeScreenPreview()
+                    } else {
+                        WebsitePreview(tab = tab, previewBitmap = previewBitmap)
+                    }
                 }
             }
         }
@@ -440,41 +451,72 @@ private fun HomeScreenPreview() {
 }
 
 @Composable
-private fun WebsitePreview(tab: BrowserTab) {
+private fun WebsitePreview(
+    tab: BrowserTab,
+    previewBitmap: Bitmap? = null
+) {
     val domain = extractDomain(tab.url).ifBlank { tab.title }
-    Column(
-        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).padding(6.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Surface(modifier = Modifier.fillMaxWidth().height(15.dp), shape = RoundedCornerShape(7.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Row(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(8.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(domain, fontSize = 7.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+    if (previewBitmap != null) {
+        val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .testTag("tab_preview_page_${tab.id}")
         ) {
-            FaviconImage(
-                url = faviconForUrl(tab.url),
-                contentDescription = null,
-                fallbackText = tab.title,
-                fallbackColor = Color.Transparent,
-                iconSize = 24.dp,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)),
-                fallback = {
-                    Icon(Icons.Filled.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = "${tab.title.ifBlank { domain }} page preview",
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("tab_preview_image_${tab.id}")
             )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(tab.title.ifEmpty { domain }, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Box(modifier = Modifier.fillMaxWidth(0.9f).height(3.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))
-            Box(modifier = Modifier.fillMaxWidth(0.6f).height(3.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(2.dp)))
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(8.dp)
+                .testTag("tab_preview_page_${tab.id}"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                FaviconImage(
+                    url = faviconForUrl(tab.url),
+                    contentDescription = null,
+                    fallbackText = tab.title,
+                    fallbackColor = Color.Transparent,
+                    iconSize = 26.dp,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)),
+                    fallback = {
+                        Icon(
+                            Icons.Filled.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = tab.title.ifEmpty { domain },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }

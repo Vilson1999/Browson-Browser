@@ -37,9 +37,9 @@ val AmoledPrimary = Color(0xFFFF334B)
 val AmoledSecondary = Color(0xFF00E676)
 
 // Component-specific theme colors
-val SearchBarBgLight = Color(0xCCFFFFFF)
-val SearchBarBgDark = Color(0xE6000000)
-val SearchBarBgAmoled = Color(0xE6000000)
+val SearchBarBgLight = Color(0xFFFFFFFF)
+val SearchBarBgDark = Color(0xFF161922)
+val SearchBarBgAmoled = Color(0xFF000000)
 
 val SearchBarOutlineLight = Color(0xFFE2E8F0)
 val SearchBarOutlineDark = Color(0xFF2C3342)

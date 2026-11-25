@@ -137,7 +137,7 @@ object ContentBlockerEngine {
                 malwareBlockerEnabled = p.getBoolean(KEY_MALWARE_ENABLED, true),
                 popupBlockerEnabled = p.getBoolean(KEY_POPUP_ENABLED, true),
                 autoUpdateFilters = p.getBoolean(KEY_AUTO_UPDATE, true),
-                useAllFilterLists = p.getBoolean(KEY_USE_ALL_FILTERS, true),
+                useAllFilterLists = p.getBoolean(KEY_USE_ALL_FILTERS, false),
                 lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L),
                 customFilterLists = savedCustomLists
             )

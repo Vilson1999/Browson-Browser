@@ -6,11 +6,15 @@ enum class AdBlockerMode(
 ) {
     NORMAL(
         label = "Normal",
-        subtitle = "EasyList + AdGuard Filter 11"
+        subtitle = "EasyList"
+    ),
+    HIGH(
+        label = "High",
+        subtitle = "EasyList + uBlock"
     ),
     EXTREME(
         label = "Extreme",
-        subtitle = "AdGuard Base Filter 2 + Filter 11"
+        subtitle = "uBlock + EasyList + AdGuard"
     )
 }
 
@@ -31,6 +35,7 @@ data class FilterListSource(
 
 object BlockerFilterCatalog {
     const val URL_EASYLIST = "https://easylist.to/easylist/easylist.txt"
+    const val URL_UBLOCK_FILTERS = "https://ublockorigin.github.io/uAssets/filters/filters.txt"
     const val URL_ADGUARD_MOBILE_11 = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
     const val URL_ADGUARD_EXTREME_2 = "https://filters.adtidy.org/extension/chromium/filters/2.txt"
     const val URL_EASYPRIVACY = "https://easylist.to/easylist/easyprivacy.txt"
@@ -39,38 +44,47 @@ object BlockerFilterCatalog {
     const val URL_ADGUARD_MALWARE_4 = "https://filters.adtidy.org/extension/ublock/filters/4.txt"
     const val URL_ADGUARD_POPUPS_3 = "https://filters.adtidy.org/extension/ublock/filters/3.txt"
 
-    val AD_NORMAL_SOURCES = listOf(
-        FilterListSource(
-            id = "ad_easylist",
-            name = "EasyList",
-            url = URL_EASYLIST,
-            category = BlockerCategory.ADS,
-            adMode = AdBlockerMode.NORMAL
-        ),
-        FilterListSource(
-            id = "ad_filter_11_normal",
-            name = "AdGuard Filter 11",
-            url = URL_ADGUARD_MOBILE_11,
-            category = BlockerCategory.ADS,
-            adMode = AdBlockerMode.NORMAL
-        )
+    private val SOURCE_EASYLIST = FilterListSource(
+        id = "ad_easylist",
+        name = "EasyList",
+        url = URL_EASYLIST,
+        category = BlockerCategory.ADS,
+        adMode = AdBlockerMode.NORMAL
     )
 
+    private val SOURCE_UBLOCK = FilterListSource(
+        id = "ad_ublock_filters",
+        name = "uBlock Origin Filters",
+        url = URL_UBLOCK_FILTERS,
+        category = BlockerCategory.ADS,
+        adMode = AdBlockerMode.HIGH
+    )
+
+    private val SOURCE_ADGUARD_BASE_2 = FilterListSource(
+        id = "ad_filter_2_extreme",
+        name = "AdGuard Base Filter",
+        url = URL_ADGUARD_EXTREME_2,
+        category = BlockerCategory.ADS,
+        adMode = AdBlockerMode.EXTREME
+    )
+
+    private val SOURCE_ADGUARD_MOBILE_11 = FilterListSource(
+        id = "ad_filter_11_extreme",
+        name = "AdGuard Mobile Ads Filter",
+        url = URL_ADGUARD_MOBILE_11,
+        category = BlockerCategory.ADS,
+        adMode = AdBlockerMode.EXTREME
+    )
+
+    val AD_NORMAL_SOURCES = listOf(SOURCE_EASYLIST)
+
+    val AD_HIGH_SOURCES = listOf(SOURCE_EASYLIST, SOURCE_UBLOCK)
+
     val AD_EXTREME_SOURCES = listOf(
-        FilterListSource(
-            id = "ad_filter_2_extreme",
-            name = "AdGuard Chromium Filter 2",
-            url = URL_ADGUARD_EXTREME_2,
-            category = BlockerCategory.ADS,
-            adMode = AdBlockerMode.EXTREME
-        ),
-        FilterListSource(
-            id = "ad_filter_11_extreme",
-            name = "AdGuard Filter 11",
-            url = URL_ADGUARD_MOBILE_11,
-            category = BlockerCategory.ADS,
-            adMode = AdBlockerMode.EXTREME
-        )
+        SOURCE_UBLOCK,
+        SOURCE_EASYLIST,
+        SOURCE_ADGUARD_BASE_2,
+        SOURCE_ADGUARD_MOBILE_11
     )
 
     val TRACKER_SOURCES = listOf(
@@ -115,6 +129,7 @@ object BlockerFilterCatalog {
     fun sourcesForAdMode(mode: AdBlockerMode): List<FilterListSource> {
         return when (mode) {
             AdBlockerMode.NORMAL -> AD_NORMAL_SOURCES
+            AdBlockerMode.HIGH -> AD_HIGH_SOURCES
             AdBlockerMode.EXTREME -> AD_EXTREME_SOURCES
         }
     }
@@ -130,7 +145,7 @@ object BlockerFilterCatalog {
         val result = mutableListOf<FilterListSource>()
         if (adBlockerEnabled) {
             if (useAllFilterLists) {
-                result += (AD_NORMAL_SOURCES + AD_EXTREME_SOURCES).distinctBy { it.url }
+                result += (AD_NORMAL_SOURCES + AD_HIGH_SOURCES + AD_EXTREME_SOURCES).distinctBy { it.url }
             } else {
                 result += sourcesForAdMode(adBlockerMode)
             }
@@ -143,6 +158,7 @@ object BlockerFilterCatalog {
 
     val ALL_UNIQUE_SOURCES: List<FilterListSource> = (
         AD_NORMAL_SOURCES +
+            AD_HIGH_SOURCES +
             AD_EXTREME_SOURCES +
             TRACKER_SOURCES +
             MALWARE_SOURCES +
@@ -188,7 +204,7 @@ data class BlockerSettingsState(
     val malwareBlockerEnabled: Boolean = true,
     val popupBlockerEnabled: Boolean = true,
     val autoUpdateFilters: Boolean = true,
-    val useAllFilterLists: Boolean = true,
+    val useAllFilterLists: Boolean = false,
     val isSyncing: Boolean = false,
     val totalRulesLoaded: Int = 0,
     val adsRulesCount: Int = 0,

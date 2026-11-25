@@ -7,6 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -15,9 +25,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.blocker.ContentBlockerEngine
+import com.example.dns.CustomDnsStore
 import com.example.model.BookmarkItem
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
@@ -44,6 +57,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ContentBlockerEngine.init(applicationContext)
+        CustomDnsStore.init(applicationContext)
+        viewModel.loadPersistedDnsSettings()
+        viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
         enableEdgeToEdge()
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,8 +87,10 @@ class MainActivity : ComponentActivity() {
                         if (next && uiState.incognitoTabs.isEmpty()) viewModel.addNewTab(true) else viewModel.setIncognitoMode(next)
                     }
                     "ad_block" -> {
-                        viewModel.setAdBlockEnabled(!uiState.adBlockEnabled)
-                        Toast.makeText(this, if (!uiState.adBlockEnabled) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
+                        val next = !uiState.adBlockEnabled
+                        ContentBlockerEngine.setAdBlockerEnabled(next)
+                        viewModel.setAdBlockEnabled(next)
+                        Toast.makeText(this, if (next) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
                     }
                     "full_screen" -> viewModel.toggleFullscreen()
                     "find" -> {
@@ -128,6 +147,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val isSecondaryScreenOpen = uiState.showSettingsScreen ||
+                uiState.showHistoryScreen ||
+                uiState.showDownloadScreen ||
+                uiState.showBookmarkScreen
+
             BrowsonTheme(
                 themeMode = uiState.themeMode,
                 materialDesignUi = uiState.materialDesignUi,
@@ -137,7 +161,8 @@ class MainActivity : ComponentActivity() {
                 wallpaperMode = uiState.wallpaperMode,
                 wallpaperStyle = uiState.wallpaperStyle,
                 customPrimaryHex = uiState.customPrimaryHex,
-                customIconBgHex = uiState.customIconBgHex
+                customIconBgHex = uiState.customIconBgHex,
+                useTopBarForStatusBar = isSecondaryScreenOpen
             ) {
                 when {
                     uiState.showSettingsScreen -> SettingsScreen(
@@ -151,6 +176,7 @@ class MainActivity : ComponentActivity() {
                         onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },
                         onToggleBookmarksOnHome = { viewModel.setShowBookmarksOnHome(it) },
                         onToggleRecentOnHome = { viewModel.setShowRecentOnHome(it) },
+                        onToggleHideBarsOnScroll = { viewModel.setHideBarsOnScroll(it) },
                         onRemoveTool = { viewModel.removeToolFromMenu(it) },
                         onAddTool = { viewModel.addToolToMenu(it) },
                         onMoveTool = { from, to -> viewModel.moveToolInMenu(from, to) },
@@ -171,7 +197,10 @@ class MainActivity : ComponentActivity() {
                         onToggleDesktopMode = { viewModel.setDesktopMode(it) },
                         onToggleJavaScript = { viewModel.setJavaScriptEnabled(it) },
                         onToggleBlockThirdPartyCookies = { viewModel.setBlockThirdPartyCookies(it) },
-                        onToggleAdBlock = { viewModel.setAdBlockEnabled(it) },
+                        onToggleAdBlock = { enabled ->
+                            ContentBlockerEngine.setAdBlockerEnabled(enabled)
+                            viewModel.setAdBlockEnabled(enabled)
+                        },
                         onDnsProviderChange = { viewModel.setDnsProvider(it) },
                         onToggleSafeBrowsing = { viewModel.setSafeBrowsingEnabled(it) },
                         onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
@@ -179,7 +208,13 @@ class MainActivity : ComponentActivity() {
                         onTextZoomChange = { viewModel.setTextZoomPercent(it) },
                         onToggleFullscreen = { viewModel.toggleFullscreen() },
                         onClearBrowsingData = { viewModel.clearBrowsingData() },
-                        onResetAllSettings = { viewModel.resetAllSettings() }
+                        onResetAllSettings = {
+                            ContentBlockerEngine.setAdBlockerEnabled(true)
+                            viewModel.resetAllSettings()
+                        },
+                        onAddCustomDns = { name, address, forceDoh -> viewModel.addCustomDns(name, address, forceDoh) },
+                        onSelectCustomDns = { viewModel.selectCustomDns(it) },
+                        onRemoveCustomDns = { viewModel.removeCustomDns(it) }
                     )
 
                     uiState.showHistoryScreen -> HistoryScreen(
@@ -226,90 +261,125 @@ class MainActivity : ComponentActivity() {
 
                     else -> {
                         val appTheme = LocalAppTheme.current
+                        val showBottomToolbar = !uiState.isViewingWeb ||
+                            (!uiState.isFullscreen && (!uiState.hideBarsOnScroll || uiState.areWebBarsVisible))
+                        val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (210 * appTheme.animationScale).toInt().coerceAtLeast(70)
+                        val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (220 * appTheme.animationScale).toInt().coerceAtLeast(70)
+
                         Scaffold(
                             modifier = Modifier.fillMaxSize().let {
                                 appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
                             },
-                            containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else MaterialTheme.colorScheme.background,
+                            containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background,
                             bottomBar = {
-                                BottomToolbar(
-                                    canGoBack = uiState.canGoBack,
-                                    canGoForward = uiState.canGoForward,
-                                    tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
-                                    onBackClick = { viewModel.goBack() },
-                                    onForwardClick = { viewModel.goForward() },
-                                    onHomeClick = { viewModel.goHome() },
-                                    onTabsClick = { viewModel.toggleTabsSheet() },
-                                    onMenuClick = { viewModel.openMenuSheet() },
-                                    toolbarToolIds = uiState.activeToolbarToolIds,
-                                    onToolAction = ::handleToolAction
-                                )
+                                AnimatedVisibility(
+                                    visible = showBottomToolbar,
+                                    enter = slideInVertically(tween(barAnimMs)) { it } +
+                                        expandVertically(tween(barAnimMs), expandFrom = Alignment.Bottom) +
+                                        fadeIn(tween(barAnimMs)),
+                                    exit = slideOutVertically(tween(barAnimMs)) { it } +
+                                        shrinkVertically(tween(barAnimMs), shrinkTowards = Alignment.Bottom) +
+                                        fadeOut(tween(barAnimMs))
+                                ) {
+                                    BottomToolbar(
+                                        canGoBack = uiState.canGoBack,
+                                        canGoForward = uiState.canGoForward,
+                                        tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                        onBackClick = { viewModel.goBack() },
+                                        onForwardClick = { viewModel.goForward() },
+                                        onHomeClick = { viewModel.goHome() },
+                                        onTabsClick = { viewModel.toggleTabsSheet() },
+                                        onMenuClick = { viewModel.openMenuSheet() },
+                                        toolbarToolIds = uiState.activeToolbarToolIds,
+                                        onToolAction = ::handleToolAction
+                                    )
+                                }
                             }
                         ) { innerPadding ->
                             Box(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
-                                if (uiState.isViewingWeb) {
-                                    BrowserScreen(
-                                        url = uiState.currentUrl,
-                                        navigationTriggerId = uiState.navigationTriggerId,
-                                        webCommand = uiState.webCommand,
-                                        onWebCommandHandled = { viewModel.clearWebCommand() },
-                                        defaultSearchEngine = uiState.defaultSearchEngine,
-                                        desktopMode = uiState.desktopMode,
-                                        javaScriptEnabled = uiState.javaScriptEnabled,
-                                        blockThirdPartyCookies = uiState.blockThirdPartyCookies,
-                                        adBlockEnabled = uiState.adBlockEnabled,
-                                        dnsProvider = uiState.dnsProvider,
-                                        safeBrowsingEnabled = uiState.safeBrowsingEnabled,
-                                        httpsOnlyMode = uiState.httpsOnlyMode,
-                                        isIncognitoMode = uiState.isIncognitoMode,
-                                        forceDarkWeb = uiState.forceDarkWeb,
-                                        readerModeActive = uiState.readerModeActive,
-                                        textZoomPercent = uiState.textZoomPercent,
-                                        isFullscreen = uiState.isFullscreen,
-                                        findInPageRequested = uiState.findInPageRequested,
-                                        onFindInPageHandled = { viewModel.requestFindInPage(false) },
-                                        clearCacheTrigger = uiState.clearCacheTrigger,
-                                        adsBlockedCount = uiState.adsBlockedCount,
-                                        dnsBlockedCount = uiState.dnsBlockedCount,
-                                        lastResolvedHost = uiState.lastResolvedHost,
-                                        lastResolvedIp = uiState.lastResolvedIp,
-                                        lastDnsLatencyMs = uiState.lastDnsLatencyMs,
-                                        onNavigationUpdate = { url, title, canBack, canFwd, record ->
-                                            viewModel.onWebPageNavigated(url, title, canBack, canFwd, record)
-                                        },
-                                        onAdBlocked = { viewModel.incrementAdsBlocked() },
-                                        onDnsBlocked = { viewModel.incrementDnsBlocked() },
-                                        onHostResolved = { host, ip, latency -> viewModel.recordResolvedDns(host, ip, latency) },
-                                        onToggleAdBlock = { viewModel.setAdBlockEnabled(it) },
-                                        onDnsProviderChange = { viewModel.setDnsProvider(it) },
-                                        onDownloadStarted = { name, dlUrl, bytes, ext -> viewModel.addDownloadItem(name, dlUrl, bytes, ext) },
-                                        onClose = { viewModel.goHome() },
-                                        onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
-                                        onAddToSpeedDial = { title, url ->
-                                            viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
-                                        }
-                                    )
-                                } else {
-                                    HomeScreen(
-                                        searchQuery = uiState.searchInput,
-                                        speedDials = uiState.speedDials,
-                                        bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
-                                        onSearchQueryChange = { viewModel.updateSearchInput(it) },
-                                        onSearchSubmit = { viewModel.submitSearch(it) },
-                                        onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
-                                        onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
-                                        onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
-                                        onDeleteBookmark = { viewModel.removeBookmark(it) },
-                                        onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
-                                        recentHistory = uiState.historyItems,
-                                        onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onOpenHistory = { viewModel.openHistoryScreen() },
-                                        showSpeedDials = uiState.showSpeedDialsOnHome,
-                                        showBookmarks = uiState.showBookmarksOnHome,
-                                        showRecent = uiState.showRecentOnHome
-                                    )
+                                AnimatedContent(
+                                    targetState = uiState.isViewingWeb,
+                                    transitionSpec = {
+                                        fadeIn(tween(switchAnimMs)) togetherWith fadeOut(tween(switchAnimMs))
+                                    },
+                                    label = "home_web_transition"
+                                ) { viewingWeb ->
+                                    if (viewingWeb) {
+                                        BrowserScreen(
+                                            url = uiState.currentUrl,
+                                            navigationTriggerId = uiState.navigationTriggerId,
+                                            webCommand = uiState.webCommand,
+                                            onWebCommandHandled = { viewModel.clearWebCommand() },
+                                            defaultSearchEngine = uiState.defaultSearchEngine,
+                                            desktopMode = uiState.desktopMode,
+                                            javaScriptEnabled = uiState.javaScriptEnabled,
+                                            blockThirdPartyCookies = uiState.blockThirdPartyCookies,
+                                            adBlockEnabled = uiState.adBlockEnabled,
+                                            dnsProvider = uiState.dnsProvider,
+                                            customDnsServers = uiState.customDnsServers,
+                                            activeCustomDns = uiState.activeCustomDns,
+                                            safeBrowsingEnabled = uiState.safeBrowsingEnabled,
+                                            httpsOnlyMode = uiState.httpsOnlyMode,
+                                            isIncognitoMode = uiState.isIncognitoMode,
+                                            forceDarkWeb = uiState.forceDarkWeb,
+                                            readerModeActive = uiState.readerModeActive,
+                                            textZoomPercent = uiState.textZoomPercent,
+                                            isFullscreen = uiState.isFullscreen,
+                                            findInPageRequested = uiState.findInPageRequested,
+                                            onFindInPageHandled = { viewModel.requestFindInPage(false) },
+                                            clearCacheTrigger = uiState.clearCacheTrigger,
+                                            hideBarsOnScroll = uiState.hideBarsOnScroll,
+                                            areBarsVisible = uiState.areWebBarsVisible,
+                                            onBarsVisibilityChange = { viewModel.setWebBarsVisible(it) },
+                                            adsBlockedCount = uiState.adsBlockedCount,
+                                            dnsBlockedCount = uiState.dnsBlockedCount,
+                                            lastResolvedHost = uiState.lastResolvedHost,
+                                            lastResolvedIp = uiState.lastResolvedIp,
+                                            lastDnsLatencyMs = uiState.lastDnsLatencyMs,
+                                            onNavigationUpdate = { url, title, canBack, canFwd, record ->
+                                                viewModel.onWebPageNavigated(url, title, canBack, canFwd, record)
+                                            },
+                                            onAdBlocked = { viewModel.incrementAdsBlocked() },
+                                            onDnsBlocked = { viewModel.incrementDnsBlocked() },
+                                            onHostResolved = { host, ip, latency -> viewModel.recordResolvedDns(host, ip, latency) },
+                                            onToggleAdBlock = { enabled ->
+                                                ContentBlockerEngine.setAdBlockerEnabled(enabled)
+                                                viewModel.setAdBlockEnabled(enabled)
+                                            },
+                                            onDnsProviderChange = { viewModel.setDnsProvider(it) },
+                                            onSelectCustomDns = { viewModel.selectCustomDns(it) },
+                                            onDownloadStarted = { name, dlUrl, bytes, ext -> viewModel.addDownloadItem(name, dlUrl, bytes, ext) },
+                                            onClose = { viewModel.goHome() },
+                                            onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
+                                            onAddToSpeedDial = { title, url ->
+                                                 viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
+                                             },
+                                            activeTabId = uiState.activeTabId,
+                                            capturePreviewSignal = uiState.showTabsSheet,
+                                            onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) }
+                                        )
+                                    } else {
+                                        HomeScreen(
+                                            searchQuery = uiState.searchInput,
+                                            speedDials = uiState.speedDials,
+                                            bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
+                                            onSearchQueryChange = { viewModel.updateSearchInput(it) },
+                                            onSearchSubmit = { viewModel.submitSearch(it) },
+                                            onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
+                                            onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
+                                            onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
+                                            onDeleteBookmark = { viewModel.removeBookmark(it) },
+                                            onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
+                                            recentHistory = uiState.historyItems,
+                                            onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onOpenHistory = { viewModel.openHistoryScreen() },
+                                            showSpeedDials = uiState.showSpeedDialsOnHome,
+                                            showBookmarks = uiState.showBookmarksOnHome,
+                                            showRecent = uiState.showRecentOnHome
+                                        )
+                                    }
                                 }
 
                                 if (uiState.showTabsSheet) {
@@ -327,6 +397,7 @@ class MainActivity : ComponentActivity() {
                                         onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                         onDismiss = { viewModel.closeTabsSheet() },
                                         isDarkTheme = isDarkTheme,
+                                        tabPreviews = uiState.tabPreviews,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }

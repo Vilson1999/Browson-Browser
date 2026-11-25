@@ -155,18 +155,21 @@ fun HomeScreen(
                     key(pages) {
                         val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
 
-                        HomeThreePillMenuBar(
-                            pages = pages,
-                            selectedIndex = pagerState.currentPage,
-                            onSelectIndex = { idx -> coroutineScope.launch { pagerState.animateScrollToPage(idx) } },
-                            isDark = appTheme.isDark || appTheme.isAmoled
-                        )
+                        if (pages.size > 1) {
+                            HomeThreePillMenuBar(
+                                pages = pages,
+                                selectedIndex = pagerState.currentPage,
+                                onSelectIndex = { idx -> coroutineScope.launch { pagerState.animateScrollToPage(idx) } },
+                                isDark = appTheme.isDark || appTheme.isAmoled
+                            )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
+                        }
 
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxWidth().weight(1f),
+                            userScrollEnabled = pages.size > 1,
                             beyondViewportPageCount = 1
                         ) { pageIdx ->
                             val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager

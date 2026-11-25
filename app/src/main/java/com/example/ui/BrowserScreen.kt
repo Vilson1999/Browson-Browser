@@ -25,8 +25,15 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,13 +44,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,6 +65,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -64,6 +75,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -90,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -103,12 +116,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.blocker.ContentBlockerEngine
+import com.example.dns.CustomDnsServer
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.extractDomain
 import com.example.ui.components.resolveSearchOrUrl
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
@@ -139,6 +155,8 @@ fun BrowserScreen(
     blockThirdPartyCookies: Boolean = true,
     adBlockEnabled: Boolean = true,
     dnsProvider: DnsProvider = DnsProvider.ADGUARD,
+    customDnsServers: List<CustomDnsServer> = emptyList(),
+    activeCustomDns: CustomDnsServer? = null,
     safeBrowsingEnabled: Boolean = true,
     httpsOnlyMode: Boolean = false,
     isIncognitoMode: Boolean = false,
@@ -149,6 +167,9 @@ fun BrowserScreen(
     findInPageRequested: Boolean = false,
     onFindInPageHandled: () -> Unit = {},
     clearCacheTrigger: Int = 0,
+    hideBarsOnScroll: Boolean = true,
+    areBarsVisible: Boolean = true,
+    onBarsVisibilityChange: (Boolean) -> Unit = {},
     adsBlockedCount: Int = 0,
     dnsBlockedCount: Int = 0,
     lastResolvedHost: String? = null,
@@ -160,11 +181,15 @@ fun BrowserScreen(
     onHostResolved: (host: String, ip: String?, latencyMs: Long) -> Unit = { _, _, _ -> },
     onToggleAdBlock: (Boolean) -> Unit = {},
     onDnsProviderChange: (DnsProvider) -> Unit = {},
+    onSelectCustomDns: (String) -> Unit = {},
     onDownloadStarted: (fileName: String, url: String, totalBytes: Long, ext: String) -> Unit = { _, _, _, _ -> },
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onAddToBookmarks: (String, String) -> Unit = { _, _ -> },
-    onAddToSpeedDial: (String, String) -> Unit = { _, _ -> }
+    onAddToSpeedDial: (String, String) -> Unit = { _, _ -> },
+    activeTabId: String = "",
+    capturePreviewSignal: Boolean = false,
+    onTabPreviewCaptured: (String, Bitmap) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -173,15 +198,19 @@ fun BrowserScreen(
 
     val latestAdBlock by rememberUpdatedState(adBlockEnabled)
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
+    val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestReaderMode by rememberUpdatedState(readerModeActive)
+    val latestHideBarsOnScroll by rememberUpdatedState(hideBarsOnScroll)
+    val latestBarsVisible by rememberUpdatedState(areBarsVisible)
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var pageTitle by remember { mutableStateOf(url) }
     var currentDisplayUrl by remember { mutableStateOf(url) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
+    var hasPageCommitted by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var showMenu by remember { mutableStateOf(false) }
     var showProtectionDialog by remember { mutableStateOf(false) }
@@ -193,10 +222,67 @@ fun BrowserScreen(
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val pageHostHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(runCatching { Uri.parse(url).host }.getOrNull()) }
+    val pageUrlHolder = remember { java.util.concurrent.atomic.AtomicReference(url) }
     val lastReportedHost = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+    val lastCommittedUrlHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+    val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
+    val latestShowFindInPage by rememberUpdatedState(showFindInPage)
+    val latestActiveTabId by rememberUpdatedState(activeTabId)
+    val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
+    val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+    var isWebViewDestroyed by remember { mutableStateOf(false) }
+
+    val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
+        appTheme.background.toArgb()
+    } else {
+        android.graphics.Color.WHITE
+    }
+
+    fun captureCurrentPreview(targetTabId: String, view: WebView?) {
+        val wv = view ?: return
+        if (isWebViewDestroyed || targetTabId.isBlank() || pageError != null || !hasPageCommitted) return
+        if (currentCommittedTabId.get() != targetTabId) return
+        SystemWebViewEngine.captureTabPreviewBitmap(
+            webView = wv,
+            maxWidthPx = 200,
+            jpegQuality = 40,
+            backgroundColor = webViewBgArgb
+        )?.let { preview ->
+            latestOnTabPreviewCaptured(targetTabId, preview)
+        }
+    }
+
+    var morphedToClassic by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        morphedToClassic = true
+    }
+
+    LaunchedEffect(hideBarsOnScroll) {
+        if (!hideBarsOnScroll) {
+            onBarsVisibilityChange(true)
+        }
+    }
+
+    LaunchedEffect(capturePreviewSignal, activeTabId) {
+        if (capturePreviewSignal && activeTabId.isNotBlank()) {
+            captureCurrentPreview(activeTabId, webViewInstance)
+        }
+    }
+
+    DisposableEffect(activeTabId) {
+        onDispose {
+            if (activeTabId.isNotBlank()) {
+                captureCurrentPreview(activeTabId, webViewInstance)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
+            currentCommittedTabId.get()?.let { tabId ->
+                captureCurrentPreview(tabId, webViewInstance)
+            }
+            isWebViewDestroyed = true
             webViewInstance?.apply {
                 stopLoading()
                 destroy()
@@ -209,7 +295,13 @@ fun BrowserScreen(
         val target = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
         if (target.isNotBlank()) {
             pageError = null
+            progress = 0f
+            isLoading = true
+            hasPageCommitted = false
+            lastCommittedUrlHolder.set(null)
             currentDisplayUrl = target
+            pageUrlHolder.set(target)
+            onBarsVisibilityChange(true)
             webViewInstance?.loadUrl(target)
         }
     }
@@ -285,121 +377,174 @@ fun BrowserScreen(
         }
     }
 
-    val barBg = if (appTheme.isDark || appTheme.isAmoled) Color(0xE6000000) else Color(0xE6FFFFFF)
-    val barBorder = when {
-        appTheme.isAmoled -> Color(0xFF27272A)
-        appTheme.isDark -> Color(0xFF334155)
-        else -> Color(0xFFE2E8F0)
-    }
+    val barBg = appTheme.searchBarBg
+    val barBorder = appTheme.searchBarBorder
+    val animDurationMs = if (appTheme.animationScale <= 0f) 0 else (260 * appTheme.animationScale).toInt().coerceAtLeast(80)
+    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (210 * appTheme.animationScale).toInt().coerceAtLeast(70)
 
-    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
+    val morphTopPad by animateDpAsState(
+        targetValue = if (morphedToClassic) 0.dp else 14.dp,
+        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
+        label = "morphTopPad"
+    )
+    val morphHorizPad by animateDpAsState(
+        targetValue = if (morphedToClassic) 0.dp else 16.dp,
+        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
+        label = "morphHorizPad"
+    )
+    val morphCornerRadius by animateDpAsState(
+        targetValue = if (morphedToClassic) 0.dp else 28.dp,
+        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
+        label = "morphCornerRadius"
+    )
+    val classicBarHeight by animateDpAsState(
+        targetValue = if (morphedToClassic) 48.5.dp else 56.dp,
+        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
+        label = "classicBarHeight"
+    )
+
+    val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage)
+
+    Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
         if (!isFullscreen) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("classic_top_address_bar"),
-                color = barBg,
-                border = BorderStroke(1.dp, barBorder)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(barBg)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showTopAddressBar,
+            enter = slideInVertically(tween(barToggleDurationMs)) { -it } +
+                expandVertically(tween(barToggleDurationMs), expandFrom = Alignment.Top) +
+                fadeIn(tween(barToggleDurationMs)),
+            exit = slideOutVertically(tween(barToggleDurationMs)) { -it } +
+                shrinkVertically(tween(barToggleDurationMs), shrinkTowards = Alignment.Top) +
+                fadeOut(tween(barToggleDurationMs))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = morphTopPad, start = morphHorizPad, end = morphHorizPad)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(classicBarHeight)
+                        .testTag("classic_top_address_bar"),
+                    shape = RoundedCornerShape(morphCornerRadius),
+                    color = barBg,
+                    border = if (morphedToClassic) null else BorderStroke(1.dp, barBorder)
                 ) {
-                    val isHttps = currentDisplayUrl.startsWith("https://")
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
-                            Color(0xFF10B981).copy(alpha = 0.16f)
-                        } else if (isHttps) {
-                            appTheme.primary.copy(alpha = 0.14f)
-                        } else {
-                            Color(0xFFF59E0B).copy(alpha = 0.18f)
-                        },
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable { showProtectionDialog = true }
-                            .testTag("webview_protection_shield")
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                                contentDescription = "Site Security, AdBlocker & DNS",
-                                tint = if (isHttps) Color(0xFF10B981) else Color(0xFFD97706),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    if (isEditingUrl) {
-                        BasicTextField(
-                            value = editedUrlText,
-                            onValueChange = { editedUrlText = it },
-                            modifier = Modifier.weight(1f).testTag("browser_address_input"),
-                            singleLine = true,
-                            textStyle = TextStyle(color = appTheme.onSurface, fontSize = 13.sp),
-                            cursorBrush = SolidColor(appTheme.primary),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(
-                                onGo = {
-                                    keyboardController?.hide()
-                                    isEditingUrl = false
-                                    val target = editedUrlText.trim()
-                                    if (target.isNotEmpty()) {
-                                        var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
-                                        if (latestHttpsOnly && resolved.startsWith("http://")) {
-                                            resolved = resolved.replaceFirst("http://", "https://")
-                                        }
-                                        pageError = null
-                                        webViewInstance?.loadUrl(resolved)
-                                    }
-                                }
-                            )
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    editedUrlText = currentDisplayUrl
-                                    isEditingUrl = true
-                                },
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = currentDisplayUrl,
-                                fontSize = 13.sp,
-                                color = appTheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (isLoading) {
-                                webViewInstance?.stopLoading()
-                                isLoading = false
+                        val isHttps = currentDisplayUrl.startsWith("https://")
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
+                                Color(0xFF10B981).copy(alpha = 0.16f)
+                            } else if (isHttps) {
+                                appTheme.primary.copy(alpha = 0.14f)
                             } else {
-                                pageError = null
-                                webViewInstance?.reload()
+                                Color(0xFFF59E0B).copy(alpha = 0.18f)
+                            },
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { showProtectionDialog = true }
+                                .testTag("webview_protection_shield")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                    contentDescription = "Site Security, AdBlocker & DNS",
+                                    tint = if (isHttps) Color(0xFF10B981) else Color(0xFFD97706),
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                            contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
-                            tint = appTheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        if (isEditingUrl) {
+                            BasicTextField(
+                                value = editedUrlText,
+                                onValueChange = { editedUrlText = it },
+                                modifier = Modifier.weight(1f).testTag("browser_address_input"),
+                                singleLine = true,
+                                textStyle = TextStyle(color = appTheme.onSurface, fontSize = 14.sp),
+                                cursorBrush = SolidColor(appTheme.primary),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(
+                                    onGo = {
+                                        keyboardController?.hide()
+                                        isEditingUrl = false
+                                        val target = editedUrlText.trim()
+                                        if (target.isNotEmpty()) {
+                                            var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
+                                            if (latestHttpsOnly && resolved.startsWith("http://")) {
+                                                resolved = resolved.replaceFirst("http://", "https://")
+                                            }
+                                            pageError = null
+                                            progress = 0f
+                                            isLoading = true
+                                            hasPageCommitted = false
+                                            lastCommittedUrlHolder.set(null)
+                                            currentDisplayUrl = resolved
+                                            webViewInstance?.loadUrl(resolved)
+                                        }
+                                    }
+                                )
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        editedUrlText = currentDisplayUrl
+                                        isEditingUrl = true
+                                    },
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = currentDisplayUrl,
+                                    fontSize = 14.sp,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                if (isLoading) {
+                                    webViewInstance?.stopLoading()
+                                    isLoading = false
+                                    hasPageCommitted = true
+                                } else {
+                                    pageError = null
+                                    webViewInstance?.reload()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                                contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
 
                     Box {
                         IconButton(
                             onClick = { showMenu = true },
-                            modifier = Modifier.size(32.dp).testTag("browser_more_options_button")
+                            modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
                         ) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
@@ -473,11 +618,16 @@ fun BrowserScreen(
                         }
                     }
                 }
+                }
             }
         }
 
+        if (showTopAddressBar && morphedToClassic) {
+            HorizontalDivider(thickness = 1.dp, color = barBorder)
+        }
+
         AnimatedVisibility(visible = showFindInPage, enter = fadeIn(), exit = fadeOut()) {
-            Surface(modifier = Modifier.fillMaxWidth().height(44.dp), color = barBg, border = BorderStroke(1.dp, barBorder)) {
+            Surface(modifier = Modifier.fillMaxWidth().height(48.dp), color = barBg, border = BorderStroke(1.dp, barBorder)) {
                 Row(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.FindInPage, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -510,11 +660,12 @@ fun BrowserScreen(
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.5.dp), color = appTheme.primary, trackColor = barBg)
         }
 
-        Box(modifier = Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.background)) {
+        Box(modifier = Modifier.fillMaxWidth().weight(1f).background(appTheme.background)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        setBackgroundColor(webViewBgArgb)
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = !isIncognitoMode
                         settings.loadWithOverviewMode = true
@@ -529,6 +680,31 @@ fun BrowserScreen(
                         settings.cacheMode = if (isIncognitoMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
                         settings.mixedContentMode = if (httpsOnlyMode) WebSettings.MIXED_CONTENT_NEVER_ALLOW else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         applyWebDarkMode(this, forceDarkWeb)
+
+                        var accumulatedScrollDy = 0
+                        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                            if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage) {
+                                accumulatedScrollDy = 0
+                                return@setOnScrollChangeListener
+                            }
+                            val dy = scrollY - oldScrollY
+                            if (scrollY <= 12) {
+                                accumulatedScrollDy = 0
+                                if (!latestBarsVisible) onBarsVisibilityChange(true)
+                                return@setOnScrollChangeListener
+                            }
+                            if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
+                                accumulatedScrollDy = 0
+                            }
+                            accumulatedScrollDy += dy
+                            if (accumulatedScrollDy > 36 && scrollY > 48) {
+                                accumulatedScrollDy = 0
+                                if (latestBarsVisible) onBarsVisibilityChange(false)
+                            } else if (accumulatedScrollDy < -28) {
+                                accumulatedScrollDy = 0
+                                if (!latestBarsVisible) onBarsVisibilityChange(true)
+                            }
+                        }
 
                         setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
                             val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
@@ -561,6 +737,11 @@ fun BrowserScreen(
                                 val host = reqUri.host?.lowercase()
 
                                 if (scheme == "http" || scheme == "https") {
+                                    val currentPageUrl = pageUrlHolder.get().orEmpty()
+                                    if (ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl) != null) {
+                                        onAdBlocked()
+                                        return true
+                                    }
                                     if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
                                         onAdBlocked()
                                         return true
@@ -591,6 +772,12 @@ fun BrowserScreen(
 
                                 val host = reqUri.host?.lowercase()
                                 val pageHost = pageHostHolder.get()
+                                val pageUrl = pageUrlHolder.get().orEmpty()
+
+                                ContentBlockerEngine.shouldInterceptWebResource(request, pageUrl)?.let { blocked ->
+                                    onAdBlocked()
+                                    return blocked
+                                }
 
                                 if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
                                     onAdBlocked()
@@ -598,8 +785,9 @@ fun BrowserScreen(
                                 }
 
                                 val provider = latestDnsProvider
+                                val customDns = latestCustomDns
                                 if (!host.isNullOrBlank()) {
-                                    val dnsResult = WebViewDnsResolver.resolveHost(host, provider)
+                                    val dnsResult = WebViewDnsResolver.resolveHost(host, provider, customDns)
                                     if (request.isForMainFrame || lastReportedHost.get() == null) {
                                         lastReportedHost.set(host)
                                         onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
@@ -615,15 +803,34 @@ fun BrowserScreen(
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 isLoading = true
                                 pageError = null
+                                currentCommittedTabId.set(latestActiveTabId)
+                                if (url != null && url != lastCommittedUrlHolder.get()) {
+                                    hasPageCommitted = false
+                                    progress = 0f
+                                    onBarsVisibilityChange(true)
+                                }
                                 url?.let {
+                                    pageUrlHolder.set(it)
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
                                 }
                             }
 
+                            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                super.onPageCommitVisible(view, url)
+                                url?.let { lastCommittedUrlHolder.set(it) }
+                                hasPageCommitted = true
+                                val committedId = latestActiveTabId
+                                currentCommittedTabId.set(committedId)
+                                view?.postDelayed({
+                                    captureCurrentPreview(committedId, view)
+                                }, 250L)
+                            }
+
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                 url?.let {
+                                    pageUrlHolder.set(it)
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
@@ -632,7 +839,12 @@ fun BrowserScreen(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
+                                hasPageCommitted = true
+                                val finishedId = latestActiveTabId
+                                currentCommittedTabId.set(finishedId)
                                 url?.let {
+                                    lastCommittedUrlHolder.set(it)
+                                    pageUrlHolder.set(it)
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
@@ -647,11 +859,16 @@ fun BrowserScreen(
                                 if (latestReaderMode) {
                                     view?.evaluateJavascript(READER_MODE_JS, null)
                                 }
+                                captureCurrentPreview(finishedId, view)
+                                view?.postDelayed({
+                                    captureCurrentPreview(finishedId, view)
+                                }, 300L)
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
                                     isLoading = false
+                                    hasPageCommitted = true
                                     pageError = error?.description?.toString() ?: "Unable to load page"
                                 }
                             }
@@ -660,7 +877,13 @@ fun BrowserScreen(
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress / 100f
-                                if (newProgress == 100) isLoading = false
+                                if (newProgress >= 90) {
+                                    hasPageCommitted = true
+                                }
+                                if (newProgress == 100) {
+                                    isLoading = false
+                                    hasPageCommitted = true
+                                }
                             }
 
                             override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -684,6 +907,7 @@ fun BrowserScreen(
                     }
                 },
                 update = { webView ->
+                    webView.setBackgroundColor(webViewBgArgb)
                     webView.settings.javaScriptEnabled = javaScriptEnabled
                     webView.settings.javaScriptCanOpenWindowsAutomatically = !adBlockEnabled
                     webView.settings.textZoom = textZoomPercent
@@ -697,6 +921,19 @@ fun BrowserScreen(
                     }
                 }
             )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !hasPageCommitted && pageError == null,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(220)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                WebPageLoadingScreen(
+                    url = currentDisplayUrl,
+                    progress = progress,
+                    isIncognito = isIncognitoMode
+                )
+            }
 
             pageError?.let { errMsg ->
                 Surface(
@@ -712,7 +949,13 @@ fun BrowserScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(errMsg, fontSize = 12.sp, color = appTheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = { pageError = null; webViewInstance?.reload() }) { Text("Retry") }
+                        Button(onClick = {
+                            pageError = null
+                            hasPageCommitted = false
+                            isLoading = true
+                            progress = 0f
+                            webViewInstance?.reload()
+                        }) { Text("Retry") }
                     }
                 }
             }
@@ -760,7 +1003,8 @@ fun BrowserScreen(
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Dns, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                        Text("WebView DNS (${dnsProvider.label})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        val activeLabel = activeCustomDns?.name ?: dnsProvider.label
+                        Text("WebView DNS ($activeLabel)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = "$osDnsStatus • DNS sinkholed: $dnsBlockedCount",
@@ -775,9 +1019,19 @@ fun BrowserScreen(
                         )
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        customDnsServers.forEach { custom ->
+                            FilterChip(
+                                selected = activeCustomDns?.id == custom.id,
+                                onClick = {
+                                    onSelectCustomDns(custom.id)
+                                    webViewInstance?.reload()
+                                },
+                                label = { Text(custom.name, fontSize = 11.sp) }
+                            )
+                        }
                         DnsProvider.entries.forEach { provider ->
                             FilterChip(
-                                selected = dnsProvider == provider,
+                                selected = activeCustomDns == null && dnsProvider == provider,
                                 onClick = {
                                     onDnsProviderChange(provider)
                                     webViewInstance?.reload()
@@ -792,6 +1046,108 @@ fun BrowserScreen(
                 TextButton(onClick = { showProtectionDialog = false }) { Text("Done") }
             }
         )
+    }
+}
+
+@Composable
+private fun WebPageLoadingScreen(
+    url: String,
+    progress: Float,
+    isIncognito: Boolean
+) {
+    val appTheme = LocalAppTheme.current
+    val domain = remember(url) { extractDomain(url).ifBlank { url } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(appTheme.background)
+            .testTag("webview_loading_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(68.dp)) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(68.dp),
+                    color = appTheme.primary,
+                    trackColor = appTheme.primary.copy(alpha = 0.14f),
+                    strokeWidth = 3.5.dp
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = appTheme.cardBg,
+                    border = BorderStroke(1.dp, appTheme.cardBorder),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isIncognito) Icons.Filled.Shield else Icons.Filled.Language,
+                            contentDescription = "Loading page",
+                            tint = appTheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = domain.ifBlank { "Loading page" },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = appTheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = url.ifBlank { "Connecting..." },
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (progress > 0.05f) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .height(5.dp)
+                        .clip(CircleShape),
+                    color = appTheme.primary,
+                    trackColor = appTheme.primary.copy(alpha = 0.16f)
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .height(5.dp)
+                        .clip(CircleShape),
+                    color = appTheme.primary,
+                    trackColor = appTheme.primary.copy(alpha = 0.16f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = if (progress > 0.05f) "Loading ${(progress * 100).toInt()}%" else "Connecting...",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurfaceVariant
+            )
+        }
     }
 }
 

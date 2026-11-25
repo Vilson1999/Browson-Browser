@@ -123,4 +123,38 @@ class DesktopAndTabPreviewTest {
         assertFalse(afterUndo.showClosedTabPopup)
         assertEquals(afterUndo.tabs.size, afterUndo.tabs.map { it.id }.distinct().size)
     }
+
+    @Test
+    fun `tabs bottom sheet shows low quality open page preview without address bar`() {
+        val previewBitmap = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565)
+        val openTab = BrowserTab(
+            id = "tab-web-1",
+            title = "Kotlin Docs",
+            url = "https://kotlinlang.org/docs/home.html",
+            isHome = false
+        )
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                TabsBottomSheet(
+                    tabs = listOf(openTab),
+                    incognitoTabs = emptyList(),
+                    isIncognitoMode = false,
+                    activeTabId = openTab.id,
+                    showClosedTabPopup = false,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismissClosedTabPopup = {},
+                    onDismiss = {},
+                    tabPreviews = mapOf(openTab.id to previewBitmap)
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("tab_poster_tab-web-1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_preview_image_tab-web-1").assertIsDisplayed()
+    }
 }

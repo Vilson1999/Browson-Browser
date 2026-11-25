@@ -116,7 +116,7 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 1. Ad Blocker (Normal / Extreme menu)
+    // 1. Ad Blocker (Normal / High / Extreme modes)
     item {
         AdBlockerModuleCard(
             enabled = blockerState.adBlockerEnabled,
@@ -554,7 +554,9 @@ private fun AdBlockerModuleCard(
     var modeMenuExpanded by remember { mutableStateOf(false) }
     val activeSources = remember(mode, useAllFilterLists) {
         if (useAllFilterLists) {
-            (BlockerFilterCatalog.AD_NORMAL_SOURCES + BlockerFilterCatalog.AD_EXTREME_SOURCES).distinctBy { it.url }
+            (BlockerFilterCatalog.AD_NORMAL_SOURCES +
+                BlockerFilterCatalog.AD_HIGH_SOURCES +
+                BlockerFilterCatalog.AD_EXTREME_SOURCES).distinctBy { it.url }
         } else {
             BlockerFilterCatalog.sourcesForAdMode(mode)
         }
@@ -671,7 +673,7 @@ private fun AdBlockerModuleCard(
                         }
                         Icon(
                             imageVector = Icons.Filled.ArrowDropDown,
-                            contentDescription = "Select Normal or Extreme Ad Blocker Mode",
+                            contentDescription = "Select Ad Blocker Mode",
                             tint = accentTint,
                             modifier = Modifier.size(24.dp)
                         )

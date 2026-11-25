@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.Button
@@ -98,19 +100,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.blocker.ContentBlockerEngine
+import com.example.dns.CustomDnsServer
+import com.example.dns.CustomDnsValidator
 import com.example.model.BrowserToolCatalog
 import com.example.network.DnsProvider
-import com.example.network.WebViewAdBlocker
-import com.example.network.WebViewDnsResolver
+import com.example.ui.components.adBlockerSettingsItems
+import com.example.ui.components.dnsSettingsItems
 import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
 import com.example.ui.theme.UiGradientPresets
 import com.example.ui.theme.WallpaperStylePresets
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -120,6 +123,8 @@ enum class SettingsMenuPage(val titleResId: Int) {
     TOOL_MENU(R.string.settings_tool_menu),
     TOOLBAR(R.string.settings_toolbar),
     DOWNLOAD_MANAGER(R.string.settings_download_manager),
+    ADS_BLOCKER(R.string.settings_ads_blocker),
+    DNS(R.string.settings_dns),
     PRIVACY_SECURITY(R.string.settings_security),
     BROWSER_CONTROLS(R.string.settings_accessibility),
     DEVELOPER_ABOUT(R.string.settings_about)
@@ -138,6 +143,7 @@ fun SettingsScreen(
     onToggleSpeedDialsOnHome: (Boolean) -> Unit,
     onToggleBookmarksOnHome: (Boolean) -> Unit,
     onToggleRecentOnHome: (Boolean) -> Unit,
+    onToggleHideBarsOnScroll: (Boolean) -> Unit = {},
     onRemoveTool: (String) -> Unit,
     onAddTool: (String) -> Unit,
     onMoveTool: (Int, Int) -> Unit,
@@ -166,10 +172,15 @@ fun SettingsScreen(
     onTextZoomChange: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
     onClearBrowsingData: () -> Unit,
-    onResetAllSettings: () -> Unit
+    onResetAllSettings: () -> Unit,
+    onAddCustomDns: (name: String, address: String, forceDoh: Boolean?) -> Result<CustomDnsServer> = { name, address, forceDoh ->
+        CustomDnsValidator.parseAndValidate(name, address, forceDoh)
+    },
+    onSelectCustomDns: (String) -> Unit = {},
+    onRemoveCustomDns: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
     var currentSubPage by remember { mutableStateOf<SettingsMenuPage?>(null) }
@@ -243,6 +254,8 @@ fun SettingsScreen(
                     item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_bookmarks), Icons.Filled.Bookmark, onOpenBookmarks, "settings_menu_bookmarks", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_download_manager), Icons.Filled.Download, { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER }, "settings_menu_download_manager", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_ads_blocker), Icons.Filled.Shield, { currentSubPage = SettingsMenuPage.ADS_BLOCKER }, "settings_menu_ads_blocker", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
                     item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
                     item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_about), Icons.Filled.Info, { currentSubPage = SettingsMenuPage.DEVELOPER_ABOUT }, "settings_menu_about", badgeBgColor) }
@@ -290,6 +303,21 @@ fun SettingsScreen(
                                     SettingToggleRow("Show Bookmarks on Home", uiState.showBookmarksOnHome, onToggleBookmarksOnHome, modifier = Modifier.testTag("toggle_home_bookmarks"))
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Show Recent Visited", uiState.showRecentOnHome, onToggleRecentOnHome, modifier = Modifier.testTag("toggle_home_recent"))
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Address Bar & Toolbar") {
+                                    SettingToggleRow(
+                                        title = "Hide Address Bar & Toolbar",
+                                        checked = uiState.hideBarsOnScroll,
+                                        onCheckedChange = onToggleHideBarsOnScroll,
+                                        modifier = Modifier.testTag("toggle_hide_bars_on_scroll")
+                                    )
+                                    Text(
+                                        text = "Hide top address bar and bottom toolbar when scrolling down on websites",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -648,11 +676,85 @@ fun SettingsScreen(
                             }
                         }
 
+                        SettingsMenuPage.ADS_BLOCKER -> {
+                            adBlockerSettingsItems(
+                                blockerState = blockerState,
+                                onToggleAdBlocker = { enabled ->
+                                    ContentBlockerEngine.setAdBlockerEnabled(enabled)
+                                    onToggleAdBlock(enabled)
+                                },
+                                onSelectAdBlockerMode = { mode ->
+                                    ContentBlockerEngine.setAdBlockerMode(mode)
+                                    Toast.makeText(
+                                        context,
+                                        "Ads Blocker mode: ${mode.label} (${mode.subtitle})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onToggleTrackerBlocker = { ContentBlockerEngine.setTrackerBlockerEnabled(it) },
+                                onToggleMalwareBlocker = { ContentBlockerEngine.setMalwareBlockerEnabled(it) },
+                                onTogglePopupBlocker = { ContentBlockerEngine.setPopupBlockerEnabled(it) },
+                                onToggleAutoUpdate = { ContentBlockerEngine.setAutoUpdateFilters(it) },
+                                onSyncFiltersNow = { ContentBlockerEngine.syncFilterLists(forceRefresh = true) },
+                                onResetCounters = { ContentBlockerEngine.resetBlockedCounters() },
+                                cardBgColor = appTheme.cardBg,
+                                cardBorderColor = appTheme.cardBorder,
+                                badgeBgColor = badgeBgColor,
+                                accentTint = appTheme.primary,
+                                primaryTextColor = appTheme.onSurface,
+                                secondaryTextColor = appTheme.onSurfaceVariant,
+                                onToggleUseAllFilterLists = { ContentBlockerEngine.setUseAllFilterLists(it) },
+                                onImportCustomFilterList = { uri, category ->
+                                    ContentBlockerEngine.importCustomFilterList(context, uri, category)
+                                        .onSuccess { added ->
+                                            Toast.makeText(
+                                                context,
+                                                "Imported ${added.name} (${added.ruleCount} rules)",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "Failed to import filter list",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                },
+                                onToggleCustomFilterList = { id, enabled ->
+                                    ContentBlockerEngine.setCustomFilterListEnabled(id, enabled)
+                                },
+                                onRemoveCustomFilterList = { id ->
+                                    ContentBlockerEngine.removeCustomFilterList(id)
+                                }
+                            )
+                        }
+
+                        SettingsMenuPage.DNS -> {
+                            dnsSettingsItems(
+                                selectedProvider = uiState.dnsProvider,
+                                customDnsServers = uiState.customDnsServers,
+                                activeCustomDnsId = uiState.activeCustomDnsId,
+                                dnsBlockedCount = uiState.dnsBlockedCount,
+                                lastResolvedHost = uiState.lastResolvedHost,
+                                lastResolvedIp = uiState.lastResolvedIp,
+                                lastDnsLatencyMs = uiState.lastDnsLatencyMs,
+                                onSelectProvider = onDnsProviderChange,
+                                onSelectCustomDns = onSelectCustomDns,
+                                onAddCustomDns = onAddCustomDns,
+                                onRemoveCustomDns = onRemoveCustomDns,
+                                cardBgColor = appTheme.cardBg,
+                                cardBorderColor = appTheme.cardBorder,
+                                badgeBgColor = badgeBgColor,
+                                accentTint = appTheme.primary,
+                                primaryTextColor = appTheme.onSurface,
+                                secondaryTextColor = appTheme.onSurfaceVariant
+                            )
+                        }
+
                         SettingsMenuPage.PRIVACY_SECURITY -> {
                             item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
-                                    SettingToggleRow("Ad & Tracker Blocker (${uiState.adsBlockedCount} blocked)", uiState.adBlockEnabled, onToggleAdBlock)
-                                    HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("HTTPS-Only Mode", uiState.httpsOnlyMode, onToggleHttpsOnly)
@@ -673,68 +775,6 @@ fun SettingsScreen(
                                         Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("Clear Browsing Data & Cache Now", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                            item {
-                                var dnsTestStatus by remember { mutableStateOf<String?>(null) }
-                                val osDns = remember { WebViewDnsResolver.inspectSystemPrivateDns(context) }
-                                SettingsOptionGroupCard("DNS & Network Privacy") {
-                                    Text(
-                                        text = "$osDns • DNS Blocked: ${uiState.dnsBlockedCount}",
-                                        fontSize = 12.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        DnsProvider.entries.forEach { provider ->
-                                            val selected = uiState.dnsProvider == provider
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                                                border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
-                                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                                    onDnsProviderChange(provider)
-                                                    dnsTestStatus = null
-                                                    Toast.makeText(context, "WebView DNS set to ${provider.label}", Toast.LENGTH_SHORT).show()
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(provider.label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = appTheme.onSurface)
-                                                        Text(provider.summary, fontSize = 11.sp, color = appTheme.onSurfaceVariant)
-                                                    }
-                                                    if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = {
-                                            dnsTestStatus = "Testing WebView DNS & AdBlocker..."
-                                            coroutineScope.launch {
-                                                val (res, adBlocked) = withContext(Dispatchers.IO) {
-                                                    val r = WebViewDnsResolver.resolveHost("example.com", uiState.dnsProvider)
-                                                    val ad = WebViewAdBlocker.isBlockedRequest("https://doubleclick.net/ads.js", "doubleclick.net")
-                                                    r to ad
-                                                }
-                                                dnsTestStatus = "DNS (${res.provider.label}): ${res.ips.firstOrNull() ?: "Unavailable"} in ${res.latencyMs}ms • AdBlocker test: ${if (adBlocked) "Active" else "Off"}"
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = badgeBgColor, contentColor = appTheme.primary),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Test DNS & AdBlocker", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    dnsTestStatus?.let { msg ->
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(msg, fontSize = 11.sp, color = appTheme.primary)
                                     }
                                 }
                             }

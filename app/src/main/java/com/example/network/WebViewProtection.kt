@@ -3,9 +3,12 @@ package com.example.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.webkit.WebResourceResponse
+import com.example.dns.CustomDnsServer
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
@@ -33,7 +36,8 @@ data class DnsLookupResult(
     val provider: DnsProvider,
     val latencyMs: Long,
     val viaDoh: Boolean,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val customDnsName: String? = null
 )
 
 object WebViewAdBlocker {
@@ -143,35 +147,127 @@ object WebViewDnsResolver {
 
     fun clearCache() = cache.clear()
 
-    fun resolveHost(host: String, provider: DnsProvider): DnsLookupResult {
+    @JvmOverloads
+    fun resolveHost(
+        host: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer? = null
+    ): DnsLookupResult {
         val cleanHost = host.lowercase().trim()
-        if (cleanHost.isEmpty() || cleanHost == "localhost" || isIpLiteral(cleanHost) || cleanHost in DOH_HOSTS) {
-            return DnsLookupResult(cleanHost, listOf(cleanHost), false, provider, 0L, false)
+        val customHost = customDns?.hostPort()?.first?.lowercase().orEmpty()
+        if (cleanHost.isEmpty() ||
+            cleanHost == "localhost" ||
+            isIpLiteral(cleanHost) ||
+            cleanHost in DOH_HOSTS ||
+            (customHost.isNotEmpty() && cleanHost == customHost)
+        ) {
+            return DnsLookupResult(
+                host = cleanHost,
+                ips = listOf(cleanHost),
+                isBlocked = false,
+                provider = provider,
+                latencyMs = 0L,
+                viaDoh = false,
+                customDnsName = customDns?.name
+            )
         }
 
-        val cacheKey = "${provider.id}:$cleanHost"
+        val cacheKey = if (customDns != null) "custom:${customDns.id}:$cleanHost" else "${provider.id}:$cleanHost"
         cache[cacheKey]?.let { entry ->
             val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
             if (System.currentTimeMillis() - entry.timestampMs < ttl) return entry
         }
 
         val start = System.currentTimeMillis()
-        val result = when (provider) {
-            DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
-            DnsProvider.QUAD9 -> queryDohWire(cleanHost, provider, start) ?: querySystemDns(cleanHost, provider, start)
-            else -> queryDohJson(cleanHost, provider, start) ?: querySystemDns(cleanHost, provider, start)
+        val result = if (customDns != null) {
+            resolveWithCustomDns(cleanHost, provider, customDns, start)
+        } else {
+            when (provider) {
+                DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
+                DnsProvider.QUAD9 -> queryDohWire(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: querySystemDns(cleanHost, provider, start)
+                else -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: querySystemDns(cleanHost, provider, start)
+            }
         }
         cache[cacheKey] = result
         return result
     }
 
-    private fun queryDohJson(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult? {
-        val endpoint = provider.dohEndpoint ?: return null
+    private fun resolveWithCustomDns(
+        host: String,
+        fallbackProvider: DnsProvider,
+        customDns: CustomDnsServer,
+        startMs: Long
+    ): DnsLookupResult {
+        val resolved = if (customDns.isDoh) {
+            queryDohWire(
+                host = host,
+                endpoint = customDns.address,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = false,
+                customDnsName = customDns.name
+            ) ?: queryDohJson(
+                host = host,
+                endpoint = customDns.address,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = false,
+                customDnsName = customDns.name
+            )
+        } else {
+            queryUdpDns(host, customDns, fallbackProvider, startMs)
+        }
+        return resolved ?: querySystemDns(host, fallbackProvider, startMs, customDnsName = customDns.name)
+    }
+
+    private fun queryUdpDns(
+        host: String,
+        customDns: CustomDnsServer,
+        fallbackProvider: DnsProvider,
+        startMs: Long
+    ): DnsLookupResult? {
+        val (serverHost, port) = customDns.hostPort()
+        if (serverHost.isBlank()) return null
         return runCatching {
-            val url = URL("$endpoint?name=${URLEncoder.encode(host, "UTF-8")}&type=A")
+            val serverAddr = InetAddress.getByName(serverHost)
+            val query = buildDnsAQuery(host)
+            DatagramSocket().use { socket ->
+                socket.soTimeout = 2000
+                socket.send(DatagramPacket(query, query.size, serverAddr, port))
+                val buffer = ByteArray(1024)
+                val response = DatagramPacket(buffer, buffer.size)
+                socket.receive(response)
+                val respBytes = buffer.copyOf(response.length)
+                parseDnsAResponse(
+                    host = host,
+                    data = respBytes,
+                    provider = fallbackProvider,
+                    startMs = startMs,
+                    viaDoh = false,
+                    treatNxDomainAsBlock = false,
+                    customDnsName = customDns.name
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun queryDohJson(
+        host: String,
+        endpoint: String?,
+        provider: DnsProvider,
+        startMs: Long,
+        treatNxDomainAsBlock: Boolean = provider.blocksAds,
+        customDnsName: String? = null
+    ): DnsLookupResult? {
+        if (endpoint.isNullOrBlank()) return null
+        return runCatching {
+            val sep = if (endpoint.contains('?')) '&' else '?'
+            val url = URL("$endpoint${sep}name=${URLEncoder.encode(host, "UTF-8")}&type=A")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 1200
-                readTimeout = 1500
+                connectTimeout = 1500
+                readTimeout = 2000
                 setRequestProperty("Accept", "application/dns-json")
             }
             try {
@@ -193,14 +289,15 @@ object WebViewDnsResolver {
                         }
                     }
                 }
-                val blocked = sinkholed || (provider.blocksAds && status == 3 && ips.isEmpty())
+                val blocked = sinkholed || (treatNxDomainAsBlock && status == 3 && ips.isEmpty())
                 DnsLookupResult(
                     host = host,
                     ips = ips,
                     isBlocked = blocked,
                     provider = provider,
                     latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-                    viaDoh = true
+                    viaDoh = true,
+                    customDnsName = customDnsName
                 )
             } finally {
                 conn.disconnect()
@@ -208,12 +305,20 @@ object WebViewDnsResolver {
         }.getOrNull()
     }
 
-    private fun queryDohWire(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult? {
-        val endpoint = provider.dohEndpoint ?: return null
+    private fun queryDohWire(
+        host: String,
+        endpoint: String?,
+        provider: DnsProvider,
+        startMs: Long,
+        treatNxDomainAsBlock: Boolean = provider.blocksAds,
+        customDnsName: String? = null
+    ): DnsLookupResult? {
+        if (endpoint.isNullOrBlank()) return null
         return runCatching {
             val queryBytes = buildDnsAQuery(host)
             val encodedDns = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(queryBytes)
-            val conn = (URL("$endpoint?dns=$encodedDns").openConnection() as HttpURLConnection).apply {
+            val sep = if (endpoint.contains('?')) '&' else '?'
+            val conn = (URL("$endpoint${sep}dns=$encodedDns").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 2000
                 readTimeout = 2500
@@ -222,7 +327,15 @@ object WebViewDnsResolver {
             try {
                 if (conn.responseCode !in 200..299) return null
                 val respBytes = conn.inputStream.use { it.readBytes() }
-                parseDnsAResponse(host, respBytes, provider, startMs)
+                parseDnsAResponse(
+                    host = host,
+                    data = respBytes,
+                    provider = provider,
+                    startMs = startMs,
+                    viaDoh = true,
+                    treatNxDomainAsBlock = treatNxDomainAsBlock,
+                    customDnsName = customDnsName
+                )
             } finally {
                 conn.disconnect()
             }
@@ -243,7 +356,15 @@ object WebViewDnsResolver {
         return out.toByteArray()
     }
 
-    private fun parseDnsAResponse(host: String, data: ByteArray, provider: DnsProvider, startMs: Long): DnsLookupResult? {
+    private fun parseDnsAResponse(
+        host: String,
+        data: ByteArray,
+        provider: DnsProvider,
+        startMs: Long,
+        viaDoh: Boolean = true,
+        treatNxDomainAsBlock: Boolean = provider.blocksAds,
+        customDnsName: String? = null
+    ): DnsLookupResult? {
         if (data.size < 12) return null
         val rcode = data[3].toInt() and 0x0F
         val qdCount = ((data[4].toInt() and 0xFF) shl 8) or (data[5].toInt() and 0xFF)
@@ -268,14 +389,15 @@ object WebViewDnsResolver {
             }
             pos += rdLen
         }
-        val blocked = sinkholed || (provider.blocksAds && rcode == 3 && ips.isEmpty())
+        val blocked = sinkholed || (treatNxDomainAsBlock && rcode == 3 && ips.isEmpty())
         return DnsLookupResult(
             host = host,
             ips = ips,
             isBlocked = blocked,
             provider = provider,
             latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-            viaDoh = true
+            viaDoh = viaDoh,
+            customDnsName = customDnsName
         )
     }
 
@@ -290,7 +412,12 @@ object WebViewDnsResolver {
         return data.size
     }
 
-    private fun querySystemDns(host: String, provider: DnsProvider, startMs: Long): DnsLookupResult {
+    private fun querySystemDns(
+        host: String,
+        provider: DnsProvider,
+        startMs: Long,
+        customDnsName: String? = null
+    ): DnsLookupResult {
         val ips = runCatching {
             InetAddress.getAllByName(host).mapNotNull { it.hostAddress }.distinct()
         }.getOrDefault(emptyList())
@@ -301,7 +428,8 @@ object WebViewDnsResolver {
             isBlocked = sinkholed,
             provider = provider,
             latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-            viaDoh = false
+            viaDoh = false,
+            customDnsName = customDnsName
         )
     }
 

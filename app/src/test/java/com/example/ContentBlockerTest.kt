@@ -40,16 +40,24 @@ class ContentBlockerTest {
     fun `verify exact filter list URLs match requirements`() {
         val normalUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL).map { it.url }
         assertEquals(
+            listOf("https://easylist.to/easylist/easylist.txt"),
+            normalUrls
+        )
+
+        val highUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
+        assertEquals(
             listOf(
                 "https://easylist.to/easylist/easylist.txt",
-                "https://filters.adtidy.org/extension/ublock/filters/11.txt"
+                "https://ublockorigin.github.io/uAssets/filters/filters.txt"
             ),
-            normalUrls
+            highUrls
         )
 
         val extremeUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
         assertEquals(
             listOf(
+                "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+                "https://easylist.to/easylist/easylist.txt",
                 "https://filters.adtidy.org/extension/chromium/filters/2.txt",
                 "https://filters.adtidy.org/extension/ublock/filters/11.txt"
             ),
@@ -80,7 +88,7 @@ class ContentBlockerTest {
             popupUrls
         )
 
-        // All-lists mode includes all 8 unique catalog sources together
+        // All-lists mode includes all 9 unique catalog sources together
         val allActive = BlockerFilterCatalog.activeSources(
             adBlockerEnabled = true,
             adBlockerMode = AdBlockerMode.NORMAL,
@@ -89,7 +97,7 @@ class ContentBlockerTest {
             popupEnabled = true,
             useAllFilterLists = true
         )
-        assertEquals(8, allActive.distinctBy { it.url }.size)
+        assertEquals(9, allActive.distinctBy { it.url }.size)
     }
 
     @Test
@@ -228,10 +236,17 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.POPUPS, popupHit?.category)
 
-        // 5. Extreme mode blocks additional aggressive ad networks
+        // 5. High mode (EasyList + uBlock) & Extreme mode (uBlock + EasyList + AdGuard)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        val highHit = ContentBlockerEngine.shouldBlockResource(
+            requestUrl = "https://cdn.mgid.com/widget.js",
+            pageUrl = "https://news.example.com"
+        )
+        assertEquals(BlockerCategory.ADS, highHit?.category)
+
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
         val extremeHit = ContentBlockerEngine.shouldBlockResource(
-            requestUrl = "https://cdn.mgid.com/widget.js",
+            requestUrl = "https://www.effectivegatecpm.com/x9/invoke.js",
             pageUrl = "https://news.example.com"
         )
         assertEquals(BlockerCategory.ADS, extremeHit?.category)

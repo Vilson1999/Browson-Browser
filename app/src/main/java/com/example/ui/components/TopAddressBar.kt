@@ -72,7 +72,7 @@ fun TopAddressBar(
                 color = appTheme.searchBarBorder,
                 shape = RoundedCornerShape(28.dp)
             ),
-        color = if (isMaterialUi) appTheme.searchBarBg else appTheme.surfaceVariant.copy(alpha = 0.55f),
+        color = appTheme.searchBarBg,
         shape = RoundedCornerShape(28.dp)
     ) {
         Row(

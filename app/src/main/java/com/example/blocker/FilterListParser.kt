@@ -572,8 +572,8 @@ object BuiltInBaselineFilters {
                     )
                 }
 
-                if (adMode == AdBlockerMode.EXTREME) {
-                    val extremeAdDomains = listOf(
+                if (adMode == AdBlockerMode.HIGH || adMode == AdBlockerMode.EXTREME) {
+                    val ublockAdDomains = listOf(
                         "mgid.com",
                         "revcontent.com",
                         "zergnet.com",
@@ -583,6 +583,18 @@ object BuiltInBaselineFilters {
                         "yieldmo.com",
                         "sharethrough.com",
                         "triplelift.com",
+                        "fundingchoicesmessages.google.com",
+                        "adtrafficquality.google"
+                    )
+                    ublockAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    bucket.addUrlSubstring("/pagead/")
+                    bucket.addUrlSubstring("/ads/prebid")
+                    bucket.addUrlSubstring("/api/stats/ads")
+                    bucket.addUrlSubstring("/get_midroll_info")
+                }
+
+                if (adMode == AdBlockerMode.EXTREME) {
+                    val adguardExtremeDomains = listOf(
                         "indexexchange.com",
                         "spotxchange.com",
                         "teads.tv",
@@ -590,11 +602,20 @@ object BuiltInBaselineFilters {
                         "lijit.com",
                         "contextweb.com",
                         "undertone.com",
-                        "sonobi.com"
+                        "sonobi.com",
+                        "effectivegatecpm.com",
+                        "highperformanceformat.com",
+                        "topcreativeformat.com",
+                        "profitableratecpm.com",
+                        "monetag.com",
+                        "onclickmega.com",
+                        "wayfarerorthodox.com",
+                        "adskeeper.com",
+                        "nativo.com"
                     )
-                    extremeAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                    bucket.addUrlSubstring("/pagead/")
-                    bucket.addUrlSubstring("/ads/prebid")
+                    adguardExtremeDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    bucket.addUrlSubstring("/ad_data_204")
+                    bucket.addUrlSubstring("/popunder")
                 }
             }
 

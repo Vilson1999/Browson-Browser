@@ -1,0 +1,254 @@
+package com.example.dns
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.network.DnsProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
+import java.util.UUID
+
+data class CustomDnsServer(
+    val id: String,
+    val name: String,
+    val address: String,
+    val isDoh: Boolean,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val summary: String
+        get() = if (isDoh) "Custom DoH • $address" else "Custom DNS • $address"
+
+    fun hostPort(): Pair<String, Int> {
+        if (isDoh) {
+            val uriHost = runCatching { URI(address).host }.getOrNull().orEmpty()
+            return uriHost.lowercase(Locale.US) to 443
+        }
+        val trimmed = address.trim()
+        if (trimmed.startsWith("[")) {
+            val closeBracket = trimmed.indexOf(']')
+            if (closeBracket > 1) {
+                val host = trimmed.substring(1, closeBracket)
+                val portPart = trimmed.substring(closeBracket + 1)
+                val port = if (portPart.startsWith(":")) {
+                    portPart.drop(1).toIntOrNull()?.takeIf { it in 1..65535 } ?: 53
+                } else {
+                    53
+                }
+                return host to port
+            }
+        }
+        val colonCount = trimmed.count { it == ':' }
+        if (colonCount == 1) {
+            val host = trimmed.substringBefore(':')
+            val port = trimmed.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 } ?: 53
+            return host to port
+        }
+        return trimmed to 53
+    }
+}
+
+object CustomDnsValidator {
+
+    private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val HOSTNAME_REGEX = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+    fun parseAndValidate(
+        rawName: String,
+        rawAddress: String,
+        forceDoh: Boolean? = null
+    ): Result<CustomDnsServer> {
+        val trimmedAddr = rawAddress.trim()
+        if (trimmedAddr.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Enter a DNS server IP, hostname, or DoH URL"))
+        }
+        if (trimmedAddr.any { it.isWhitespace() }) {
+            return Result.failure(IllegalArgumentException("DNS address cannot contain spaces"))
+        }
+        if (trimmedAddr.startsWith("http://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("DoH endpoints must use https://"))
+        }
+
+        val treatAsDoh = forceDoh ?: (
+            trimmedAddr.startsWith("https://", ignoreCase = true) ||
+                trimmedAddr.contains("/")
+            )
+
+        if (treatAsDoh) {
+            val normalizedUrl = if (trimmedAddr.startsWith("https://", ignoreCase = true)) {
+                "https://" + trimmedAddr.substring(8)
+            } else if (!trimmedAddr.contains("://")) {
+                "https://$trimmedAddr"
+            } else {
+                return Result.failure(IllegalArgumentException("Unsupported URL scheme; use https://"))
+            }
+
+            val uri = runCatching { URI(normalizedUrl) }.getOrNull()
+                ?: return Result.failure(IllegalArgumentException("Invalid DoH URL format"))
+            val host = uri.host?.lowercase(Locale.US)?.trim().orEmpty()
+            if (host.isEmpty() || !isValidHostOrIp(host)) {
+                return Result.failure(IllegalArgumentException("Invalid DoH hostname"))
+            }
+            val finalUrl = if (uri.rawPath.isNullOrEmpty()) "$normalizedUrl/dns-query" else normalizedUrl
+            val label = rawName.trim().ifBlank { host }
+            return Result.success(
+                CustomDnsServer(
+                    id = "custom_dns_${UUID.randomUUID().toString().take(8)}",
+                    name = label,
+                    address = finalUrl,
+                    isDoh = true
+                )
+            )
+        }
+
+        if (trimmedAddr.contains("://") || trimmedAddr.contains("/")) {
+            return Result.failure(IllegalArgumentException("Use a plain IP/hostname (e.g. 1.1.1.1) or select DoH"))
+        }
+
+        val (hostPart, portPart) = splitHostAndPort(trimmedAddr)
+            ?: return Result.failure(IllegalArgumentException("Invalid DNS server address or port"))
+        if (!isValidHostOrIp(hostPart)) {
+            return Result.failure(IllegalArgumentException("Enter a valid IPv4, IPv6, or DNS hostname"))
+        }
+        val normalizedAddress = if (portPart != null) {
+            if (hostPart.contains(':') && !trimmedAddr.startsWith("[")) "[$hostPart]:$portPart"
+            else if (trimmedAddr.startsWith("[")) "[$hostPart]:$portPart"
+            else "$hostPart:$portPart"
+        } else {
+            hostPart
+        }
+        val label = rawName.trim().ifBlank { normalizedAddress }
+        return Result.success(
+            CustomDnsServer(
+                id = "custom_dns_${UUID.randomUUID().toString().take(8)}",
+                name = label,
+                address = normalizedAddress,
+                isDoh = false
+            )
+        )
+    }
+
+    private fun splitHostAndPort(raw: String): Pair<String, Int?>? {
+        if (raw.startsWith("[")) {
+            val closeIdx = raw.indexOf(']')
+            if (closeIdx <= 1) return null
+            val host = raw.substring(1, closeIdx)
+            val rest = raw.substring(closeIdx + 1)
+            if (rest.isEmpty()) return host to null
+            if (!rest.startsWith(":")) return null
+            val port = rest.drop(1).toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            return host to port
+        }
+        val colons = raw.count { it == ':' }
+        if (colons == 1) {
+            val host = raw.substringBefore(':')
+            val port = raw.substringAfter(':').toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            return host to port
+        }
+        return raw to null
+    }
+
+    private fun isValidHostOrIp(host: String): Boolean {
+        val lower = host.lowercase(Locale.US)
+        val v4 = IPV4_REGEX.matchEntire(lower)
+        if (v4 != null) {
+            return v4.groupValues.drop(1).all { octet ->
+                val n = octet.toIntOrNull()
+                n != null && n in 0..255
+            }
+        }
+        if (lower.contains(':')) {
+            // Basic IPv6 literal validation
+            return lower.all { it in '0'..'9' || it in 'a'..'f' || it == ':' } &&
+                lower.count { it == ':' } >= 2
+        }
+        if (!lower.contains('.')) return false
+        if (lower.all { it.isDigit() || it == '.' }) return false
+        return HOSTNAME_REGEX.matches(lower)
+    }
+}
+
+object CustomDnsStore {
+    private const val PREFS_NAME = "browson_dns_prefs"
+    private const val KEY_PROVIDER = "selected_dns_provider"
+    private const val KEY_ACTIVE_CUSTOM_ID = "active_custom_dns_id"
+    private const val KEY_CUSTOM_LIST_JSON = "custom_dns_list_json"
+
+    private var prefs: SharedPreferences? = null
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun isInitialized(): Boolean = prefs != null
+
+    fun loadProvider(): DnsProvider {
+        val p = prefs ?: return DnsProvider.ADGUARD
+        val raw = p.getString(KEY_PROVIDER, DnsProvider.ADGUARD.name) ?: return DnsProvider.ADGUARD
+        return runCatching { DnsProvider.valueOf(raw) }.getOrDefault(DnsProvider.ADGUARD)
+    }
+
+    fun saveProvider(provider: DnsProvider) {
+        val p = prefs ?: return
+        p.edit().putString(KEY_PROVIDER, provider.name).apply()
+    }
+
+    fun loadActiveCustomId(): String? {
+        val p = prefs ?: return null
+        return p.getString(KEY_ACTIVE_CUSTOM_ID, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveActiveCustomId(id: String?) {
+        val editor = prefs?.edit() ?: return
+        if (id.isNullOrBlank()) {
+            editor.remove(KEY_ACTIVE_CUSTOM_ID).apply()
+        } else {
+            editor.putString(KEY_ACTIVE_CUSTOM_ID, id).apply()
+        }
+    }
+
+    fun loadCustomServers(): List<CustomDnsServer> {
+        val p = prefs ?: return emptyList()
+        val raw = p.getString(KEY_CUSTOM_LIST_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    val address = obj.optString("address")
+                    if (id.isBlank() || name.isBlank() || address.isBlank()) continue
+                    add(
+                        CustomDnsServer(
+                            id = id,
+                            name = name,
+                            address = address,
+                            isDoh = obj.optBoolean("isDoh", address.startsWith("https://")),
+                            createdAtMillis = obj.optLong("createdAtMillis", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomServers(servers: List<CustomDnsServer>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        servers.forEach { server ->
+            arr.put(
+                JSONObject()
+                    .put("id", server.id)
+                    .put("name", server.name)
+                    .put("address", server.address)
+                    .put("isDoh", server.isDoh)
+                    .put("createdAtMillis", server.createdAtMillis)
+            )
+        }
+        p.edit().putString(KEY_CUSTOM_LIST_JSON, arr.toString()).apply()
+    }
+}

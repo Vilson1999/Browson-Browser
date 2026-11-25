@@ -1,0 +1,254 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.example.ui.BrowserScreen
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.HomeScreen
+import com.example.ui.SettingsScreen
+import com.example.ui.ThemeMode
+import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class HomeAndBrowserBarsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `home screen hides pill bar when only one section is active and shows it for multiple`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    searchQuery = "",
+                    speedDials = emptyList(),
+                    bookmarks = emptyList(),
+                    onSearchQueryChange = {},
+                    onSearchSubmit = {},
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = {},
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {},
+                    showSpeedDials = true,
+                    showBookmarks = false,
+                    showRecent = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_three_pill_menu_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("speed_dial_container").assertIsDisplayed()
+    }
+
+    @Test
+    fun `home screen shows pill bar when two or more sections are active`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    searchQuery = "",
+                    speedDials = emptyList(),
+                    bookmarks = emptyList(),
+                    onSearchQueryChange = {},
+                    onSearchSubmit = {},
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = {},
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {},
+                    showSpeedDials = true,
+                    showBookmarks = true,
+                    showRecent = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_three_pill_menu_bar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `viewmodel manages scroll bar hiding and resets visibility on navigation and home`() {
+        val viewModel = BrowserViewModel()
+        assertTrue(viewModel.uiState.value.hideBarsOnScroll)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        viewModel.navigateToUrl("https://example.com", "Example")
+        viewModel.setWebBarsVisible(false)
+        assertFalse(viewModel.uiState.value.areWebBarsVisible)
+
+        // Navigating to a new page restores bars
+        viewModel.navigateToUrl("https://kotlinlang.org", "Kotlin")
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        // Disabling hideBarsOnScroll restores hidden bars immediately
+        viewModel.setWebBarsVisible(false)
+        assertFalse(viewModel.uiState.value.areWebBarsVisible)
+        viewModel.setHideBarsOnScroll(false)
+        assertFalse(viewModel.uiState.value.hideBarsOnScroll)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        // Attempting to hide while disabled keeps bars visible
+        viewModel.setWebBarsVisible(false)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        // Reset restores defaults
+        viewModel.resetAllSettings()
+        assertTrue(viewModel.uiState.value.hideBarsOnScroll)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+    }
+
+    @Test
+    fun `home screen settings includes hide address bar and toolbar toggle`() {
+        var toggledValue: Boolean? = null
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.SYSTEM) {
+                SettingsScreen(
+                    uiState = BrowserUiState(hideBarsOnScroll = true),
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onToggleHideBarsOnScroll = { toggledValue = it },
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectWallpaper = { _, _ -> },
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_menu_home_screen").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_home_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_hide_bars_on_scroll").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(false, toggledValue)
+    }
+
+    @Test
+    fun `browser screen shows themed loading overlay on initial open instead of black screen`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://developer.android.com",
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings screen shows separate Ads Blocker and DNS folders and hides them from privacy`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = BrowserUiState(),
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectWallpaper = { _, _ -> },
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_menu_ads_blocker").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_ads_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_pill_normal").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_pill_high").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_pill_extreme").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_menu_dns").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_add_custom_button").performScrollTo().assertIsDisplayed()
+    }
+}

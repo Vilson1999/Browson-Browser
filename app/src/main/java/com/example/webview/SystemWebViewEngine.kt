@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
@@ -523,18 +525,38 @@ object SystemWebViewEngine {
         }.getOrNull()
     }
 
-    fun captureTabPreviewBitmap(webView: WebView, maxWidthPx: Int = 480): Bitmap? {
+    fun captureTabPreviewBitmap(
+        webView: WebView,
+        maxWidthPx: Int = 200,
+        jpegQuality: Int = 40,
+        backgroundColor: Int = android.graphics.Color.WHITE
+    ): Bitmap? {
         if (webView.width <= 0 || webView.height <= 0) return null
         return runCatching {
             val targetWidth = minOf(webView.width, maxWidthPx).coerceAtLeast(1)
             val scale = targetWidth.toFloat() / webView.width.toFloat()
             val targetHeight = (webView.height * scale).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
-            val canvas = Canvas(bitmap)
-            canvas.drawColor(android.graphics.Color.WHITE)
+            val rawBitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
+            val canvas = Canvas(rawBitmap)
+            canvas.drawColor(backgroundColor)
             canvas.scale(scale, scale)
             webView.draw(canvas)
-            bitmap
+
+            if (jpegQuality in 1..99) {
+                val baos = ByteArrayOutputStream()
+                if (rawBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)) {
+                    val bytes = baos.toByteArray()
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    val compressed = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    if (compressed != null) {
+                        if (compressed !== rawBitmap) rawBitmap.recycle()
+                        return@runCatching compressed
+                    }
+                }
+            }
+            rawBitmap
         }.getOrNull()
     }
 
