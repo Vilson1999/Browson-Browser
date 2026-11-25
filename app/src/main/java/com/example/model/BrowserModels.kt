@@ -68,6 +68,14 @@ enum class DownloadCategory(val label: String, val extensions: List<String>) {
     OTHER("other", emptyList())
 }
 
+enum class DownloadStatus {
+    QUEUED,
+    RUNNING,
+    PAUSED,
+    COMPLETED,
+    FAILED
+}
+
 data class DownloadItem(
     val id: String,
     val fileName: String,
@@ -77,6 +85,14 @@ data class DownloadItem(
     val speedBytesPerSec: Long = 0L,
     val isDownloading: Boolean = false,
     val extension: String = "",
-    val timestamp: Long = System.currentTimeMillis()
-)
+    val timestamp: Long = System.currentTimeMillis(),
+    val systemDownloadId: Long = -1L,
+    val localUri: String? = null,
+    val mimeType: String = "application/octet-stream",
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val errorReason: String? = null
+) {
+    val isCompleted: Boolean
+        get() = status == DownloadStatus.COMPLETED
+}
 

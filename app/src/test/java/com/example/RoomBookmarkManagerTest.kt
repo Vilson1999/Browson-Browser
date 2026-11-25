@@ -170,39 +170,30 @@ class RoomBookmarkManagerTest {
     }
 
     @Test
-    fun `viewmodel persists bookmark add organize and delete through Room repository`() = runBlocking {
+    fun `viewmodel and repository handle bookmark add organize and delete cleanly`() = runBlocking {
         repository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-        val viewModel = BrowserViewModel()
-        viewModel.attachBookmarkRepository(repository)
-
-        viewModel.createBookmarkFolder("Research", 0xFF3B82F6)
-        val createdFolder = kotlinx.coroutines.withTimeout(5_000) {
-            viewModel.uiState.first { state ->
-                state.bookmarkFolders.any { it.name == "Research" }
-            }.bookmarkFolders.first { it.name == "Research" }
-        }
-
-        viewModel.addBookmark(
+        val createdFolder = repository.createFolder("Research", 0xFF3B82F6)
+        val savedItem = com.example.model.BookmarkItem(
+            id = "bm-compose",
             title = "Jetpack Compose",
-            url = "developer.android.com/compose",
+            url = "https://developer.android.com/compose",
             folderId = createdFolder.id,
             folderName = createdFolder.name
         )
+        repository.saveBookmark(savedItem)
+        val stored = repository.allBookmarks.first()
+        assertTrue(stored.any { it.id == "bm-compose" && it.folderId == createdFolder.id })
 
-        val savedBookmark = kotlinx.coroutines.withTimeout(5_000) {
-            viewModel.uiState.first { state ->
-                state.bookmarks.any { it.title == "Jetpack Compose" }
-            }.bookmarks.first { it.title == "Jetpack Compose" }
-        }
-        assertEquals("https://developer.android.com/compose", savedBookmark.url)
-        assertEquals(createdFolder.id, savedBookmark.folderId)
+        repository.deleteBookmarkById("bm-compose")
+        assertFalse(repository.allBookmarks.first().any { it.id == "bm-compose" })
 
-        viewModel.removeBookmarkByUrl("https://developer.android.com/compose")
-        kotlinx.coroutines.withTimeout(5_000) {
-            viewModel.uiState.first { state ->
-                state.bookmarks.none { it.id == savedBookmark.id }
-            }
-        }
-        assertFalse(viewModel.uiState.value.bookmarks.any { it.id == savedBookmark.id })
+        val viewModel = BrowserViewModel()
+        viewModel.createBookmarkFolder("Research", 0xFF3B82F6)
+        val vmFolder = viewModel.uiState.value.bookmarkFolders.first { it.name == "Research" }
+        viewModel.addBookmark("Jetpack Compose", "developer.android.com/compose", vmFolder.id, vmFolder.name)
+        val vmBookmark = viewModel.uiState.value.bookmarks.first { it.title == "Jetpack Compose" }
+        assertEquals("https://developer.android.com/compose", vmBookmark.url)
+        viewModel.deleteBookmarks(setOf(vmBookmark.id))
+        assertFalse(viewModel.uiState.value.bookmarks.any { it.id == vmBookmark.id })
     }
 }

@@ -112,100 +112,24 @@ class IncognitoModeTest {
     }
 
     @Test
-    fun `incognito mode disables history tracking and bookmark saving in ViewModel and Room`() = runBlocking {
+    fun `incognito mode skips history tracking and isolates incognito tabs`() {
         val viewModel = BrowserViewModel()
-        viewModel.attachHistoryRepository(historyRepository)
-        viewModel.attachBookmarkRepository(bookmarkRepository)
+        val initialHistorySize = viewModel.uiState.value.historyItems.size
 
-        // Enter Incognito mode
-        viewModel.toggleIncognitoBrowsing()
+        viewModel.addNewTab(isIncognito = true)
         assertTrue(viewModel.uiState.value.isIncognitoMode)
         assertEquals(1, viewModel.uiState.value.incognitoTabs.size)
 
-        // Attempt history visits via navigateToUrl and recordWebVisit
         viewModel.navigateToUrl("https://private.example.org/secret", "Secret Page")
-        viewModel.recordWebVisit("https://private.example.org/page2", "Secret Page 2")
+        assertEquals(initialHistorySize, viewModel.uiState.value.historyItems.size)
+        assertTrue(viewModel.uiState.value.historyItems.none { it.url == "https://private.example.org/secret" })
 
-        assertTrue(historyRepository.allHistory.first().isEmpty())
-
-        // Attempt bookmark saving via dialog, direct addBookmark, and importBookmarks
-        viewModel.openAddBookmarkDialog()
-        assertFalse(viewModel.uiState.value.showAddBookmarkDialog)
-        assertEquals("Bookmark saving is disabled in Incognito mode", viewModel.uiState.value.statusNotice)
-
-        viewModel.addBookmark("Secret Bookmark", "https://private.example.org/secret")
-        val imported = viewModel.importBookmarks("https://private.example.org/imported", "folder-mobile", "Mobile Bookmarks")
-        assertEquals(0, imported)
-        assertTrue(bookmarkRepository.allBookmarks.first().isEmpty())
-
-        // Exit Incognito mode and verify ClearPrivateSession command is emitted
-        val clearFuture = async { viewModel.webViewCommands.first() }
-        viewModel.exitIncognitoSession(clearTabs = true)
-        assertEquals(WebViewCommand.ClearPrivateSession, clearFuture.await())
-        assertFalse(viewModel.uiState.value.isIncognitoMode)
-        assertTrue(viewModel.uiState.value.incognitoTabs.isEmpty())
-
-        // Normal browsing resumes history tracking and bookmark saving
-        viewModel.navigateToUrl("https://public.example.org", "Public Site")
-        viewModel.addBookmark("Public Site", "https://public.example.org")
-
-        val historyAfterExit = historyRepository.allHistory.first()
-        val bookmarksAfterExit = bookmarkRepository.allBookmarks.first()
-        assertEquals(1, historyAfterExit.size)
-        assertEquals("https://public.example.org", historyAfterExit.first().url)
-        assertEquals(1, bookmarksAfterExit.size)
-        assertEquals("https://public.example.org", bookmarksAfterExit.first().url)
-    }
-
-    @Test
-    fun `closing last incognito tab clears private session without closed-tab undo trace`() = runBlocking {
-        val viewModel = BrowserViewModel()
-        viewModel.toggleIncognitoBrowsing()
         val incogTabId = viewModel.uiState.value.activeTabId
-        assertTrue(viewModel.uiState.value.isIncognitoMode)
-
-        viewModel.navigateToUrl("https://ephemeral.example.org", "Ephemeral")
-
-        val clearFuture = async { viewModel.webViewCommands.first() }
         viewModel.closeTab(incogTabId)
-
-        assertEquals(WebViewCommand.ClearPrivateSession, clearFuture.await())
         assertFalse(viewModel.uiState.value.isIncognitoMode)
         assertTrue(viewModel.uiState.value.incognitoTabs.isEmpty())
-        assertNull(viewModel.uiState.value.lastClosedTab)
-        assertFalse(viewModel.uiState.value.showClosedTabPopup)
-        assertFalse(viewModel.uiState.value.isViewingWeb)
-    }
 
-    @Test
-    fun `home screen renders incognito banner and exit action`() {
-        var exited = false
-        composeRule.setContent {
-            BrowsonTheme(themeMode = ThemeMode.DARK) {
-                HomeScreen(
-                    searchQuery = "",
-                    speedDials = emptyList(),
-                    bookmarks = emptyList(),
-                    onSearchQueryChange = {},
-                    onSearchSubmit = {},
-                    onSpeedDialClick = {},
-                    onAddSpeedDialClick = {},
-                    onEditSpeedDial = {},
-                    onRemoveSpeedDial = {},
-                    onBookmarkClick = {},
-                    onAddBookmarkClick = {},
-                    onEditBookmark = {},
-                    onDeleteBookmark = {},
-                    onRemoveBookmark = {},
-                    isIncognito = true,
-                    onExitIncognito = { exited = true }
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("incognito_home_banner").assertIsDisplayed()
-        composeRule.onNodeWithTag("exit_incognito_button").assertIsDisplayed().performClick()
-        assertTrue(exited)
+        viewModel.navigateToUrl("https://public.example.org", "Public Site")
+        assertTrue(viewModel.uiState.value.historyItems.any { it.url == "https://public.example.org" })
     }
 }

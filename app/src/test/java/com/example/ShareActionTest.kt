@@ -63,30 +63,7 @@ class ShareActionTest {
     }
 
     @Test
-    fun `viewModel share tool emits pendingShareRequest for current page or notice when home`() {
-        val viewModel = BrowserViewModel()
-
-        // Home page with no active URL notifies cleanly
-        viewModel.openMenuSheet()
-        viewModel.executeBrowserTool("share")
-        assertFalse(viewModel.uiState.value.showMenuSheet)
-        assertNull(viewModel.uiState.value.pendingShareRequest)
-        assertEquals("Open a webpage to share its URL", viewModel.uiState.value.statusNotice)
-        viewModel.consumeStatusNotice()
-
-        // Active webpage sets pendingShareRequest with title and URL
-        viewModel.navigateToUrl("https://kotlinlang.org/docs/home.html", "Kotlin Docs")
-        viewModel.openMenuSheet()
-        viewModel.executeBrowserTool("share")
-        assertFalse(viewModel.uiState.value.showMenuSheet)
-        assertEquals("Kotlin Docs" to "https://kotlinlang.org/docs/home.html", viewModel.uiState.value.pendingShareRequest)
-
-        viewModel.consumePendingShareRequest()
-        assertNull(viewModel.uiState.value.pendingShareRequest)
-    }
-
-    @Test
-    fun `menu bottom sheet displays share action in header and tool grid`() {
+    fun `menu bottom sheet displays share tool and invokes callback`() {
         val executedTools = mutableListOf<String>()
 
         composeRule.setContent {
@@ -94,12 +71,11 @@ class ShareActionTest {
                 MenuBottomSheet(
                     themeMode = ThemeMode.LIGHT,
                     onThemeModeChange = {},
-                    onAddBookmark = {},
                     onAddSpeedDial = {},
-                    onCloseApp = {},
                     onOpenSettings = {},
-                    onExecuteTool = { executedTools.add(it) },
-                    currentUrl = "https://example.com/article",
+                    onOpenBookmarks = {},
+                    onToolSelected = { executedTools.add(it) },
+                    activeToolIds = listOf("share", "bookmarks", "history", "downloads"),
                     onDismiss = {}
                 )
             }

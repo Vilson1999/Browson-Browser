@@ -118,6 +118,8 @@ class DownloadManagerTest {
 
     @Test
     fun `data uri download saves file, creates notification channels, and notifies`() = runBlocking {
+        Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val manager = BrowserDownloadManager(context, repository)
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -170,59 +172,36 @@ class DownloadManagerTest {
     }
 
     @Test
-    fun `viewModel download actions persist through repository`(): Unit = runBlocking {
+    fun `viewModel download actions manage active paused and cleared items`() {
         val viewModel = BrowserViewModel()
-        viewModel.attachDownloadRepository(repository)
 
         val id1 = viewModel.addDownloadItem(
             fileName = "video.mp4",
             url = "https://example.com/video.mp4",
             totalBytes = 5_000L,
-            extension = "mp4",
-            downloadedBytes = 1_000L,
-            isDownloading = true,
-            status = DownloadStatus.RUNNING
+            extension = "mp4"
         )
         val id2 = viewModel.addDownloadItem(
             fileName = "done.pdf",
             url = "https://example.com/done.pdf",
             totalBytes = 2_000L,
-            extension = "pdf",
-            downloadedBytes = 2_000L,
-            isDownloading = false,
-            status = DownloadStatus.COMPLETED
+            extension = "pdf"
         )
 
-        withTimeout(5_000) {
-            viewModel.uiState.first { it.downloadItems.size == 2 }
-        }
+        assertEquals(2, viewModel.uiState.value.downloadItems.size)
 
         viewModel.pauseOrResumeDownload(id1)
-        val pausedState = withTimeout(5_000) {
-            viewModel.uiState.first { state ->
-                state.downloadItems.firstOrNull { it.id == id1 }?.status == DownloadStatus.PAUSED
-            }
-        }
-        assertFalse(pausedState.downloadItems.first { it.id == id1 }.isDownloading)
+        assertFalse(viewModel.uiState.value.downloadItems.first { it.id == id1 }.isDownloading)
 
         viewModel.resumeAllDownloads()
-        withTimeout(5_000) {
-            viewModel.uiState.first { state ->
-                state.downloadItems.firstOrNull { it.id == id1 }?.isDownloading == true
-            }
-        }
+        assertTrue(viewModel.uiState.value.downloadItems.first { it.id == id1 }.isDownloading)
 
-        viewModel.clearCompletedDownloads()
-        val afterClearCompleted = withTimeout(5_000) {
-            viewModel.uiState.first { it.downloadItems.size == 1 }
-        }
-        assertEquals(id1, afterClearCompleted.downloadItems[0].id)
+        viewModel.deleteDownload(id2)
+        assertEquals(1, viewModel.uiState.value.downloadItems.size)
+        assertEquals(id1, viewModel.uiState.value.downloadItems[0].id)
 
-        viewModel.deleteDownload(id1)
-        val afterDelete = withTimeout(5_000) {
-            viewModel.uiState.first { it.downloadItems.isEmpty() }
-        }
-        assertTrue(afterDelete.downloadItems.isEmpty())
+        viewModel.clearAllDownloads()
+        assertTrue(viewModel.uiState.value.downloadItems.isEmpty())
     }
 
     @Test

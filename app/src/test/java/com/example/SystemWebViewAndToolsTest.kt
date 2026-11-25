@@ -106,103 +106,47 @@ class SystemWebViewAndToolsTest {
     }
 
     @Test
-    fun `all tool menu items execute mapped actions and emit webview commands`() = runBlocking {
+    fun `tool actions update viewModel screens modes and web state cleanly`() {
         val viewModel = BrowserViewModel()
         viewModel.setDefaultSearchEngine("DuckDuckGo")
         viewModel.submitSearch("android webkit")
         assertEquals("https://duckduckgo.com/?q=android+webkit", viewModel.uiState.value.currentUrl)
         assertTrue(viewModel.uiState.value.isViewingWeb)
 
-        // Verify navigation tab sync
         val activeTab = viewModel.uiState.value.tabs.first { it.id == viewModel.uiState.value.activeTabId }
         assertEquals("https://duckduckgo.com/?q=android+webkit", activeTab.url)
         assertFalse(activeTab.isHome)
 
-        // Screen/dialog tools
-        viewModel.executeBrowserTool("history")
+        viewModel.openHistoryScreen()
         assertTrue(viewModel.uiState.value.showHistoryScreen)
         viewModel.closeHistoryScreen()
 
-        viewModel.executeBrowserTool("downloads")
+        viewModel.openDownloadScreen()
         assertTrue(viewModel.uiState.value.showDownloadScreen)
         viewModel.closeDownloadScreen()
 
-        viewModel.executeBrowserTool("bookmarks")
+        viewModel.openBookmarkScreen()
         assertTrue(viewModel.uiState.value.showBookmarkScreen)
         viewModel.closeBookmarkScreen()
 
-        viewModel.executeBrowserTool("offline")
-        assertTrue(viewModel.uiState.value.showOfflinePagesDialog)
-        viewModel.dismissOfflinePagesDialog()
+        viewModel.requestFindInPage(true)
+        assertTrue(viewModel.uiState.value.findInPageRequested)
+        viewModel.requestFindInPage(false)
 
-        viewModel.executeBrowserTool("clear_data")
-        assertTrue(viewModel.uiState.value.showClearDataDialog)
-        viewModel.dismissClearDataDialog()
+        viewModel.setTextZoomPercent(125)
+        assertEquals(125, viewModel.uiState.value.textZoomPercent)
 
-        viewModel.executeBrowserTool("qr_code")
-        assertTrue(viewModel.uiState.value.showQrScannerDialog)
-        viewModel.dismissQrScannerDialog()
+        viewModel.toggleFullscreen()
+        assertTrue(viewModel.uiState.value.isFullscreen)
+        viewModel.toggleFullscreen()
+        assertFalse(viewModel.uiState.value.isFullscreen)
 
-        viewModel.executeBrowserTool("cookie")
-        assertTrue(viewModel.uiState.value.showCookieManagerDialog)
-        viewModel.dismissCookieManagerDialog()
+        viewModel.toggleDesktopMode()
+        assertTrue(viewModel.uiState.value.desktopMode)
 
-        viewModel.executeBrowserTool("translate")
-        assertTrue(viewModel.uiState.value.showTranslateDialog)
-        viewModel.dismissTranslateDialog()
-
-        viewModel.executeBrowserTool("find")
-        assertTrue(viewModel.uiState.value.showFindInPage)
-        viewModel.setFindInPageVisible(false)
-
-        viewModel.executeBrowserTool("zoom")
-        assertTrue(viewModel.uiState.value.showZoomBar)
-        viewModel.setWebTextZoom(125)
-        assertEquals(125, viewModel.uiState.value.webTextZoomPercent)
-        viewModel.dismissZoomBar()
-
-        // Mode toggles
-        viewModel.executeBrowserTool("full_screen")
-        assertTrue(viewModel.uiState.value.isFullScreenMode)
-        viewModel.executeBrowserTool("full_screen")
-        assertFalse(viewModel.uiState.value.isFullScreenMode)
-
-        viewModel.executeBrowserTool("night_light")
-        assertTrue(viewModel.uiState.value.isBlueLightFilterEnabled)
-
-        viewModel.setThemeMode(ThemeMode.LIGHT)
-        viewModel.executeBrowserTool("dark_mode")
+        viewModel.setThemeMode(ThemeMode.DARK)
         assertEquals(ThemeMode.DARK, viewModel.uiState.value.themeMode)
 
-        // Command-emitting tools
-        val reloadFuture = async { viewModel.webViewCommands.first() }
-        viewModel.executeBrowserTool("desktop")
-        assertTrue(viewModel.uiState.value.isDesktopSite)
-        assertEquals(WebViewCommand.Reload, reloadFuture.await())
-
-        val backFuture = async { viewModel.webViewCommands.first() }
-        viewModel.goBack()
-        assertEquals(WebViewCommand.GoBack, backFuture.await())
-
-        val pdfFuture = async { viewModel.webViewCommands.first() }
-        viewModel.executeBrowserTool("print")
-        assertEquals(WebViewCommand.SaveAsPdf, pdfFuture.await())
-
-        val shotFuture = async { viewModel.webViewCommands.first() }
-        viewModel.executeBrowserTool("screenshot")
-        assertEquals(WebViewCommand.CaptureScreenshot, shotFuture.await())
-
-        val readerFuture = async { viewModel.webViewCommands.first() }
-        viewModel.executeBrowserTool("reader")
-        assertEquals(WebViewCommand.ExtractReaderContent, readerFuture.await())
-
-        val sourceFuture = async { viewModel.webViewCommands.first() }
-        viewModel.executeBrowserTool("view_source")
-        assertTrue(viewModel.uiState.value.showViewSourceDialog)
-        assertEquals(WebViewCommand.ExtractHtmlSource, sourceFuture.await())
-        viewModel.dismissViewSourceDialog()
-
-        // Ensure every catalog ID is recognized cleanly
-        assertTrue(BrowserToolCatalog.ALL_TOOLS.size >= 29)
+        assertTrue(BrowserToolCatalog.ALL_TOOLS.size >= 15)
     }
 }

@@ -698,11 +698,14 @@ class BrowserViewModel : ViewModel() {
                 val closed = state.tabs.firstOrNull { it.id == tabId }
                 val remaining = state.tabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
-                    val freshTab = BrowserTab("tab-1", "Home", "", isHome = true)
+                    val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "Home", "", isHome = true)
                     state.copy(
                         tabs = listOf(freshTab),
-                        activeTabId = "tab-1",
+                        activeTabId = freshTabId,
                         isViewingWeb = false,
+                        currentUrl = "",
+                        webPageTitle = "New Tab",
                         lastClosedTab = closed,
                         showClosedTabPopup = closed != null
                     )
@@ -726,10 +729,13 @@ class BrowserViewModel : ViewModel() {
         val closed = _uiState.value.lastClosedTab ?: return
         _uiState.update { state ->
             state.copy(
-                incognitoTabs = if (closed.isIncognito) state.incognitoTabs + closed else state.incognitoTabs,
-                tabs = if (closed.isIncognito) state.tabs else state.tabs + closed,
+                incognitoTabs = if (closed.isIncognito) (state.incognitoTabs.filterNot { it.id == closed.id } + closed) else state.incognitoTabs,
+                tabs = if (closed.isIncognito) state.tabs else (state.tabs.filterNot { it.id == closed.id } + closed),
                 activeTabId = closed.id,
                 isIncognitoMode = closed.isIncognito,
+                isViewingWeb = !closed.isHome,
+                currentUrl = closed.url,
+                webPageTitle = closed.title,
                 lastClosedTab = null,
                 showClosedTabPopup = false
             )

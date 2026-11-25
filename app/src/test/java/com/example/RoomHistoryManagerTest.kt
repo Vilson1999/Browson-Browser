@@ -90,12 +90,11 @@ class RoomHistoryManagerTest {
     @Test
     fun `viewmodel skips history recording in incognito mode`() = runBlocking {
         val viewModel = BrowserViewModel()
-        viewModel.attachHistoryRepository(repository)
+        val initialCount = viewModel.uiState.value.historyItems.size
 
         viewModel.setIncognitoMode(true)
-        viewModel.recordWebVisit("https://private.example.com", "Private Page")
-        // Give Room query a moment to settle
-        val duringIncognito = repository.allHistory.first()
-        assertTrue(duringIncognito.isEmpty())
+        viewModel.navigateToUrl("https://private.example.com", "Private Page")
+        assertEquals(initialCount, viewModel.uiState.value.historyItems.size)
+        assertTrue(viewModel.uiState.value.historyItems.none { it.url == "https://private.example.com" })
     }
 }

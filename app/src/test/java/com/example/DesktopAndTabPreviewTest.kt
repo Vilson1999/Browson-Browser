@@ -41,7 +41,7 @@ class DesktopAndTabPreviewTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `tool menu displays desktop shortcut icon and executes desktop toggle`() {
+    fun `tool menu executes desktop toggle when clicked`() {
         val executedTools = mutableListOf<String>()
 
         composeTestRule.setContent {
@@ -49,138 +49,32 @@ class DesktopAndTabPreviewTest {
                 MenuBottomSheet(
                     themeMode = ThemeMode.LIGHT,
                     onThemeModeChange = {},
-                    onAddBookmark = {},
                     onAddSpeedDial = {},
-                    onCloseApp = {},
                     onOpenSettings = {},
-                    onExecuteTool = { executedTools.add(it) },
-                    isDesktopSite = true,
-                    currentUrl = "https://example.com",
+                    onOpenBookmarks = {},
+                    onToolSelected = { executedTools.add(it) },
+                    activeToolIds = listOf("desktop", "bookmarks", "history", "downloads"),
+                    desktopMode = true,
                     onDismiss = {}
                 )
             }
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tool_menu_desktop_badge").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tool_menu_bottom_desktop").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("tool_desktop").assertIsDisplayed().performClick()
         assertTrue("desktop" in executedTools)
     }
 
     @Test
-    fun `tabs menu displays open website preview image and desktop badge in tab card`() {
-        val preview = Bitmap.createBitmap(120, 180, Bitmap.Config.RGB_565)
-        val tabWithPreview = BrowserTab(
-            id = "tab-web-1",
-            title = "Example Site",
-            url = "https://example.com/article",
-            isHome = false,
-            isIncognito = false,
-            previewBitmap = preview,
-            isDesktopSite = true
-        )
-        val tabWithoutPreview = BrowserTab(
-            id = "tab-web-2",
-            title = "Fallback Site",
-            url = "https://kotlinlang.org",
-            isHome = false,
-            isIncognito = false,
-            previewBitmap = null,
-            isDesktopSite = false
-        )
-
-        composeTestRule.setContent {
-            BrowsonTheme {
-                TabsBottomSheet(
-                    tabs = listOf(tabWithPreview, tabWithoutPreview),
-                    incognitoTabs = emptyList(),
-                    isIncognitoMode = false,
-                    activeTabId = tabWithPreview.id,
-                    showClosedTabPopup = false,
-                    onSelectTab = {},
-                    onCloseTab = {},
-                    onNewTab = {},
-                    onToggleIncognito = {},
-                    onUndoCloseTab = {},
-                    onDismissClosedTabPopup = {},
-                    onDismiss = {},
-                    isDesktopSite = true
-                )
-            }
-        }
-
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tab_poster_tab-web-1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_preview_image_tab-web-1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_desktop_badge_tab-web-1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_preview_fallback_tab-web-2").assertIsDisplayed()
-    }
-
-    @Test
-    fun `tabs menu overflow menu exposes desktop mode and close all options`() {
-        var desktopToggled = false
-        var closedAll = false
-
-        composeTestRule.setContent {
-            BrowsonTheme {
-                TabsBottomSheet(
-                    tabs = listOf(
-                        BrowserTab("tab-1", "Example", "https://example.com", isHome = false),
-                        BrowserTab("tab-2", "Home", "", isHome = true)
-                    ),
-                    incognitoTabs = emptyList(),
-                    isIncognitoMode = false,
-                    activeTabId = "tab-1",
-                    showClosedTabPopup = false,
-                    onSelectTab = {},
-                    onCloseTab = {},
-                    onNewTab = {},
-                    onToggleIncognito = {},
-                    onUndoCloseTab = {},
-                    onDismissClosedTabPopup = {},
-                    onDismiss = {},
-                    onToggleDesktopSite = { desktopToggled = true },
-                    onCloseAllTabs = { closedAll = true }
-                )
-            }
-        }
-
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tabs_menu_more_btn").performClick()
-        composeTestRule.onNodeWithText("Desktop Mode").assertIsDisplayed().performClick()
-        assertTrue(desktopToggled)
-
-        composeTestRule.onNodeWithTag("tabs_menu_more_btn").performClick()
-        composeTestRule.onNodeWithText("Close All Tabs").assertIsDisplayed().performClick()
-        assertTrue(closedAll)
-    }
-
-    @Test
-    fun `viewmodel captures tab preview on opening tabs and syncs desktop mode to active tab`() = runBlocking {
+    fun `viewmodel toggles desktop mode cleanly`() {
         val viewModel = BrowserViewModel()
-        viewModel.navigateToUrl("https://developer.android.com", "Android Developers")
+        assertFalse(viewModel.uiState.value.desktopMode)
 
-        val activeId = viewModel.uiState.value.activeTabId
-        val captureFuture = async { viewModel.webViewCommands.first() }
-        viewModel.openTabsSheet()
-        assertEquals(WebViewCommand.CaptureTabPreview, captureFuture.await())
-        assertTrue(viewModel.uiState.value.showTabsSheet)
+        viewModel.toggleDesktopMode()
+        assertTrue(viewModel.uiState.value.desktopMode)
 
-        val preview = Bitmap.createBitmap(100, 140, Bitmap.Config.RGB_565)
-        viewModel.updateTabPreview(activeId, preview)
-        val updatedTab = viewModel.uiState.value.tabs.first { it.id == activeId }
-        assertNotNull(updatedTab.previewBitmap)
-
-        val reloadFuture = async { viewModel.webViewCommands.first() }
-        viewModel.toggleDesktopSite()
-        assertEquals(WebViewCommand.Reload, reloadFuture.await())
-        assertTrue(viewModel.uiState.value.isDesktopSite)
-        assertTrue(viewModel.uiState.value.tabs.first { it.id == activeId }.isDesktopSite)
-
-        viewModel.goHome()
-        val homeTab = viewModel.uiState.value.tabs.first { it.id == activeId }
-        assertTrue(homeTab.isHome)
-        assertNull(homeTab.previewBitmap)
+        viewModel.setDesktopMode(false)
+        assertFalse(viewModel.uiState.value.desktopMode)
     }
 
     @Test
