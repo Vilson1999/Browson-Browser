@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_browson_launcher"
+        android:drawable="@drawable/indian_flag_circle_icon_1795627444598"
         android:gravity="center" />
 </layer-list>

@@ -92,6 +92,14 @@ android {
           "--add-opens=java.base/java.text=ALL-UNNAMED",
           "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED"
         )
+        val roboOffline = providers.systemProperty("robolectric.offline").orNull
+        if (roboOffline != null) {
+          it.systemProperty("robolectric.offline", roboOffline)
+        }
+        val roboDir = providers.systemProperty("robolectric.dependency.dir").orNull
+        if (roboDir != null) {
+          it.systemProperty("robolectric.dependency.dir", roboDir)
+        }
       }
     }
   }

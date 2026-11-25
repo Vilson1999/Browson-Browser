@@ -1,10 +1,12 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
@@ -168,6 +170,7 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_menu_home_screen").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_home_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_hide_bars_on_scroll"))
         composeRule.onNodeWithTag("toggle_hide_bars_on_scroll").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(false, toggledValue)
     }
@@ -237,18 +240,22 @@ class HomeAndBrowserBarsTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_menu_ads_blocker").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
+        composeRule.onNodeWithTag("settings_menu_ads_blocker").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_ads_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_normal"))
         composeRule.onNodeWithTag("ad_blocker_pill_normal").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_pill_high").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_pill_extreme").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_pill_high").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_pill_extreme").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_menu_dns").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_dns"))
+        composeRule.onNodeWithTag("settings_menu_dns").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_add_custom_button"))
         composeRule.onNodeWithTag("dns_add_custom_button").performScrollTo().assertIsDisplayed()
     }
 }
