@@ -77,6 +77,7 @@ object ContentBlockerEngine {
 
     // Fallback in-memory storage when called in unit tests before init(context)
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
+    private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -367,6 +368,47 @@ object ContentBlockerEngine {
         _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
     }
 
+    fun allowUnsafeHostForSession(hostOrUrl: String) {
+        val host = if (hostOrUrl.contains("://")) FilterListParser.extractHost(hostOrUrl) else hostOrUrl.lowercase(Locale.US).removePrefix("www.")
+        if (host.isNotBlank()) {
+            sessionAllowedUnsafeHosts.add(host)
+        }
+    }
+
+    fun isUnsafeHostAllowedForSession(host: String): Boolean {
+        val normalized = host.lowercase(Locale.US).removePrefix("www.")
+        return normalized in sessionAllowedUnsafeHosts
+    }
+
+    fun clearSessionUnsafeHosts() {
+        sessionAllowedUnsafeHosts.clear()
+    }
+
+    fun resetToDefaults() {
+        sessionAllowedUnsafeHosts.clear()
+        prefs?.edit()
+            ?.putBoolean(KEY_AD_ENABLED, true)
+            ?.putString(KEY_AD_MODE, AdBlockerMode.NORMAL.name)
+            ?.putBoolean(KEY_TRACKER_ENABLED, true)
+            ?.putBoolean(KEY_MALWARE_ENABLED, true)
+            ?.putBoolean(KEY_POPUP_ENABLED, true)
+            ?.putBoolean(KEY_AUTO_UPDATE, true)
+            ?.putBoolean(KEY_USE_ALL_FILTERS, false)
+            ?.apply()
+        _state.update {
+            it.copy(
+                adBlockerEnabled = true,
+                adBlockerMode = AdBlockerMode.NORMAL,
+                trackerBlockerEnabled = true,
+                malwareBlockerEnabled = true,
+                popupBlockerEnabled = true,
+                autoUpdateFilters = true,
+                useAllFilterLists = false
+            )
+        }
+        reloadFromCache()
+    }
+
     /**
      * Full WebResourceRequest interception entry point for WebViewClient.shouldInterceptRequest.
      * Inspects URL, main-frame flag, Referer/Origin headers, and Sec-Fetch-Dest / Accept resource hints,
@@ -518,7 +560,7 @@ object ContentBlockerEngine {
         val snap = snapshot
 
         // 1. Malware & Security (highest priority, applies to 1st & 3rd party)
-        if (current.malwareBlockerEnabled) {
+        if (current.malwareBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
             snap.malwareBucket.matches(
                 requestHost = reqHost,
                 requestUrlLower = lowerUrl,
@@ -581,6 +623,57 @@ object ContentBlockerEngine {
     }
 
     /**
+     * Checks main-frame navigations / redirects against Security/Malware lists (including direct URL entry).
+     */
+    fun shouldBlockMainFrameSecurity(targetUrl: String): BlockDecision? {
+        if (targetUrl.isBlank()) return null
+        val lowerUrl = targetUrl.lowercase(Locale.US)
+        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
+
+        val current = _state.value
+        if (!current.malwareBlockerEnabled) return null
+
+        val reqHost = FilterListParser.extractHost(targetUrl)
+        if (reqHost.isBlank() || isUnsafeHostAllowedForSession(reqHost)) return null
+
+        snapshot.malwareBucket.matches(
+            requestHost = reqHost,
+            requestUrlLower = lowerUrl,
+            pageHost = reqHost,
+            isThirdParty = false,
+            resourceType = BlockerResourceType.OTHER,
+            isPopupContext = true
+        )?.let { rule ->
+            _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
+            return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
+        }
+        return null
+    }
+
+    fun buildSecurityBlockedHtmlResponse(decision: BlockDecision): WebResourceResponse {
+        val safeHost = decision.matchedHost.replace("<", "").replace(">", "")
+        val safeRule = decision.matchedRule.replace("<", "").replace(">", "")
+        val html = """
+            <!doctype html>
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>body{font-family:sans-serif;background:#1a1114;color:#f8e8ea;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0;padding:24px;}
+            .card{max-width:420px;background:#2a171c;border:1px solid #dc2626;border-radius:16px;padding:24px;text-align:center;}
+            h2{color:#f87171;margin:0 0 8px;}p{font-size:14px;line-height:1.5;color:#e5d0d4;}</style></head>
+            <body><div class="card"><h2>Blocked Unsafe Site</h2>
+            <p>Browson Security blocked <strong>$safeHost</strong> because it matched a Malware &amp; Phishing rule ($safeRule).</p>
+            </div></body></html>
+        """.trimIndent()
+        return WebResourceResponse(
+            "text/html",
+            "UTF-8",
+            403,
+            "Forbidden",
+            CORS_HEADERS,
+            ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    /**
      * Checks main-frame navigations / redirects in WebView.shouldOverrideUrlLoading.
      */
     fun shouldBlockNavigation(targetUrl: String, currentPageUrl: String): BlockDecision? {
@@ -596,8 +689,15 @@ object ContentBlockerEngine {
         val snap = snapshot
 
         // 1. Malware & Security main-frame protection
-        if (current.malwareBlockerEnabled) {
-            snap.malwareBucket.matches(reqHost, lowerUrl, isThirdParty, isPopupContext = false)?.let { rule ->
+        if (current.malwareBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
+            snap.malwareBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = BlockerResourceType.OTHER,
+                isPopupContext = true
+            )?.let { rule ->
                 _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
                 return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
             }
@@ -605,7 +705,14 @@ object ContentBlockerEngine {
 
         // 2. Pop-ups filter main-frame / redirect protection
         if (current.popupBlockerEnabled && isThirdParty) {
-            snap.popupBucket.matches(reqHost, lowerUrl, isThirdParty = true, isPopupContext = true)?.let { rule ->
+            snap.popupBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = true,
+                resourceType = BlockerResourceType.OTHER,
+                isPopupContext = true
+            )?.let { rule ->
                 _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
                 return BlockDecision(BlockerCategory.POPUPS, rule, reqHost)
             }

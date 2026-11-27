@@ -38,11 +38,18 @@ object BlockerFilterCatalog {
     const val URL_UBLOCK_FILTERS = "https://ublockorigin.github.io/uAssets/filters/filters.txt"
     const val URL_ADGUARD_MOBILE_11 = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
     const val URL_ADGUARD_EXTREME_2 = "https://filters.adtidy.org/extension/chromium/filters/2.txt"
+
     const val URL_EASYPRIVACY = "https://easylist.to/easylist/easyprivacy.txt"
-    const val URL_ADGUARD_TRACKER_17 = "https://filters.adtidy.org/extension/ublock/filters/17.txt"
+    const val URL_ADGUARD_TRACKER_3 = "https://filters.adtidy.org/extension/ublock/filters/3.txt"
+    const val URL_UBLOCK_PRIVACY = "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
+
+    const val URL_URLHAUS_MALWARE = "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt"
+    const val URL_UBLOCK_BADWARE = "https://ublockorigin.github.io/uAssets/filters/badware.txt"
+    const val URL_PHISHING_ARMY = "https://phishing.army/download/phishing_army_blocklist.txt"
     const val URL_STEVENBLACK_HOSTS = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
-    const val URL_ADGUARD_MALWARE_4 = "https://filters.adtidy.org/extension/ublock/filters/4.txt"
-    const val URL_ADGUARD_POPUPS_3 = "https://filters.adtidy.org/extension/ublock/filters/3.txt"
+
+    const val URL_ADGUARD_ANNOYANCES_14 = "https://filters.adtidy.org/extension/ublock/filters/14.txt"
+    const val URL_UBLOCK_ANNOYANCES = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
 
     private val SOURCE_EASYLIST = FilterListSource(
         id = "ad_easylist",
@@ -95,33 +102,57 @@ object BlockerFilterCatalog {
             category = BlockerCategory.TRACKERS
         ),
         FilterListSource(
-            id = "tracker_filter_17",
-            name = "AdGuard Tracking Filter 17",
-            url = URL_ADGUARD_TRACKER_17,
+            id = "tracker_adguard_3",
+            name = "AdGuard Tracking Protection",
+            url = URL_ADGUARD_TRACKER_3,
+            category = BlockerCategory.TRACKERS
+        ),
+        FilterListSource(
+            id = "tracker_ublock_privacy",
+            name = "uBlock Origin Privacy",
+            url = URL_UBLOCK_PRIVACY,
             category = BlockerCategory.TRACKERS
         )
     )
 
     val MALWARE_SOURCES = listOf(
         FilterListSource(
-            id = "malware_stevenblack",
-            name = "StevenBlack Hosts",
-            url = URL_STEVENBLACK_HOSTS,
+            id = "malware_urlhaus",
+            name = "URLhaus Malicious URLs",
+            url = URL_URLHAUS_MALWARE,
             category = BlockerCategory.MALWARE
         ),
         FilterListSource(
-            id = "malware_filter_4",
-            name = "AdGuard Malware Filter 4",
-            url = URL_ADGUARD_MALWARE_4,
+            id = "malware_ublock_badware",
+            name = "uBlock Origin Badware Risks",
+            url = URL_UBLOCK_BADWARE,
+            category = BlockerCategory.MALWARE
+        ),
+        FilterListSource(
+            id = "malware_phishing_army",
+            name = "Phishing Army Blocklist",
+            url = URL_PHISHING_ARMY,
+            category = BlockerCategory.MALWARE
+        ),
+        FilterListSource(
+            id = "malware_stevenblack",
+            name = "StevenBlack Hosts",
+            url = URL_STEVENBLACK_HOSTS,
             category = BlockerCategory.MALWARE
         )
     )
 
     val POPUP_SOURCES = listOf(
         FilterListSource(
-            id = "popup_filter_3",
-            name = "AdGuard Pop-ups Filter 3",
-            url = URL_ADGUARD_POPUPS_3,
+            id = "popup_adguard_14",
+            name = "AdGuard Annoyances & Pop-ups",
+            url = URL_ADGUARD_ANNOYANCES_14,
+            category = BlockerCategory.POPUPS
+        ),
+        FilterListSource(
+            id = "popup_ublock_annoyances",
+            name = "uBlock Origin Annoyances",
+            url = URL_UBLOCK_ANNOYANCES,
             category = BlockerCategory.POPUPS
         )
     )

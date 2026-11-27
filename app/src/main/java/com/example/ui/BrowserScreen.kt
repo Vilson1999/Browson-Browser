@@ -70,11 +70,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,6 +86,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -112,11 +115,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.blocker.BlockDecision
+import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsServer
 import com.example.network.DnsProvider
@@ -218,6 +225,7 @@ fun BrowserScreen(
     var isLoading by remember { mutableStateOf(true) }
     var hasPageCommitted by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
+    var blockedSecurityTarget by remember { mutableStateOf<Pair<String, BlockDecision>?>(null) }
     var showMenu by remember { mutableStateOf(false) }
     var showProtectionDialog by remember { mutableStateOf(false) }
     var showFindInPage by remember { mutableStateOf(false) }
@@ -297,18 +305,34 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(navigationTriggerId) {
-        val target = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
-        if (target.isNotBlank()) {
+    fun navigateWebViewSafely(targetUrl: String, targetView: WebView?) {
+        val securityDecision = ContentBlockerEngine.shouldBlockMainFrameSecurity(targetUrl)
+        if (securityDecision != null) {
+            blockedSecurityTarget = targetUrl to securityDecision
+            pageError = null
+            progress = 0f
+            isLoading = false
+            hasPageCommitted = true
+            currentDisplayUrl = targetUrl
+            onAdBlocked()
+        } else {
+            blockedSecurityTarget = null
             pageError = null
             progress = 0f
             isLoading = true
             hasPageCommitted = false
             lastCommittedUrlHolder.set(null)
-            currentDisplayUrl = target
-            pageUrlHolder.set(target)
+            currentDisplayUrl = targetUrl
+            pageUrlHolder.set(targetUrl)
             onBarsVisibilityChange(true)
-            webViewInstance?.loadUrl(target)
+            targetView?.loadUrl(targetUrl)
+        }
+    }
+
+    LaunchedEffect(navigationTriggerId) {
+        val target = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
+        if (target.isNotBlank()) {
+            navigateWebViewSafely(target, webViewInstance)
         }
     }
 
@@ -490,13 +514,7 @@ fun BrowserScreen(
                                 if (latestHttpsOnly && resolved.startsWith("http://")) {
                                     resolved = resolved.replaceFirst("http://", "https://")
                                 }
-                                pageError = null
-                                progress = 0f
-                                isLoading = true
-                                hasPageCommitted = false
-                                lastCommittedUrlHolder.set(null)
-                                currentDisplayUrl = resolved
-                                webViewInstance?.loadUrl(resolved)
+                                navigateWebViewSafely(resolved, webViewInstance)
                             }
                         }
 
@@ -771,8 +789,15 @@ fun BrowserScreen(
 
                                 if (scheme == "http" || scheme == "https") {
                                     val currentPageUrl = pageUrlHolder.get().orEmpty()
-                                    if (ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl) != null) {
+                                    ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)?.let { decision ->
                                         onAdBlocked()
+                                        if (decision.category == BlockerCategory.MALWARE) {
+                                            view?.post {
+                                                blockedSecurityTarget = reqUrl to decision
+                                                isLoading = false
+                                                hasPageCommitted = true
+                                            }
+                                        }
                                         return true
                                     }
                                     if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
@@ -806,6 +831,18 @@ fun BrowserScreen(
                                 val host = reqUri.host?.lowercase()
                                 val pageHost = pageHostHolder.get()
                                 val pageUrl = pageUrlHolder.get().orEmpty()
+
+                                if (request.isForMainFrame) {
+                                    ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)?.let { decision ->
+                                        onAdBlocked()
+                                        view?.post {
+                                            blockedSecurityTarget = reqUrl to decision
+                                            isLoading = false
+                                            hasPageCommitted = true
+                                        }
+                                        return ContentBlockerEngine.buildSecurityBlockedHtmlResponse(decision)
+                                    }
+                                }
 
                                 ContentBlockerEngine.shouldInterceptWebResource(request, pageUrl)?.let { blocked ->
                                     onAdBlocked()
@@ -935,7 +972,7 @@ fun BrowserScreen(
                         }
 
                         val startUrl = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
-                        loadUrl(startUrl)
+                        navigateWebViewSafely(startUrl, this)
                         webViewInstance = this
                     }
                 },
@@ -966,6 +1003,80 @@ fun BrowserScreen(
                     progress = progress,
                     isIncognito = isIncognitoMode
                 )
+            }
+
+            blockedSecurityTarget?.let { (unsafeUrl, decision) ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                        .testTag("security_blocked_overlay"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = appTheme.cardBg,
+                    border = BorderStroke(1.5.dp, Color(0xFFDC2626))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = "Security Threat Blocked",
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Dangerous Site Blocked",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = appTheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "${decision.matchedHost} matched Browson's Malware & Phishing security list (${decision.matchedRule}).",
+                            fontSize = 13.sp,
+                            color = appTheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                blockedSecurityTarget = null
+                                val wv = webViewInstance
+                                if (wv?.canGoBack() == true) {
+                                    wv.goBack()
+                                } else {
+                                    onClose()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_go_back_btn")
+                        ) {
+                            Text("Go Back to Safety", fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                ContentBlockerEngine.allowUnsafeHostForSession(unsafeUrl)
+                                blockedSecurityTarget = null
+                                navigateWebViewSafely(unsafeUrl, webViewInstance)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_proceed_anyway_btn")
+                        ) {
+                            Text("Ignore Risk & Continue", fontSize = 12.sp)
+                        }
+                    }
+                }
             }
 
             pageError?.let { errMsg ->
@@ -1022,13 +1133,7 @@ fun BrowserScreen(
                         if (latestHttpsOnly && resolved.startsWith("http://")) {
                             resolved = resolved.replaceFirst("http://", "https://")
                         }
-                        pageError = null
-                        progress = 0f
-                        isLoading = true
-                        hasPageCommitted = false
-                        lastCommittedUrlHolder.set(null)
-                        currentDisplayUrl = resolved
-                        webViewInstance?.loadUrl(resolved)
+                        navigateWebViewSafely(resolved, webViewInstance)
                     }
                 },
                 onInsertSuggestion = { suggestion ->
@@ -1045,6 +1150,7 @@ fun BrowserScreen(
 
     if (showProtectionDialog) {
         val osDnsStatus = remember(showProtectionDialog) { WebViewDnsResolver.inspectSystemPrivateDns(context) }
+        val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { showProtectionDialog = false },
             title = {
@@ -1054,7 +1160,7 @@ fun BrowserScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (currentDisplayUrl.startsWith("https://")) "Encrypted HTTPS • ${extractDomain(currentDisplayUrl)}"
                         else "Not Encrypted (HTTP) • ${extractDomain(currentDisplayUrl)}",
@@ -1062,12 +1168,37 @@ fun BrowserScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = if (currentDisplayUrl.startsWith("https://")) Color(0xFF10B981) else Color(0xFFD97706)
                     )
+                    Text(
+                        text = "Blocked: Ads ${blockerState.blockedAdsCount} • Trackers ${blockerState.blockedTrackersCount} • Security ${blockerState.blockedMalwareCount} • Pop-ups ${blockerState.blockedPopupsCount}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Ad & Tracker Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("Blocked this session: $adsBlockedCount", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Ad Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${blockerState.adsRulesCount} rules (${blockerState.adBlockerMode.label})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = adBlockEnabled, onCheckedChange = onToggleAdBlock)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tracker Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${blockerState.trackerRulesCount} tracker rules", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = blockerState.trackerBlockerEnabled,
+                            onCheckedChange = { ContentBlockerEngine.setTrackerBlockerEnabled(it) }
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Malware & Security", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${blockerState.malwareRulesCount} security rules", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = blockerState.malwareBlockerEnabled,
+                            onCheckedChange = { ContentBlockerEngine.setMalwareBlockerEnabled(it) }
+                        )
                     }
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

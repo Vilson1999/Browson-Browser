@@ -155,6 +155,6 @@ class DesktopAndTabPreviewTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("tab_poster_tab-web-1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_preview_image_tab-web-1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_preview_image_tab-web-1", useUnmergedTree = true).assertIsDisplayed()
     }
 }

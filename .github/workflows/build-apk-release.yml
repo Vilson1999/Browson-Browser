@@ -1,4 +1,4 @@
-name: Build & Release ARM APKs
+name: Build & Release Separate APKs (ARMv7, ARMv8 & Universal)
 
 on:
   push:
@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build ARMv7 & ARMv8 APKs and Publish Release
+    name: Build ARMv7, ARMv8 & Universal APKs and Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -144,10 +144,10 @@ jobs:
             echo "signing_mode=ci-generated" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build separate compressed ARMv7 & ARMv8 release APKs
+      - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Collect and verify ARMv7 & ARMv8 APKs only
+      - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks
         run: |
           VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
@@ -163,16 +163,17 @@ jobs:
 
           ARMV7_APK=$(find app/build/outputs/apk/release -type f -name '*armeabi-v7a*.apk' | head -n 1)
           ARMV8_APK=$(find app/build/outputs/apk/release -type f -name '*arm64-v8a*.apk' | head -n 1)
-          OTHER_APKS=$(find app/build/outputs/apk/release -type f -name '*.apk' ! -name '*armeabi-v7a*' ! -name '*arm64-v8a*')
+          UNIVERSAL_APK=$(find app/build/outputs/apk/release -type f -name '*universal*.apk' | head -n 1)
+          OTHER_APKS=$(find app/build/outputs/apk/release -type f -name '*.apk' ! -name '*armeabi-v7a*' ! -name '*arm64-v8a*' ! -name '*universal*')
 
-          if [ -z "$ARMV7_APK" ] || [ -z "$ARMV8_APK" ]; then
-            echo "Expected both armeabi-v7a and arm64-v8a APKs, found:" >&2
+          if [ -z "$ARMV7_APK" ] || [ -z "$ARMV8_APK" ] || [ -z "$UNIVERSAL_APK" ]; then
+            echo "Expected armeabi-v7a, arm64-v8a, and universal APKs, found:" >&2
             find app/build/outputs/apk/release -type f -name '*.apk' >&2
             exit 1
           fi
 
           if [ -n "$OTHER_APKS" ]; then
-            echo "Unexpected non-ARM APKs detected: $OTHER_APKS" >&2
+            echo "Unexpected extra APKs detected: $OTHER_APKS" >&2
             exit 1
           fi
 
@@ -180,17 +181,18 @@ jobs:
           mkdir -p release-apks
           cp "$ARMV7_APK" "release-apks/Browson-${TAG}-armeabi-v7a-release.apk"
           cp "$ARMV8_APK" "release-apks/Browson-${TAG}-arm64-v8a-release.apk"
+          cp "$UNIVERSAL_APK" "release-apks/Browson-${TAG}-universal-release.apk"
           (cd release-apks && sha256sum ./*.apk > checksums.txt)
 
           ls -lh release-apks/
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Upload ARMv7 & ARMv8 APK artifacts
+      - name: Upload ARMv7, ARMv8 & Universal APK artifacts
         if: always() && (steps.collect_apks.outcome == 'success')
         uses: actions/upload-artifact@v6
         with:
-          name: browson-arm-apks-${{ github.run_number }}
+          name: browson-apks-${{ github.run_number }}
           path: |
             release-apks/*.apk
             release-apks/checksums.txt
@@ -211,7 +213,7 @@ jobs:
             ## Browson ${{ steps.collect_apks.outputs.tag }}
 
             - **Version:** ${{ steps.collect_apks.outputs.version }}
-            - **Architectures (separate APKs):** `armeabi-v7a` (ARMv7) & `arm64-v8a` (ARMv8)
+            - **Separate APKs:** `armeabi-v7a` (ARMv7), `arm64-v8a` (ARMv8) & `universal` (All ABIs)
             - **Signing:** ${{ steps.keystore.outputs.signing_mode }}
             - **Checksums:** Attached in `checksums.txt`
         env:

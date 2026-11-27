@@ -68,7 +68,8 @@ class ContentBlockerTest {
         assertEquals(
             listOf(
                 "https://easylist.to/easylist/easyprivacy.txt",
-                "https://filters.adtidy.org/extension/ublock/filters/17.txt"
+                "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+                "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
             ),
             trackerUrls
         )
@@ -76,19 +77,24 @@ class ContentBlockerTest {
         val malwareUrls = BlockerFilterCatalog.MALWARE_SOURCES.map { it.url }
         assertEquals(
             listOf(
-                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-                "https://filters.adtidy.org/extension/ublock/filters/4.txt"
+                "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt",
+                "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+                "https://phishing.army/download/phishing_army_blocklist.txt",
+                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
             ),
             malwareUrls
         )
 
         val popupUrls = BlockerFilterCatalog.POPUP_SOURCES.map { it.url }
         assertEquals(
-            listOf("https://filters.adtidy.org/extension/ublock/filters/3.txt"),
+            listOf(
+                "https://filters.adtidy.org/extension/ublock/filters/14.txt",
+                "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
+            ),
             popupUrls
         )
 
-        // All-lists mode includes all 9 unique catalog sources together
+        // All-lists mode includes all 13 unique catalog sources together
         val allActive = BlockerFilterCatalog.activeSources(
             adBlockerEnabled = true,
             adBlockerMode = AdBlockerMode.NORMAL,
@@ -97,11 +103,11 @@ class ContentBlockerTest {
             popupEnabled = true,
             useAllFilterLists = true
         )
-        assertEquals(9, allActive.distinctBy { it.url }.size)
+        assertEquals(13, allActive.distinctBy { it.url }.size)
     }
 
     @Test
-    fun `verify parser handles hosts, adblock rules, popups, script options, domain scope, and exceptions`() {
+    fun `verify parser handles hosts, adblock rules, plain domains, popups, script options, domain scope, and exceptions`() {
         val sampleRules = """
             ! Title: Sample Combined Filter List
             # Hosts entries
@@ -109,13 +115,20 @@ class ContentBlockerTest {
             0.0.0.0 malware.badhost.org
             127.0.0.1 phishing.scam.net
 
+            ! Plain-domain phishing feed entries (like Phishing Army)
+            bad.ru
+            evil-phishing-login.xyz
+
             ! Adblock rules
             ||ads.example.com^
+            ||badware.host.invalid^${'$'}all
             ||tracker.thirdparty.io^${'$'}third-party,script
             ||popup.spammer.biz^${'$'}popup
             /ads/prebid-loader.js${'$'}script
             ||scoped.tracker.com^${'$'}domain=news.example.com
             @@||safe.ads.example.com^
+            @@||ads.example.com^${'$'}elemhide
+            @@||tracker.thirdparty.io^${'$'}domain=news.example.com
             example.org##.ad-banner
         """.trimIndent()
 
@@ -129,12 +142,25 @@ class ContentBlockerTest {
             bucket.matches("phishing.scam.net", "https://phishing.scam.net/login", isThirdParty = false)
         )
 
-        // Adblock domain rule + subdomain matching
+        // Plain-domain entries (including short <8 char domains)
+        assertNotNull(
+            bucket.matches("bad.ru", "https://bad.ru/payload", isThirdParty = false)
+        )
+        assertNotNull(
+            bucket.matches("evil-phishing-login.xyz", "https://evil-phishing-login.xyz/auth", isThirdParty = false)
+        )
+
+        // $all rule
+        assertNotNull(
+            bucket.matches("badware.host.invalid", "https://badware.host.invalid/index.html", isThirdParty = false)
+        )
+
+        // Adblock domain rule + subdomain matching ($elemhide exception must NOT disable network blocking)
         assertNotNull(
             bucket.matches("cdn.ads.example.com", "https://cdn.ads.example.com/banner.png", isThirdParty = true)
         )
 
-        // Exception rule overrides block
+        // Pure network exception rule overrides block
         assertNull(
             bucket.matches("safe.ads.example.com", "https://safe.ads.example.com/ok.js", isThirdParty = true)
         )
@@ -201,12 +227,8 @@ class ContentBlockerTest {
     }
 
     @Test
-    fun `verify blocker engine categories, toggles, and normal vs extreme mode`() {
-        ContentBlockerEngine.setAdBlockerEnabled(true)
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
-        ContentBlockerEngine.setTrackerBlockerEnabled(true)
-        ContentBlockerEngine.setMalwareBlockerEnabled(true)
-        ContentBlockerEngine.setPopupBlockerEnabled(true)
+    fun `verify blocker engine categories, toggles, main-frame security blocking, and normal vs extreme mode`() {
+        ContentBlockerEngine.resetToDefaults()
 
         // 1. Ad resource blocked
         val adHit = ContentBlockerEngine.shouldBlockResource(
@@ -222,12 +244,22 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.TRACKERS, trackerHit?.category)
 
-        // 3. Malware navigation blocked
+        // 3. Malware navigation & direct main-frame load blocked
         val malwareHit = ContentBlockerEngine.shouldBlockNavigation(
             targetUrl = "https://coinhive.com/lib/miner.js",
             currentPageUrl = "https://news.example.com"
         )
         assertEquals(BlockerCategory.MALWARE, malwareHit?.category)
+
+        val directPhishingHit = ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login")
+        assertEquals(BlockerCategory.MALWARE, directPhishingHit?.category)
+        assertEquals("text/html", ContentBlockerEngine.buildSecurityBlockedHtmlResponse(directPhishingHit!!).mimeType)
+
+        // Session allowlist bypass works when user explicitly ignores warning
+        ContentBlockerEngine.allowUnsafeHostForSession("https://phishing.example.invalid/login")
+        assertNull(ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login"))
+        ContentBlockerEngine.clearSessionUnsafeHosts()
+        assertNotNull(ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login"))
 
         // 4. Popup navigation blocked
         val popupHit = ContentBlockerEngine.shouldBlockNavigation(
@@ -261,9 +293,18 @@ class ContentBlockerTest {
         )
         assertTrue(ContentBlockerEngine.state.value.trackerBlockerEnabled)
 
-        // Restore defaults
+        // 7. Disabling tracker blocker stops tracker blocking while keeping ads/malware controllable
         ContentBlockerEngine.setAdBlockerEnabled(true)
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        ContentBlockerEngine.setTrackerBlockerEnabled(false)
+        assertNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://www.google-analytics.com/analytics.js",
+                pageUrl = "https://news.example.com/article"
+            )
+        )
+
+        // Restore defaults
+        ContentBlockerEngine.resetToDefaults()
     }
 
     @Test

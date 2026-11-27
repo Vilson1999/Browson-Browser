@@ -44,25 +44,19 @@ object WebViewAdBlocker {
     private val AD_HOSTS = hashSetOf(
         // Google / YouTube / AdSense
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "googletagservices.com", "googletagmanager.com", "google-analytics.com",
-        "adservice.google.com", "ads.google.com", "ads.youtube.com",
+        "googletagservices.com", "adservice.google.com", "ads.google.com", "ads.youtube.com",
         "fundingchoicesmessages.google.com", "adtrafficquality.google",
         // Programmatic & Native Ad Networks (Sarkari Result / News / Blogs)
         "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "pubmatic.com",
         "rubiconproject.com", "openx.net", "casalemedia.com", "indexww.com",
         "taboola.com", "outbrain.com", "mgid.com", "revcontent.com",
-        "scorecardresearch.com", "quantserve.com", "amazon-adsystem.com",
-        "media.net", "moatads.com", "chartbeat.com", "hotjar.com",
-        "mixpanel.com", "segment.io", "segment.com", "amplitude.com",
-        "appsflyer.com", "branch.io", "adjust.com", "ads.yahoo.com",
-        "ads-twitter.com", "ads.linkedin.com", "ads.tiktok.com",
-        "analytics.tiktok.com", "omtrdc.net", "demdex.net", "krxd.net",
-        "bluekai.com", "rlcdn.com", "sharethrough.com", "triplelift.com",
-        "spotxchange.com", "smartadserver.com", "yieldmo.com", "kargo.com",
-        "33across.com", "adform.net", "bidswitch.net", "mathtag.com",
-        "mediamath.com", "advertising.com", "adroll.com", "zemanta.com",
+        "amazon-adsystem.com", "media.net", "moatads.com",
+        "ads.yahoo.com", "ads-twitter.com", "ads.linkedin.com", "ads.tiktok.com",
+        "sharethrough.com", "triplelift.com", "spotxchange.com", "smartadserver.com",
+        "yieldmo.com", "kargo.com", "33across.com", "adform.net", "bidswitch.net",
+        "mathtag.com", "mediamath.com", "advertising.com", "adroll.com", "zemanta.com",
         "teads.tv", "nativo.com",
-        // Popunder / Redirect / Push / Streaming Ad Networks (Vegamovies & mirrors)
+        // Popunder / Redirect / Push / Streaming Ad Networks
         "popads.net", "popcash.net", "propellerads.com", "exoclick.com",
         "exdynsrv.com", "realsrv.com", "magsrv.com", "tsyndicate.com",
         "adsterra.com", "highperformanceformat.com", "topcreativeformat.com",
@@ -71,10 +65,9 @@ object WebViewAdBlocker {
         "juicyads.com", "trafficjunky.net", "bidgear.com", "adtng.com",
         "adskeeper.com", "yllix.com", "hilltopads.net", "monetag.com",
         "in-page-push.com", "pushame.com", "notifpush.com", "clickadu.com",
-        "ad-maven.com", "admaven.com", "whos.amung.us", "histats.com",
-        "mc.yandex.ru", "adcolony.com", "applovin.com", "unityads.unity3d.com",
-        "vungle.com", "inmobi.com", "smaato.net", "chartboost.com",
-        "tapjoy.com", "flurry.com"
+        "ad-maven.com", "admaven.com", "adcolony.com", "applovin.com",
+        "unityads.unity3d.com", "vungle.com", "inmobi.com", "smaato.net",
+        "chartboost.com", "tapjoy.com"
     )
 
     private val FIRST_PARTY_AD_PATHS = listOf(
@@ -82,8 +75,7 @@ object WebViewAdBlocker {
     )
 
     private val THIRD_PARTY_AD_PATHS = listOf(
-        "/adserver/", "/adsid/", "/ads.js", "/ad.js",
-        "fbevents.js", "analytics.js", "gtag/js", "/prebid", "/popunder"
+        "/adserver/", "/adsid/", "/ads.js", "/ad.js", "/prebid", "/popunder"
     )
 
     const val COSMETIC_FILTER_JS = """

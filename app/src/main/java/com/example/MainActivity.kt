@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity() {
                         onToggleFullscreen = { viewModel.toggleFullscreen() },
                         onClearBrowsingData = { viewModel.clearBrowsingData() },
                         onResetAllSettings = {
-                            ContentBlockerEngine.setAdBlockerEnabled(true)
+                            ContentBlockerEngine.resetToDefaults()
                             viewModel.resetAllSettings()
                         },
                         onAddCustomDns = { name, address, forceDoh -> viewModel.addCustomDns(name, address, forceDoh) },

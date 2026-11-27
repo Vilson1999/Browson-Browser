@@ -299,14 +299,15 @@ object FilterListParser {
             return
         }
 
-        // Hosts-file format (e.g., StevenBlack hosts: "0.0.0.0 bad.domain" or "127.0.0.1 bad.domain")
+        // Hosts-file format (e.g., StevenBlack hosts: "0.0.0.0 bad.domain", "127.0.0.1 bad.domain", "::1 bad.domain")
         if (trimmed.startsWith("0.0.0.0 ") || trimmed.startsWith("127.0.0.1 ") ||
-            trimmed.startsWith("0.0.0.0\t") || trimmed.startsWith("127.0.0.1\t")
+            trimmed.startsWith("0.0.0.0\t") || trimmed.startsWith("127.0.0.1\t") ||
+            trimmed.startsWith("::1 ") || trimmed.startsWith("::1\t")
         ) {
             val withoutComment = trimmed.substringBefore('#').trim()
-            val parts = withoutComment.split(Regex("\\s+"), limit = 3)
-            if (parts.size >= 2) {
-                bucket.addDomainRule(parts[1], thirdPartyOnly = false, isPopup = false)
+            val parts = withoutComment.split(Regex("\\s+"))
+            for (i in 1 until parts.size) {
+                bucket.addDomainRule(parts[i], thirdPartyOnly = false, isPopup = false)
             }
             return
         }
@@ -316,7 +317,25 @@ object FilterListParser {
 
         // Exception rules (@@...)
         if (trimmed.startsWith("@@")) {
-            val ruleBody = trimmed.removePrefix("@@").substringBefore('$')
+            val rawAfterPrefix = trimmed.removePrefix("@@")
+            val exDollarIdx = rawAfterPrefix.indexOf('$')
+            val ruleBody = if (exDollarIdx >= 0) rawAfterPrefix.substring(0, exDollarIdx) else rawAfterPrefix
+            val exOptions = if (exDollarIdx >= 0) {
+                rawAfterPrefix.substring(exDollarIdx + 1).lowercase(Locale.US).split(',').map { it.trim() }
+            } else {
+                emptyList()
+            }
+
+            // Never whitelist domains for cosmetic-only modifiers, $badfilter, $removeparam, or site-scoped domain= rules
+            val isCosmeticOrUnsupportedException = exOptions.any { opt ->
+                opt == "badfilter" || opt == "elemhide" || opt == "generichide" || opt == "specifichide" ||
+                    opt == "ehide" || opt == "ghide" || opt == "shide" ||
+                    opt == "removeparam" || opt.startsWith("removeparam=") ||
+                    opt == "csp" || opt.startsWith("csp=") ||
+                    opt.startsWith("domain=")
+            }
+            if (isCosmeticOrUnsupportedException) return
+
             if (ruleBody.startsWith("||")) {
                 val after = ruleBody.removePrefix("||")
                 val sepIdx = after.indexOfAny(charArrayOf('^', '/', '*', '?'))
@@ -337,7 +356,9 @@ object FilterListParser {
 
         // Split options after '$'
         val dollarIdx = trimmed.indexOf('$')
-        val patternPart = if (dollarIdx >= 0) trimmed.substring(0, dollarIdx) else trimmed
+        val patternPart = (if (dollarIdx >= 0) trimmed.substring(0, dollarIdx) else trimmed)
+            .substringBefore('#')
+            .trim()
         val optionsPart = if (dollarIdx >= 0) trimmed.substring(dollarIdx + 1).lowercase(Locale.US) else ""
 
         // Ignore unsupported modifiers or pure cosmetic/csp rules
@@ -345,6 +366,7 @@ object FilterListParser {
 
         var isThirdParty = false
         var isPopup = false
+        var hasDocumentOrAll = false
         var typeMask = 0
         var hasExplicitType = false
         val includeDomains = HashSet<String>()
@@ -356,6 +378,7 @@ object FilterListParser {
                 when {
                     opt == "third-party" || opt == "3p" -> isThirdParty = true
                     opt == "popup" || opt == "popunder" -> isPopup = true
+                    opt == "document" || opt == "doc" || opt == "all" -> hasDocumentOrAll = true
                     opt == "script" -> {
                         hasExplicitType = true
                         typeMask = typeMask or BlockerResourceType.SCRIPT.mask
@@ -389,7 +412,10 @@ object FilterListParser {
             }
         }
 
-        val effectiveMask = if (hasExplicitType && typeMask != 0) typeMask else BlockerResourceType.MASK_ALL
+        if (hasDocumentOrAll) {
+            isPopup = false
+        }
+        val effectiveMask = if (!hasDocumentOrAll && hasExplicitType && typeMask != 0) typeMask else BlockerResourceType.MASK_ALL
 
         // Domain anchor syntax: ||example.com^ or ||example.com/path
         if (patternPart.startsWith("||")) {
@@ -442,6 +468,17 @@ object FilterListParser {
             (patternPart.contains('[') || patternPart.contains('(') || patternPart.contains('\\') || patternPart.contains('+'))
         if (isRegexLike) return
 
+        // Plain-domain blocklist lines (e.g. Phishing Army / domain-only feeds)
+        if (dollarIdx < 0 && !patternPart.startsWith("|") && !patternPart.startsWith("/") &&
+            !patternPart.contains('*') && !patternPart.contains('^') && !patternPart.contains('?')
+        ) {
+            val candidate = patternPart.lowercase(Locale.US)
+            if (isPlainDomainCandidate(candidate)) {
+                bucket.addDomainRule(candidate, thirdPartyOnly = false, isPopup = false)
+                return
+            }
+        }
+
         // Generic URL path/substring rule (e.g. /pagead/*, /adservice., /gtag/js)
         if (!patternPart.startsWith("|")) {
             val clean = patternPart.replace("^", "").replace("*", "").trim().lowercase(Locale.US)
@@ -462,6 +499,22 @@ object FilterListParser {
                 }
             }
         }
+    }
+
+    private val PLAIN_DOMAIN_REGEX = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+    private val ASSET_FILE_EXTENSIONS = setOf(
+        "js", "mjs", "css", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico",
+        "html", "htm", "php", "asp", "aspx", "json", "txt", "xml", "woff", "woff2",
+        "ttf", "otf", "eot", "mp4", "mp3", "webm", "wasm", "swf"
+    )
+
+    private fun isPlainDomainCandidate(candidate: String): Boolean {
+        if (candidate.length < 4 || candidate.length > 253) return false
+        if (!PLAIN_DOMAIN_REGEX.matches(candidate)) return false
+        val tld = candidate.substringAfterLast('.')
+        if (tld.length < 2 || tld.all { it.isDigit() }) return false
+        if (tld in ASSET_FILE_EXTENSIONS) return false
+        return ParsedFilterBucket.normalizeDomain(candidate) != null
     }
 
     private fun extractAnchoredHost(ruleBody: String): String? {
@@ -521,7 +574,10 @@ object BuiltInBaselineFilters {
                     "doubleclick.net",
                     "googlesyndication.com",
                     "googleadservices.com",
+                    "googletagservices.com",
                     "adservice.google.com",
+                    "ads.google.com",
+                    "ads.youtube.com",
                     "pagead2.googlesyndication.com",
                     "tpc.googlesyndication.com",
                     "ads.yahoo.com",
@@ -531,6 +587,7 @@ object BuiltInBaselineFilters {
                     "pubmatic.com",
                     "rubiconproject.com",
                     "openx.net",
+                    "indexww.com",
                     "criteo.com",
                     "criteo.net",
                     "outbrain.com",
@@ -542,6 +599,7 @@ object BuiltInBaselineFilters {
                     "applovin.com",
                     "admob.com",
                     "ads-twitter.com",
+                    "ads.linkedin.com",
                     "ads.tiktok.com",
                     "adcolony.com",
                     "adform.net",
@@ -556,7 +614,11 @@ object BuiltInBaselineFilters {
                     "inmobi.com",
                     "vungle.com",
                     "tapjoy.com",
-                    "zemanta.com"
+                    "zemanta.com",
+                    "kargo.com",
+                    "33across.com",
+                    "mediamath.com",
+                    "smaato.net"
                 )
                 baseAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
 
@@ -584,7 +646,10 @@ object BuiltInBaselineFilters {
                         "sharethrough.com",
                         "triplelift.com",
                         "fundingchoicesmessages.google.com",
-                        "adtrafficquality.google"
+                        "adtrafficquality.google",
+                        "bidgear.com",
+                        "a-ads.com",
+                        "acscdn.com"
                     )
                     ublockAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
                     bucket.addUrlSubstring("/pagead/")
@@ -611,7 +676,15 @@ object BuiltInBaselineFilters {
                         "onclickmega.com",
                         "wayfarerorthodox.com",
                         "adskeeper.com",
-                        "nativo.com"
+                        "nativo.com",
+                        "exdynsrv.com",
+                        "realsrv.com",
+                        "magsrv.com",
+                        "tsyndicate.com",
+                        "adtng.com",
+                        "yllix.com",
+                        "ad-maven.com",
+                        "admaven.com"
                     )
                     adguardExtremeDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
                     bucket.addUrlSubstring("/ad_data_204")
@@ -658,7 +731,15 @@ object BuiltInBaselineFilters {
                     "mathtag.com",
                     "turn.com",
                     "exelator.com",
-                    "eyeota.net"
+                    "eyeota.net",
+                    "appsflyer.com",
+                    "branch.io",
+                    "adjust.com",
+                    "flurry.com",
+                    "histats.com",
+                    "whos.amung.us",
+                    "doubleverify.com",
+                    "adsafeprotected.com"
                 )
                 trackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
 
@@ -683,6 +764,7 @@ object BuiltInBaselineFilters {
                 val malwareDomains = listOf(
                     "malware-check.disconnect.me",
                     "phishing.example.invalid",
+                    "testmalware.example.invalid",
                     "coinhive.com",
                     "coin-hive.com",
                     "authedmine.com",
@@ -692,9 +774,19 @@ object BuiltInBaselineFilters {
                     "minero.cc",
                     "webminepool.com",
                     "coinerra.com",
-                    "minr.pw"
+                    "minr.pw",
+                    "deepminer.net",
+                    "coinimp.com",
+                    "browsermine.com",
+                    "ppoi.org",
+                    "webmine.pro",
+                    "moneroocean.stream",
+                    "statdynamic.com",
+                    "coinnebula.com"
                 )
                 malwareDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                bucket.addUrlSubstring("/coinhive.min.js")
+                bucket.addUrlSubstring("/cryptonight.wasm")
             }
 
             BlockerCategory.POPUPS -> {
@@ -713,7 +805,10 @@ object BuiltInBaselineFilters {
                     "onclkds.com",
                     "pushengage.com",
                     "popunderjs.com",
-                    "onclickalgo.com"
+                    "onclickalgo.com",
+                    "in-page-push.com",
+                    "pushame.com",
+                    "notifpush.com"
                 )
                 popupDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true) }
             }
