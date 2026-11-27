@@ -128,4 +128,10 @@
     <string name="search_suggestions_title">Search Suggestions</string>
     <string name="search_suggestions_desc">Show real-time Google autocomplete suggestions while typing in the address bar</string>
     <string name="action_insert_suggestion">Insert suggestion into address bar</string>
+    <string name="privacy_dashboard_title">Privacy Dashboard</string>
+    <string name="privacy_dashboard_subtitle">Real-time shield &amp; DNS security metrics</string>
+    <string name="privacy_dashboard_total_blocked">Total Threats Blocked</string>
+    <string name="privacy_dashboard_reset_stats">Reset Stats</string>
+    <string name="privacy_dashboard_live_activity">Live Protection Activity</string>
+    <string name="privacy_dashboard_no_events">No blocked requests recorded yet. Browse any site to inspect blocked ads, trackers, pop-ups &amp; DNS sinkholes in real time.</string>
 </resources>

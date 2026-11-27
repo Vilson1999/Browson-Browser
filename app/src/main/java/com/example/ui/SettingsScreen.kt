@@ -180,13 +180,16 @@ fun SettingsScreen(
         CustomDnsValidator.parseAndValidate(name, address, forceDoh)
     },
     onSelectCustomDns: (String) -> Unit = {},
-    onRemoveCustomDns: (String) -> Unit = {}
+    onRemoveCustomDns: (String) -> Unit = {},
+    initialSubPage: SettingsMenuPage? = null,
+    onOpenPrivacyDashboard: () -> Unit = {},
+    onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() }
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
-    var currentSubPage by remember { mutableStateOf<SettingsMenuPage?>(null) }
+    var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
 
     BackHandler {
         if (currentSubPage != null) currentSubPage = null else onBack()
@@ -258,6 +261,7 @@ fun SettingsScreen(
                     item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_bookmarks), Icons.Filled.Bookmark, onOpenBookmarks, "settings_menu_bookmarks", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_download_manager), Icons.Filled.Download, { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER }, "settings_menu_download_manager", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.Security, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_ads_blocker), Icons.Filled.Shield, { currentSubPage = SettingsMenuPage.ADS_BLOCKER }, "settings_menu_ads_blocker", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
                     item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
@@ -718,7 +722,7 @@ fun SettingsScreen(
                                 onTogglePopupBlocker = { ContentBlockerEngine.setPopupBlockerEnabled(it) },
                                 onToggleAutoUpdate = { ContentBlockerEngine.setAutoUpdateFilters(it) },
                                 onSyncFiltersNow = { ContentBlockerEngine.syncFilterLists(forceRefresh = true) },
-                                onResetCounters = { ContentBlockerEngine.resetBlockedCounters() },
+                                onResetCounters = onResetPrivacyStats,
                                 cardBgColor = appTheme.cardBg,
                                 cardBorderColor = appTheme.cardBorder,
                                 badgeBgColor = badgeBgColor,
@@ -775,6 +779,26 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.PRIVACY_SECURITY -> {
+                            item {
+                                SettingsOptionGroupCard("Real-Time Privacy Metrics") {
+                                    Text(
+                                        text = "Blocked ${blockerState.totalBlockedCount + uiState.dnsBlockedCount} threats across ads, trackers, security & DNS",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Button(
+                                        onClick = onOpenPrivacyDashboard,
+                                        colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("security_open_privacy_dashboard_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Open Privacy Dashboard", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
                                     SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)

@@ -49,6 +49,7 @@ object ContentBlockerEngine {
     private const val KEY_LAST_SYNC = "last_sync_millis"
     private const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_CUSTOM_FILTER_BYTES = 15L * 1024L * 1024L
+    private const val MAX_RECENT_EVENTS = 50
 
     // 1x1 transparent GIF so blocked ad image slots collapse cleanly without broken-image icons
     private val TRANSPARENT_GIF_BYTES = byteArrayOf(
@@ -359,13 +360,82 @@ object ContentBlockerEngine {
                 blockedAdsCount = 0,
                 blockedTrackersCount = 0,
                 blockedMalwareCount = 0,
-                blockedPopupsCount = 0
+                blockedPopupsCount = 0,
+                recentBlockedEvents = emptyList()
             )
         }
     }
 
-    fun recordPopupBlocked() {
-        _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
+    @JvmOverloads
+    fun recordPopupBlocked(
+        host: String = "popup-window",
+        pageHost: String = "",
+        rule: String = "popup-blocker"
+    ) {
+        val event = buildEvent(
+            host = host,
+            pageHost = pageHost,
+            categoryLabel = "Pop-up",
+            category = BlockerCategory.POPUPS,
+            matchedRule = rule
+        )
+        _state.update {
+            it.copy(
+                blockedPopupsCount = it.blockedPopupsCount + 1,
+                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+            )
+        }
+    }
+
+    fun recordFallbackAdBlocked(host: String, pageHost: String = "", rule: String = "WebViewAdBlocker") {
+        val cleanHost = host.ifBlank { "ad-resource" }
+        val event = buildEvent(
+            host = cleanHost,
+            pageHost = pageHost,
+            categoryLabel = "Ad",
+            category = BlockerCategory.ADS,
+            matchedRule = rule
+        )
+        _state.update {
+            it.copy(
+                blockedAdsCount = it.blockedAdsCount + 1,
+                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+            )
+        }
+    }
+
+    fun recordDnsBlockedEvent(host: String, pageHost: String = "", providerLabel: String = "DNS") {
+        val cleanHost = host.ifBlank { "dns-blocked" }
+        val event = buildEvent(
+            host = cleanHost,
+            pageHost = pageHost,
+            categoryLabel = "DNS",
+            category = null,
+            matchedRule = providerLabel
+        )
+        _state.update {
+            it.copy(
+                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+            )
+        }
+    }
+
+    private fun buildEvent(
+        host: String,
+        pageHost: String,
+        categoryLabel: String,
+        category: BlockerCategory?,
+        matchedRule: String
+    ): PrivacyBlockEvent {
+        return PrivacyBlockEvent(
+            id = UUID.randomUUID().toString(),
+            timestampMs = System.currentTimeMillis(),
+            host = host,
+            pageHost = pageHost,
+            categoryLabel = categoryLabel,
+            category = category,
+            matchedRule = matchedRule
+        )
     }
 
     fun allowUnsafeHostForSession(hostOrUrl: String) {
@@ -569,7 +639,13 @@ object ContentBlockerEngine {
                 resourceType = resourceType,
                 isPopupContext = false
             )?.let { rule ->
-                _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Security", BlockerCategory.MALWARE, rule)
+                _state.update {
+                    it.copy(
+                        blockedMalwareCount = it.blockedMalwareCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.MALWARE, rule, reqHost, resourceType)
             }
         }
@@ -584,7 +660,13 @@ object ContentBlockerEngine {
                 resourceType = resourceType,
                 isPopupContext = false
             )?.let { rule ->
-                _state.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Ad", BlockerCategory.ADS, rule)
+                _state.update {
+                    it.copy(
+                        blockedAdsCount = it.blockedAdsCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.ADS, rule, reqHost, resourceType)
             }
         }
@@ -599,7 +681,13 @@ object ContentBlockerEngine {
                 resourceType = resourceType,
                 isPopupContext = false
             )?.let { rule ->
-                _state.update { it.copy(blockedTrackersCount = it.blockedTrackersCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Tracker", BlockerCategory.TRACKERS, rule)
+                _state.update {
+                    it.copy(
+                        blockedTrackersCount = it.blockedTrackersCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.TRACKERS, rule, reqHost, resourceType)
             }
         }
@@ -614,7 +702,13 @@ object ContentBlockerEngine {
                 resourceType = resourceType,
                 isPopupContext = false
             )?.let { rule ->
-                _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Pop-up", BlockerCategory.POPUPS, rule)
+                _state.update {
+                    it.copy(
+                        blockedPopupsCount = it.blockedPopupsCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.POPUPS, rule, reqHost, resourceType)
             }
         }
@@ -644,7 +738,13 @@ object ContentBlockerEngine {
             resourceType = BlockerResourceType.OTHER,
             isPopupContext = true
         )?.let { rule ->
-            _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
+            val event = buildEvent(reqHost, reqHost, "Security", BlockerCategory.MALWARE, rule)
+            _state.update {
+                it.copy(
+                    blockedMalwareCount = it.blockedMalwareCount + 1,
+                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                )
+            }
             return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
         }
         return null
@@ -698,7 +798,13 @@ object ContentBlockerEngine {
                 resourceType = BlockerResourceType.OTHER,
                 isPopupContext = true
             )?.let { rule ->
-                _state.update { it.copy(blockedMalwareCount = it.blockedMalwareCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Security", BlockerCategory.MALWARE, rule)
+                _state.update {
+                    it.copy(
+                        blockedMalwareCount = it.blockedMalwareCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
             }
         }
@@ -713,7 +819,13 @@ object ContentBlockerEngine {
                 resourceType = BlockerResourceType.OTHER,
                 isPopupContext = true
             )?.let { rule ->
-                _state.update { it.copy(blockedPopupsCount = it.blockedPopupsCount + 1) }
+                val event = buildEvent(reqHost, pageHost, "Pop-up", BlockerCategory.POPUPS, rule)
+                _state.update {
+                    it.copy(
+                        blockedPopupsCount = it.blockedPopupsCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
                 return BlockDecision(BlockerCategory.POPUPS, rule, reqHost)
             }
         }

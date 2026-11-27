@@ -202,14 +202,17 @@ fun BrowserScreen(
     searchSuggestionsEnabled: Boolean = true,
     searchSuggestions: List<String> = emptyList(),
     onSuggestionQueryChange: (String) -> Unit = {},
-    onClearSuggestions: () -> Unit = {}
+    onClearSuggestions: () -> Unit = {},
+    onOpenPrivacyDashboard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
+    val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
 
     val latestAdBlock by rememberUpdatedState(adBlockEnabled)
+    val latestPopupBlock by rememberUpdatedState(blockerState.popupBlockerEnabled)
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
@@ -611,6 +614,12 @@ fun BrowserScreen(
                                 onClick = { showMenu = false; showProtectionDialog = true }
                             )
                             DropdownMenuItem(
+                                text = { Text("Privacy Dashboard", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                onClick = { showMenu = false; onOpenPrivacyDashboard() },
+                                modifier = Modifier.testTag("menu_option_privacy_dashboard")
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Share", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -726,7 +735,7 @@ fun BrowserScreen(
                         settings.allowFileAccess = false
                         settings.allowContentAccess = true
                         settings.setSupportMultipleWindows(false)
-                        settings.javaScriptCanOpenWindowsAutomatically = !adBlockEnabled
+                        settings.javaScriptCanOpenWindowsAutomatically = !(adBlockEnabled || blockerState.popupBlockerEnabled)
                         settings.safeBrowsingEnabled = safeBrowsingEnabled
                         settings.cacheMode = if (isIncognitoMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
                         settings.mixedContentMode = if (httpsOnlyMode) WebSettings.MIXED_CONTENT_NEVER_ALLOW else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -801,6 +810,11 @@ fun BrowserScreen(
                                         return true
                                     }
                                     if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
+                                        ContentBlockerEngine.recordFallbackAdBlocked(
+                                            host = host.orEmpty(),
+                                            pageHost = pageHostHolder.get().orEmpty(),
+                                            rule = "WebViewAdBlocker"
+                                        )
                                         onAdBlocked()
                                         return true
                                     }
@@ -850,6 +864,11 @@ fun BrowserScreen(
                                 }
 
                                 if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
+                                    ContentBlockerEngine.recordFallbackAdBlocked(
+                                        host = host.orEmpty(),
+                                        pageHost = pageHost.orEmpty(),
+                                        rule = "WebViewAdBlocker"
+                                    )
                                     onAdBlocked()
                                     return WebViewAdBlocker.blockedResponse(reqUrl)
                                 }
@@ -863,6 +882,11 @@ fun BrowserScreen(
                                         onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
                                     }
                                     if (dnsResult.isBlocked) {
+                                        ContentBlockerEngine.recordDnsBlockedEvent(
+                                            host = host,
+                                            pageHost = pageHost.orEmpty(),
+                                            providerLabel = customDns?.name ?: provider.label
+                                        )
                                         onDnsBlocked()
                                         return WebViewAdBlocker.blockedResponse(reqUrl)
                                     }
@@ -979,7 +1003,7 @@ fun BrowserScreen(
                 update = { webView ->
                     webView.setBackgroundColor(webViewBgArgb)
                     webView.settings.javaScriptEnabled = javaScriptEnabled
-                    webView.settings.javaScriptCanOpenWindowsAutomatically = !adBlockEnabled
+                    webView.settings.javaScriptCanOpenWindowsAutomatically = !(adBlockEnabled || latestPopupBlock)
                     webView.settings.textZoom = textZoomPercent
                     webView.settings.userAgentString = if (desktopMode) DESKTOP_USER_AGENT else null
                     webView.settings.safeBrowsingEnabled = safeBrowsingEnabled
@@ -1150,7 +1174,6 @@ fun BrowserScreen(
 
     if (showProtectionDialog) {
         val osDnsStatus = remember(showProtectionDialog) { WebViewDnsResolver.inspectSystemPrivateDns(context) }
-        val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { showProtectionDialog = false },
             title = {
@@ -1244,6 +1267,17 @@ fun BrowserScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showProtectionDialog = false }) { Text("Done") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showProtectionDialog = false
+                        onOpenPrivacyDashboard()
+                    },
+                    modifier = Modifier.testTag("dialog_open_privacy_dashboard")
+                ) {
+                    Text("Privacy Dashboard")
+                }
             }
         )
     }

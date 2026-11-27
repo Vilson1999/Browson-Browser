@@ -39,6 +39,8 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.DownloadScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.HomeScreen
+import com.example.ui.PrivacyDashboardScreen
+import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.AddBookmarkDialog
@@ -96,6 +98,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.setAdBlockEnabled(next)
                         Toast.makeText(this, if (next) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
                     }
+                    "privacy_dashboard" -> viewModel.openPrivacyDashboardScreen()
                     "full_screen" -> viewModel.toggleFullscreen()
                     "find" -> {
                         if (uiState.isViewingWeb) viewModel.requestFindInPage(true)
@@ -114,9 +117,14 @@ class MainActivity : ComponentActivity() {
                         }
                         viewModel.setThemeMode(nextMode)
                     }
-                    "night_light", "reader" -> {
-                        viewModel.setForceDarkWeb(!uiState.forceDarkWeb)
-                        viewModel.toggleReaderMode()
+                    "night_light" -> {
+                        val nextDark = !uiState.forceDarkWeb
+                        viewModel.setForceDarkWeb(nextDark)
+                        Toast.makeText(this, if (nextDark) "Force dark web enabled" else "Force dark web disabled", Toast.LENGTH_SHORT).show()
+                    }
+                    "reader" -> {
+                        if (uiState.isViewingWeb) viewModel.toggleReaderMode()
+                        else Toast.makeText(this, "Open an article to use Reader mode", Toast.LENGTH_SHORT).show()
                     }
                     "zoom" -> {
                         val nextZoom = when (uiState.textZoomPercent) {
@@ -138,20 +146,31 @@ class MainActivity : ComponentActivity() {
                         }
                         startActivity(Intent.createChooser(shareIntent, "Share via"))
                     }
-                    "translate" -> if (uiState.currentUrl.isNotBlank()) {
-                        viewModel.navigateToUrl("https://translate.google.com/translate?u=${uiState.currentUrl}", "Translate")
+                    "translate" -> {
+                        if (uiState.currentUrl.isNotBlank()) {
+                            viewModel.navigateToUrl("https://translate.google.com/translate?u=${uiState.currentUrl}", "Translate")
+                        } else {
+                            Toast.makeText(this, "Open a web page to translate", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     "print" -> {
                         if (uiState.isViewingWeb) viewModel.requestPrintPage()
                         else Toast.makeText(this, "Open a web page to save as PDF", Toast.LENGTH_SHORT).show()
                     }
-                    "view_source" -> if (uiState.currentUrl.isNotBlank()) {
-                        viewModel.navigateToUrl("view-source:${uiState.currentUrl}", "Page Source")
+                    "view_source" -> {
+                        if (uiState.currentUrl.isNotBlank()) {
+                            viewModel.navigateToUrl("view-source:${uiState.currentUrl}", "Page Source")
+                        } else {
+                            Toast.makeText(this, "Open a web page to view source", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
 
+            val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
+
             val isSecondaryScreenOpen = uiState.showSettingsScreen ||
+                uiState.showPrivacyDashboardScreen ||
                 uiState.showHistoryScreen ||
                 uiState.showDownloadScreen ||
                 uiState.showBookmarkScreen
@@ -219,7 +238,33 @@ class MainActivity : ComponentActivity() {
                         },
                         onAddCustomDns = { name, address, forceDoh -> viewModel.addCustomDns(name, address, forceDoh) },
                         onSelectCustomDns = { viewModel.selectCustomDns(it) },
-                        onRemoveCustomDns = { viewModel.removeCustomDns(it) }
+                        onRemoveCustomDns = { viewModel.removeCustomDns(it) },
+                        initialSubPage = uiState.initialSettingsSubPage,
+                        onOpenPrivacyDashboard = {
+                            viewModel.closeSettingsScreen()
+                            viewModel.openPrivacyDashboardScreen()
+                        },
+                        onResetPrivacyStats = { viewModel.resetPrivacyStats() }
+                    )
+
+                    uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
+                        uiState = uiState,
+                        blockerState = blockerState,
+                        onToggleAdBlocker = { enabled ->
+                            ContentBlockerEngine.setAdBlockerEnabled(enabled)
+                            viewModel.setAdBlockEnabled(enabled)
+                        },
+                        onSelectAdBlockerMode = { mode ->
+                            ContentBlockerEngine.setAdBlockerMode(mode)
+                        },
+                        onToggleTrackerBlocker = { ContentBlockerEngine.setTrackerBlockerEnabled(it) },
+                        onToggleMalwareBlocker = { ContentBlockerEngine.setMalwareBlockerEnabled(it) },
+                        onTogglePopupBlocker = { ContentBlockerEngine.setPopupBlockerEnabled(it) },
+                        onSyncFiltersNow = { ContentBlockerEngine.syncFilterLists(forceRefresh = true) },
+                        onResetStats = { viewModel.resetPrivacyStats() },
+                        onOpenAdBlockerSettings = { viewModel.openSettingsScreen(SettingsMenuPage.ADS_BLOCKER) },
+                        onOpenDnsSettings = { viewModel.openSettingsScreen(SettingsMenuPage.DNS) },
+                        onClose = { viewModel.closePrivacyDashboardScreen() }
                     )
 
                     uiState.showHistoryScreen -> HistoryScreen(
@@ -365,7 +410,8 @@ class MainActivity : ComponentActivity() {
                                             searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
                                             searchSuggestions = uiState.searchSuggestions,
                                             onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
-                                            onClearSuggestions = { viewModel.clearSearchSuggestions() }
+                                            onClearSuggestions = { viewModel.clearSearchSuggestions() },
+                                            onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() }
                                         )
                                     } else {
                                         HomeScreen(
@@ -454,6 +500,7 @@ class MainActivity : ComponentActivity() {
                                     isIncognito = uiState.isIncognitoMode,
                                     adBlockEnabled = uiState.adBlockEnabled,
                                     readerModeActive = uiState.readerModeActive,
+                                    onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                     onDismiss = { viewModel.closeMenuSheet() }
                                 )
                             }

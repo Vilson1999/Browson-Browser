@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +68,7 @@ fun MenuBottomSheet(
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
     readerModeActive: Boolean = false,
+    onOpenPrivacyDashboard: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -123,12 +125,35 @@ fun MenuBottomSheet(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = appTheme.onSurface
                     )
-                    Surface(shape = CircleShape, color = toolPillBg, modifier = Modifier.size(34.dp)) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(34.dp).testTag("tool_menu_close_button")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = appTheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenPrivacyDashboard()
+                                }
+                                .testTag("menu_privacy_dashboard_button")
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(15.dp))
+                                Text("Privacy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = appTheme.primary)
+                            }
+                        }
+                        Surface(shape = CircleShape, color = toolPillBg, modifier = Modifier.size(34.dp)) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(34.dp).testTag("tool_menu_close_button")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

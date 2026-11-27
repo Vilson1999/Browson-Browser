@@ -251,7 +251,8 @@ data class BlockerSettingsState(
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {
         FilterSourceStatus(source = it)
     },
-    val customFilterLists: List<CustomFilterList> = emptyList()
+    val customFilterLists: List<CustomFilterList> = emptyList(),
+    val recentBlockedEvents: List<PrivacyBlockEvent> = emptyList()
 ) {
     val totalBlockedCount: Int
         get() = blockedAdsCount + blockedTrackersCount + blockedMalwareCount + blockedPopupsCount
@@ -259,6 +260,16 @@ data class BlockerSettingsState(
     val anyBlockerEnabled: Boolean
         get() = adBlockerEnabled || trackerBlockerEnabled || malwareBlockerEnabled || popupBlockerEnabled
 }
+
+data class PrivacyBlockEvent(
+    val id: String,
+    val timestampMs: Long,
+    val host: String,
+    val pageHost: String,
+    val categoryLabel: String,
+    val category: BlockerCategory?,
+    val matchedRule: String
+)
 
 data class BlockDecision(
     val category: BlockerCategory,

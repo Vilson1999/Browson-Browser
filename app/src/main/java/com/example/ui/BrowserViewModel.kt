@@ -76,6 +76,8 @@ data class BrowserUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val materialDesignUi: Boolean = false,
     val showSettingsScreen: Boolean = false,
+    val initialSettingsSubPage: SettingsMenuPage? = null,
+    val showPrivacyDashboardScreen: Boolean = false,
     val showHistoryScreen: Boolean = false,
     val showDownloadScreen: Boolean = false,
     val showBookmarkScreen: Boolean = false,
@@ -713,11 +715,32 @@ class BrowserViewModel(
     fun openMenuSheet() = _uiState.update { it.copy(showMenuSheet = true, showTabsSheet = false) }
     fun closeMenuSheet() = _uiState.update { it.copy(showMenuSheet = false) }
 
-    fun openSettingsScreen() = _uiState.update {
-        it.copy(showSettingsScreen = true, showMenuSheet = false, showTabsSheet = false)
+    fun openSettingsScreen(subPage: SettingsMenuPage? = null) = _uiState.update {
+        it.copy(
+            showSettingsScreen = true,
+            initialSettingsSubPage = subPage,
+            showPrivacyDashboardScreen = false,
+            showMenuSheet = false,
+            showTabsSheet = false
+        )
     }
 
-    fun closeSettingsScreen() = _uiState.update { it.copy(showSettingsScreen = false) }
+    fun closeSettingsScreen() = _uiState.update {
+        it.copy(showSettingsScreen = false, initialSettingsSubPage = null)
+    }
+
+    fun openPrivacyDashboardScreen() = _uiState.update {
+        it.copy(
+            showPrivacyDashboardScreen = true,
+            showSettingsScreen = false,
+            showMenuSheet = false,
+            showTabsSheet = false
+        )
+    }
+
+    fun closePrivacyDashboardScreen() = _uiState.update {
+        it.copy(showPrivacyDashboardScreen = false)
+    }
 
     fun openHistoryScreen() = _uiState.update {
         it.copy(showHistoryScreen = true, showMenuSheet = false, showTabsSheet = false)
@@ -1317,8 +1340,14 @@ class BrowserViewModel(
         it.copy(lastResolvedHost = host, lastResolvedIp = ip, lastDnsLatencyMs = latencyMs)
     }
 
+    fun resetPrivacyStats() {
+        com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
+        _uiState.update { it.copy(adsBlockedCount = 0, dnsBlockedCount = 0) }
+    }
+
     fun clearBrowsingData() {
         WebViewDnsResolver.clearCache()
+        com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
         _uiState.update {
             it.copy(
                 historyItems = emptyList(),

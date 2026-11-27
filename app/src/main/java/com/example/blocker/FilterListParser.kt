@@ -577,7 +577,6 @@ object BuiltInBaselineFilters {
                     "googletagservices.com",
                     "adservice.google.com",
                     "ads.google.com",
-                    "ads.youtube.com",
                     "pagead2.googlesyndication.com",
                     "tpc.googlesyndication.com",
                     "ads.yahoo.com",
@@ -621,6 +620,8 @@ object BuiltInBaselineFilters {
                     "smaato.net"
                 )
                 baseAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                // ads.youtube.com shares root domain with youtube.com so must match first-party too
+                bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
 
                 val baseAdPaths = listOf(
                     "/pagead/js/adsbygoogle.js",
@@ -656,6 +657,8 @@ object BuiltInBaselineFilters {
                     bucket.addUrlSubstring("/ads/prebid")
                     bucket.addUrlSubstring("/api/stats/ads")
                     bucket.addUrlSubstring("/get_midroll_info")
+                    bucket.addUrlSubstring("/ptracking")
+                    bucket.addUrlSubstring("/youtubei/v1/player/ad_break")
                 }
 
                 if (adMode == AdBlockerMode.EXTREME) {
@@ -810,7 +813,10 @@ object BuiltInBaselineFilters {
                     "pushame.com",
                     "notifpush.com"
                 )
-                popupDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true) }
+                popupDomains.forEach {
+                    bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
+                    bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
+                }
             }
         }
         return bucket

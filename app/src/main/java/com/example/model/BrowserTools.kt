@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Translate
@@ -50,6 +51,7 @@ object BrowserToolCatalog {
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Text zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
+        BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
         BrowserTool("cookie", Icons.Filled.Cookie, "Block 3rd-party cookies"),
         BrowserTool("view_source", Icons.Filled.Code, "View source"),
@@ -79,7 +81,7 @@ object BrowserToolCatalog {
 
     val DEFAULT_AVAILABLE_TOOLBAR_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks", "new_tab", "share",
-        "dark_mode", "desktop", "find", "reader", "ad_block"
+        "dark_mode", "desktop", "find", "reader", "ad_block", "privacy_dashboard"
     )
 
     fun getTool(id: String): BrowserTool {
