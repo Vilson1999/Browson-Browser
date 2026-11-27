@@ -1,7 +1,14 @@
 package com.example.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.BrowserPreferencesStore
+import com.example.data.bookmarks.BookmarkRepository
+import com.example.data.downloads.DownloadRepository
+import com.example.data.history.BrowsonDatabase
+import com.example.data.history.HistoryRepository
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsStore
 import com.example.dns.CustomDnsValidator
@@ -10,17 +17,25 @@ import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadItem
+import com.example.model.DownloadStatus
 import com.example.model.HistoryItem
 import com.example.model.SpeedDialItem
 import com.example.network.DnsProvider
+import com.example.network.SearchSettingsStore
+import com.example.network.SearchSuggestionService
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.extractDomain
 import com.example.ui.components.normalizeUrl
 import com.example.ui.components.resolveSearchOrUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class ThemeMode {
@@ -73,6 +88,9 @@ data class BrowserUiState(
     val reduceAnimations: Boolean = false,
     val animationScale: Float = 0.75f,
     val defaultSearchEngine: String = "Google",
+    val searchSuggestionsEnabled: Boolean = true,
+    val searchSuggestions: List<String> = emptyList(),
+    val isLoadingSuggestions: Boolean = false,
     val uiGradientId: String? = null,
     val wallpaperMode: String = "SYSTEM",
     val wallpaperStyle: String = "mesh_prism",
@@ -115,9 +133,21 @@ data class BrowserUiState(
         get() = activeCustomDns?.name ?: dnsProvider.label
 }
 
-class BrowserViewModel : ViewModel() {
+class BrowserViewModel(
+    private val suggestionService: SearchSuggestionService,
+    private val suggestionDebounceMs: Long = 220L
+) : ViewModel() {
+
+    constructor() : this(SearchSuggestionService(), 220L)
 
     private val now = System.currentTimeMillis()
+    private var suggestionJob: Job? = null
+    private var activeSuggestionQuery: String = ""
+    private var persistenceAttached = false
+    private var bookmarkRepository: BookmarkRepository? = null
+    private var historyRepository: HistoryRepository? = null
+    private var downloadRepository: DownloadRepository? = null
+
     private val _uiState = MutableStateFlow(
         BrowserUiState(
             speedDials = listOf(
@@ -150,20 +180,133 @@ class BrowserViewModel : ViewModel() {
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    fun attachPersistence(context: Context) {
+        if (persistenceAttached) return
+        persistenceAttached = true
+        val appContext = context.applicationContext
+        BrowserPreferencesStore.init(appContext)
+        SearchSettingsStore.init(appContext)
+
+        _uiState.update { BrowserPreferencesStore.applyToState(it) }
+
+        val db = BrowsonDatabase.getInstance(appContext)
+        val bmRepo = BookmarkRepository(db.bookmarkDao()).also { bookmarkRepository = it }
+        val histRepo = HistoryRepository(db.historyDao()).also { historyRepository = it }
+        val dlRepo = DownloadRepository(db.downloadDao()).also { downloadRepository = it }
+
+        val defaultBookmarks = _uiState.value.bookmarks
+        val defaultHistory = _uiState.value.historyItems
+
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                bmRepo.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
+            }
+            launch {
+                bmRepo.allFolders.collect { folders ->
+                    if (folders.isNotEmpty()) {
+                        _uiState.update { it.copy(bookmarkFolders = folders) }
+                    }
+                }
+            }
+            launch {
+                bmRepo.allBookmarks.collect { items ->
+                    _uiState.update { it.copy(bookmarks = items) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                histRepo.seedInitialHistoryIfNeeded(appContext, defaultHistory)
+            }
+            histRepo.allHistory.collect { items ->
+                _uiState.update { it.copy(historyItems = items) }
+            }
+        }
+
+        viewModelScope.launch {
+            dlRepo.allDownloads.collect { items ->
+                _uiState.update { it.copy(downloadItems = items) }
+            }
+        }
+    }
+
+    private fun persistSettings() {
+        BrowserPreferencesStore.saveSettings(_uiState.value)
+    }
+
+    private fun persistNormalTabs() {
+        val state = _uiState.value
+        BrowserPreferencesStore.saveNormalTabs(
+            tabs = state.tabs,
+            activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
+        )
+    }
+
     fun updateSearchInput(query: String) {
         _uiState.update { it.copy(searchInput = query) }
+        requestSearchSuggestions(query)
+    }
+
+    fun requestSearchSuggestions(query: String) {
+        suggestionJob?.cancel()
+        val trimmed = query.trim()
+        val enabled = _uiState.value.searchSuggestionsEnabled
+        if (!enabled ||
+            trimmed.isEmpty() ||
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("about:", ignoreCase = true) ||
+            trimmed.startsWith("view-source:", ignoreCase = true)
+        ) {
+            activeSuggestionQuery = ""
+            _uiState.update { it.copy(searchSuggestions = emptyList(), isLoadingSuggestions = false) }
+            return
+        }
+
+        activeSuggestionQuery = trimmed
+        suggestionJob = viewModelScope.launch {
+            if (suggestionDebounceMs > 0L) {
+                delay(suggestionDebounceMs)
+            }
+            if (!_uiState.value.searchSuggestionsEnabled || activeSuggestionQuery != trimmed) {
+                return@launch
+            }
+            _uiState.update { it.copy(isLoadingSuggestions = true) }
+            val results = suggestionService.fetchSuggestions(trimmed)
+            _uiState.update { state ->
+                if (!state.searchSuggestionsEnabled || activeSuggestionQuery != trimmed) {
+                    state.copy(
+                        searchSuggestions = if (!state.searchSuggestionsEnabled) emptyList() else state.searchSuggestions,
+                        isLoadingSuggestions = false
+                    )
+                } else {
+                    state.copy(searchSuggestions = results, isLoadingSuggestions = false)
+                }
+            }
+        }
+    }
+
+    fun clearSearchSuggestions() {
+        suggestionJob?.cancel()
+        activeSuggestionQuery = ""
+        _uiState.update { it.copy(searchSuggestions = emptyList(), isLoadingSuggestions = false) }
     }
 
     fun submitSearch(query: String = _uiState.value.searchInput) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
+        clearSearchSuggestions()
         navigateToUrl(resolveSearchOrUrl(trimmed, _uiState.value.defaultSearchEngine), trimmed)
     }
 
     fun navigateToUrl(url: String, title: String? = null) {
+        clearSearchSuggestions()
+        val pageTitle = title ?: extractDomain(url)
+        var shouldRecordHistory = false
         _uiState.update { state ->
-            val pageTitle = title ?: extractDomain(url)
-            val updatedHistory = if (url.isNotBlank() && !state.isIncognitoMode) {
+            shouldRecordHistory = url.isNotBlank() && !state.isIncognitoMode
+            val updatedHistory = if (shouldRecordHistory) {
                 listOf(HistoryItem(UUID.randomUUID().toString(), pageTitle, url)) +
                     state.historyItems.filterNot { it.url == url }
             } else {
@@ -188,6 +331,12 @@ class BrowserViewModel : ViewModel() {
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
         }
+        persistNormalTabs()
+        if (shouldRecordHistory) {
+            viewModelScope.launch(Dispatchers.IO) {
+                historyRepository?.recordVisit(url, pageTitle)
+            }
+        }
     }
 
     fun onWebPageNavigated(
@@ -198,9 +347,11 @@ class BrowserViewModel : ViewModel() {
         recordHistory: Boolean
     ) {
         if (url.isBlank()) return
+        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: extractDomain(url)
+        var shouldRecord = false
         _uiState.update { state ->
-            val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: extractDomain(url)
-            val updatedHistory = if (recordHistory && !state.isIncognitoMode) {
+            shouldRecord = recordHistory && !state.isIncognitoMode
+            val updatedHistory = if (shouldRecord) {
                 listOf(HistoryItem(UUID.randomUUID().toString(), resolvedTitle, url)) +
                     state.historyItems.filterNot { it.url == url }
             } else {
@@ -220,9 +371,16 @@ class BrowserViewModel : ViewModel() {
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs
             )
         }
+        persistNormalTabs()
+        if (shouldRecord) {
+            viewModelScope.launch(Dispatchers.IO) {
+                historyRepository?.recordVisit(url, resolvedTitle)
+            }
+        }
     }
 
     fun goHome() {
+        clearSearchSuggestions()
         _uiState.update { state ->
             val resetTab: (BrowserTab) -> BrowserTab = { tab ->
                 if (tab.id == state.activeTabId) tab.copy(title = "Home", url = "", isHome = true) else tab
@@ -241,6 +399,7 @@ class BrowserViewModel : ViewModel() {
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
         }
+        persistNormalTabs()
     }
 
     fun goBack() {
@@ -278,9 +437,14 @@ class BrowserViewModel : ViewModel() {
             colorHex = colors[_uiState.value.speedDials.size % colors.size]
         )
         _uiState.update { it.copy(speedDials = it.speedDials + newItem, showAddSpeedDialDialog = false) }
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
     }
 
-    fun removeSpeedDial(id: String) = _uiState.update { it.copy(speedDials = it.speedDials.filterNot { d -> d.id == id }) }
+    fun removeSpeedDial(id: String) {
+        _uiState.update { it.copy(speedDials = it.speedDials.filterNot { d -> d.id == id }) }
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+    }
+
     fun openEditSpeedDialDialog(item: SpeedDialItem) = _uiState.update { it.copy(editingSpeedDialItem = item) }
     fun closeEditSpeedDialDialog() = _uiState.update { it.copy(editingSpeedDialItem = null) }
 
@@ -296,6 +460,7 @@ class BrowserViewModel : ViewModel() {
                 editingSpeedDialItem = null
             )
         }
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
     }
 
     // Bookmark actions
@@ -310,19 +475,27 @@ class BrowserViewModel : ViewModel() {
         if (name.isBlank()) return
         val newFolder = BookmarkFolder("folder-${UUID.randomUUID().toString().take(8)}", name.trim(), colorHex)
         _uiState.update { it.copy(bookmarkFolders = it.bookmarkFolders + newFolder, selectedBookmarkFolderId = newFolder.id) }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.saveFolder(newFolder)
+        }
     }
 
     fun deleteBookmarkFolder(folderId: String) {
+        var fallbackId = "folder-mobile"
+        var fallbackName = "Mobile Bookmarks"
         _uiState.update { state ->
             val fallback = state.bookmarkFolders.firstOrNull { it.id == "folder-mobile" }
                 ?: state.bookmarkFolders.firstOrNull { it.id != "folder-all" }
-            val fallbackId = fallback?.id ?: "folder-mobile"
-            val fallbackName = fallback?.name ?: "Mobile Bookmarks"
+            fallbackId = fallback?.id ?: "folder-mobile"
+            fallbackName = fallback?.name ?: "Mobile Bookmarks"
             state.copy(
                 bookmarkFolders = state.bookmarkFolders.filterNot { it.id == folderId && !it.isDefault },
                 bookmarks = state.bookmarks.map { if (it.folderId == folderId) it.copy(folderId = fallbackId, folderName = fallbackName) else it },
                 selectedBookmarkFolderId = if (state.selectedBookmarkFolderId == folderId) "folder-all" else state.selectedBookmarkFolderId
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.deleteFolder(folderId, fallbackId, fallbackName)
         }
     }
 
@@ -345,11 +518,20 @@ class BrowserViewModel : ViewModel() {
             folderName = targetFolderName
         )
         _uiState.update { it.copy(bookmarks = it.bookmarks + newItem, showAddBookmarkDialog = false) }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.saveBookmark(newItem)
+        }
     }
 
-    fun removeBookmark(id: String) = _uiState.update { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.id == id }) }
+    fun removeBookmark(id: String) {
+        _uiState.update { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.id == id }) }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.deleteBookmarkById(id)
+        }
+    }
 
     fun deleteBookmarks(ids: Set<String>?) {
+        val currentFolderId = _uiState.value.selectedBookmarkFolderId
         _uiState.update { state ->
             val remaining = if (ids == null) {
                 if (state.selectedBookmarkFolderId == "folder-all") emptyList()
@@ -358,6 +540,14 @@ class BrowserViewModel : ViewModel() {
                 state.bookmarks.filterNot { it.id in ids }
             }
             state.copy(bookmarks = remaining)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (ids == null) {
+                if (currentFolderId == "folder-all") bookmarkRepository?.clearAllBookmarks()
+                else bookmarkRepository?.deleteBookmarksByFolder(currentFolderId)
+            } else {
+                bookmarkRepository?.deleteBookmarksByIds(ids)
+            }
         }
     }
 
@@ -372,6 +562,7 @@ class BrowserViewModel : ViewModel() {
             customIconUrl = bookmark.customIconUrl
         )
         _uiState.update { it.copy(speedDials = it.speedDials + newDial) }
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
         return true
     }
 
@@ -382,6 +573,9 @@ class BrowserViewModel : ViewModel() {
                     if (it.id == bookmarkId) it.copy(folderId = newFolderId, folderName = newFolderName) else it
                 }
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.moveBookmarkToFolder(bookmarkId, newFolderId, newFolderName)
         }
     }
 
@@ -460,6 +654,9 @@ class BrowserViewModel : ViewModel() {
         }
         if (newBookmarks.isNotEmpty()) {
             _uiState.update { it.copy(bookmarks = it.bookmarks + newBookmarks) }
+            viewModelScope.launch(Dispatchers.IO) {
+                bookmarkRepository?.saveBookmarks(newBookmarks)
+            }
         }
         return newBookmarks.size
     }
@@ -467,6 +664,9 @@ class BrowserViewModel : ViewModel() {
     fun removeBookmarkFromHomeScreen(id: String) {
         _uiState.update { state ->
             state.copy(bookmarks = state.bookmarks.map { if (it.id == id) it.copy(showOnHomeScreen = false) else it })
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.setShowOnHomeScreen(id, false)
         }
     }
 
@@ -477,18 +677,34 @@ class BrowserViewModel : ViewModel() {
         if (newTitle.isBlank() || newUrl.isBlank()) return
         val formattedUrl = normalizeUrl(newUrl)
         val initial = newTitle.trim().take(2).uppercase()
+        var resolvedFolderId = folderId ?: "folder-mobile"
+        var resolvedFolderName = folderName ?: "Mobile Bookmarks"
         _uiState.update { state ->
             state.copy(
                 bookmarks = state.bookmarks.map {
-                    if (it.id == id) it.copy(
-                        title = newTitle.trim(),
-                        url = formattedUrl,
-                        initial = initial,
-                        folderId = folderId ?: it.folderId,
-                        folderName = folderName ?: it.folderName
-                    ) else it
+                    if (it.id == id) {
+                        resolvedFolderId = folderId ?: it.folderId
+                        resolvedFolderName = folderName ?: it.folderName
+                        it.copy(
+                            title = newTitle.trim(),
+                            url = formattedUrl,
+                            initial = initial,
+                            folderId = resolvedFolderId,
+                            folderName = resolvedFolderName
+                        )
+                    } else it
                 },
                 editingBookmarkItem = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository?.updateBookmark(
+                id = id,
+                title = newTitle.trim(),
+                url = formattedUrl,
+                initial = initial,
+                folderId = resolvedFolderId,
+                folderName = resolvedFolderName
             )
         }
     }
@@ -514,6 +730,10 @@ class BrowserViewModel : ViewModel() {
             if (selectedIds.isNullOrEmpty()) state.copy(historyItems = emptyList())
             else state.copy(historyItems = state.historyItems.filterNot { it.id in selectedIds })
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (selectedIds.isNullOrEmpty()) historyRepository?.clearAll()
+            else historyRepository?.deleteByIds(selectedIds)
+        }
     }
 
     fun openDownloadScreen() = _uiState.update {
@@ -522,32 +742,87 @@ class BrowserViewModel : ViewModel() {
 
     fun closeDownloadScreen() = _uiState.update { it.copy(showDownloadScreen = false) }
 
-    fun deleteDownload(id: String) = _uiState.update { it.copy(downloadItems = it.downloadItems.filterNot { d -> d.id == id }) }
+    fun deleteDownload(id: String) {
+        _uiState.update { it.copy(downloadItems = it.downloadItems.filterNot { d -> d.id == id }) }
+        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteById(id) }
+    }
 
     fun pauseOrResumeDownload(id: String) {
+        var updatedItem: DownloadItem? = null
         _uiState.update { state ->
-            state.copy(downloadItems = state.downloadItems.map { if (it.id == id) it.copy(isDownloading = !it.isDownloading) else it })
+            state.copy(downloadItems = state.downloadItems.map {
+                if (it.id == id) {
+                    val next = it.copy(
+                        isDownloading = !it.isDownloading,
+                        status = if (!it.isDownloading) DownloadStatus.RUNNING else DownloadStatus.PAUSED
+                    )
+                    updatedItem = next
+                    next
+                } else it
+            })
+        }
+        updatedItem?.let { item ->
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
         }
     }
 
-    fun pauseAllDownloads() = _uiState.update { state ->
-        state.copy(downloadItems = state.downloadItems.map { it.copy(isDownloading = false) })
+    fun pauseAllDownloads() {
+        val updated = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val list = state.downloadItems.map {
+                if (it.isDownloading) {
+                    it.copy(isDownloading = false, status = DownloadStatus.PAUSED).also { u -> updated.add(u) }
+                } else it
+            }
+            state.copy(downloadItems = list)
+        }
+        if (updated.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { updated.forEach { downloadRepository?.upsert(it) } }
+        }
     }
 
-    fun resumeAllDownloads() = _uiState.update { state ->
-        state.copy(downloadItems = state.downloadItems.map { if (it.downloadedBytes < it.totalBytes) it.copy(isDownloading = true) else it })
+    fun resumeAllDownloads() {
+        val updated = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val list = state.downloadItems.map {
+                if (it.downloadedBytes < it.totalBytes && !it.isDownloading) {
+                    it.copy(isDownloading = true, status = DownloadStatus.RUNNING).also { u -> updated.add(u) }
+                } else it
+            }
+            state.copy(downloadItems = list)
+        }
+        if (updated.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { updated.forEach { downloadRepository?.upsert(it) } }
+        }
     }
 
-    fun clearCompletedDownloads() = _uiState.update { state ->
-        state.copy(downloadItems = state.downloadItems.filter { it.downloadedBytes < it.totalBytes })
+    fun clearCompletedDownloads() {
+        _uiState.update { state ->
+            state.copy(downloadItems = state.downloadItems.filter { it.downloadedBytes < it.totalBytes })
+        }
+        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteCompleted() }
     }
 
-    fun clearAllDownloads() = _uiState.update { it.copy(downloadItems = emptyList()) }
+    fun clearAllDownloads() {
+        _uiState.update { it.copy(downloadItems = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteAll() }
+    }
 
     fun addDownloadItem(fileName: String, url: String, totalBytes: Long, extension: String): String {
         val id = UUID.randomUUID().toString()
-        val item = DownloadItem(id, fileName, url, totalBytes, 0L, 1_500_000L, isDownloading = true, extension = extension)
+        val item = DownloadItem(
+            id = id,
+            fileName = fileName,
+            url = url,
+            totalBytes = totalBytes,
+            downloadedBytes = 0L,
+            speedBytesPerSec = 1_500_000L,
+            isDownloading = true,
+            extension = extension,
+            status = DownloadStatus.RUNNING
+        )
         _uiState.update { it.copy(downloadItems = listOf(item) + it.downloadItems) }
+        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
         return id
     }
 
@@ -561,6 +836,7 @@ class BrowserViewModel : ViewModel() {
                 )
             } else state
         }
+        persistSettings()
     }
 
     fun addToolToMenu(toolId: String) {
@@ -572,6 +848,7 @@ class BrowserViewModel : ViewModel() {
                 )
             } else state
         }
+        persistSettings()
     }
 
     fun moveToolInMenu(fromIndex: Int, toIndex: Int) {
@@ -582,6 +859,7 @@ class BrowserViewModel : ViewModel() {
                 state.copy(activeToolMenuIds = list)
             } else state
         }
+        persistSettings()
     }
 
     fun swapToolsInMenu(index1: Int, index2: Int) {
@@ -594,13 +872,17 @@ class BrowserViewModel : ViewModel() {
                 state.copy(activeToolMenuIds = list)
             } else state
         }
+        persistSettings()
     }
 
-    fun resetToolMenu() = _uiState.update {
-        it.copy(
-            activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
-            availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS
-        )
+    fun resetToolMenu() {
+        _uiState.update {
+            it.copy(
+                activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
+                availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS
+            )
+        }
+        persistSettings()
     }
 
     // Toolbar customization (Min 4, Max 6)
@@ -615,6 +897,7 @@ class BrowserViewModel : ViewModel() {
                 )
             } else state
         }
+        if (removed) persistSettings()
         return removed
     }
 
@@ -629,6 +912,7 @@ class BrowserViewModel : ViewModel() {
                 )
             } else state
         }
+        if (added) persistSettings()
         return added
     }
 
@@ -640,13 +924,17 @@ class BrowserViewModel : ViewModel() {
                 state.copy(activeToolbarToolIds = list)
             } else state
         }
+        persistSettings()
     }
 
-    fun resetToolbar() = _uiState.update {
-        it.copy(
-            activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
-            availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS
-        )
+    fun resetToolbar() {
+        _uiState.update {
+            it.copy(
+                activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
+                availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS
+            )
+        }
+        persistSettings()
     }
 
     // Tabs Sheet
@@ -679,6 +967,7 @@ class BrowserViewModel : ViewModel() {
                 showMenuSheet = false
             )
         }
+        if (!isIncognito) persistNormalTabs()
     }
 
     fun selectTab(tabId: String) {
@@ -700,6 +989,7 @@ class BrowserViewModel : ViewModel() {
                 showTabsSheet = false
             )
         }
+        if (!tab.isIncognito) persistNormalTabs()
     }
 
     fun closeTab(tabId: String) {
@@ -749,6 +1039,7 @@ class BrowserViewModel : ViewModel() {
                 }
             }
         }
+        persistNormalTabs()
     }
 
     fun undoCloseTab() {
@@ -767,6 +1058,7 @@ class BrowserViewModel : ViewModel() {
                 showClosedTabPopup = false
             )
         }
+        if (!closed.isIncognito) persistNormalTabs()
     }
 
     fun dismissClosedTabPopup() = _uiState.update { state ->
@@ -787,45 +1079,156 @@ class BrowserViewModel : ViewModel() {
     }
 
     // Settings & Preferences
-    fun setThemeMode(mode: ThemeMode) = _uiState.update { it.copy(themeMode = mode) }
-    fun setMaterialDesignUi(enabled: Boolean) = _uiState.update { it.copy(materialDesignUi = enabled) }
-    fun setReduceAnimations(reduce: Boolean) = _uiState.update { it.copy(reduceAnimations = reduce) }
-    fun setAnimationScale(scale: Float) = _uiState.update { it.copy(animationScale = scale) }
-    fun setDefaultSearchEngine(engine: String) = _uiState.update { it.copy(defaultSearchEngine = engine) }
-    fun setUiGradient(gradientId: String?) = _uiState.update { it.copy(uiGradientId = gradientId) }
-    fun setHomeWallpaper(mode: String, style: String = _uiState.value.wallpaperStyle) =
+    fun setThemeMode(mode: ThemeMode) {
+        _uiState.update { it.copy(themeMode = mode) }
+        persistSettings()
+    }
+
+    fun setMaterialDesignUi(enabled: Boolean) {
+        _uiState.update { it.copy(materialDesignUi = enabled) }
+        persistSettings()
+    }
+
+    fun setReduceAnimations(reduce: Boolean) {
+        _uiState.update { it.copy(reduceAnimations = reduce) }
+        persistSettings()
+    }
+
+    fun setAnimationScale(scale: Float) {
+        _uiState.update { it.copy(animationScale = scale) }
+        persistSettings()
+    }
+
+    fun setDefaultSearchEngine(engine: String) {
+        _uiState.update { it.copy(defaultSearchEngine = engine) }
+        persistSettings()
+    }
+
+    fun loadPersistedSearchSettings() {
+        val enabled = SearchSettingsStore.isSuggestionsEnabled()
+        _uiState.update {
+            it.copy(
+                searchSuggestionsEnabled = enabled,
+                searchSuggestions = if (enabled) it.searchSuggestions else emptyList(),
+                isLoadingSuggestions = false
+            )
+        }
+    }
+
+    fun setSearchSuggestionsEnabled(enabled: Boolean) {
+        SearchSettingsStore.setSuggestionsEnabled(enabled)
+        if (!enabled) {
+            suggestionJob?.cancel()
+            activeSuggestionQuery = ""
+        }
+        _uiState.update {
+            it.copy(
+                searchSuggestionsEnabled = enabled,
+                searchSuggestions = if (enabled) it.searchSuggestions else emptyList(),
+                isLoadingSuggestions = false
+            )
+        }
+        persistSettings()
+    }
+
+    fun setUiGradient(gradientId: String?) {
+        _uiState.update { it.copy(uiGradientId = gradientId) }
+        persistSettings()
+    }
+
+    fun setHomeWallpaper(mode: String, style: String = _uiState.value.wallpaperStyle) {
         _uiState.update { it.copy(wallpaperMode = mode, wallpaperStyle = style) }
-
-    fun setSingleAppColor(colorHex: Long) = _uiState.update {
-        it.copy(customPrimaryHex = colorHex, customIconBgHex = null, isDualColorActive = false)
+        persistSettings()
     }
 
-    fun setDualAppColor(darkHex: Long, lightHex: Long) = _uiState.update {
-        it.copy(customPrimaryHex = darkHex, customIconBgHex = lightHex, isDualColorActive = true)
+    fun setSingleAppColor(colorHex: Long) {
+        _uiState.update {
+            it.copy(customPrimaryHex = colorHex, customIconBgHex = null, isDualColorActive = false)
+        }
+        persistSettings()
     }
 
-    fun resetAppColor() = _uiState.update {
-        it.copy(customPrimaryHex = null, customIconBgHex = null, isDualColorActive = false)
+    fun setDualAppColor(darkHex: Long, lightHex: Long) {
+        _uiState.update {
+            it.copy(customPrimaryHex = darkHex, customIconBgHex = lightHex, isDualColorActive = true)
+        }
+        persistSettings()
     }
 
-    fun setShowSpeedDialsOnHome(show: Boolean) = _uiState.update { it.copy(showSpeedDialsOnHome = show) }
-    fun setShowBookmarksOnHome(show: Boolean) = _uiState.update { it.copy(showBookmarksOnHome = show) }
-    fun setShowRecentOnHome(show: Boolean) = _uiState.update { it.copy(showRecentOnHome = show) }
-    fun setHideBarsOnScroll(hide: Boolean) = _uiState.update {
-        it.copy(hideBarsOnScroll = hide, areWebBarsVisible = if (!hide) true else it.areWebBarsVisible)
+    fun resetAppColor() {
+        _uiState.update {
+            it.copy(customPrimaryHex = null, customIconBgHex = null, isDualColorActive = false)
+        }
+        persistSettings()
     }
+
+    fun setShowSpeedDialsOnHome(show: Boolean) {
+        _uiState.update { it.copy(showSpeedDialsOnHome = show) }
+        persistSettings()
+    }
+
+    fun setShowBookmarksOnHome(show: Boolean) {
+        _uiState.update { it.copy(showBookmarksOnHome = show) }
+        persistSettings()
+    }
+
+    fun setShowRecentOnHome(show: Boolean) {
+        _uiState.update { it.copy(showRecentOnHome = show) }
+        persistSettings()
+    }
+
+    fun setHideBarsOnScroll(hide: Boolean) {
+        _uiState.update {
+            it.copy(hideBarsOnScroll = hide, areWebBarsVisible = if (!hide) true else it.areWebBarsVisible)
+        }
+        persistSettings()
+    }
+
     fun setWebBarsVisible(visible: Boolean) = _uiState.update { state ->
         val resolved = if (state.hideBarsOnScroll) visible else true
         if (state.areWebBarsVisible == resolved) state else state.copy(areWebBarsVisible = resolved)
     }
-    fun toggleDesktopMode() = _uiState.update { it.copy(desktopMode = !it.desktopMode) }
-    fun setDesktopMode(enabled: Boolean) = _uiState.update { it.copy(desktopMode = enabled) }
-    fun setJavaScriptEnabled(enabled: Boolean) = _uiState.update { it.copy(javaScriptEnabled = enabled) }
-    fun setBlockThirdPartyCookies(block: Boolean) = _uiState.update { it.copy(blockThirdPartyCookies = block) }
-    fun setAdBlockEnabled(enabled: Boolean) = _uiState.update { it.copy(adBlockEnabled = enabled) }
-    fun setForceDarkWeb(enabled: Boolean) = _uiState.update { it.copy(forceDarkWeb = enabled) }
-    fun setTextZoomPercent(percent: Int) = _uiState.update { it.copy(textZoomPercent = percent) }
-    fun toggleFullscreen() = _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
+
+    fun toggleDesktopMode() {
+        _uiState.update { it.copy(desktopMode = !it.desktopMode) }
+        persistSettings()
+    }
+
+    fun setDesktopMode(enabled: Boolean) {
+        _uiState.update { it.copy(desktopMode = enabled) }
+        persistSettings()
+    }
+
+    fun setJavaScriptEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(javaScriptEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setBlockThirdPartyCookies(block: Boolean) {
+        _uiState.update { it.copy(blockThirdPartyCookies = block) }
+        persistSettings()
+    }
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(adBlockEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setForceDarkWeb(enabled: Boolean) {
+        _uiState.update { it.copy(forceDarkWeb = enabled) }
+        persistSettings()
+    }
+
+    fun setTextZoomPercent(percent: Int) {
+        _uiState.update { it.copy(textZoomPercent = percent) }
+        persistSettings()
+    }
+
+    fun toggleFullscreen() {
+        _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
+        persistSettings()
+    }
+
     fun requestFindInPage(show: Boolean = true) = _uiState.update { it.copy(findInPageRequested = show) }
     fun toggleReaderMode() = _uiState.update { it.copy(readerModeActive = !it.readerModeActive) }
     fun loadPersistedDnsSettings() {
@@ -898,8 +1301,16 @@ class BrowserViewModel : ViewModel() {
         }
     }
 
-    fun setSafeBrowsingEnabled(enabled: Boolean) = _uiState.update { it.copy(safeBrowsingEnabled = enabled) }
-    fun setHttpsOnlyMode(enabled: Boolean) = _uiState.update { it.copy(httpsOnlyMode = enabled) }
+    fun setSafeBrowsingEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(safeBrowsingEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setHttpsOnlyMode(enabled: Boolean) {
+        _uiState.update { it.copy(httpsOnlyMode = enabled) }
+        persistSettings()
+    }
+
     fun incrementAdsBlocked() = _uiState.update { it.copy(adsBlockedCount = it.adsBlockedCount + 1) }
     fun incrementDnsBlocked() = _uiState.update { it.copy(dnsBlockedCount = it.dnsBlockedCount + 1) }
     fun recordResolvedDns(host: String, ip: String?, latencyMs: Long) = _uiState.update {
@@ -917,12 +1328,18 @@ class BrowserViewModel : ViewModel() {
                 clearCacheTrigger = it.clearCacheTrigger + 1
             )
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            historyRepository?.clearAll()
+        }
     }
 
     fun resetAllSettings() {
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveProvider(DnsProvider.ADGUARD)
         CustomDnsStore.saveActiveCustomId(null)
+        SearchSettingsStore.setSuggestionsEnabled(true)
+        suggestionJob?.cancel()
+        activeSuggestionQuery = ""
         _uiState.update {
             it.copy(
                 themeMode = ThemeMode.SYSTEM,
@@ -930,6 +1347,9 @@ class BrowserViewModel : ViewModel() {
                 reduceAnimations = false,
                 animationScale = 0.75f,
                 defaultSearchEngine = "Google",
+                searchSuggestionsEnabled = true,
+                searchSuggestions = emptyList(),
+                isLoadingSuggestions = false,
                 uiGradientId = null,
                 wallpaperMode = "SYSTEM",
                 wallpaperStyle = "mesh_prism",
@@ -958,5 +1378,6 @@ class BrowserViewModel : ViewModel() {
                 availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS
             )
         }
+        persistSettings()
     }
 }

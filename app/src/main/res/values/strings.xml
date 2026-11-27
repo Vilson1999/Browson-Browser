@@ -125,4 +125,7 @@
     <string name="error_invalid_website">Please enter a valid website address</string>
     <string name="action_clear_input">Clear input</string>
     <string name="action_go">Go</string>
+    <string name="search_suggestions_title">Search Suggestions</string>
+    <string name="search_suggestions_desc">Show real-time Google autocomplete suggestions while typing in the address bar</string>
+    <string name="action_insert_suggestion">Insert suggestion into address bar</string>
 </resources>

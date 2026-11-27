@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
@@ -119,6 +120,7 @@ import kotlin.math.roundToInt
 
 enum class SettingsMenuPage(val titleResId: Int) {
     HOME_SCREEN(R.string.settings_home_screen),
+    SEARCH(R.string.settings_search_engine),
     APPEARANCE(R.string.settings_appearance),
     TOOL_MENU(R.string.settings_tool_menu),
     TOOLBAR(R.string.settings_toolbar),
@@ -140,6 +142,7 @@ fun SettingsScreen(
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
     onDefaultSearchEngineChange: (String) -> Unit,
+    onToggleSearchSuggestions: (Boolean) -> Unit = {},
     onToggleSpeedDialsOnHome: (Boolean) -> Unit,
     onToggleBookmarksOnHome: (Boolean) -> Unit,
     onToggleRecentOnHome: (Boolean) -> Unit,
@@ -249,6 +252,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item { SettingsMenuItemCard(stringResource(R.string.settings_home_screen), Icons.Filled.Home, { currentSubPage = SettingsMenuPage.HOME_SCREEN }, "settings_menu_home_screen", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_search_engine), Icons.Filled.Search, { currentSubPage = SettingsMenuPage.SEARCH }, "settings_menu_search", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_appearance), Icons.Filled.Palette, { currentSubPage = SettingsMenuPage.APPEARANCE }, "settings_menu_appearance", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_tool_menu), Icons.Filled.Apps, { currentSubPage = SettingsMenuPage.TOOL_MENU }, "settings_menu_tool_menu", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor) }
@@ -268,7 +272,22 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     when (targetPage) {
-                        SettingsMenuPage.HOME_SCREEN -> {
+                        SettingsMenuPage.SEARCH -> {
+                            item {
+                                SettingsOptionGroupCard(stringResource(R.string.search_suggestions_title)) {
+                                    SettingToggleRow(
+                                        title = stringResource(R.string.search_suggestions_title),
+                                        checked = uiState.searchSuggestionsEnabled,
+                                        onCheckedChange = onToggleSearchSuggestions,
+                                        modifier = Modifier.testTag("toggle_search_suggestions")
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.search_suggestions_desc),
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Default Search Engine") {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -296,6 +315,9 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+
+                        SettingsMenuPage.HOME_SCREEN -> {
                             item {
                                 SettingsOptionGroupCard("Home Screen Sections") {
                                     SettingToggleRow("Show Speed Dials", uiState.showSpeedDialsOnHome, onToggleSpeedDialsOnHome, modifier = Modifier.testTag("toggle_home_speed_dials"))

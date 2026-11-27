@@ -1,0 +1,306 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.model.BrowserTab
+import com.example.model.BrowserToolCatalog
+import com.example.model.SpeedDialItem
+import com.example.ui.BrowserUiState
+import com.example.ui.ThemeMode
+import org.json.JSONArray
+import org.json.JSONObject
+
+object BrowserPreferencesStore {
+    private const val PREFS_NAME = "browson_app_preferences"
+
+    private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
+    private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
+    private const val KEY_ANIMATION_SCALE = "animation_scale"
+    private const val KEY_DEFAULT_SEARCH_ENGINE = "default_search_engine"
+    private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "search_suggestions_enabled"
+    private const val KEY_UI_GRADIENT_ID = "ui_gradient_id"
+    private const val KEY_WALLPAPER_MODE = "wallpaper_mode"
+    private const val KEY_WALLPAPER_STYLE = "wallpaper_style"
+    private const val KEY_CUSTOM_PRIMARY_HEX = "custom_primary_hex"
+    private const val KEY_CUSTOM_ICON_BG_HEX = "custom_icon_bg_hex"
+    private const val KEY_IS_DUAL_COLOR_ACTIVE = "is_dual_color_active"
+    private const val KEY_SHOW_SPEED_DIALS = "show_speed_dials_on_home"
+    private const val KEY_SHOW_BOOKMARKS = "show_bookmarks_on_home"
+    private const val KEY_SHOW_RECENT = "show_recent_on_home"
+    private const val KEY_HIDE_BARS_ON_SCROLL = "hide_bars_on_scroll"
+    private const val KEY_DESKTOP_MODE = "desktop_mode"
+    private const val KEY_JAVASCRIPT_ENABLED = "javascript_enabled"
+    private const val KEY_BLOCK_THIRD_PARTY_COOKIES = "block_third_party_cookies"
+    private const val KEY_AD_BLOCK_ENABLED = "ad_block_enabled"
+    private const val KEY_SAFE_BROWSING_ENABLED = "safe_browsing_enabled"
+    private const val KEY_HTTPS_ONLY_MODE = "https_only_mode"
+    private const val KEY_FORCE_DARK_WEB = "force_dark_web"
+    private const val KEY_TEXT_ZOOM_PERCENT = "text_zoom_percent"
+    private const val KEY_IS_FULLSCREEN = "is_fullscreen"
+    private const val KEY_ACTIVE_TOOL_MENU_IDS = "active_tool_menu_ids"
+    private const val KEY_AVAILABLE_TOOL_MENU_IDS = "available_tool_menu_ids"
+    private const val KEY_ACTIVE_TOOLBAR_TOOL_IDS = "active_toolbar_tool_ids"
+    private const val KEY_AVAILABLE_TOOLBAR_TOOL_IDS = "available_toolbar_tool_ids"
+    private const val KEY_SPEED_DIALS_JSON = "speed_dials_json"
+    private const val KEY_SPEED_DIALS_SEEDED = "speed_dials_seeded"
+    private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
+    private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    fun init(context: Context) {
+        if (prefs == null) {
+            synchronized(this) {
+                if (prefs == null) {
+                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                }
+            }
+        }
+    }
+
+    fun isInitialized(): Boolean = prefs != null
+
+    fun applyToState(current: BrowserUiState): BrowserUiState {
+        val p = prefs ?: return current
+
+        val themeMode = p.getString(KEY_THEME_MODE, current.themeMode.name)
+            ?.let { raw -> runCatching { ThemeMode.valueOf(raw) }.getOrNull() }
+            ?: current.themeMode
+
+        val activeToolMenu = loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds
+        val availableToolMenu = loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds
+
+        val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
+        val activeToolbar = if (loadedToolbar != null && loadedToolbar.size in 4..6) {
+            loadedToolbar
+        } else {
+            current.activeToolbarToolIds
+        }
+        val availableToolbar = loadStringList(p, KEY_AVAILABLE_TOOLBAR_TOOL_IDS) ?: current.availableToolbarToolIds
+
+        val resolvedSpeedDials = if (p.getBoolean(KEY_SPEED_DIALS_SEEDED, false)) {
+            loadSpeedDials(p) ?: current.speedDials
+        } else {
+            saveSpeedDialsInternal(p, current.speedDials)
+            current.speedDials
+        }
+
+        val savedTabs = loadTabs(p)
+        val resolvedTabs = if (!savedTabs.isNullOrEmpty()) savedTabs else current.tabs
+        val savedActiveId = p.getString(KEY_ACTIVE_NORMAL_TAB_ID, null)
+        val activeTab = resolvedTabs.firstOrNull { it.id == savedActiveId } ?: resolvedTabs.firstOrNull()
+        val resolvedActiveTabId = activeTab?.id ?: current.activeTabId
+        val restoreViewingWeb = !current.isIncognitoMode && activeTab != null && !activeTab.isHome && activeTab.url.isNotBlank()
+
+        val customPrimary = if (p.contains(KEY_CUSTOM_PRIMARY_HEX)) {
+            p.getLong(KEY_CUSTOM_PRIMARY_HEX, 0L)
+        } else {
+            current.customPrimaryHex
+        }
+        val customIconBg = if (p.contains(KEY_CUSTOM_ICON_BG_HEX)) {
+            p.getLong(KEY_CUSTOM_ICON_BG_HEX, 0L)
+        } else {
+            current.customIconBgHex
+        }
+
+        return current.copy(
+            themeMode = themeMode,
+            materialDesignUi = p.getBoolean(KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
+            reduceAnimations = p.getBoolean(KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
+            animationScale = p.getFloat(KEY_ANIMATION_SCALE, current.animationScale),
+            defaultSearchEngine = p.getString(KEY_DEFAULT_SEARCH_ENGINE, current.defaultSearchEngine)
+                ?.takeIf { it.isNotBlank() } ?: current.defaultSearchEngine,
+            searchSuggestionsEnabled = p.getBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
+            uiGradientId = p.getString(KEY_UI_GRADIENT_ID, current.uiGradientId),
+            wallpaperMode = p.getString(KEY_WALLPAPER_MODE, current.wallpaperMode) ?: current.wallpaperMode,
+            wallpaperStyle = p.getString(KEY_WALLPAPER_STYLE, current.wallpaperStyle) ?: current.wallpaperStyle,
+            customPrimaryHex = customPrimary,
+            customIconBgHex = customIconBg,
+            isDualColorActive = p.getBoolean(KEY_IS_DUAL_COLOR_ACTIVE, current.isDualColorActive),
+            showSpeedDialsOnHome = p.getBoolean(KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
+            showBookmarksOnHome = p.getBoolean(KEY_SHOW_BOOKMARKS, current.showBookmarksOnHome),
+            showRecentOnHome = p.getBoolean(KEY_SHOW_RECENT, current.showRecentOnHome),
+            hideBarsOnScroll = p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, current.hideBarsOnScroll),
+            areWebBarsVisible = if (!p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, current.hideBarsOnScroll)) true else current.areWebBarsVisible,
+            desktopMode = p.getBoolean(KEY_DESKTOP_MODE, current.desktopMode),
+            javaScriptEnabled = p.getBoolean(KEY_JAVASCRIPT_ENABLED, current.javaScriptEnabled),
+            blockThirdPartyCookies = p.getBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, current.blockThirdPartyCookies),
+            adBlockEnabled = p.getBoolean(KEY_AD_BLOCK_ENABLED, current.adBlockEnabled),
+            safeBrowsingEnabled = p.getBoolean(KEY_SAFE_BROWSING_ENABLED, current.safeBrowsingEnabled),
+            httpsOnlyMode = p.getBoolean(KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
+            forceDarkWeb = p.getBoolean(KEY_FORCE_DARK_WEB, current.forceDarkWeb),
+            textZoomPercent = p.getInt(KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
+            isFullscreen = p.getBoolean(KEY_IS_FULLSCREEN, current.isFullscreen),
+            activeToolMenuIds = activeToolMenu,
+            availableToolMenuIds = availableToolMenu,
+            activeToolbarToolIds = activeToolbar,
+            availableToolbarToolIds = availableToolbar,
+            speedDials = resolvedSpeedDials,
+            tabs = resolvedTabs,
+            activeTabId = resolvedActiveTabId,
+            isViewingWeb = restoreViewingWeb,
+            currentUrl = if (restoreViewingWeb) activeTab!!.url else "",
+            searchInput = if (restoreViewingWeb) activeTab!!.url else "",
+            webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home"
+        )
+    }
+
+    fun saveSettings(state: BrowserUiState) {
+        val p = prefs ?: return
+        p.edit().apply {
+            putString(KEY_THEME_MODE, state.themeMode.name)
+            putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
+            putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
+            putFloat(KEY_ANIMATION_SCALE, state.animationScale)
+            putString(KEY_DEFAULT_SEARCH_ENGINE, state.defaultSearchEngine)
+            putBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, state.searchSuggestionsEnabled)
+            if (state.uiGradientId == null) remove(KEY_UI_GRADIENT_ID) else putString(KEY_UI_GRADIENT_ID, state.uiGradientId)
+            putString(KEY_WALLPAPER_MODE, state.wallpaperMode)
+            putString(KEY_WALLPAPER_STYLE, state.wallpaperStyle)
+            if (state.customPrimaryHex == null) remove(KEY_CUSTOM_PRIMARY_HEX) else putLong(KEY_CUSTOM_PRIMARY_HEX, state.customPrimaryHex)
+            if (state.customIconBgHex == null) remove(KEY_CUSTOM_ICON_BG_HEX) else putLong(KEY_CUSTOM_ICON_BG_HEX, state.customIconBgHex)
+            putBoolean(KEY_IS_DUAL_COLOR_ACTIVE, state.isDualColorActive)
+            putBoolean(KEY_SHOW_SPEED_DIALS, state.showSpeedDialsOnHome)
+            putBoolean(KEY_SHOW_BOOKMARKS, state.showBookmarksOnHome)
+            putBoolean(KEY_SHOW_RECENT, state.showRecentOnHome)
+            putBoolean(KEY_HIDE_BARS_ON_SCROLL, state.hideBarsOnScroll)
+            putBoolean(KEY_DESKTOP_MODE, state.desktopMode)
+            putBoolean(KEY_JAVASCRIPT_ENABLED, state.javaScriptEnabled)
+            putBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, state.blockThirdPartyCookies)
+            putBoolean(KEY_AD_BLOCK_ENABLED, state.adBlockEnabled)
+            putBoolean(KEY_SAFE_BROWSING_ENABLED, state.safeBrowsingEnabled)
+            putBoolean(KEY_HTTPS_ONLY_MODE, state.httpsOnlyMode)
+            putBoolean(KEY_FORCE_DARK_WEB, state.forceDarkWeb)
+            putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent)
+            putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
+            putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(state.activeToolMenuIds))
+            putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(state.availableToolMenuIds))
+            putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
+            putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
+            apply()
+        }
+    }
+
+    fun saveSpeedDials(speedDials: List<SpeedDialItem>) {
+        val p = prefs ?: return
+        saveSpeedDialsInternal(p, speedDials)
+    }
+
+    fun saveNormalTabs(tabs: List<BrowserTab>, activeTabId: String?) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        tabs.filterNot { it.isIncognito }.forEach { tab ->
+            arr.put(
+                JSONObject()
+                    .put("id", tab.id)
+                    .put("title", tab.title)
+                    .put("url", tab.url)
+                    .put("isHome", tab.isHome)
+            )
+        }
+        p.edit().apply {
+            putString(KEY_NORMAL_TABS_JSON, arr.toString())
+            if (!activeTabId.isNullOrBlank()) {
+                putString(KEY_ACTIVE_NORMAL_TAB_ID, activeTabId)
+            }
+            apply()
+        }
+    }
+
+    private fun saveSpeedDialsInternal(p: SharedPreferences, speedDials: List<SpeedDialItem>) {
+        val arr = JSONArray()
+        speedDials.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("url", item.url)
+                    .put("initial", item.initial)
+                    .put("colorHex", item.colorHex)
+                    .apply {
+                        if (item.customIconUrl != null) put("customIconUrl", item.customIconUrl)
+                    }
+            )
+        }
+        p.edit()
+            .putBoolean(KEY_SPEED_DIALS_SEEDED, true)
+            .putString(KEY_SPEED_DIALS_JSON, arr.toString())
+            .apply()
+    }
+
+    private fun loadSpeedDials(p: SharedPreferences): List<SpeedDialItem>? {
+        val raw = p.getString(KEY_SPEED_DIALS_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val title = obj.optString("title")
+                    val url = obj.optString("url")
+                    if (id.isBlank() || url.isBlank()) continue
+                    add(
+                        SpeedDialItem(
+                            id = id,
+                            title = title.ifBlank { url },
+                            url = url,
+                            initial = obj.optString("initial"),
+                            colorHex = obj.optLong("colorHex", 0xFF4285F4),
+                            customIconUrl = if (obj.has("customIconUrl") && !obj.isNull("customIconUrl")) {
+                                obj.optString("customIconUrl")
+                            } else {
+                                null
+                            }
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun loadTabs(p: SharedPreferences): List<BrowserTab>? {
+        val raw = p.getString(KEY_NORMAL_TABS_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        BrowserTab(
+                            id = id,
+                            title = obj.optString("title", "Home"),
+                            url = obj.optString("url", ""),
+                            isHome = obj.optBoolean("isHome", true),
+                            isIncognito = false
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun encodeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun loadStringList(p: SharedPreferences, key: String): List<String>? {
+        val raw = p.getString(key, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty() && BrowserToolCatalog.ALL_TOOLS.any { it.id == v }) {
+                        add(v)
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+}

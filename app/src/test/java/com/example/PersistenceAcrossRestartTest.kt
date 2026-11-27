@@ -1,0 +1,107 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.ui.BrowserViewModel
+import com.example.ui.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PersistenceAcrossRestartTest {
+
+    @Test
+    fun `all settings customizations speed dials tabs bookmarks and history persist across viewmodel restart`() = runBlocking(Dispatchers.Main.immediate) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val vm1 = BrowserViewModel()
+        vm1.attachPersistence(context)
+
+        // Wait briefly for initial Room seeding
+        delay(250)
+
+        // 1. Change settings across Appearance, Search, Home, Privacy, Controls, Toolbars
+        vm1.setThemeMode(ThemeMode.AMOLED)
+        vm1.setMaterialDesignUi(true)
+        vm1.setReduceAnimations(true)
+        vm1.setAnimationScale(0.35f)
+        vm1.setDefaultSearchEngine("DuckDuckGo")
+        vm1.setSearchSuggestionsEnabled(false)
+        vm1.setUiGradient("emerald_mist")
+        vm1.setHomeWallpaper("DARK", "aurora_wave")
+        vm1.setDualAppColor(0xFF112233, 0xFFAABBCC)
+        vm1.setShowSpeedDialsOnHome(false)
+        vm1.setShowBookmarksOnHome(false)
+        vm1.setShowRecentOnHome(true)
+        vm1.setHideBarsOnScroll(false)
+        vm1.setDesktopMode(true)
+        vm1.setJavaScriptEnabled(false)
+        vm1.setBlockThirdPartyCookies(false)
+        vm1.setSafeBrowsingEnabled(false)
+        vm1.setHttpsOnlyMode(true)
+        vm1.setForceDarkWeb(true)
+        vm1.setTextZoomPercent(125)
+        vm1.removeToolFromMenu("translate")
+        vm1.addToolToToolbar("bookmarks")
+
+        // 2. Save a custom speed dial, bookmark, folder, and history visit
+        vm1.addSpeedDial("Kotlin Docs", "kotlinlang.org/docs")
+        vm1.createBookmarkFolder("Saved Tech", 0xFF6366F1)
+        val folderId = vm1.uiState.value.bookmarkFolders.first { it.name == "Saved Tech" }.id
+        vm1.addBookmark("Saved Kotlin", "https://kotlinlang.org", folderId, "Saved Tech")
+        vm1.navigateToUrl("https://developer.android.com/jetpack", "Jetpack")
+
+        // Let IO Room writes finish
+        delay(350)
+
+        // 3. Simulate app close & reopen with a fresh ViewModel instance
+        val vm2 = BrowserViewModel()
+        vm2.attachPersistence(context)
+        delay(350)
+
+        val restored = vm2.uiState.value
+        assertEquals(ThemeMode.AMOLED, restored.themeMode)
+        assertTrue(restored.materialDesignUi)
+        assertTrue(restored.reduceAnimations)
+        assertEquals(0.35f, restored.animationScale, 0.001f)
+        assertEquals("DuckDuckGo", restored.defaultSearchEngine)
+        assertFalse(restored.searchSuggestionsEnabled)
+        assertEquals("emerald_mist", restored.uiGradientId)
+        assertEquals("DARK", restored.wallpaperMode)
+        assertEquals("aurora_wave", restored.wallpaperStyle)
+        assertEquals(0xFF112233L, restored.customPrimaryHex)
+        assertEquals(0xFFAABBCCL, restored.customIconBgHex)
+        assertTrue(restored.isDualColorActive)
+        assertFalse(restored.showSpeedDialsOnHome)
+        assertFalse(restored.showBookmarksOnHome)
+        assertTrue(restored.showRecentOnHome)
+        assertFalse(restored.hideBarsOnScroll)
+        assertTrue(restored.desktopMode)
+        assertFalse(restored.javaScriptEnabled)
+        assertFalse(restored.blockThirdPartyCookies)
+        assertFalse(restored.safeBrowsingEnabled)
+        assertTrue(restored.httpsOnlyMode)
+        assertTrue(restored.forceDarkWeb)
+        assertEquals(125, restored.textZoomPercent)
+        assertFalse("translate" in restored.activeToolMenuIds)
+        assertTrue("bookmarks" in restored.activeToolbarToolIds)
+
+        assertTrue(restored.speedDials.any { it.title == "Kotlin Docs" && it.url == "https://kotlinlang.org/docs" })
+        assertTrue(restored.bookmarkFolders.any { it.name == "Saved Tech" })
+        assertTrue(restored.bookmarks.any { it.title == "Saved Kotlin" && it.url == "https://kotlinlang.org" })
+        assertTrue(restored.historyItems.any { it.url == "https://developer.android.com/jetpack" })
+        assertTrue(restored.isViewingWeb)
+        assertEquals("https://developer.android.com/jetpack", restored.currentUrl)
+    }
+}

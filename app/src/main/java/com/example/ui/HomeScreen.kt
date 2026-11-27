@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,12 +56,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
 import com.example.model.SpeedDialItem
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.HomeSectionHeader
+import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
 import com.example.ui.components.extractDomain
@@ -90,6 +93,9 @@ fun HomeScreen(
     showSpeedDials: Boolean = true,
     showBookmarks: Boolean = true,
     showRecent: Boolean = true,
+    searchSuggestions: List<String> = emptyList(),
+    searchSuggestionsEnabled: Boolean = true,
+    onClearSuggestions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -119,6 +125,11 @@ fun HomeScreen(
     }
     val coroutineScope = rememberCoroutineScope()
 
+    val visibleSuggestions = if (searchSuggestionsEnabled && searchQuery.isNotBlank()) searchSuggestions else emptyList()
+    BackHandler(enabled = visibleSuggestions.isNotEmpty()) {
+        onClearSuggestions()
+    }
+
     Column(modifier = modifier.fillMaxSize().then(homeBgModifier)) {
         Box(
             modifier = Modifier
@@ -144,97 +155,122 @@ fun HomeScreen(
 
                 TopAddressBar(
                     query = searchQuery,
-                    onQueryChange = onSearchQueryChange,
-                    onSubmit = onSearchSubmit,
+                    onQueryChange = {
+                        onSearchQueryChange(it)
+                        if (it.isBlank()) onClearSuggestions()
+                    },
+                    onSubmit = {
+                        onClearSuggestions()
+                        onSearchSubmit(it)
+                    },
                     modifier = Modifier.testTag("home_top_address_bar")
                 )
 
-                if (pages.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    key(pages) {
-                        val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
-
-                        if (pages.size > 1) {
-                            HomeThreePillMenuBar(
-                                pages = pages,
-                                selectedIndex = pagerState.currentPage,
-                                onSelectIndex = { idx -> coroutineScope.launch { pagerState.animateScrollToPage(idx) } },
-                                isDark = appTheme.isDark || appTheme.isAmoled
-                            )
-
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    if (pages.isNotEmpty()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
                             Spacer(modifier = Modifier.height(14.dp))
-                        }
 
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            userScrollEnabled = pages.size > 1,
-                            beyondViewportPageCount = 1
-                        ) { pageIdx ->
-                            val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                val pageTag = when (pageType) {
-                                    0 -> "speed_dial_container"
-                                    1 -> "bookmark_container"
-                                    else -> "recent_websites_container"
+                            key(pages) {
+                                val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
+
+                                if (pages.size > 1) {
+                                    HomeThreePillMenuBar(
+                                        pages = pages,
+                                        selectedIndex = pagerState.currentPage,
+                                        onSelectIndex = { idx -> coroutineScope.launch { pagerState.animateScrollToPage(idx) } },
+                                        isDark = appTheme.isDark || appTheme.isAmoled
+                                    )
+
+                                    Spacer(modifier = Modifier.height(14.dp))
                                 }
-                                val sectionContent: @Composable () -> Unit = {
-                                    when (pageType) {
-                                        0 -> SpeedDialSection(
-                                            items = speedDials,
-                                            onItemClick = onSpeedDialClick,
-                                            onEditClick = onEditSpeedDial,
-                                            onRemoveClick = onRemoveSpeedDial
-                                        )
-                                        1 -> BookmarkSection(
-                                            items = bookmarks,
-                                            onItemClick = onBookmarkClick,
-                                            onEditClick = onEditBookmark,
-                                            onDeleteClick = onDeleteBookmark,
-                                            onRemoveClick = onRemoveBookmark
-                                        )
-                                        else -> RecentVisitedIconsSection(
-                                            recentHistory = recentHistory,
-                                            onItemClick = onHistoryItemClick,
-                                            onOpenFullHistory = onOpenHistory
-                                        )
-                                    }
-                                }
-                                if (isMaterialUi) {
-                                    Surface(
+
+                                HorizontalPager(
+                                    state = pagerState,
+                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    userScrollEnabled = pages.size > 1,
+                                    beyondViewportPageCount = 1
+                                ) { pageIdx ->
+                                    val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager
+                                    Column(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
-                                            .testTag(pageTag),
-                                        shape = RoundedCornerShape(24.dp),
-                                        color = appTheme.cardBg,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder),
-                                        tonalElevation = 2.dp,
-                                        shadowElevation = 1.dp
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
                                     ) {
-                                        Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                                            sectionContent()
+                                        val pageTag = when (pageType) {
+                                            0 -> "speed_dial_container"
+                                            1 -> "bookmark_container"
+                                            else -> "recent_websites_container"
                                         }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                                            .testTag(pageTag)
-                                    ) {
-                                        sectionContent()
+                                        val sectionContent: @Composable () -> Unit = {
+                                            when (pageType) {
+                                                0 -> SpeedDialSection(
+                                                    items = speedDials,
+                                                    onItemClick = onSpeedDialClick,
+                                                    onEditClick = onEditSpeedDial,
+                                                    onRemoveClick = onRemoveSpeedDial
+                                                )
+                                                1 -> BookmarkSection(
+                                                    items = bookmarks,
+                                                    onItemClick = onBookmarkClick,
+                                                    onEditClick = onEditBookmark,
+                                                    onDeleteClick = onDeleteBookmark,
+                                                    onRemoveClick = onRemoveBookmark
+                                                )
+                                                else -> RecentVisitedIconsSection(
+                                                    recentHistory = recentHistory,
+                                                    onItemClick = onHistoryItemClick,
+                                                    onOpenFullHistory = onOpenHistory
+                                                )
+                                            }
+                                        }
+                                        if (isMaterialUi) {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp)
+                                                    .testTag(pageTag),
+                                                shape = RoundedCornerShape(24.dp),
+                                                color = appTheme.cardBg,
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder),
+                                                tonalElevation = 2.dp,
+                                                shadowElevation = 1.dp
+                                            ) {
+                                                Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                                    sectionContent()
+                                                }
+                                            }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                                                    .testTag(pageTag)
+                                            ) {
+                                                sectionContent()
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(20.dp))
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(20.dp))
                             }
                         }
                     }
+
+                    SearchSuggestionsDropdown(
+                        suggestions = visibleSuggestions,
+                        onSuggestionClick = { suggestion ->
+                            onClearSuggestions()
+                            onSearchSubmit(suggestion)
+                        },
+                        onInsertSuggestion = { suggestion ->
+                            onSearchQueryChange(suggestion)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp)
+                            .zIndex(10f)
+                    )
                 }
             }
         }

@@ -116,11 +116,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsServer
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
+import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.extractDomain
 import com.example.ui.components.resolveSearchOrUrl
 import com.example.ui.theme.LocalAppTheme
@@ -189,7 +191,11 @@ fun BrowserScreen(
     onAddToSpeedDial: (String, String) -> Unit = { _, _ -> },
     activeTabId: String = "",
     capturePreviewSignal: Boolean = false,
-    onTabPreviewCaptured: (String, Bitmap) -> Unit = { _, _ -> }
+    onTabPreviewCaptured: (String, Bitmap) -> Unit = { _, _ -> },
+    searchSuggestionsEnabled: Boolean = true,
+    searchSuggestions: List<String> = emptyList(),
+    onSuggestionQueryChange: (String) -> Unit = {},
+    onClearSuggestions: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -368,6 +374,10 @@ fun BrowserScreen(
                 customFullscreenView = null
                 customViewCallback = null
             }
+            isEditingUrl -> {
+                isEditingUrl = false
+                onClearSuggestions()
+            }
             showFindInPage -> {
                 showFindInPage = false
                 webViewInstance?.clearMatches()
@@ -470,36 +480,58 @@ fun BrowserScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
+                        fun submitAddressInput(rawInput: String) {
+                            keyboardController?.hide()
+                            isEditingUrl = false
+                            onClearSuggestions()
+                            val target = rawInput.trim()
+                            if (target.isNotEmpty()) {
+                                var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
+                                if (latestHttpsOnly && resolved.startsWith("http://")) {
+                                    resolved = resolved.replaceFirst("http://", "https://")
+                                }
+                                pageError = null
+                                progress = 0f
+                                isLoading = true
+                                hasPageCommitted = false
+                                lastCommittedUrlHolder.set(null)
+                                currentDisplayUrl = resolved
+                                webViewInstance?.loadUrl(resolved)
+                            }
+                        }
+
                         if (isEditingUrl) {
                             BasicTextField(
                                 value = editedUrlText,
-                                onValueChange = { editedUrlText = it },
+                                onValueChange = {
+                                    editedUrlText = it
+                                    onSuggestionQueryChange(it)
+                                },
                                 modifier = Modifier.weight(1f).testTag("browser_address_input"),
                                 singleLine = true,
                                 textStyle = TextStyle(color = appTheme.onSurface, fontSize = 14.sp),
                                 cursorBrush = SolidColor(appTheme.primary),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        keyboardController?.hide()
-                                        isEditingUrl = false
-                                        val target = editedUrlText.trim()
-                                        if (target.isNotEmpty()) {
-                                            var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
-                                            if (latestHttpsOnly && resolved.startsWith("http://")) {
-                                                resolved = resolved.replaceFirst("http://", "https://")
-                                            }
-                                            pageError = null
-                                            progress = 0f
-                                            isLoading = true
-                                            hasPageCommitted = false
-                                            lastCommittedUrlHolder.set(null)
-                                            currentDisplayUrl = resolved
-                                            webViewInstance?.loadUrl(resolved)
-                                        }
-                                    }
+                                    onGo = { submitAddressInput(editedUrlText) }
                                 )
                             )
+                            if (editedUrlText.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        editedUrlText = ""
+                                        onClearSuggestions()
+                                    },
+                                    modifier = Modifier.size(36.dp).testTag("browser_address_clear_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear URL",
+                                        tint = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -507,7 +539,8 @@ fun BrowserScreen(
                                     .clickable {
                                         editedUrlText = currentDisplayUrl
                                         isEditingUrl = true
-                                    },
+                                    }
+                                    .testTag("browser_address_display"),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 Text(
@@ -971,6 +1004,42 @@ fun BrowserScreen(
                     }
                 )
             }
+
+            val visibleBrowserSuggestions = if (isEditingUrl && searchSuggestionsEnabled && editedUrlText.isNotBlank()) {
+                searchSuggestions
+            } else {
+                emptyList()
+            }
+            SearchSuggestionsDropdown(
+                suggestions = visibleBrowserSuggestions,
+                onSuggestionClick = { suggestion ->
+                    keyboardController?.hide()
+                    isEditingUrl = false
+                    onClearSuggestions()
+                    val target = suggestion.trim()
+                    if (target.isNotEmpty()) {
+                        var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
+                        if (latestHttpsOnly && resolved.startsWith("http://")) {
+                            resolved = resolved.replaceFirst("http://", "https://")
+                        }
+                        pageError = null
+                        progress = 0f
+                        isLoading = true
+                        hasPageCommitted = false
+                        lastCommittedUrlHolder.set(null)
+                        currentDisplayUrl = resolved
+                        webViewInstance?.loadUrl(resolved)
+                    }
+                },
+                onInsertSuggestion = { suggestion ->
+                    editedUrlText = suggestion
+                    onSuggestionQueryChange(suggestion)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .zIndex(20f)
+            )
         }
     }
 

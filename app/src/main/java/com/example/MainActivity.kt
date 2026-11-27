@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsStore
+import com.example.network.SearchSettingsStore
 import com.example.model.BookmarkItem
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
@@ -59,7 +60,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ContentBlockerEngine.init(applicationContext)
         CustomDnsStore.init(applicationContext)
+        SearchSettingsStore.init(applicationContext)
+        viewModel.attachPersistence(applicationContext)
         viewModel.loadPersistedDnsSettings()
+        viewModel.loadPersistedSearchSettings()
         viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
         enableEdgeToEdge()
         setContent {
@@ -173,6 +177,7 @@ class MainActivity : ComponentActivity() {
                         onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
                         onAnimationScaleChange = { viewModel.setAnimationScale(it) },
                         onDefaultSearchEngineChange = { viewModel.setDefaultSearchEngine(it) },
+                        onToggleSearchSuggestions = { viewModel.setSearchSuggestionsEnabled(it) },
                         onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },
                         onToggleBookmarksOnHome = { viewModel.setShowBookmarksOnHome(it) },
                         onToggleRecentOnHome = { viewModel.setShowRecentOnHome(it) },
@@ -356,7 +361,11 @@ class MainActivity : ComponentActivity() {
                                              },
                                             activeTabId = uiState.activeTabId,
                                             capturePreviewSignal = uiState.showTabsSheet,
-                                            onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) }
+                                            onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) },
+                                            searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
+                                            searchSuggestions = uiState.searchSuggestions,
+                                            onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
+                                            onClearSuggestions = { viewModel.clearSearchSuggestions() }
                                         )
                                     } else {
                                         HomeScreen(
@@ -377,7 +386,10 @@ class MainActivity : ComponentActivity() {
                                             onOpenHistory = { viewModel.openHistoryScreen() },
                                             showSpeedDials = uiState.showSpeedDialsOnHome,
                                             showBookmarks = uiState.showBookmarksOnHome,
-                                            showRecent = uiState.showRecentOnHome
+                                            showRecent = uiState.showRecentOnHome,
+                                            searchSuggestions = uiState.searchSuggestions,
+                                            searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
+                                            onClearSuggestions = { viewModel.clearSearchSuggestions() }
                                         )
                                     }
                                 }
