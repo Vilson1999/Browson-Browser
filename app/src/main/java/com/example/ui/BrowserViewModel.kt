@@ -27,6 +27,7 @@ import com.example.network.WebViewDnsResolver
 import com.example.ui.components.extractDomain
 import com.example.ui.components.normalizeUrl
 import com.example.ui.components.resolveSearchOrUrl
+import com.example.webview.SystemWebViewEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -299,7 +300,14 @@ class BrowserViewModel(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         clearSearchSuggestions()
-        navigateToUrl(resolveSearchOrUrl(trimmed, _uiState.value.defaultSearchEngine), trimmed)
+        val state = _uiState.value
+        val targetUrl = SystemWebViewEngine.formatAddressOrSearch(
+            input = trimmed,
+            engineName = state.defaultSearchEngine,
+            httpsOnly = state.httpsOnlyMode
+        )
+        val initialTitle = if (SystemWebViewEngine.isValidWebsite(trimmed)) extractDomain(targetUrl) else trimmed
+        navigateToUrl(targetUrl, initialTitle)
     }
 
     fun navigateToUrl(url: String, title: String? = null) {
@@ -968,7 +976,21 @@ class BrowserViewModel(
     fun setIncognitoMode(isIncognito: Boolean) {
         _uiState.update { state ->
             val targetTabs = if (isIncognito) state.incognitoTabs else state.tabs
-            state.copy(isIncognitoMode = isIncognito, activeTabId = targetTabs.firstOrNull()?.id ?: state.activeTabId)
+            val targetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
+            if (targetTab != null) {
+                state.copy(
+                    isIncognitoMode = isIncognito,
+                    activeTabId = targetTab.id,
+                    isViewingWeb = !targetTab.isHome,
+                    currentUrl = targetTab.url,
+                    searchInput = targetTab.url,
+                    webPageTitle = targetTab.title,
+                    areWebBarsVisible = true,
+                    navigationTriggerId = state.navigationTriggerId + 1
+                )
+            } else {
+                state.copy(isIncognitoMode = isIncognito)
+            }
         }
     }
 
@@ -1022,15 +1044,43 @@ class BrowserViewModel(
             if (state.isIncognitoMode) {
                 val closed = state.incognitoTabs.firstOrNull { it.id == tabId }
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
-                val nextActive = if (state.activeTabId == tabId) remaining.lastOrNull()?.id ?: "tab-1" else state.activeTabId
-                state.copy(
-                    incognitoTabs = remaining,
-                    activeTabId = nextActive,
-                    isIncognitoMode = remaining.isNotEmpty(),
-                    lastClosedTab = closed,
-                    showClosedTabPopup = closed != null,
-                    tabPreviews = prunedPreviews
-                )
+                if (remaining.isEmpty()) {
+                    val fallbackTab = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
+                    state.copy(
+                        incognitoTabs = emptyList(),
+                        activeTabId = fallbackTab?.id ?: "tab-1",
+                        isIncognitoMode = false,
+                        isViewingWeb = fallbackTab?.isHome == false,
+                        currentUrl = fallbackTab?.url ?: "",
+                        searchInput = fallbackTab?.url ?: "",
+                        webPageTitle = fallbackTab?.title ?: "Home",
+                        areWebBarsVisible = true,
+                        navigationTriggerId = state.navigationTriggerId + 1,
+                        lastClosedTab = closed,
+                        showClosedTabPopup = closed != null,
+                        tabPreviews = prunedPreviews
+                    )
+                } else {
+                    val nextActiveTab = if (state.activeTabId == tabId) {
+                        remaining.last()
+                    } else {
+                        remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    }
+                    state.copy(
+                        incognitoTabs = remaining,
+                        activeTabId = nextActiveTab.id,
+                        isIncognitoMode = true,
+                        isViewingWeb = !nextActiveTab.isHome,
+                        currentUrl = nextActiveTab.url,
+                        searchInput = nextActiveTab.url,
+                        webPageTitle = nextActiveTab.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
+                        lastClosedTab = closed,
+                        showClosedTabPopup = closed != null,
+                        tabPreviews = prunedPreviews
+                    )
+                }
             } else {
                 val closed = state.tabs.firstOrNull { it.id == tabId }
                 val remaining = state.tabs.filterNot { it.id == tabId }
@@ -1042,19 +1092,25 @@ class BrowserViewModel(
                         activeTabId = freshTabId,
                         isViewingWeb = false,
                         currentUrl = "",
+                        searchInput = "",
                         webPageTitle = "New Tab",
+                        areWebBarsVisible = true,
                         lastClosedTab = closed,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
                     )
                 } else {
                     val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
-                    val activeTab = remaining.firstOrNull { it.id == nextActive }
+                    val activeTab = remaining.firstOrNull { it.id == nextActive } ?: remaining.last()
                     state.copy(
                         tabs = remaining,
-                        activeTabId = nextActive,
-                        isViewingWeb = activeTab?.isHome == false,
-                        currentUrl = activeTab?.url ?: "",
+                        activeTabId = activeTab.id,
+                        isViewingWeb = !activeTab.isHome,
+                        currentUrl = activeTab.url,
+                        searchInput = activeTab.url,
+                        webPageTitle = activeTab.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
                         lastClosedTab = closed,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
@@ -1075,8 +1131,10 @@ class BrowserViewModel(
                 isIncognitoMode = closed.isIncognito,
                 isViewingWeb = !closed.isHome,
                 currentUrl = closed.url,
+                searchInput = closed.url,
                 webPageTitle = closed.title,
                 areWebBarsVisible = true,
+                navigationTriggerId = state.navigationTriggerId + 1,
                 lastClosedTab = null,
                 showClosedTabPopup = false
             )

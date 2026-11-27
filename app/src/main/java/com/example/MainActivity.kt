@@ -52,6 +52,7 @@ import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -140,15 +141,16 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, if (!uiState.blockThirdPartyCookies) "3rd-party cookies blocked" else "3rd-party cookies allowed", Toast.LENGTH_SHORT).show()
                     }
                     "share" -> {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            putExtra(Intent.EXTRA_TEXT, uiState.currentUrl.ifBlank { "https://www.google.com" })
-                            type = "text/plain"
-                        }
-                        startActivity(Intent.createChooser(shareIntent, "Share via"))
+                        SystemWebViewEngine.sharePageUrl(
+                            context = this,
+                            title = uiState.webPageTitle,
+                            url = uiState.currentUrl.ifBlank { "https://www.google.com" }
+                        )
                     }
                     "translate" -> {
-                        if (uiState.currentUrl.isNotBlank()) {
-                            viewModel.navigateToUrl("https://translate.google.com/translate?u=${uiState.currentUrl}", "Translate")
+                        val translated = SystemWebViewEngine.buildTranslateUrl(uiState.currentUrl, "en")
+                        if (translated.isNotBlank()) {
+                            viewModel.navigateToUrl(translated, "Translate")
                         } else {
                             Toast.makeText(this, "Open a web page to translate", Toast.LENGTH_SHORT).show()
                         }

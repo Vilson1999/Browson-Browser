@@ -6,13 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
-import android.print.PrintAttributes
-import android.print.PrintManager
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -60,6 +60,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -103,6 +104,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
@@ -131,12 +134,10 @@ import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.extractDomain
-import com.example.ui.components.resolveSearchOrUrl
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
-
-private const val DESKTOP_USER_AGENT =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+import com.example.webview.WebViewRuntimeConfig
+import kotlinx.coroutines.delay
 
 private const val READER_MODE_JS = """
     (function() {
@@ -247,6 +248,11 @@ fun BrowserScreen(
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+    val lastDispatchedNav = remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val lastAppliedConfig = remember { mutableStateOf<Pair<WebViewRuntimeConfig, Boolean>?>(null) }
+    val lastAppliedBgArgb = remember { mutableStateOf<Int?>(null) }
+    val lastDesktopMode = remember { mutableStateOf(desktopMode) }
+    val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
 
     val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
@@ -254,6 +260,20 @@ fun BrowserScreen(
     } else {
         android.graphics.Color.WHITE
     }
+
+    val runtimeConfig = WebViewRuntimeConfig(
+        isDesktopSite = desktopMode,
+        isDarkWeb = forceDarkWeb,
+        textZoomPercent = textZoomPercent,
+        javaScriptEnabled = javaScriptEnabled,
+        acceptCookies = true,
+        blockThirdPartyCookies = blockThirdPartyCookies,
+        safeBrowsingEnabled = safeBrowsingEnabled,
+        isIncognito = isIncognitoMode,
+        httpsOnlyMode = httpsOnlyMode,
+        allowFileAccess = false
+    )
+    val shouldBlockPopups = adBlockEnabled || blockerState.popupBlockerEnabled
 
     fun captureCurrentPreview(targetTabId: String, view: WebView?) {
         val wv = view ?: return
@@ -332,10 +352,48 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(navigationTriggerId) {
-        val target = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
-        if (target.isNotBlank()) {
+    LaunchedEffect(navigationTriggerId, url) {
+        val target = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
+            "https://" + url.substring(7)
+        } else {
+            url
+        }
+        val key = navigationTriggerId to target
+        if (target.isNotBlank() && webViewInstance != null && lastDispatchedNav.value != key) {
+            lastDispatchedNav.value = key
             navigateWebViewSafely(target, webViewInstance)
+        }
+    }
+
+    LaunchedEffect(isEditingUrl) {
+        if (isEditingUrl) {
+            runCatching { addressFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isLoading, hasPageCommitted, navigationTriggerId, url) {
+        if (!hasPageCommitted && isLoading) {
+            delay(4500L)
+            hasPageCommitted = true
+        }
+    }
+
+    LaunchedEffect(desktopMode) {
+        val wv = webViewInstance
+        if (lastDesktopMode.value != desktopMode) {
+            lastDesktopMode.value = desktopMode
+            if (wv != null && currentDisplayUrl.isNotBlank()) {
+                val rewritten = if (desktopMode) {
+                    SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(currentDisplayUrl)
+                } else {
+                    null
+                }
+                if (rewritten != null) {
+                    navigateWebViewSafely(rewritten, wv)
+                } else {
+                    wv.reload()
+                }
+            }
         }
     }
 
@@ -347,9 +405,7 @@ fun BrowserScreen(
             "forward" -> if (wv?.canGoForward() == true) wv.goForward()
             "reload" -> wv?.reload()
             "print" -> wv?.let { view ->
-                val pm = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
-                val jobName = pageTitle.ifBlank { "Browson_Page" }
-                pm?.print(jobName, view.createPrintDocumentAdapter(jobName), PrintAttributes.Builder().build())
+                SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
             }
         }
         onWebCommandHandled()
@@ -383,7 +439,7 @@ fun BrowserScreen(
 
     LaunchedEffect(forceDarkWeb) {
         val wv = webViewInstance ?: return@LaunchedEffect
-        applyWebDarkMode(wv, forceDarkWeb)
+        SystemWebViewEngine.applySettings(wv, runtimeConfig)
         if (forceDarkWeb) {
             wv.evaluateJavascript(
                 "document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';",
@@ -513,10 +569,11 @@ fun BrowserScreen(
                             onClearSuggestions()
                             val target = rawInput.trim()
                             if (target.isNotEmpty()) {
-                                var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
-                                if (latestHttpsOnly && resolved.startsWith("http://")) {
-                                    resolved = resolved.replaceFirst("http://", "https://")
-                                }
+                                val resolved = SystemWebViewEngine.formatAddressOrSearch(
+                                    input = target,
+                                    engineName = defaultSearchEngine,
+                                    httpsOnly = latestHttpsOnly
+                                )
                                 navigateWebViewSafely(resolved, webViewInstance)
                             }
                         }
@@ -528,13 +585,18 @@ fun BrowserScreen(
                                     editedUrlText = it
                                     onSuggestionQueryChange(it)
                                 },
-                                modifier = Modifier.weight(1f).testTag("browser_address_input"),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(addressFocusRequester)
+                                    .testTag("browser_address_input"),
                                 singleLine = true,
                                 textStyle = TextStyle(color = appTheme.onSurface, fontSize = 14.sp),
                                 cursorBrush = SolidColor(appTheme.primary),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(
-                                    onGo = { submitAddressInput(editedUrlText) }
+                                    onGo = { submitAddressInput(editedUrlText) },
+                                    onSearch = { submitAddressInput(editedUrlText) },
+                                    onDone = { submitAddressInput(editedUrlText) }
                                 )
                             )
                             if (editedUrlText.isNotEmpty()) {
@@ -543,13 +605,24 @@ fun BrowserScreen(
                                         editedUrlText = ""
                                         onClearSuggestions()
                                     },
-                                    modifier = Modifier.size(36.dp).testTag("browser_address_clear_btn")
+                                    modifier = Modifier.size(40.dp).testTag("browser_address_clear_btn")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Clear URL",
                                         tint = appTheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { submitAddressInput(editedUrlText) },
+                                    modifier = Modifier.size(40.dp).testTag("browser_address_go_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Go to URL",
+                                        tint = appTheme.primary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -624,12 +697,7 @@ fun BrowserScreen(
                                 leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        putExtra(Intent.EXTRA_TEXT, currentDisplayUrl)
-                                        putExtra(Intent.EXTRA_SUBJECT, pageTitle)
-                                        type = "text/plain"
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share URL"))
+                                    SystemWebViewEngine.sharePageUrl(context, pageTitle, currentDisplayUrl)
                                 },
                                 modifier = Modifier.testTag("menu_option_share")
                             )
@@ -726,20 +794,11 @@ fun BrowserScreen(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         setBackgroundColor(webViewBgArgb)
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = !isIncognitoMode
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = true
+                        SystemWebViewEngine.applySettings(this, runtimeConfig)
                         settings.setSupportMultipleWindows(false)
-                        settings.javaScriptCanOpenWindowsAutomatically = !(adBlockEnabled || blockerState.popupBlockerEnabled)
-                        settings.safeBrowsingEnabled = safeBrowsingEnabled
-                        settings.cacheMode = if (isIncognitoMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-                        settings.mixedContentMode = if (httpsOnlyMode) WebSettings.MIXED_CONTENT_NEVER_ALLOW else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        applyWebDarkMode(this, forceDarkWeb)
+                        settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
+                        lastAppliedConfig.value = runtimeConfig to shouldBlockPopups
+                        lastAppliedBgArgb.value = webViewBgArgb
 
                         var accumulatedScrollDy = 0
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
@@ -825,13 +884,38 @@ fun BrowserScreen(
                                     return false
                                 }
 
-                                if (scheme == "about" || scheme == "data" || scheme == "view-source") return false
+                                if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "view-source" || scheme == "javascript") {
+                                    return false
+                                }
+
+                                if (scheme == "intent") {
+                                    val handled = runCatching {
+                                        val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        if (intent.resolveActivity(ctx.packageManager) != null) {
+                                            ctx.startActivity(intent)
+                                            true
+                                        } else {
+                                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                            if (!fallbackUrl.isNullOrBlank() &&
+                                                (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                                            ) {
+                                                view?.loadUrl(fallbackUrl)
+                                            }
+                                            true
+                                        }
+                                    }.getOrDefault(false)
+                                    if (handled) return true
+                                }
 
                                 runCatching {
-                                    val intent = if (scheme == "intent") Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME)
-                                    else Intent(Intent.ACTION_VIEW, reqUri)
-                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    ctx.startActivity(intent)
+                                    val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    if (intent.resolveActivity(ctx.packageManager) != null) {
+                                        ctx.startActivity(intent)
+                                    }
                                 }
                                 return true
                             }
@@ -875,20 +959,49 @@ fun BrowserScreen(
 
                                 val provider = latestDnsProvider
                                 val customDns = latestCustomDns
+                                val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
                                 if (!host.isNullOrBlank()) {
-                                    val dnsResult = WebViewDnsResolver.resolveHost(host, provider, customDns)
-                                    if (request.isForMainFrame || lastReportedHost.get() == null) {
+                                    if (!usesCustomOrDohDns) {
+                                        if (request.isForMainFrame) {
+                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
+                                                lastReportedHost.set(host)
+                                                onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                            }
+                                        }
+                                    } else if (request.isForMainFrame) {
+                                        val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                            ?: WebViewDnsResolver.resolveHost(host, provider, customDns)
                                         lastReportedHost.set(host)
                                         onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
-                                    }
-                                    if (dnsResult.isBlocked) {
-                                        ContentBlockerEngine.recordDnsBlockedEvent(
-                                            host = host,
-                                            pageHost = pageHost.orEmpty(),
-                                            providerLabel = customDns?.name ?: provider.label
-                                        )
-                                        onDnsBlocked()
-                                        return WebViewAdBlocker.blockedResponse(reqUrl)
+                                        if (dnsResult.isBlocked) {
+                                            val providerLabel = customDns?.name ?: provider.label
+                                            ContentBlockerEngine.recordDnsBlockedEvent(
+                                                host = host,
+                                                pageHost = pageHost.orEmpty(),
+                                                providerLabel = providerLabel
+                                            )
+                                            onDnsBlocked()
+                                            return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
+                                        }
+                                    } else {
+                                        val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                        if (cached != null) {
+                                            if (lastReportedHost.get() == null) {
+                                                lastReportedHost.set(host)
+                                                onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                            }
+                                            if (cached.isBlocked) {
+                                                ContentBlockerEngine.recordDnsBlockedEvent(
+                                                    host = host,
+                                                    pageHost = pageHost.orEmpty(),
+                                                    providerLabel = customDns?.name ?: provider.label
+                                                )
+                                                onDnsBlocked()
+                                                return WebViewAdBlocker.blockedResponse(reqUrl)
+                                            }
+                                        } else {
+                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                        }
                                     }
                                 }
                                 return super.shouldInterceptRequest(view, request)
@@ -966,12 +1079,19 @@ fun BrowserScreen(
                                     pageError = error?.description?.toString() ?: "Unable to load page"
                                 }
                             }
+
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                handler?.cancel()
+                                isLoading = false
+                                hasPageCommitted = true
+                                pageError = "Secure connection failed (SSL certificate error)"
+                            }
                         }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress / 100f
-                                if (newProgress >= 90) {
+                                if (newProgress >= 35) {
                                     hasPageCommitted = true
                                 }
                                 if (newProgress == 100) {
@@ -995,29 +1115,32 @@ fun BrowserScreen(
                             }
                         }
 
-                        val startUrl = if (httpsOnlyMode && url.startsWith("http://")) url.replaceFirst("http://", "https://") else url
+                        val startUrl = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
+                            "https://" + url.substring(7)
+                        } else {
+                            url
+                        }
+                        lastDispatchedNav.value = navigationTriggerId to startUrl
                         navigateWebViewSafely(startUrl, this)
                         webViewInstance = this
                     }
                 },
                 update = { webView ->
-                    webView.setBackgroundColor(webViewBgArgb)
-                    webView.settings.javaScriptEnabled = javaScriptEnabled
-                    webView.settings.javaScriptCanOpenWindowsAutomatically = !(adBlockEnabled || latestPopupBlock)
-                    webView.settings.textZoom = textZoomPercent
-                    webView.settings.userAgentString = if (desktopMode) DESKTOP_USER_AGENT else null
-                    webView.settings.safeBrowsingEnabled = safeBrowsingEnabled
-                    webView.settings.cacheMode = if (isIncognitoMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-                    webView.settings.mixedContentMode = if (httpsOnlyMode) WebSettings.MIXED_CONTENT_NEVER_ALLOW else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    CookieManager.getInstance().apply {
-                        setAcceptCookie(!isIncognitoMode)
-                        setAcceptThirdPartyCookies(webView, !blockThirdPartyCookies && !isIncognitoMode)
+                    if (lastAppliedBgArgb.value != webViewBgArgb) {
+                        lastAppliedBgArgb.value = webViewBgArgb
+                        webView.setBackgroundColor(webViewBgArgb)
+                    }
+                    val desiredConfigKey = runtimeConfig to shouldBlockPopups
+                    if (lastAppliedConfig.value != desiredConfigKey) {
+                        lastAppliedConfig.value = desiredConfigKey
+                        SystemWebViewEngine.applySettings(webView, runtimeConfig)
+                        webView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
                     }
                 }
             )
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = !hasPageCommitted && pageError == null,
+                visible = !hasPageCommitted && pageError == null && blockedSecurityTarget == null,
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(220)),
                 modifier = Modifier.fillMaxSize()
@@ -1153,10 +1276,11 @@ fun BrowserScreen(
                     onClearSuggestions()
                     val target = suggestion.trim()
                     if (target.isNotEmpty()) {
-                        var resolved = resolveSearchOrUrl(target, defaultSearchEngine)
-                        if (latestHttpsOnly && resolved.startsWith("http://")) {
-                            resolved = resolved.replaceFirst("http://", "https://")
-                        }
+                        val resolved = SystemWebViewEngine.formatAddressOrSearch(
+                            input = target,
+                            engineName = defaultSearchEngine,
+                            httpsOnly = latestHttpsOnly
+                        )
                         navigateWebViewSafely(resolved, webViewInstance)
                     }
                 },
@@ -1382,14 +1506,5 @@ private fun WebPageLoadingScreen(
                 color = appTheme.onSurfaceVariant
             )
         }
-    }
-}
-
-@Suppress("DEPRECATION")
-private fun applyWebDarkMode(webView: WebView, enabled: Boolean) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        webView.settings.isAlgorithmicDarkeningAllowed = enabled
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        webView.settings.forceDark = if (enabled) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
     }
 }

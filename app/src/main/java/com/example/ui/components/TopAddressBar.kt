@@ -121,6 +121,14 @@ fun TopAddressBar(
                     onGo = {
                         keyboardController?.hide()
                         onSubmit(query)
+                    },
+                    onSearch = {
+                        keyboardController?.hide()
+                        onSubmit(query)
+                    },
+                    onDone = {
+                        keyboardController?.hide()
+                        onSubmit(query)
                     }
                 ),
                 decorationBox = { innerTextField ->
@@ -138,15 +146,18 @@ fun TopAddressBar(
 
             if (query.isNotEmpty()) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = if (appTheme.isDark) Color(0xFF2A3441) else Color(0xFFE2E8F0),
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
-                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.size(38.dp).testTag("address_bar_clear_btn")
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Clear,
                                 contentDescription = "Clear input",
@@ -159,14 +170,14 @@ fun TopAddressBar(
                     Surface(
                         shape = CircleShape,
                         color = appTheme.primary,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         IconButton(
                             onClick = {
                                 keyboardController?.hide()
                                 onSubmit(query)
                             },
-                            modifier = Modifier.size(34.dp).testTag("address_bar_go_btn")
+                            modifier = Modifier.size(40.dp).testTag("address_bar_go_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,

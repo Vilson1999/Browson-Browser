@@ -14,6 +14,7 @@ import java.net.InetAddress
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 enum class DnsProvider(
     val id: String,
@@ -134,10 +135,75 @@ object WebViewAdBlocker {
 object WebViewDnsResolver {
     private const val CACHE_TTL_MS = 5 * 60_000L
     private const val NEGATIVE_TTL_MS = 30_000L
+    private const val DOH_BACKOFF_MS = 45_000L
     private val DOH_HOSTS = setOf("dns.adguard-dns.com", "cloudflare-dns.com", "dns.google", "dns.quad9.net")
     private val cache = ConcurrentHashMap<String, DnsLookupResult>()
+    private val endpointBackoffUntil = ConcurrentHashMap<String, Long>()
+    private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
+    private val prefetchExecutor = Executors.newFixedThreadPool(4) { runnable ->
+        Thread(runnable, "browson-dns-prefetch").apply { isDaemon = true }
+    }
 
-    fun clearCache() = cache.clear()
+    fun clearCache() {
+        cache.clear()
+        endpointBackoffUntil.clear()
+    }
+
+    private fun buildCacheKey(cleanHost: String, provider: DnsProvider, customDns: CustomDnsServer?): String =
+        if (customDns != null) "custom:${customDns.id}:$cleanHost" else "${provider.id}:$cleanHost"
+
+    private fun shouldBypassResolver(cleanHost: String, customDns: CustomDnsServer?): Boolean {
+        val customHost = customDns?.hostPort()?.first?.lowercase().orEmpty()
+        return cleanHost.isEmpty() ||
+            cleanHost == "localhost" ||
+            isIpLiteral(cleanHost) ||
+            cleanHost in DOH_HOSTS ||
+            (customHost.isNotEmpty() && cleanHost == customHost)
+    }
+
+    fun getCachedResult(
+        host: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer? = null
+    ): DnsLookupResult? {
+        val cleanHost = host.lowercase().trim()
+        if (shouldBypassResolver(cleanHost, customDns)) {
+            return DnsLookupResult(
+                host = cleanHost,
+                ips = if (cleanHost.isEmpty()) emptyList() else listOf(cleanHost),
+                isBlocked = false,
+                provider = provider,
+                latencyMs = 0L,
+                viaDoh = false,
+                customDnsName = customDns?.name
+            )
+        }
+        val cacheKey = buildCacheKey(cleanHost, provider, customDns)
+        val entry = cache[cacheKey] ?: return null
+        val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
+        return if (System.currentTimeMillis() - entry.timestampMs < ttl) entry else null
+    }
+
+    fun prefetchHostAsync(
+        host: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer? = null,
+        onResolved: ((DnsLookupResult) -> Unit)? = null
+    ) {
+        val cleanHost = host.lowercase().trim()
+        if (shouldBypassResolver(cleanHost, customDns)) return
+        if (getCachedResult(cleanHost, provider, customDns) != null) return
+        val cacheKey = buildCacheKey(cleanHost, provider, customDns)
+        if (!inFlightPrefetches.add(cacheKey)) return
+        prefetchExecutor.execute {
+            try {
+                val res = resolveHost(cleanHost, provider, customDns)
+                onResolved?.invoke(res)
+            } finally {
+                inFlightPrefetches.remove(cacheKey)
+            }
+        }
+    }
 
     @JvmOverloads
     fun resolveHost(
@@ -146,16 +212,10 @@ object WebViewDnsResolver {
         customDns: CustomDnsServer? = null
     ): DnsLookupResult {
         val cleanHost = host.lowercase().trim()
-        val customHost = customDns?.hostPort()?.first?.lowercase().orEmpty()
-        if (cleanHost.isEmpty() ||
-            cleanHost == "localhost" ||
-            isIpLiteral(cleanHost) ||
-            cleanHost in DOH_HOSTS ||
-            (customHost.isNotEmpty() && cleanHost == customHost)
-        ) {
+        if (shouldBypassResolver(cleanHost, customDns)) {
             return DnsLookupResult(
                 host = cleanHost,
-                ips = listOf(cleanHost),
+                ips = if (cleanHost.isEmpty()) emptyList() else listOf(cleanHost),
                 isBlocked = false,
                 provider = provider,
                 latencyMs = 0L,
@@ -164,7 +224,7 @@ object WebViewDnsResolver {
             )
         }
 
-        val cacheKey = if (customDns != null) "custom:${customDns.id}:$cleanHost" else "${provider.id}:$cleanHost"
+        val cacheKey = buildCacheKey(cleanHost, provider, customDns)
         cache[cacheKey]?.let { entry ->
             val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
             if (System.currentTimeMillis() - entry.timestampMs < ttl) return entry
@@ -245,26 +305,44 @@ object WebViewDnsResolver {
         }.getOrNull()
     }
 
+    private fun isEndpointBackedOff(endpoint: String): Boolean {
+        val until = endpointBackoffUntil[endpoint] ?: return false
+        return System.currentTimeMillis() < until
+    }
+
+    private fun markEndpointFailure(endpoint: String) {
+        endpointBackoffUntil[endpoint] = System.currentTimeMillis() + DOH_BACKOFF_MS
+    }
+
+    private fun markEndpointSuccess(endpoint: String) {
+        endpointBackoffUntil.remove(endpoint)
+    }
+
     private fun queryDohJson(
         host: String,
         endpoint: String?,
         provider: DnsProvider,
         startMs: Long,
-        treatNxDomainAsBlock: Boolean = provider.blocksAds,
+        treatNxDomainAsBlock: Boolean = provider == DnsProvider.QUAD9,
         customDnsName: String? = null
     ): DnsLookupResult? {
-        if (endpoint.isNullOrBlank()) return null
+        if (endpoint.isNullOrBlank() || isEndpointBackedOff(endpoint)) return null
         return runCatching {
             val sep = if (endpoint.contains('?')) '&' else '?'
             val url = URL("$endpoint${sep}name=${URLEncoder.encode(host, "UTF-8")}&type=A")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 1500
-                readTimeout = 2000
+                connectTimeout = 900
+                readTimeout = 1100
                 setRequestProperty("Accept", "application/dns-json")
+                setRequestProperty("User-Agent", "Browson-DoH/1.0")
             }
             try {
-                if (conn.responseCode !in 200..299) return null
+                if (conn.responseCode !in 200..299) {
+                    markEndpointFailure(endpoint)
+                    return null
+                }
                 val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                markEndpointSuccess(endpoint)
                 val status = json.optInt("Status", 0)
                 val answers = json.optJSONArray("Answer")
                 val ips = mutableListOf<String>()
@@ -294,6 +372,8 @@ object WebViewDnsResolver {
             } finally {
                 conn.disconnect()
             }
+        }.onFailure {
+            markEndpointFailure(endpoint)
         }.getOrNull()
     }
 
@@ -305,20 +385,25 @@ object WebViewDnsResolver {
         treatNxDomainAsBlock: Boolean = provider.blocksAds,
         customDnsName: String? = null
     ): DnsLookupResult? {
-        if (endpoint.isNullOrBlank()) return null
+        if (endpoint.isNullOrBlank() || isEndpointBackedOff(endpoint)) return null
         return runCatching {
             val queryBytes = buildDnsAQuery(host)
             val encodedDns = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(queryBytes)
             val sep = if (endpoint.contains('?')) '&' else '?'
             val conn = (URL("$endpoint${sep}dns=$encodedDns").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 2000
-                readTimeout = 2500
+                connectTimeout = 900
+                readTimeout = 1100
                 setRequestProperty("Accept", "application/dns-message")
+                setRequestProperty("User-Agent", "Browson-DoH/1.0")
             }
             try {
-                if (conn.responseCode !in 200..299) return null
+                if (conn.responseCode !in 200..299) {
+                    markEndpointFailure(endpoint)
+                    return null
+                }
                 val respBytes = conn.inputStream.use { it.readBytes() }
+                markEndpointSuccess(endpoint)
                 parseDnsAResponse(
                     host = host,
                     data = respBytes,
@@ -331,6 +416,8 @@ object WebViewDnsResolver {
             } finally {
                 conn.disconnect()
             }
+        }.onFailure {
+            markEndpointFailure(endpoint)
         }.getOrNull()
     }
 

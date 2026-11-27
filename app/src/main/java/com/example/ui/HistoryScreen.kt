@@ -1,8 +1,8 @@
 package com.example.ui
 
 import android.content.Context
-import android.content.Intent
 import android.widget.Toast
+import com.example.webview.SystemWebViewEngine
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -574,10 +574,5 @@ private fun formatHistoryTime(timestamp: Long): String {
 }
 
 private fun shareHistoryUrl(context: Context, title: String, url: String) {
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        putExtra(Intent.EXTRA_TEXT, "$title\n$url")
-        type = "text/plain"
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Share link via"))
+    SystemWebViewEngine.sharePageUrl(context, title, url)
 }

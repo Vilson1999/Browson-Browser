@@ -629,28 +629,7 @@ object ContentBlockerEngine {
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
         val snap = snapshot
 
-        // 1. Malware & Security (highest priority, applies to 1st & 3rd party)
-        if (current.malwareBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
-            snap.malwareBucket.matches(
-                requestHost = reqHost,
-                requestUrlLower = lowerUrl,
-                pageHost = pageHost,
-                isThirdParty = isThirdParty,
-                resourceType = resourceType,
-                isPopupContext = false
-            )?.let { rule ->
-                val event = buildEvent(reqHost, pageHost, "Security", BlockerCategory.MALWARE, rule)
-                _state.update {
-                    it.copy(
-                        blockedMalwareCount = it.blockedMalwareCount + 1,
-                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
-                    )
-                }
-                return BlockDecision(BlockerCategory.MALWARE, rule, reqHost, resourceType)
-            }
-        }
-
-        // 2. Ad Blocker
+        // 1. Ad Blocker (checked before unified hosts/malware feeds so ad domains report as ADS)
         if (current.adBlockerEnabled) {
             snap.adsBucket.matches(
                 requestHost = reqHost,
@@ -671,7 +650,7 @@ object ContentBlockerEngine {
             }
         }
 
-        // 3. Tracker Blocker
+        // 2. Tracker Blocker
         if (current.trackerBlockerEnabled) {
             snap.trackerBucket.matches(
                 requestHost = reqHost,
@@ -689,6 +668,27 @@ object ContentBlockerEngine {
                     )
                 }
                 return BlockDecision(BlockerCategory.TRACKERS, rule, reqHost, resourceType)
+            }
+        }
+
+        // 3. Malware & Security (applies to 1st & 3rd party)
+        if (current.malwareBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
+            snap.malwareBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = isThirdParty,
+                resourceType = resourceType,
+                isPopupContext = false
+            )?.let { rule ->
+                val event = buildEvent(reqHost, pageHost, "Security", BlockerCategory.MALWARE, rule)
+                _state.update {
+                    it.copy(
+                        blockedMalwareCount = it.blockedMalwareCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
+                return BlockDecision(BlockerCategory.MALWARE, rule, reqHost, resourceType)
             }
         }
 
@@ -736,7 +736,7 @@ object ContentBlockerEngine {
             pageHost = reqHost,
             isThirdParty = false,
             resourceType = BlockerResourceType.OTHER,
-            isPopupContext = true
+            isPopupContext = false
         )?.let { rule ->
             val event = buildEvent(reqHost, reqHost, "Security", BlockerCategory.MALWARE, rule)
             _state.update {
@@ -768,6 +768,29 @@ object ContentBlockerEngine {
             "UTF-8",
             403,
             "Forbidden",
+            CORS_HEADERS,
+            ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    fun buildDnsBlockedHtmlResponse(host: String, providerLabel: String): WebResourceResponse {
+        val safeHost = host.replace("<", "").replace(">", "")
+        val safeProvider = providerLabel.replace("<", "").replace(">", "")
+        val html = """
+            <!doctype html>
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0;padding:24px;}
+            .card{max-width:420px;background:#1e293b;border:1px solid #38bdf8;border-radius:16px;padding:24px;text-align:center;}
+            h2{color:#38bdf8;margin:0 0 8px;}p{font-size:14px;line-height:1.5;color:#cbd5e1;}</style></head>
+            <body><div class="card"><h2>Blocked by DNS Filter</h2>
+            <p><strong>$safeHost</strong> was blocked by <strong>$safeProvider</strong>.</p>
+            </div></body></html>
+        """.trimIndent()
+        return WebResourceResponse(
+            "text/html",
+            "UTF-8",
+            403,
+            "Blocked by DNS",
             CORS_HEADERS,
             ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
         )

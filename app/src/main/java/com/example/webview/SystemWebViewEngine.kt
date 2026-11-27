@@ -59,7 +59,9 @@ data class WebViewRuntimeConfig(
     val safeBrowsingEnabled: Boolean = true,
     val isIncognito: Boolean = false,
     val privateBrowsingEnabled: Boolean = isIncognito,
-    val forceEnableZoom: Boolean = true
+    val forceEnableZoom: Boolean = true,
+    val httpsOnlyMode: Boolean = false,
+    val allowFileAccess: Boolean = false
 ) {
     val isPrivateSession: Boolean
         get() = isIncognito || privateBrowsingEnabled
@@ -201,10 +203,14 @@ object SystemWebViewEngine {
         settings.builtInZoomControls = config.forceEnableZoom
         settings.displayZoomControls = false
         settings.textZoom = config.textZoomPercent.coerceIn(50, 250)
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.mixedContentMode = if (config.httpsOnlyMode) {
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        } else {
+            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
         settings.mediaPlaybackRequiresUserGesture = false
         settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.allowFileAccess = true
+        settings.allowFileAccess = config.allowFileAccess
         settings.allowContentAccess = true
 
         val desiredUa = if (config.isDesktopSite) {
@@ -342,7 +348,10 @@ object SystemWebViewEngine {
         }
 
         val candidate = if (hasExplicitScheme) trimmed else "https://$trimmed"
-        val uri = runCatching { java.net.URI(candidate) }.getOrNull() ?: return false
+        val authorityAndPath = candidate.substringBefore('?').substringBefore('#')
+        val uri = runCatching { java.net.URI(candidate) }.getOrNull()
+            ?: runCatching { java.net.URI(authorityAndPath) }.getOrNull()
+            ?: return false
         val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
         if (uri.port < -1 || uri.port > 65535) return false
 
@@ -412,7 +421,8 @@ object SystemWebViewEngine {
         if (validUrl != null) return validUrl
         return when {
             trimmed.startsWith("file://", ignoreCase = true) ||
-                trimmed.startsWith("about:", ignoreCase = true) -> trimmed
+                trimmed.startsWith("about:", ignoreCase = true) ||
+                trimmed.startsWith("view-source:", ignoreCase = true) -> trimmed
             else -> buildSearchUrl(trimmed, engineName)
         }
     }
@@ -457,12 +467,18 @@ object SystemWebViewEngine {
         if (trimmed.isEmpty()) return ""
         val host = runCatching { Uri.parse(trimmed).host }.getOrNull()
         if (!host.isNullOrBlank()) {
-            return host.removePrefix("www.")
+            return if (host.startsWith("www.", ignoreCase = true)) host.substring(4) else host
         }
-        return trimmed.removePrefix("https://")
-            .removePrefix("http://")
-            .removePrefix("www.")
+        val withoutScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
+            else -> trimmed
+        }
+        val hostPart = withoutScheme
             .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+        return (if (hostPart.startsWith("www.", ignoreCase = true)) hostPart.substring(4) else hostPart)
             .ifBlank { trimmed }
     }
 

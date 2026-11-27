@@ -10,7 +10,8 @@ data class SubstringRule(
     val thirdPartyOnly: Boolean = false,
     val typeMask: Int = BlockerResourceType.MASK_ALL,
     val includeDomains: Set<String> = emptySet(),
-    val excludeDomains: Set<String> = emptySet()
+    val excludeDomains: Set<String> = emptySet(),
+    val isPopup: Boolean = false
 )
 
 /**
@@ -116,7 +117,7 @@ class ParsedFilterBucket {
 
     fun addUrlSubstring(pattern: String, isPopup: Boolean = false) {
         val clean = pattern.trim().lowercase(Locale.US)
-        if (clean.length < 5) return
+        if (!isSafeSubstringPattern(clean)) return
         if (isPopup) {
             if (popupSubstrings.size < MAX_SUBSTRING_RULES && seenPopupSubstrings.add(clean)) {
                 popupSubstrings.add(clean)
@@ -131,19 +132,21 @@ class ParsedFilterBucket {
     }
 
     fun addStructuredSubstringRule(rule: SubstringRule) {
-        if (rule.pattern.length < 5) return
-        if (rule.includeDomains.isEmpty() &&
-            rule.excludeDomains.isEmpty() &&
-            !rule.thirdPartyOnly &&
-            rule.typeMask == BlockerResourceType.MASK_ALL
+        val clean = rule.pattern.trim().lowercase(Locale.US)
+        if (!isSafeSubstringPattern(clean)) return
+        val normalizedRule = if (clean == rule.pattern) rule else rule.copy(pattern = clean)
+        if (normalizedRule.includeDomains.isEmpty() &&
+            normalizedRule.excludeDomains.isEmpty() &&
+            !normalizedRule.thirdPartyOnly &&
+            normalizedRule.typeMask == BlockerResourceType.MASK_ALL
         ) {
-            addUrlSubstring(rule.pattern, isPopup = false)
+            addUrlSubstring(clean, isPopup = normalizedRule.isPopup)
             return
         }
         if (substringRules.size < MAX_SUBSTRING_RULES) {
-            val key = "${rule.pattern}|${rule.thirdPartyOnly}|${rule.typeMask}|${rule.includeDomains.size}"
+            val key = "${normalizedRule.pattern}|${normalizedRule.thirdPartyOnly}|${normalizedRule.typeMask}|${normalizedRule.isPopup}|${normalizedRule.includeDomains.size}"
             if (seenRuleKeys.add(key)) {
-                substringRules.add(rule)
+                substringRules.add(normalizedRule)
                 totalRuleCount++
             }
         }
@@ -214,25 +217,31 @@ class ParsedFilterBucket {
                 val sub = urlSubstrings[i]
                 if (requestUrlLower.contains(sub)) return sub
             }
-            for (i in 0 until substringRules.size) {
-                val rule = substringRules[i]
-                if (rule.thirdPartyOnly && !isThirdParty) continue
-                if (resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
+        }
+
+        for (i in 0 until substringRules.size) {
+            val rule = substringRules[i]
+            if (rule.isPopup) {
+                if (!isPopupContext) continue
+            } else if (!isThirdParty && isPopupContext) {
+                continue
+            }
+            if (rule.thirdPartyOnly && !isThirdParty) continue
+            if (resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
+                continue
+            }
+            if (rule.includeDomains.isNotEmpty()) {
+                if (pageHost.isBlank() || matchesDomainSet(pageHost, rule.includeDomains) == null) {
                     continue
                 }
-                if (rule.includeDomains.isNotEmpty()) {
-                    if (pageHost.isBlank() || matchesDomainSet(pageHost, rule.includeDomains) == null) {
-                        continue
-                    }
+            }
+            if (rule.excludeDomains.isNotEmpty() && pageHost.isNotBlank()) {
+                if (matchesDomainSet(pageHost, rule.excludeDomains) != null) {
+                    continue
                 }
-                if (rule.excludeDomains.isNotEmpty() && pageHost.isNotBlank()) {
-                    if (matchesDomainSet(pageHost, rule.excludeDomains) != null) {
-                        continue
-                    }
-                }
-                if (requestUrlLower.contains(rule.pattern)) {
-                    return rule.pattern
-                }
+            }
+            if (requestUrlLower.contains(rule.pattern)) {
+                return rule.pattern
             }
         }
 
@@ -241,6 +250,30 @@ class ParsedFilterBucket {
 
     companion object {
         private const val MAX_SUBSTRING_RULES = 4000
+        private val PUBLIC_SECOND_LEVEL_DOMAINS = setOf(
+            "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "org.in", "net.in", "gov.in",
+            "nic.in", "ac.in", "edu.in", "com.au", "net.au", "org.au", "gov.au",
+            "co.jp", "ne.jp", "or.jp", "ac.jp", "com.br", "com.cn", "org.cn", "net.cn",
+            "com.ru", "net.ru", "org.ru", "co.za", "com.mx", "com.tr", "com.tw",
+            "github.io", "gitlab.io", "pages.dev", "workers.dev", "blogspot.com", "wordpress.com"
+        )
+
+        private fun isSafeSubstringPattern(clean: String): Boolean {
+            if (clean.length < 5) return false
+            if (clean == "://" || clean == "http://" || clean == "https://" ||
+                clean == "http:///" || clean == "https:///" ||
+                clean == "http://www." || clean == "https://www."
+            ) {
+                return false
+            }
+            if (clean.startsWith("http://") || clean.startsWith("https://")) {
+                val remainder = clean.substringAfter("://").trimStart('/')
+                if (remainder.length < 6 || (!remainder.contains('.') && !remainder.contains('/'))) {
+                    return false
+                }
+            }
+            return true
+        }
 
         private fun matchesDomainSet(host: String, domainSet: Set<String>): String? {
             if (domainSet.isEmpty()) return null
@@ -261,7 +294,8 @@ class ParsedFilterBucket {
             if (d == "localhost" || d == "localhost.localdomain" || d == "broadcasthost" || d == "local") {
                 return null
             }
-            if (!d.contains('.')) return null
+            if (d in PUBLIC_SECOND_LEVEL_DOMAINS) return null
+            if (!d.contains('.') || d.startsWith('.') || d.endsWith('.') || d.contains("..")) return null
             if (d.any { it == '*' || it == '/' || it == '?' || it == ' ' || it == ':' }) return null
             return d
         }
@@ -367,6 +401,7 @@ object FilterListParser {
         var isThirdParty = false
         var isPopup = false
         var hasDocumentOrAll = false
+        var hasUnsupportedModifier = false
         var typeMask = 0
         var hasExplicitType = false
         val includeDomains = HashSet<String>()
@@ -376,6 +411,20 @@ object FilterListParser {
             optionsPart.split(',').forEach { rawOpt ->
                 val opt = rawOpt.trim()
                 when {
+                    opt == "badfilter" || opt == "elemhide" || opt == "ehide" ||
+                        opt == "generichide" || opt == "ghide" || opt == "specifichide" || opt == "shide" ||
+                        opt == "removeparam" || opt.startsWith("removeparam=") ||
+                        opt == "csp" || opt.startsWith("csp=") ||
+                        opt.startsWith("redirect=") || opt.startsWith("redirect-rule=") ||
+                        opt.startsWith("rewrite=") || opt.startsWith("header=") ||
+                        opt.startsWith("replace=") || opt.startsWith("urltransform=") ||
+                        opt.startsWith("to=") || opt.startsWith("from=") ||
+                        opt.startsWith("method=") || opt.startsWith("denyallow=") ||
+                        opt.startsWith("permissions=") ||
+                        opt == "empty" || opt == "mp4" ||
+                        opt == "inline-script" || opt == "inline-font" -> {
+                        hasUnsupportedModifier = true
+                    }
                     opt == "third-party" || opt == "3p" -> isThirdParty = true
                     opt == "popup" || opt == "popunder" -> isPopup = true
                     opt == "document" || opt == "doc" || opt == "all" -> hasDocumentOrAll = true
@@ -411,6 +460,7 @@ object FilterListParser {
                 }
             }
         }
+        if (hasUnsupportedModifier) return
 
         if (hasDocumentOrAll) {
             isPopup = false
@@ -431,7 +481,8 @@ object FilterListParser {
                             thirdPartyOnly = isThirdParty,
                             typeMask = effectiveMask,
                             includeDomains = includeDomains,
-                            excludeDomains = excludeDomains
+                            excludeDomains = excludeDomains,
+                            isPopup = isPopup
                         )
                     )
                 }
@@ -445,19 +496,16 @@ object FilterListParser {
                 // Pattern includes a specific path on the host (e.g. ||example.com/ads/*)
                 val cleanPattern = (host + tail).replace("^", "").replace("*", "").lowercase(Locale.US)
                 if (cleanPattern.length >= 6 && !cleanPattern.contains('$')) {
-                    if (isPopup) {
-                        bucket.addUrlSubstring(cleanPattern, isPopup = true)
-                    } else {
-                        bucket.addStructuredSubstringRule(
-                            SubstringRule(
-                                pattern = cleanPattern,
-                                thirdPartyOnly = isThirdParty,
-                                typeMask = effectiveMask,
-                                includeDomains = includeDomains,
-                                excludeDomains = excludeDomains
-                            )
+                    bucket.addStructuredSubstringRule(
+                        SubstringRule(
+                            pattern = cleanPattern,
+                            thirdPartyOnly = isThirdParty,
+                            typeMask = effectiveMask,
+                            includeDomains = includeDomains,
+                            excludeDomains = excludeDomains,
+                            isPopup = isPopup
                         )
-                    }
+                    )
                 }
             }
             return
@@ -484,19 +532,16 @@ object FilterListParser {
             val clean = patternPart.replace("^", "").replace("*", "").trim().lowercase(Locale.US)
             val minLen = if (clean.startsWith("/")) 7 else 8
             if (clean.length >= minLen && (clean.contains('/') || clean.contains('.'))) {
-                if (isPopup) {
-                    bucket.addUrlSubstring(clean, isPopup = true)
-                } else {
-                    bucket.addStructuredSubstringRule(
-                        SubstringRule(
-                            pattern = clean,
-                            thirdPartyOnly = isThirdParty || clean.startsWith("/"),
-                            typeMask = effectiveMask,
-                            includeDomains = includeDomains,
-                            excludeDomains = excludeDomains
-                        )
+                bucket.addStructuredSubstringRule(
+                    SubstringRule(
+                        pattern = clean,
+                        thirdPartyOnly = isThirdParty || clean.startsWith("/"),
+                        typeMask = effectiveMask,
+                        includeDomains = includeDomains,
+                        excludeDomains = excludeDomains,
+                        isPopup = isPopup
                     )
-                }
+                )
             }
         }
     }

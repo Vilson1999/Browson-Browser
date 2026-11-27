@@ -130,7 +130,7 @@ fun MenuBottomSheet(
                             shape = RoundedCornerShape(12.dp),
                             color = appTheme.primary.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .height(34.dp)
+                                .height(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onDismiss()
@@ -139,18 +139,18 @@ fun MenuBottomSheet(
                                 .testTag("menu_privacy_dashboard_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(15.dp))
-                                Text("Privacy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = appTheme.primary)
+                                Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(16.dp))
+                                Text("Privacy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = appTheme.primary)
                             }
                         }
-                        Surface(shape = CircleShape, color = toolPillBg, modifier = Modifier.size(34.dp)) {
+                        Surface(shape = CircleShape, color = toolPillBg, modifier = Modifier.size(40.dp)) {
                             IconButton(
                                 onClick = onDismiss,
-                                modifier = Modifier.size(34.dp).testTag("tool_menu_close_button")
+                                modifier = Modifier.size(40.dp).testTag("tool_menu_close_button")
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Close", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             }

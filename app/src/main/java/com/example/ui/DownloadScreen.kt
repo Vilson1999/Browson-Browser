@@ -71,9 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
-import java.util.Locale
 
 @Composable
 fun DownloadScreen(
@@ -230,7 +230,7 @@ fun DownloadScreen(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1.3f)) {
                         Text(
-                            text = if (activeDownloads.isNotEmpty()) formatBytes(totalDownloadingSize) else "0 MB",
+                            text = if (activeDownloads.isNotEmpty()) BrowserDownloadManager.formatBytes(totalDownloadingSize) else "0 MB",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -243,7 +243,7 @@ fun DownloadScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Filled.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(13.dp))
                             Text(
-                                text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) formatSpeed(totalSpeedBytes) else "0 KB/s",
+                                text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) BrowserDownloadManager.formatSpeed(totalSpeedBytes) else "0 KB/s",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -351,7 +351,7 @@ private fun DownloadItemCard(item: DownloadItem, onTogglePause: () -> Unit, onDe
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.fileName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = if (isComplete) "Completed • ${formatBytes(item.totalBytes)}" else "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}",
+                        text = if (isComplete) "Completed • ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${BrowserDownloadManager.formatBytes(item.totalBytes)}",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -380,7 +380,7 @@ private fun DownloadItemCard(item: DownloadItem, onTogglePause: () -> Unit, onDe
                         Text("${(progress * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         val itemRemainingSec = if (item.speedBytesPerSec > 0) (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBytesPerSec else 0L
                         Text(
-                            text = if (item.isDownloading) "${formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}" else "Paused",
+                            text = if (item.isDownloading) "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}" else "Paused",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -402,26 +402,6 @@ private fun matchesCategory(item: DownloadItem, category: DownloadCategory): Boo
         }
         else -> ext in category.extensions || fileExt in category.extensions
     }
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0) return "0 B"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
-    return when {
-        gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
-        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-        kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
-        else -> "$bytes B"
-    }
-}
-
-private fun formatSpeed(bytesPerSec: Long): String {
-    if (bytesPerSec <= 0) return "0 KB/s"
-    val kb = bytesPerSec / 1024.0
-    val mb = kb / 1024.0
-    return if (mb >= 1.0) String.format(Locale.US, "%.1f MB/s", mb) else String.format(Locale.US, "%.0f KB/s", kb)
 }
 
 private fun formatTime(seconds: Long): String {

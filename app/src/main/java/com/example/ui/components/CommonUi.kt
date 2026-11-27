@@ -32,36 +32,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import java.net.URLEncoder
+import com.example.webview.SystemWebViewEngine
 
 fun normalizeUrl(raw: String): String {
     val t = raw.trim()
-    return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
+    if (t.isEmpty()) return ""
+    return SystemWebViewEngine.resolveValidWebsiteUrl(t, httpsOnly = false)
+        ?: if (
+            t.startsWith("http://", ignoreCase = true) ||
+            t.startsWith("https://", ignoreCase = true) ||
+            t.startsWith("about:", ignoreCase = true) ||
+            t.startsWith("view-source:", ignoreCase = true) ||
+            t.startsWith("file://", ignoreCase = true)
+        ) {
+            t
+        } else {
+            "https://$t"
+        }
 }
 
-fun extractDomain(url: String): String {
-    return url.removePrefix("https://")
-        .removePrefix("http://")
-        .removePrefix("www.")
-        .substringBefore("/")
-        .ifBlank { url }
-}
+fun extractDomain(url: String): String = SystemWebViewEngine.extractCleanDomain(url)
 
-fun resolveSearchOrUrl(input: String, searchEngine: String = "Google"): String {
-    val trimmed = input.trim()
-    if (trimmed.isEmpty()) return ""
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
-    if (trimmed.contains(".") && !trimmed.contains(" ")) return "https://$trimmed"
-    val encoded = URLEncoder.encode(trimmed, "UTF-8")
-    return when (searchEngine.lowercase()) {
-        "duckduckgo" -> "https://duckduckgo.com/?q=$encoded"
-        "bing" -> "https://www.bing.com/search?q=$encoded"
-        "brave search", "brave" -> "https://search.brave.com/search?q=$encoded"
-        "yahoo" -> "https://search.yahoo.com/search?p=$encoded"
-        "ecosia" -> "https://www.ecosia.org/search?q=$encoded"
-        else -> "https://www.google.com/search?q=$encoded"
-    }
-}
+fun resolveSearchOrUrl(input: String, searchEngine: String = "Google"): String =
+    SystemWebViewEngine.formatAddressOrSearch(input, searchEngine, httpsOnly = false)
 
 fun faviconForUrl(url: String, sizePx: Int = 128): String =
     "https://www.google.com/s2/favicons?sz=$sizePx&domain_url=${url.trim().ifEmpty { "google.com" }}"
