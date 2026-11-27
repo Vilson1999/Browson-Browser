@@ -149,11 +149,18 @@ class SearchSuggestionTest {
                 .build()
 
             val viewModel = BrowserViewModel(
-                suggestionService = SearchSuggestionService(client = client),
+                suggestionService = SearchSuggestionService(client = client, ioDispatcher = testDispatcher),
                 suggestionDebounceMs = 0L
             )
 
             viewModel.updateSearchInput("compose")
+            val deadlineMs = System.currentTimeMillis() + 3000L
+            while (viewModel.uiState.value.searchSuggestions.isEmpty() && System.currentTimeMillis() < deadlineMs) {
+                advanceUntilIdle()
+                if (viewModel.uiState.value.searchSuggestions.isEmpty()) {
+                    Thread.sleep(10)
+                }
+            }
             advanceUntilIdle()
             assertEquals(listOf("compose tutorial", "compose docs"), viewModel.uiState.value.searchSuggestions)
             assertEquals(1, requestCount)
@@ -166,12 +173,14 @@ class SearchSuggestionTest {
 
             viewModel.updateSearchInput("kotlin")
             advanceUntilIdle()
+            Thread.sleep(20)
+            advanceUntilIdle()
             assertEquals(emptyList<String>(), viewModel.uiState.value.searchSuggestions)
             assertEquals(1, requestCount)
 
             // Reloading persisted prefs preserves disabled state
             val reloadedVm = BrowserViewModel(
-                suggestionService = SearchSuggestionService(client = client),
+                suggestionService = SearchSuggestionService(client = client, ioDispatcher = testDispatcher),
                 suggestionDebounceMs = 0L
             )
             reloadedVm.loadPersistedSearchSettings()

@@ -2,6 +2,7 @@ package com.example.network
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -44,9 +45,10 @@ object SearchSettingsStore {
 
 class SearchSuggestionService(
     private val client: OkHttpClient = defaultClient,
-    private val baseUrl: String = GOOGLE_SUGGEST_ENDPOINT
+    private val baseUrl: String = GOOGLE_SUGGEST_ENDPOINT,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    suspend fun fetchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchSuggestions(query: String): List<String> = withContext(ioDispatcher) {
         val trimmed = query.trim()
         if (trimmed.isEmpty() || trimmed.length > MAX_QUERY_LENGTH) {
             return@withContext emptyList()

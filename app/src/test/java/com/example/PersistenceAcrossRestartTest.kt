@@ -1,19 +1,24 @@
 package com.example
 
 import android.content.Context
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.BrowserViewModel
 import com.example.ui.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -21,15 +26,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class PersistenceAcrossRestartTest {
 
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun drainMainAndIo(waitMs: Long = 200L) {
+        Thread.sleep(waitMs)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
-    fun `all settings customizations speed dials tabs bookmarks and history persist across viewmodel restart`() = runBlocking(Dispatchers.Main.immediate) {
+    fun `all settings customizations speed dials tabs bookmarks and history persist across viewmodel restart`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         val vm1 = BrowserViewModel()
         vm1.attachPersistence(context)
 
-        // Wait briefly for initial Room seeding
-        delay(250)
+        // Wait briefly for initial Room seeding and drain main looper
+        drainMainAndIo(250L)
 
         // 1. Change settings across Appearance, Search, Home, Privacy, Controls, Toolbars
         vm1.setThemeMode(ThemeMode.AMOLED)
@@ -63,12 +85,12 @@ class PersistenceAcrossRestartTest {
         vm1.navigateToUrl("https://developer.android.com/jetpack", "Jetpack")
 
         // Let IO Room writes finish
-        delay(350)
+        drainMainAndIo(350L)
 
         // 3. Simulate app close & reopen with a fresh ViewModel instance
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
-        delay(350)
+        drainMainAndIo(350L)
 
         val restored = vm2.uiState.value
         assertEquals(ThemeMode.AMOLED, restored.themeMode)

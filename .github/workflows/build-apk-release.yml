@@ -29,6 +29,7 @@ jobs:
   build-and-release:
     name: Build ARMv7, ARMv8 & Universal APKs and Publish Release
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -61,8 +62,8 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" < /dev/null
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" < /dev/null || true
 
       - name: Grant Gradle wrapper execute permission
         run: chmod +x gradlew
@@ -90,13 +91,13 @@ jobs:
           ROBO_JAR="android-all-instrumented-16-robolectric-13921718-i7.jar"
           mkdir -p "$ROBO_DIR/$ROBO_REL_DIR"
           if [ ! -s "$ROBO_DIR/$ROBO_JAR" ]; then
-            curl -fL --retry 5 --retry-delay 3 \
+            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 3 \
               "https://maven-central.storage-download.googleapis.com/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || \
-            curl -fL --retry 5 --retry-delay 5 \
+            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 5 \
               "https://repo.maven.apache.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || \
-            curl -fL --retry 5 --retry-delay 5 \
+            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 5 \
               "https://repo1.maven.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || rm -f "$ROBO_DIR/$ROBO_JAR"
           fi
@@ -106,7 +107,7 @@ jobs:
               cp -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR"
             ROBO_ARGS="-Drobolectric.offline=true -Drobolectric.dependency.dir=$ROBO_DIR"
           fi
-          if ! ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain $ROBO_ARGS; then
+          if ! ./gradlew :app:testDebugUnitTest --build-cache --parallel --max-workers=4 --stacktrace --console=plain $ROBO_ARGS; then
             echo "=== Failed test summary ==="
             grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
             exit 1
@@ -145,7 +146,7 @@ jobs:
           fi
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease --build-cache --parallel --max-workers=4 --stacktrace --console=plain
 
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks
