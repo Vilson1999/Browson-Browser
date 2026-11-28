@@ -44,7 +44,9 @@ data class BrowserTab(
     val title: String,
     val url: String,
     val isHome: Boolean = true,
-    val isIncognito: Boolean = false
+    val isIncognito: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false
 )
 
 data class HistoryItem(

@@ -49,6 +49,43 @@ data class WebViewEngineInfo(
     val supportsRenderProcessClient: Boolean = false
 )
 
+enum class WebViewOptimizationProfile(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    BALANCED(
+        id = "balanced",
+        label = "Balanced",
+        description = "Hardware acceleration, smart cache & AdBlock/DNS"
+    ),
+    PERFORMANCE(
+        id = "performance",
+        label = "Performance",
+        description = "Cache-first fast loading, pre-raster & priority renderer"
+    ),
+    DATA_SAVER(
+        id = "data_saver",
+        label = "Data Saver",
+        description = "Defers heavy autoplay & favors cached assets"
+    ),
+    COMPATIBILITY(
+        id = "compatibility",
+        label = "Compatibility",
+        description = "Broad legacy support & wide viewport compatibility"
+    ),
+    STRICT_PRIVACY(
+        id = "strict_privacy",
+        label = "Strict Privacy",
+        description = "No persistent storage/cache & enforces HTTPS-only"
+    );
+
+    companion object {
+        fun fromId(id: String?): WebViewOptimizationProfile =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: BALANCED
+    }
+}
+
 data class WebViewRuntimeConfig(
     val isDesktopSite: Boolean = false,
     val isDarkWeb: Boolean = false,
@@ -61,10 +98,11 @@ data class WebViewRuntimeConfig(
     val privateBrowsingEnabled: Boolean = isIncognito,
     val forceEnableZoom: Boolean = true,
     val httpsOnlyMode: Boolean = false,
-    val allowFileAccess: Boolean = false
+    val allowFileAccess: Boolean = false,
+    val optimizationProfile: WebViewOptimizationProfile = WebViewOptimizationProfile.BALANCED
 ) {
     val isPrivateSession: Boolean
-        get() = isIncognito || privateBrowsingEnabled
+        get() = isIncognito || privateBrowsingEnabled || optimizationProfile == WebViewOptimizationProfile.STRICT_PRIVACY
 }
 
 data class ReaderArticle(
@@ -195,20 +233,32 @@ object SystemWebViewEngine {
         }
 
         val isPrivate = config.isPrivateSession
+        val profile = config.optimizationProfile
+        val effectiveHttpsOnly = config.httpsOnlyMode || profile == WebViewOptimizationProfile.STRICT_PRIVACY
         settings.javaScriptEnabled = config.javaScriptEnabled
         applyPrivateBrowsingFlags(webView, settings, isPrivate)
+        if (!isPrivate) {
+            settings.cacheMode = when (profile) {
+                WebViewOptimizationProfile.PERFORMANCE,
+                WebViewOptimizationProfile.DATA_SAVER -> WebSettings.LOAD_CACHE_ELSE_NETWORK
+                WebViewOptimizationProfile.BALANCED,
+                WebViewOptimizationProfile.COMPATIBILITY,
+                WebViewOptimizationProfile.STRICT_PRIVACY -> WebSettings.LOAD_DEFAULT
+            }
+        }
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.setSupportZoom(config.forceEnableZoom)
         settings.builtInZoomControls = config.forceEnableZoom
         settings.displayZoomControls = false
         settings.textZoom = config.textZoomPercent.coerceIn(50, 250)
-        settings.mixedContentMode = if (config.httpsOnlyMode) {
-            WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        } else {
-            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.mixedContentMode = when {
+            effectiveHttpsOnly -> WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            profile == WebViewOptimizationProfile.COMPATIBILITY -> WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            else -> WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
-        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mediaPlaybackRequiresUserGesture = profile == WebViewOptimizationProfile.DATA_SAVER ||
+            profile == WebViewOptimizationProfile.STRICT_PRIVACY
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.allowFileAccess = config.allowFileAccess
         settings.allowContentAccess = true
@@ -221,7 +271,7 @@ object SystemWebViewEngine {
         if (settings.userAgentString != desiredUa) {
             settings.userAgentString = desiredUa
         }
-        settings.layoutAlgorithm = if (config.isDesktopSite) {
+        settings.layoutAlgorithm = if (config.isDesktopSite || profile == WebViewOptimizationProfile.COMPATIBILITY) {
             WebSettings.LayoutAlgorithm.NORMAL
         } else {
             WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
@@ -231,11 +281,23 @@ object SystemWebViewEngine {
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.isVerticalScrollBarEnabled = true
         webView.isHorizontalScrollBarEnabled = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val priority = if (profile == WebViewOptimizationProfile.PERFORMANCE) {
+                    WebView.RENDERER_PRIORITY_IMPORTANT
+                } else {
+                    WebView.RENDERER_PRIORITY_BOUND
+                }
+                webView.setRendererPriorityPolicy(priority, true)
+            }
+        }
 
         // Jetpack Webkit optimizations
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {
-                WebSettingsCompat.setOffscreenPreRaster(settings, true)
+                val enablePreRaster = profile == WebViewOptimizationProfile.BALANCED ||
+                    profile == WebViewOptimizationProfile.PERFORMANCE
+                WebSettingsCompat.setOffscreenPreRaster(settings, enablePreRaster)
             }
         }
 
@@ -266,7 +328,10 @@ object SystemWebViewEngine {
             cookieManager.setAcceptCookie(config.acceptCookies)
             cookieManager.setAcceptThirdPartyCookies(
                 webView,
-                config.acceptCookies && !config.blockThirdPartyCookies && !isPrivate
+                config.acceptCookies &&
+                    !config.blockThirdPartyCookies &&
+                    !isPrivate &&
+                    profile != WebViewOptimizationProfile.STRICT_PRIVACY
             )
         }
     }
@@ -543,8 +608,8 @@ object SystemWebViewEngine {
 
     fun captureTabPreviewBitmap(
         webView: WebView,
-        maxWidthPx: Int = 200,
-        jpegQuality: Int = 40,
+        maxWidthPx: Int = 360,
+        jpegQuality: Int = 65,
         backgroundColor: Int = android.graphics.Color.WHITE
     ): Bitmap? {
         if (webView.width <= 0 || webView.height <= 0) return null

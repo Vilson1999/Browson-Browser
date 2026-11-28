@@ -134,4 +134,24 @@
     <string name="privacy_dashboard_reset_stats">Reset Stats</string>
     <string name="privacy_dashboard_live_activity">Live Protection Activity</string>
     <string name="privacy_dashboard_no_events">No blocked requests recorded yet. Browse any site to inspect blocked ads, trackers, pop-ups &amp; DNS sinkholes in real time.</string>
+    <string name="tabs_sheet_title">Tabs</string>
+    <string name="tabs_incognito_title">Incognito Tabs</string>
+    <string name="tabs_tab_bar_toggle">Tab Bar</string>
+    <string name="tabs_close_others">Close Other Tabs</string>
+    <string name="tabs_close_all">Close All Tabs</string>
+    <string name="tabs_new_tab">New Tab</string>
+    <string name="tabs_close_tab">Close Tab</string>
+    <string name="tabs_open_sheet">All Tabs</string>
+    <string name="tabs_hide_bar">Hide Tab Bar</string>
+    <string name="settings_show_tab_bar">Show Tab Bar Overlay</string>
+    <string name="webview_profile_title">WebView Optimization Profile</string>
+    <string name="webview_context_menu_title">Page &amp; Link Menu</string>
+    <string name="context_open_new_tab">Open in New Tab</string>
+    <string name="context_open_incognito">Open in Incognito Tab</string>
+    <string name="context_copy_link">Copy Link Address</string>
+    <string name="context_share_link">Share Link</string>
+    <string name="context_download_link">Download Link</string>
+    <string name="context_download_image">Download Image</string>
+    <string name="context_copy_image_url">Copy Image URL</string>
+    <string name="context_save_offline">Save Page Offline</string>
 </resources>

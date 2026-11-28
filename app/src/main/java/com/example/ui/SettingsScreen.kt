@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -183,7 +184,9 @@ fun SettingsScreen(
     onRemoveCustomDns: (String) -> Unit = {},
     initialSubPage: SettingsMenuPage? = null,
     onOpenPrivacyDashboard: () -> Unit = {},
-    onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() }
+    onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
+    onToggleTabBarOverlay: (Boolean) -> Unit = {},
+    onSelectWebViewProfile: (com.example.webview.WebViewOptimizationProfile) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -249,24 +252,48 @@ fun SettingsScreen(
         ) { innerPadding ->
             if (targetPage == null) {
                 // Major Settings Menu List only — all granular controls live inside their major menu sub-pages
+                val themeLabel = when (uiState.themeMode) {
+                    ThemeMode.LIGHT -> "Light"
+                    ThemeMode.DARK -> "Dark"
+                    ThemeMode.AMOLED -> "AMOLED"
+                    ThemeMode.SYSTEM -> "System"
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_home_screen), Icons.Filled.Home, { currentSubPage = SettingsMenuPage.HOME_SCREEN }, "settings_menu_home_screen", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_search_engine), Icons.Filled.Search, { currentSubPage = SettingsMenuPage.SEARCH }, "settings_menu_search", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_appearance), Icons.Filled.Palette, { currentSubPage = SettingsMenuPage.APPEARANCE }, "settings_menu_appearance", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_tool_menu), Icons.Filled.Apps, { currentSubPage = SettingsMenuPage.TOOL_MENU }, "settings_menu_tool_menu", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_bookmarks), Icons.Filled.Bookmark, onOpenBookmarks, "settings_menu_bookmarks", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_download_manager), Icons.Filled.Download, { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER }, "settings_menu_download_manager", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.Security, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_ads_blocker), Icons.Filled.Shield, { currentSubPage = SettingsMenuPage.ADS_BLOCKER }, "settings_menu_ads_blocker", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
-                    item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
-                    item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_about), Icons.Filled.Info, { currentSubPage = SettingsMenuPage.DEVELOPER_ABOUT }, "settings_menu_about", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_home_screen), Icons.Filled.Home, { currentSubPage = SettingsMenuPage.HOME_SCREEN }, "settings_menu_home_screen", badgeBgColor, "Speed dials, bookmarks & scroll bars") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_search_engine), Icons.Filled.Search, { currentSubPage = SettingsMenuPage.SEARCH }, "settings_menu_search", badgeBgColor, "${uiState.defaultSearchEngine} • Suggestions ${if (uiState.searchSuggestionsEnabled) "On" else "Off"}") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_appearance), Icons.Filled.Palette, { currentSubPage = SettingsMenuPage.APPEARANCE }, "settings_menu_appearance", badgeBgColor, "Theme: $themeLabel • Colors • Wallpaper") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_tool_menu), Icons.Filled.Apps, { currentSubPage = SettingsMenuPage.TOOL_MENU }, "settings_menu_tool_menu", badgeBgColor, "${uiState.activeToolMenuIds.size} tools active") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor, "${uiState.activeToolbarToolIds.size} toolbar actions • Tab bar") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_bookmarks), Icons.Filled.Bookmark, onOpenBookmarks, "settings_menu_bookmarks", badgeBgColor, "${uiState.bookmarks.size} saved bookmarks") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_download_manager), Icons.Filled.Download, { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER }, "settings_menu_download_manager", badgeBgColor, "${uiState.downloadItems.size} downloads") }
+                    item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.Security, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor, "${blockerState.totalBlockedCount + uiState.dnsBlockedCount} blocked threats") }
+                    item {
+                        SettingsMenuItemCard(
+                            stringResource(R.string.settings_ads_blocker),
+                            Icons.Filled.Shield,
+                            { currentSubPage = SettingsMenuPage.ADS_BLOCKER },
+                            "settings_menu_ads_blocker",
+                            badgeBgColor,
+                            if (blockerState.adBlockerEnabled) "${blockerState.adBlockerMode.label} • ${blockerState.totalRulesLoaded} rules" else "Paused"
+                        )
+                    }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor, uiState.activeDnsLabel) }
+                    item {
+                        SettingsMenuItemCard(
+                            "Privacy & Security",
+                            Icons.Filled.Security,
+                            { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY },
+                            "settings_menu_security",
+                            badgeBgColor,
+                            "JavaScript ${if (uiState.javaScriptEnabled) "On" else "Off"} • HTTPS-Only • Cookies"
+                        )
+                    }
+                    item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor, "${uiState.webViewProfile.label} • Zoom ${uiState.textZoomPercent}%") }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_about), Icons.Filled.Info, { currentSubPage = SettingsMenuPage.DEVELOPER_ABOUT }, "settings_menu_about", badgeBgColor, "Browson v1.0.0 • Reset defaults") }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             } else {
@@ -372,23 +399,39 @@ fun SettingsScreen(
                                             Triple(ThemeMode.LIGHT, "Light", Icons.Filled.LightMode),
                                             Triple(ThemeMode.DARK, "Dark", Icons.Filled.DarkMode),
                                             Triple(ThemeMode.AMOLED, "AMOLED", Icons.Filled.Brightness4),
-                                            Triple(ThemeMode.SYSTEM, "Auto", Icons.Filled.BrightnessAuto)
+                                            Triple(ThemeMode.SYSTEM, "System", Icons.Filled.BrightnessAuto)
                                         ).forEach { (mode, label, icon) ->
                                             val selected = uiState.themeMode == mode
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (selected) appTheme.primary.copy(alpha = 0.18f) else badgeBgColor,
                                                 border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
-                                                modifier = Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).clickable { onThemeModeChange(mode) }
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onThemeModeChange(mode) }
+                                                    .testTag("settings_theme_${mode.name.lowercase()}")
                                             ) {
-                                                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                                Row(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                                     Icon(icon, contentDescription = label, tint = if (selected) appTheme.primary else appTheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                                                     Spacer(modifier = Modifier.width(3.dp))
-                                                    Text(label, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) appTheme.onSurface else appTheme.onSurfaceVariant)
+                                                    Text(label, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) appTheme.onSurface else appTheme.onSurfaceVariant, maxLines = 1)
                                                 }
                                             }
                                         }
                                     }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = when (uiState.themeMode) {
+                                            ThemeMode.LIGHT -> "Light browser interface active"
+                                            ThemeMode.DARK -> "Dark browser interface active"
+                                            ThemeMode.AMOLED -> "Pure black AMOLED dark interface active"
+                                            ThemeMode.SYSTEM -> "Following device system theme"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
@@ -622,6 +665,21 @@ fun SettingsScreen(
 
                         SettingsMenuPage.TOOLBAR -> {
                             item {
+                                SettingsOptionGroupCard(stringResource(R.string.tabs_sheet_title)) {
+                                    SettingToggleRow(
+                                        title = stringResource(R.string.settings_show_tab_bar),
+                                        checked = uiState.showTabBarOverlay,
+                                        onCheckedChange = onToggleTabBarOverlay,
+                                        modifier = Modifier.testTag("toggle_tab_bar_overlay")
+                                    )
+                                    Text(
+                                        text = "Display a quick multi-tab bar directly above the bottom toolbar",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            item {
                                 ToolCustomizationBox(
                                     title = "Tools in Toolbar",
                                     subtitle = "${uiState.activeToolbarToolIds.size} / 6 icons (min 4, max 6)",
@@ -752,6 +810,18 @@ fun SettingsScreen(
                                 },
                                 onRemoveCustomFilterList = { id ->
                                     ContentBlockerEngine.removeCustomFilterList(id)
+                                },
+                                onAddCustomFilterRules = { listName, rulesText, category ->
+                                    val added = ContentBlockerEngine.importCustomFilterListText(
+                                        name = listName,
+                                        content = rulesText,
+                                        category = category
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "Added ${added.name} (${added.ruleCount} rules)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             )
                         }
@@ -801,13 +871,34 @@ fun SettingsScreen(
                             }
                             item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
-                                    SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)
+                                    SettingToggleRow(
+                                        title = "JavaScript Enabled",
+                                        checked = uiState.javaScriptEnabled,
+                                        onCheckedChange = onToggleJavaScript,
+                                        subtitle = "Allow websites to run scripts and interactive web features",
+                                        modifier = Modifier.testTag("toggle_javascript_enabled")
+                                    )
                                     HorizontalDivider(color = appTheme.cardBorder)
-                                    SettingToggleRow("HTTPS-Only Mode", uiState.httpsOnlyMode, onToggleHttpsOnly)
+                                    SettingToggleRow(
+                                        title = "Safe Browsing Protection",
+                                        checked = uiState.safeBrowsingEnabled,
+                                        onCheckedChange = onToggleSafeBrowsing,
+                                        modifier = Modifier.testTag("toggle_safe_browsing")
+                                    )
                                     HorizontalDivider(color = appTheme.cardBorder)
-                                    SettingToggleRow("Block Third-Party Cookies", uiState.blockThirdPartyCookies, onToggleBlockThirdPartyCookies)
+                                    SettingToggleRow(
+                                        title = "HTTPS-Only Mode",
+                                        checked = uiState.httpsOnlyMode,
+                                        onCheckedChange = onToggleHttpsOnly,
+                                        modifier = Modifier.testTag("toggle_https_only")
+                                    )
                                     HorizontalDivider(color = appTheme.cardBorder)
-                                    SettingToggleRow("JavaScript Enabled", uiState.javaScriptEnabled, onToggleJavaScript)
+                                    SettingToggleRow(
+                                        title = "Block Third-Party Cookies",
+                                        checked = uiState.blockThirdPartyCookies,
+                                        onCheckedChange = onToggleBlockThirdPartyCookies,
+                                        modifier = Modifier.testTag("toggle_third_party_cookies")
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Button(
                                         onClick = {
@@ -827,6 +918,39 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.BROWSER_CONTROLS -> {
+                            item {
+                                SettingsOptionGroupCard(stringResource(R.string.webview_profile_title)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        com.example.webview.WebViewOptimizationProfile.entries.forEach { profile ->
+                                            val selected = uiState.webViewProfile == profile
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                                                border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onSelectWebViewProfile(profile) }
+                                                    .testTag("webview_profile_${profile.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(profile.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                                                        Text(profile.description, fontSize = 11.sp, color = appTheme.onSurfaceVariant)
+                                                    }
+                                                    if (selected) {
+                                                        Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Page & Viewing Controls") {
                                     SettingToggleRow("Desktop Site Mode", uiState.desktopMode, onToggleDesktopMode)
@@ -902,12 +1026,20 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsMenuItemCard(title: String, icon: ImageVector, onClick: () -> Unit, testTag: String, badgeBgColor: Color) {
+private fun SettingsMenuItemCard(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    badgeBgColor: Color,
+    subtitle: String? = null
+) {
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(if (isMaterialUi) 18.dp else 10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
@@ -927,7 +1059,18 @@ private fun SettingsMenuItemCard(title: String, icon: ImageVector, onClick: () -
                 Icon(icon, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
             }
             Spacer(modifier = Modifier.width(14.dp))
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface, modifier = Modifier.weight(1f))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open $title", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
@@ -957,14 +1100,24 @@ private fun SettingToggleRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     val appTheme = LocalAppTheme.current
     Row(
-        modifier = modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, fontSize = 11.sp, color = appTheme.onSurfaceVariant)
+            }
+        }
         Spacer(modifier = Modifier.width(8.dp))
         Switch(
             checked = checked,

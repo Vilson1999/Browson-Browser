@@ -21,10 +21,15 @@ class HistoryRepository(
     suspend fun recordVisit(
         url: String,
         title: String,
-        timestamp: Long = System.currentTimeMillis()
+        timestamp: Long = System.currentTimeMillis(),
+        id: String = UUID.randomUUID().toString()
     ) {
         val cleanUrl = url.trim()
-        if (cleanUrl.isBlank() || cleanUrl.equals("about:blank", ignoreCase = true)) return
+        if (cleanUrl.isBlank() ||
+            cleanUrl.equals("about:blank", ignoreCase = true) ||
+            cleanUrl.startsWith("javascript:", ignoreCase = true) ||
+            cleanUrl.startsWith("data:", ignoreCase = true)
+        ) return
 
         val resolvedTitle = title.trim().ifBlank {
             cleanUrl.removePrefix("https://")
@@ -36,7 +41,7 @@ class HistoryRepository(
         }
 
         val entry = HistoryEntity(
-            id = UUID.randomUUID().toString(),
+            id = id.ifBlank { UUID.randomUUID().toString() },
             url = cleanUrl,
             title = resolvedTitle,
             timestamp = timestamp
@@ -50,7 +55,14 @@ class HistoryRepository(
 
     suspend fun deleteByIds(ids: Set<String>) {
         if (ids.isEmpty()) return
-        historyDao.deleteByIds(ids.toList())
+        ids.toList().chunked(500).forEach { batch ->
+            historyDao.deleteByIds(batch)
+        }
+    }
+
+    suspend fun deleteByUrl(url: String) {
+        if (url.isBlank()) return
+        historyDao.deleteByUrl(url.trim())
     }
 
     suspend fun deleteSince(sinceTimestamp: Long) {
@@ -60,6 +72,8 @@ class HistoryRepository(
     suspend fun clearAll() {
         historyDao.clearAll()
     }
+
+    suspend fun getCount(): Int = historyDao.count()
 
     suspend fun seedInitialHistoryIfNeeded(context: Context, defaults: List<HistoryItem>) {
         if (defaults.isEmpty()) return

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -18,7 +19,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -54,11 +54,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bookmark
@@ -75,6 +77,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,7 +128,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsServer
@@ -133,11 +135,18 @@ import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.SearchSuggestionsDropdown
+import com.example.ui.components.WebContextMenuSheet
+import com.example.ui.components.WebLongPressTarget
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.BrowserTabInstanceRegistry
+import com.example.webview.LocalBrowserInstanceRegistry
 import com.example.webview.SystemWebViewEngine
+import com.example.webview.TabWebViewHolder
+import com.example.webview.WebViewOptimizationProfile
 import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 private const val READER_MODE_JS = """
     (function() {
@@ -152,7 +161,7 @@ private const val READER_MODE_JS = """
 """
 
 @OptIn(ExperimentalLayoutApi::class)
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun BrowserScreen(
     url: String,
@@ -204,7 +213,14 @@ fun BrowserScreen(
     searchSuggestions: List<String> = emptyList(),
     onSuggestionQueryChange: (String) -> Unit = {},
     onClearSuggestions: () -> Unit = {},
-    onOpenPrivacyDashboard: () -> Unit = {}
+    onOpenPrivacyDashboard: () -> Unit = {},
+    tabNavToken: Long = navigationTriggerId,
+    webViewProfile: WebViewOptimizationProfile = WebViewOptimizationProfile.BALANCED,
+    onWebViewProfileChange: (WebViewOptimizationProfile) -> Unit = {},
+    onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
+    onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
+    onToggleDesktopMode: () -> Unit = {},
+    onToggleReaderMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -212,48 +228,17 @@ fun BrowserScreen(
     val appTheme = LocalAppTheme.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
 
-    val latestAdBlock by rememberUpdatedState(adBlockEnabled)
-    val latestPopupBlock by rememberUpdatedState(blockerState.popupBlockerEnabled)
-    val latestDnsProvider by rememberUpdatedState(dnsProvider)
-    val latestCustomDns by rememberUpdatedState(activeCustomDns)
-    val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
-    val latestForceDark by rememberUpdatedState(forceDarkWeb)
-    val latestReaderMode by rememberUpdatedState(readerModeActive)
-    val latestHideBarsOnScroll by rememberUpdatedState(hideBarsOnScroll)
-    val latestBarsVisible by rememberUpdatedState(areBarsVisible)
-
-    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
-    var pageTitle by remember { mutableStateOf(url) }
-    var currentDisplayUrl by remember { mutableStateOf(url) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var isLoading by remember { mutableStateOf(true) }
-    var hasPageCommitted by remember { mutableStateOf(false) }
-    var pageError by remember { mutableStateOf<String?>(null) }
-    var blockedSecurityTarget by remember { mutableStateOf<Pair<String, BlockDecision>?>(null) }
-    var showMenu by remember { mutableStateOf(false) }
-    var showProtectionDialog by remember { mutableStateOf(false) }
-    var showFindInPage by remember { mutableStateOf(false) }
-    var findQuery by remember { mutableStateOf("") }
-    var isEditingUrl by remember { mutableStateOf(false) }
-    var editedUrlText by remember { mutableStateOf(url) }
-    var wasReaderApplied by remember { mutableStateOf(false) }
-    var customFullscreenView by remember { mutableStateOf<View?>(null) }
-    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    val pageHostHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(runCatching { Uri.parse(url).host }.getOrNull()) }
-    val pageUrlHolder = remember { java.util.concurrent.atomic.AtomicReference(url) }
-    val lastReportedHost = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
-    val lastCommittedUrlHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
-    val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
-    val latestShowFindInPage by rememberUpdatedState(showFindInPage)
-    val latestActiveTabId by rememberUpdatedState(activeTabId)
-    val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
-    val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
-    val lastDispatchedNav = remember { mutableStateOf<Pair<Long, String>?>(null) }
-    val lastAppliedConfig = remember { mutableStateOf<Pair<WebViewRuntimeConfig, Boolean>?>(null) }
-    val lastAppliedBgArgb = remember { mutableStateOf<Int?>(null) }
-    val lastDesktopMode = remember { mutableStateOf(desktopMode) }
-    val addressFocusRequester = remember { FocusRequester() }
-    var isWebViewDestroyed by remember { mutableStateOf(false) }
+    val tabKey = activeTabId.ifBlank { "default-tab" }
+    val providedRegistry = LocalBrowserInstanceRegistry.current
+    val fallbackRegistry = remember(providedRegistry == null) {
+        if (providedRegistry == null) BrowserTabInstanceRegistry() else null
+    }
+    val registry = providedRegistry ?: fallbackRegistry!!
+    DisposableEffect(fallbackRegistry) {
+        onDispose {
+            fallbackRegistry?.destroyAll(context)
+        }
+    }
 
     val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
         appTheme.background.toArgb()
@@ -261,6 +246,7 @@ fun BrowserScreen(
         android.graphics.Color.WHITE
     }
 
+    val effectiveHttpsOnly = httpsOnlyMode || webViewProfile == WebViewOptimizationProfile.STRICT_PRIVACY
     val runtimeConfig = WebViewRuntimeConfig(
         isDesktopSite = desktopMode,
         isDarkWeb = forceDarkWeb,
@@ -270,23 +256,588 @@ fun BrowserScreen(
         blockThirdPartyCookies = blockThirdPartyCookies,
         safeBrowsingEnabled = safeBrowsingEnabled,
         isIncognito = isIncognitoMode,
-        httpsOnlyMode = httpsOnlyMode,
-        allowFileAccess = false
+        httpsOnlyMode = effectiveHttpsOnly,
+        allowFileAccess = false,
+        optimizationProfile = webViewProfile
     )
     val shouldBlockPopups = adBlockEnabled || blockerState.popupBlockerEnabled
 
-    fun captureCurrentPreview(targetTabId: String, view: WebView?) {
-        val wv = view ?: return
-        if (isWebViewDestroyed || targetTabId.isBlank() || pageError != null || !hasPageCommitted) return
-        if (currentCommittedTabId.get() != targetTabId) return
+    val latestAdBlock by rememberUpdatedState(adBlockEnabled)
+    val latestPopupBlock by rememberUpdatedState(shouldBlockPopups)
+    val latestDnsProvider by rememberUpdatedState(dnsProvider)
+    val latestCustomDns by rememberUpdatedState(activeCustomDns)
+    val latestHttpsOnly by rememberUpdatedState(effectiveHttpsOnly)
+    val latestForceDark by rememberUpdatedState(forceDarkWeb)
+    val latestReaderMode by rememberUpdatedState(readerModeActive)
+    val latestHideBarsOnScroll by rememberUpdatedState(hideBarsOnScroll)
+    val latestBarsVisible by rememberUpdatedState(areBarsVisible)
+    val latestWebViewBgArgb by rememberUpdatedState(webViewBgArgb)
+    val latestTabKey by rememberUpdatedState(tabKey)
+    val latestActiveTabId by rememberUpdatedState(activeTabId)
+    val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
+    val latestOnTabNavigationUpdate by rememberUpdatedState(onTabNavigationUpdate)
+    val latestOnNavigationUpdate by rememberUpdatedState(onNavigationUpdate)
+    val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
+    val latestOnDnsBlocked by rememberUpdatedState(onDnsBlocked)
+    val latestOnHostResolved by rememberUpdatedState(onHostResolved)
+    val latestOnBarsVisibilityChange by rememberUpdatedState(onBarsVisibilityChange)
+    val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
+
+    var showMenu by remember { mutableStateOf(false) }
+    var showProtectionDialog by remember { mutableStateOf(false) }
+    var showFindInPage by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var isEditingUrl by remember { mutableStateOf(false) }
+    var editedUrlText by remember { mutableStateOf(url) }
+    var longPressTarget by remember { mutableStateOf<WebLongPressTarget?>(null) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    val addressFocusRequester = remember { FocusRequester() }
+    var lastTouchX by remember { mutableFloatStateOf(-1f) }
+    var lastTouchY by remember { mutableFloatStateOf(-1f) }
+
+    val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
+    val latestShowFindInPage by rememberUpdatedState(showFindInPage)
+
+    fun captureHolderPreview(holder: TabWebViewHolder) {
+        val targetId = holder.tabId.takeIf { it != "default-tab" } ?: latestActiveTabId
+        if (targetId.isBlank() || holder.pageError != null || !holder.hasPageCommitted) return
         SystemWebViewEngine.captureTabPreviewBitmap(
-            webView = wv,
-            maxWidthPx = 200,
-            jpegQuality = 40,
-            backgroundColor = webViewBgArgb
+            webView = holder.webView,
+            maxWidthPx = 360,
+            jpegQuality = 65,
+            backgroundColor = latestWebViewBgArgb
         )?.let { preview ->
-            latestOnTabPreviewCaptured(targetTabId, preview)
+            latestOnTabPreviewCaptured(targetId, preview)
         }
+    }
+
+    fun enqueueDownload(dlUrl: String, userAgent: String?, contentDisposition: String?, mimetype: String?) {
+        val cleanUrl = dlUrl.trim()
+        if (cleanUrl.isBlank()) return
+        val fileName = URLUtil.guessFileName(cleanUrl, contentDisposition, mimetype)
+        val ext = fileName.substringAfterLast('.', "bin").lowercase()
+        if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+            runCatching {
+                val req = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
+                    if (!mimetype.isNullOrBlank()) setMimeType(mimetype)
+                    if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                    setTitle(fileName)
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    } else {
+                        setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                }
+                (context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
+            }
+        }
+        latestOnDownloadStarted(fileName, cleanUrl, 0L, ext)
+        Toast.makeText(context, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+    }
+
+    fun navigateWebViewSafely(targetUrl: String, holder: TabWebViewHolder) {
+        val securityDecision = ContentBlockerEngine.shouldBlockMainFrameSecurity(targetUrl)
+        if (securityDecision != null) {
+            holder.blockedSecurityTarget = targetUrl to securityDecision
+            holder.pageError = null
+            holder.progress = 0f
+            holder.isLoading = false
+            holder.hasPageCommitted = true
+            holder.currentDisplayUrl = targetUrl
+            latestOnAdBlocked()
+        } else {
+            holder.blockedSecurityTarget = null
+            holder.pageError = null
+            holder.progress = 0f
+            holder.isLoading = true
+            holder.hasPageCommitted = false
+            holder.lastCommittedUrlHolder.set(null)
+            holder.currentDisplayUrl = targetUrl
+            holder.pageUrlHolder.set(targetUrl)
+            latestOnBarsVisibilityChange(true)
+            holder.webView.loadUrl(targetUrl)
+        }
+    }
+
+    fun notifyTabNavigation(
+        holderTabId: String,
+        navUrl: String,
+        navTitle: String?,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+        recordHistory: Boolean
+    ) {
+        val tabCallback = latestOnTabNavigationUpdate
+        if (tabCallback != null) {
+            tabCallback(holderTabId, navUrl, navTitle, canGoBack, canGoForward, recordHistory)
+        } else if (holderTabId == latestTabKey) {
+            latestOnNavigationUpdate(navUrl, navTitle, canGoBack, canGoForward, recordHistory)
+        }
+    }
+
+    fun getOrCreateTabHolder(targetTabId: String, incognito: Boolean, initialUrl: String): TabWebViewHolder {
+        return registry.getOrCreate(targetTabId, incognito) {
+            val webView = WebView(context)
+            val holder = TabWebViewHolder(
+                tabId = targetTabId,
+                isIncognito = incognito,
+                webView = webView,
+                initialUrl = initialUrl
+            )
+            holder.pageHostHolder.set(runCatching { Uri.parse(initialUrl).host }.getOrNull())
+            holder.pageUrlHolder.set(initialUrl)
+
+            webView.apply {
+                setBackgroundColor(latestWebViewBgArgb)
+                SystemWebViewEngine.applySettings(this, runtimeConfig)
+                settings.setSupportMultipleWindows(false)
+                settings.javaScriptCanOpenWindowsAutomatically = !latestPopupBlock
+                holder.lastAppliedConfig = runtimeConfig to latestPopupBlock
+                holder.lastAppliedBgArgb = latestWebViewBgArgb
+                holder.lastDesktopMode = desktopMode
+
+                var accumulatedScrollDy = 0
+                setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                    if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage) {
+                        accumulatedScrollDy = 0
+                        return@setOnScrollChangeListener
+                    }
+                    val dy = scrollY - oldScrollY
+                    if (scrollY <= 12) {
+                        accumulatedScrollDy = 0
+                        if (!latestBarsVisible) latestOnBarsVisibilityChange(true)
+                        return@setOnScrollChangeListener
+                    }
+                    if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
+                        accumulatedScrollDy = 0
+                    }
+                    accumulatedScrollDy += dy
+                    if (accumulatedScrollDy > 36 && scrollY > 48) {
+                        accumulatedScrollDy = 0
+                        if (latestBarsVisible) latestOnBarsVisibilityChange(false)
+                    } else if (accumulatedScrollDy < -28) {
+                        accumulatedScrollDy = 0
+                        if (!latestBarsVisible) latestOnBarsVisibilityChange(true)
+                    }
+                }
+
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+                    }
+                    false
+                }
+
+                setOnLongClickListener {
+                    val hit = hitTestResult
+                    if (hit.type == WebView.HitTestResult.EDIT_TEXT_TYPE) {
+                        return@setOnLongClickListener false
+                    }
+                    val extra = hit.extra?.trim().takeIf { !it.isNullOrBlank() }
+                    var linkUrl: String? = null
+                    var imageUrl: String? = null
+                    when (hit.type) {
+                        WebView.HitTestResult.SRC_ANCHOR_TYPE -> linkUrl = extra
+                        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> imageUrl = extra
+                        WebView.HitTestResult.IMAGE_TYPE -> imageUrl = extra
+                        WebView.HitTestResult.EMAIL_TYPE -> linkUrl = extra?.let { if (it.startsWith("mailto:")) it else "mailto:$it" }
+                        WebView.HitTestResult.PHONE_TYPE -> linkUrl = extra?.let { if (it.startsWith("tel:")) it else "tel:$it" }
+                        WebView.HitTestResult.GEO_TYPE -> linkUrl = extra?.let { "geo:0,0?q=${Uri.encode(it)}" }
+                    }
+                    val pageUrlNow = holder.currentDisplayUrl.ifBlank { url }
+                    val pageTitleNow = holder.pageTitle.ifBlank { pageUrlNow }
+                    val initialTarget = WebLongPressTarget(
+                        pageUrl = pageUrlNow,
+                        pageTitle = pageTitleNow,
+                        linkUrl = linkUrl,
+                        imageUrl = imageUrl,
+                        hitType = hit.type
+                    )
+                    longPressTarget = initialTarget
+
+                    // Enrich link/image/selected text asynchronously when real WebView JS engine is running
+                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                    val cssX = (lastTouchX / density).toInt().coerceAtLeast(0)
+                    val cssY = (lastTouchY / density).toInt().coerceAtLeast(0)
+                    val inspectJs = """
+                        (function() {
+                            try {
+                                var sel = window.getSelection ? String(window.getSelection()).trim() : '';
+                                var el = document.elementFromPoint($cssX, $cssY);
+                                var a = el ? (el.closest ? el.closest('a') : null) : null;
+                                var img = el ? (el.tagName === 'IMG' ? el : (el.closest ? el.closest('img') : null)) : null;
+                                return JSON.stringify({
+                                    sel: sel,
+                                    href: a && a.href ? a.href : '',
+                                    src: img && img.src ? img.src : ''
+                                });
+                            } catch (e) { return ''; }
+                        })();
+                    """.trimIndent()
+                    evaluateJavascript(inspectJs) { raw ->
+                        val decoded = SystemWebViewEngine.decodeJsStringResult(raw)
+                        if (decoded.isNotBlank() && longPressTarget != null) {
+                            runCatching {
+                                val obj = JSONObject(decoded)
+                                val jsSel = obj.optString("sel").trim().takeIf { it.isNotBlank() }
+                                val jsHref = obj.optString("href").trim().takeIf { it.isNotBlank() }
+                                val jsSrc = obj.optString("src").trim().takeIf { it.isNotBlank() }
+                                longPressTarget?.let { current ->
+                                    longPressTarget = current.copy(
+                                        linkUrl = current.linkUrl ?: jsHref,
+                                        imageUrl = current.imageUrl ?: jsSrc,
+                                        selectedText = jsSel ?: current.selectedText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+
+                setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
+                    val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
+                    val ext = fileName.substringAfterLast('.', "bin").lowercase()
+                    if (dlUrl.startsWith("http://") || dlUrl.startsWith("https://")) {
+                        runCatching {
+                            val req = DownloadManager.Request(Uri.parse(dlUrl)).apply {
+                                setMimeType(mimetype)
+                                addRequestHeader("User-Agent", userAgent)
+                                setTitle(fileName)
+                                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                } else {
+                                    setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                                }
+                            }
+                            (context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
+                        }
+                    }
+                    latestOnDownloadStarted(fileName, dlUrl, contentLength.coerceAtLeast(0L), ext)
+                    Toast.makeText(context, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                }
+
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val reqUri = request?.url ?: return false
+                        val reqUrl = reqUri.toString()
+                        val scheme = reqUri.scheme?.lowercase().orEmpty()
+                        val host = reqUri.host?.lowercase()
+
+                        if (scheme == "http" || scheme == "https") {
+                            val currentPageUrl = holder.pageUrlHolder.get().orEmpty()
+                            ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)?.let { decision ->
+                                latestOnAdBlocked()
+                                if (decision.category == BlockerCategory.MALWARE) {
+                                    view?.post {
+                                        holder.blockedSecurityTarget = reqUrl to decision
+                                        holder.isLoading = false
+                                        holder.hasPageCommitted = true
+                                    }
+                                }
+                                return true
+                            }
+                            if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, holder.pageHostHolder.get())) {
+                                ContentBlockerEngine.recordFallbackAdBlocked(
+                                    host = host.orEmpty(),
+                                    pageHost = holder.pageHostHolder.get().orEmpty(),
+                                    rule = "WebViewAdBlocker"
+                                )
+                                latestOnAdBlocked()
+                                return true
+                            }
+                            if (latestHttpsOnly && scheme == "http") {
+                                view?.loadUrl(reqUrl.replaceFirst("http://", "https://"))
+                                return true
+                            }
+                            return false
+                        }
+
+                        if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "view-source" || scheme == "javascript") {
+                            return false
+                        }
+
+                        if (scheme == "intent") {
+                            val handled = runCatching {
+                                val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                if (intent.resolveActivity(context.packageManager) != null) {
+                                    context.startActivity(intent)
+                                    true
+                                } else {
+                                    val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                    if (!fallbackUrl.isNullOrBlank() &&
+                                        (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                                    ) {
+                                        view?.loadUrl(fallbackUrl)
+                                    }
+                                    true
+                                }
+                            }.getOrDefault(false)
+                            if (handled) return true
+                        }
+
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            if (intent.resolveActivity(context.packageManager) != null) {
+                                context.startActivity(intent)
+                            }
+                        }
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val reqUri = request?.url ?: return super.shouldInterceptRequest(view, request)
+                        val reqUrl = reqUri.toString()
+                        val scheme = reqUri.scheme?.lowercase().orEmpty()
+                        if (scheme != "http" && scheme != "https") return super.shouldInterceptRequest(view, request)
+
+                        val host = reqUri.host?.lowercase()
+                        val pageHost = holder.pageHostHolder.get()
+                        val pageUrl = holder.pageUrlHolder.get().orEmpty()
+
+                        if (request.isForMainFrame) {
+                            ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)?.let { decision ->
+                                latestOnAdBlocked()
+                                view?.post {
+                                    holder.blockedSecurityTarget = reqUrl to decision
+                                    holder.isLoading = false
+                                    holder.hasPageCommitted = true
+                                }
+                                return ContentBlockerEngine.buildSecurityBlockedHtmlResponse(decision)
+                            }
+                        }
+
+                        ContentBlockerEngine.shouldInterceptWebResource(request, pageUrl)?.let { blocked ->
+                            latestOnAdBlocked()
+                            return blocked
+                        }
+
+                        if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
+                            ContentBlockerEngine.recordFallbackAdBlocked(
+                                host = host.orEmpty(),
+                                pageHost = pageHost.orEmpty(),
+                                rule = "WebViewAdBlocker"
+                            )
+                            latestOnAdBlocked()
+                            return WebViewAdBlocker.blockedResponse(reqUrl)
+                        }
+
+                        val provider = latestDnsProvider
+                        val customDns = latestCustomDns
+                        val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
+                        if (!host.isNullOrBlank()) {
+                            if (!usesCustomOrDohDns) {
+                                if (request.isForMainFrame) {
+                                    WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
+                                        holder.lastReportedHost.set(host)
+                                        latestOnHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                    }
+                                }
+                            } else if (request.isForMainFrame) {
+                                val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                    ?: WebViewDnsResolver.resolveHost(host, provider, customDns)
+                                holder.lastReportedHost.set(host)
+                                latestOnHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                if (dnsResult.isBlocked) {
+                                    val providerLabel = customDns?.name ?: provider.label
+                                    ContentBlockerEngine.recordDnsBlockedEvent(
+                                        host = host,
+                                        pageHost = pageHost.orEmpty(),
+                                        providerLabel = providerLabel
+                                    )
+                                    latestOnDnsBlocked()
+                                    return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
+                                }
+                            } else {
+                                val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                if (cached != null) {
+                                    if (holder.lastReportedHost.get() == null) {
+                                        holder.lastReportedHost.set(host)
+                                        latestOnHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                    }
+                                    if (cached.isBlocked) {
+                                        ContentBlockerEngine.recordDnsBlockedEvent(
+                                            host = host,
+                                            pageHost = pageHost.orEmpty(),
+                                            providerLabel = customDns?.name ?: provider.label
+                                        )
+                                        latestOnDnsBlocked()
+                                        return WebViewAdBlocker.blockedResponse(reqUrl)
+                                    }
+                                } else {
+                                    WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        holder.isLoading = true
+                        holder.pageError = null
+                        if (url != null && url != holder.lastCommittedUrlHolder.get()) {
+                            holder.hasPageCommitted = false
+                            holder.progress = 0f
+                            if (holder.tabId == latestTabKey) {
+                                latestOnBarsVisibilityChange(true)
+                            }
+                        }
+                        url?.let {
+                            holder.pageUrlHolder.set(it)
+                            holder.pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
+                            holder.currentDisplayUrl = it
+                            notifyTabNavigation(
+                                holderTabId = holder.tabId,
+                                navUrl = it,
+                                navTitle = view?.title,
+                                canGoBack = view?.canGoBack() == true,
+                                canGoForward = view?.canGoForward() == true,
+                                recordHistory = false
+                            )
+                        }
+                    }
+
+                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                        super.onPageCommitVisible(view, url)
+                        url?.let { holder.lastCommittedUrlHolder.set(it) }
+                        holder.hasPageCommitted = true
+                        view?.postDelayed({
+                            captureHolderPreview(holder)
+                        }, 240L)
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                        url?.let {
+                            val prevUrl = holder.lastCommittedUrlHolder.getAndSet(it)
+                            holder.pageUrlHolder.set(it)
+                            holder.pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
+                            holder.currentDisplayUrl = it
+                            val isSpaNavigation = !isReload &&
+                                prevUrl != null &&
+                                !prevUrl.equals(it, ignoreCase = true) &&
+                                (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true))
+                            notifyTabNavigation(
+                                holderTabId = holder.tabId,
+                                navUrl = it,
+                                navTitle = view?.title,
+                                canGoBack = view?.canGoBack() == true,
+                                canGoForward = view?.canGoForward() == true,
+                                recordHistory = isSpaNavigation
+                            )
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        holder.isLoading = false
+                        holder.hasPageCommitted = true
+                        url?.let {
+                            holder.lastCommittedUrlHolder.set(it)
+                            holder.pageUrlHolder.set(it)
+                            holder.pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
+                            holder.currentDisplayUrl = it
+                            notifyTabNavigation(
+                                holderTabId = holder.tabId,
+                                navUrl = it,
+                                navTitle = view?.title,
+                                canGoBack = view?.canGoBack() == true,
+                                canGoForward = view?.canGoForward() == true,
+                                recordHistory = true
+                            )
+                        }
+                        view?.title?.let { holder.pageTitle = it }
+                        if (latestAdBlock) {
+                            view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
+                        }
+                        if (latestForceDark) {
+                            view?.evaluateJavascript("document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';", null)
+                        }
+                        if (latestReaderMode) {
+                            view?.evaluateJavascript(READER_MODE_JS, null)
+                        }
+                        captureHolderPreview(holder)
+                        view?.postDelayed({
+                            captureHolderPreview(holder)
+                        }, 320L)
+                    }
+
+                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                        if (request?.isForMainFrame == true) {
+                            holder.isLoading = false
+                            holder.hasPageCommitted = true
+                            holder.pageError = error?.description?.toString() ?: "Unable to load page"
+                        }
+                    }
+
+                    override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                        handler?.cancel()
+                        holder.isLoading = false
+                        holder.hasPageCommitted = true
+                        holder.pageError = "Secure connection failed (SSL certificate error)"
+                    }
+                }
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        holder.progress = newProgress / 100f
+                        if (newProgress >= 35) {
+                            holder.hasPageCommitted = true
+                        }
+                        if (newProgress == 100) {
+                            holder.isLoading = false
+                            holder.hasPageCommitted = true
+                        }
+                    }
+
+                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                        val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        holder.pageTitle = cleanTitle
+                        val currentUrl = holder.pageUrlHolder.get() ?: holder.currentDisplayUrl
+                        if (holder.hasPageCommitted &&
+                            (currentUrl.startsWith("http://", ignoreCase = true) || currentUrl.startsWith("https://", ignoreCase = true))
+                        ) {
+                            notifyTabNavigation(
+                                holderTabId = holder.tabId,
+                                navUrl = currentUrl,
+                                navTitle = cleanTitle,
+                                canGoBack = view?.canGoBack() == true,
+                                canGoForward = view?.canGoForward() == true,
+                                recordHistory = true
+                            )
+                        }
+                    }
+
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        customFullscreenView = view
+                        customViewCallback = callback
+                    }
+
+                    override fun onHideCustomView() {
+                        customFullscreenView = null
+                        customViewCallback = null
+                    }
+                }
+            }
+            holder
+        }
+    }
+
+    val activeHolder = remember(tabKey, isIncognitoMode, registry) {
+        getOrCreateTabHolder(tabKey, isIncognitoMode, url)
+    }
+
+    LaunchedEffect(tabKey, registry) {
+        registry.setActiveTab(tabKey)
+        isEditingUrl = false
+        showFindInPage = false
+        longPressTarget = null
     }
 
     var morphedToClassic by remember { mutableStateOf(false) }
@@ -300,68 +851,30 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(capturePreviewSignal, activeTabId) {
-        if (capturePreviewSignal && activeTabId.isNotBlank()) {
-            captureCurrentPreview(activeTabId, webViewInstance)
+    LaunchedEffect(capturePreviewSignal, tabKey, activeHolder) {
+        if (capturePreviewSignal) {
+            captureHolderPreview(activeHolder)
         }
     }
 
-    DisposableEffect(activeTabId) {
+    DisposableEffect(tabKey, activeHolder) {
         onDispose {
-            if (activeTabId.isNotBlank()) {
-                captureCurrentPreview(activeTabId, webViewInstance)
-            }
+            captureHolderPreview(activeHolder)
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            currentCommittedTabId.get()?.let { tabId ->
-                captureCurrentPreview(tabId, webViewInstance)
-            }
-            isWebViewDestroyed = true
-            webViewInstance?.apply {
-                stopLoading()
-                destroy()
-            }
-            webViewInstance = null
-        }
-    }
-
-    fun navigateWebViewSafely(targetUrl: String, targetView: WebView?) {
-        val securityDecision = ContentBlockerEngine.shouldBlockMainFrameSecurity(targetUrl)
-        if (securityDecision != null) {
-            blockedSecurityTarget = targetUrl to securityDecision
-            pageError = null
-            progress = 0f
-            isLoading = false
-            hasPageCommitted = true
-            currentDisplayUrl = targetUrl
-            onAdBlocked()
-        } else {
-            blockedSecurityTarget = null
-            pageError = null
-            progress = 0f
-            isLoading = true
-            hasPageCommitted = false
-            lastCommittedUrlHolder.set(null)
-            currentDisplayUrl = targetUrl
-            pageUrlHolder.set(targetUrl)
-            onBarsVisibilityChange(true)
-            targetView?.loadUrl(targetUrl)
-        }
-    }
-
-    LaunchedEffect(navigationTriggerId, url) {
-        val target = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
+    LaunchedEffect(tabKey, tabNavToken, url, activeHolder) {
+        val target = if (effectiveHttpsOnly && url.startsWith("http://", ignoreCase = true)) {
             "https://" + url.substring(7)
         } else {
             url
         }
-        val key = navigationTriggerId to target
-        if (target.isNotBlank() && webViewInstance != null && lastDispatchedNav.value != key) {
-            lastDispatchedNav.value = key
-            navigateWebViewSafely(target, webViewInstance)
+        if (target.isNotBlank() &&
+            (activeHolder.lastNavToken != tabNavToken || activeHolder.lastDispatchedUrl.isBlank())
+        ) {
+            activeHolder.lastNavToken = tabNavToken
+            activeHolder.lastDispatchedUrl = target
+            navigateWebViewSafely(target, activeHolder)
         }
     }
 
@@ -371,42 +884,39 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(isLoading, hasPageCommitted, navigationTriggerId, url) {
-        if (!hasPageCommitted && isLoading) {
+    LaunchedEffect(activeHolder.isLoading, activeHolder.hasPageCommitted, tabKey, tabNavToken, url) {
+        if (!activeHolder.hasPageCommitted && activeHolder.isLoading) {
             delay(4500L)
-            hasPageCommitted = true
+            activeHolder.hasPageCommitted = true
         }
     }
 
-    LaunchedEffect(desktopMode) {
-        val wv = webViewInstance
-        if (lastDesktopMode.value != desktopMode) {
-            lastDesktopMode.value = desktopMode
-            if (wv != null && currentDisplayUrl.isNotBlank()) {
+    LaunchedEffect(desktopMode, activeHolder) {
+        if (activeHolder.lastDesktopMode != desktopMode) {
+            activeHolder.lastDesktopMode = desktopMode
+            if (activeHolder.currentDisplayUrl.isNotBlank()) {
                 val rewritten = if (desktopMode) {
-                    SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(currentDisplayUrl)
+                    SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(activeHolder.currentDisplayUrl)
                 } else {
                     null
                 }
                 if (rewritten != null) {
-                    navigateWebViewSafely(rewritten, wv)
+                    navigateWebViewSafely(rewritten, activeHolder)
                 } else {
-                    wv.reload()
+                    activeHolder.webView.reload()
                 }
             }
         }
     }
 
-    LaunchedEffect(webCommand) {
+    LaunchedEffect(webCommand, activeHolder) {
         val cmd = webCommand?.second ?: return@LaunchedEffect
-        val wv = webViewInstance
+        val wv = activeHolder.webView
         when (cmd) {
-            "back" -> if (wv?.canGoBack() == true) wv.goBack() else onClose()
-            "forward" -> if (wv?.canGoForward() == true) wv.goForward()
-            "reload" -> wv?.reload()
-            "print" -> wv?.let { view ->
-                SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
-            }
+            "back" -> if (wv.canGoBack()) wv.goBack() else onClose()
+            "forward" -> if (wv.canGoForward()) wv.goForward()
+            "reload" -> wv.reload()
+            "print" -> SystemWebViewEngine.printOrSaveAsPdf(context, wv, activeHolder.pageTitle)
         }
         onWebCommandHandled()
     }
@@ -420,38 +930,35 @@ fun BrowserScreen(
 
     LaunchedEffect(clearCacheTrigger) {
         if (clearCacheTrigger > 0) {
-            webViewInstance?.clearCache(true)
-            webViewInstance?.clearHistory()
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            registry.clearAllWebData(clearCache = true, clearCookies = true)
         }
     }
 
-    LaunchedEffect(readerModeActive) {
+    LaunchedEffect(readerModeActive, activeHolder) {
         if (readerModeActive) {
-            wasReaderApplied = true
-            webViewInstance?.evaluateJavascript(READER_MODE_JS, null)
-        } else if (wasReaderApplied) {
-            wasReaderApplied = false
-            webViewInstance?.reload()
+            activeHolder.wasReaderApplied = true
+            activeHolder.webView.evaluateJavascript(READER_MODE_JS, null)
+        } else if (activeHolder.wasReaderApplied) {
+            activeHolder.wasReaderApplied = false
+            activeHolder.webView.reload()
         }
     }
 
-    LaunchedEffect(forceDarkWeb) {
-        val wv = webViewInstance ?: return@LaunchedEffect
-        SystemWebViewEngine.applySettings(wv, runtimeConfig)
+    LaunchedEffect(forceDarkWeb, activeHolder) {
+        SystemWebViewEngine.applySettings(activeHolder.webView, runtimeConfig)
         if (forceDarkWeb) {
-            wv.evaluateJavascript(
+            activeHolder.webView.evaluateJavascript(
                 "document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';",
                 null
             )
         } else {
-            wv.evaluateJavascript("document.documentElement.style.filter='';", null)
+            activeHolder.webView.evaluateJavascript("document.documentElement.style.filter='';", null)
         }
     }
 
     BackHandler {
         when {
+            longPressTarget != null -> longPressTarget = null
             customFullscreenView != null -> {
                 customViewCallback?.onCustomViewHidden()
                 customFullscreenView = null
@@ -463,10 +970,32 @@ fun BrowserScreen(
             }
             showFindInPage -> {
                 showFindInPage = false
-                webViewInstance?.clearMatches()
+                activeHolder.webView.clearMatches()
             }
-            webViewInstance?.canGoBack() == true -> webViewInstance?.goBack()
+            activeHolder.webView.canGoBack() -> activeHolder.webView.goBack()
             else -> onClose()
+        }
+    }
+
+    fun attachHolderToFrame(container: FrameLayout, holder: TabWebViewHolder) {
+        val targetWebView = holder.webView
+        if (container.childCount != 1 || container.getChildAt(0) !== targetWebView) {
+            container.removeAllViews()
+            (targetWebView.parent as? ViewGroup)?.removeView(targetWebView)
+            container.addView(
+                targetWebView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+        if (holder.lastAppliedBgArgb != webViewBgArgb) {
+            holder.lastAppliedBgArgb = webViewBgArgb
+            targetWebView.setBackgroundColor(webViewBgArgb)
+        }
+        val desiredConfigKey = runtimeConfig to shouldBlockPopups
+        if (holder.lastAppliedConfig != desiredConfigKey) {
+            holder.lastAppliedConfig = desiredConfigKey
+            SystemWebViewEngine.applySettings(targetWebView, runtimeConfig)
+            targetWebView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
         }
     }
 
@@ -497,6 +1026,8 @@ fun BrowserScreen(
     )
 
     val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage)
+    val activeDisplayUrl = activeHolder.currentDisplayUrl
+    val activePageTitle = activeHolder.pageTitle
 
     Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
         if (!isFullscreen) {
@@ -535,7 +1066,7 @@ fun BrowserScreen(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val isHttps = currentDisplayUrl.startsWith("https://")
+                        val isHttps = activeDisplayUrl.startsWith("https://")
                         Surface(
                             shape = CircleShape,
                             color = if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
@@ -572,9 +1103,10 @@ fun BrowserScreen(
                                 val resolved = SystemWebViewEngine.formatAddressOrSearch(
                                     input = target,
                                     engineName = defaultSearchEngine,
-                                    httpsOnly = latestHttpsOnly
+                                    httpsOnly = effectiveHttpsOnly
                                 )
-                                navigateWebViewSafely(resolved, webViewInstance)
+                                activeHolder.lastDispatchedUrl = resolved
+                                navigateWebViewSafely(resolved, activeHolder)
                             }
                         }
 
@@ -631,14 +1163,14 @@ fun BrowserScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable {
-                                        editedUrlText = currentDisplayUrl
+                                        editedUrlText = activeDisplayUrl
                                         isEditingUrl = true
                                     }
                                     .testTag("browser_address_display"),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 Text(
-                                    text = currentDisplayUrl,
+                                    text = activeDisplayUrl,
                                     fontSize = 14.sp,
                                     color = appTheme.onSurface,
                                     maxLines = 1,
@@ -649,103 +1181,103 @@ fun BrowserScreen(
 
                         IconButton(
                             onClick = {
-                                if (isLoading) {
-                                    webViewInstance?.stopLoading()
-                                    isLoading = false
-                                    hasPageCommitted = true
+                                if (activeHolder.isLoading) {
+                                    activeHolder.webView.stopLoading()
+                                    activeHolder.isLoading = false
+                                    activeHolder.hasPageCommitted = true
                                 } else {
-                                    pageError = null
-                                    webViewInstance?.reload()
+                                    activeHolder.pageError = null
+                                    activeHolder.webView.reload()
                                 }
                             },
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                                contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
+                                imageVector = if (activeHolder.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                                contentDescription = if (activeHolder.isLoading) "Stop Loading" else "Reload Page",
                                 tint = appTheme.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
 
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
-                        ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        }
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
 
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            modifier = Modifier.testTag("browser_options_dropdown")
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Protection & DNS", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; showProtectionDialog = true }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Privacy Dashboard", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; onOpenPrivacyDashboard() },
-                                modifier = Modifier.testTag("menu_option_privacy_dashboard")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Share", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    SystemWebViewEngine.sharePageUrl(context, pageTitle, currentDisplayUrl)
-                                },
-                                modifier = Modifier.testTag("menu_option_share")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add to Bookmark", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = "Bookmark", tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToBookmarks(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    Toast.makeText(context, "Added to Bookmarks", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("menu_option_add_bookmark")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add to Speed Dial", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Speed Dial", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToSpeedDial(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    Toast.makeText(context, "Added to Speed Dial", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("menu_option_add_speed_dial")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Find in Page", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = "Find", tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; showFindInPage = true },
-                                modifier = Modifier.testTag("menu_option_find_in_page")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Copy Link", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    clipboardManager.setText(AnnotatedString(currentDisplayUrl))
-                                    Toast.makeText(context, "URL copied to clipboard", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("menu_option_copy_link")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Close Page", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; onClose() },
-                                modifier = Modifier.testTag("menu_option_close")
-                            )
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                                modifier = Modifier.testTag("browser_options_dropdown")
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Protection, WebView & DNS", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp)) },
+                                    onClick = { showMenu = false; showProtectionDialog = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Privacy Dashboard", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showMenu = false; onOpenPrivacyDashboard() },
+                                    modifier = Modifier.testTag("menu_option_privacy_dashboard")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Share", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        SystemWebViewEngine.sharePageUrl(context, activePageTitle, activeDisplayUrl)
+                                    },
+                                    modifier = Modifier.testTag("menu_option_share")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add to Bookmark", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = "Bookmark", tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onAddToBookmarks(activePageTitle.ifBlank { activeDisplayUrl }, activeDisplayUrl)
+                                        Toast.makeText(context, "Added to Bookmarks", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("menu_option_add_bookmark")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add to Speed Dial", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Speed Dial", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onAddToSpeedDial(activePageTitle.ifBlank { activeDisplayUrl }, activeDisplayUrl)
+                                        Toast.makeText(context, "Added to Speed Dial", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("menu_option_add_speed_dial")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Find in Page", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = "Find", tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp)) },
+                                    onClick = { showMenu = false; showFindInPage = true },
+                                    modifier = Modifier.testTag("menu_option_find_in_page")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Copy Link", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        clipboardManager.setText(AnnotatedString(activeDisplayUrl))
+                                        Toast.makeText(context, "URL copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("menu_option_copy_link")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Close Page", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showMenu = false; onClose() },
+                                    modifier = Modifier.testTag("menu_option_close")
+                                )
+                            }
                         }
                     }
-                }
                 }
             }
         }
@@ -763,7 +1295,7 @@ fun BrowserScreen(
                         value = findQuery,
                         onValueChange = {
                             findQuery = it
-                            if (it.isNotEmpty()) webViewInstance?.findAllAsync(it) else webViewInstance?.clearMatches()
+                            if (it.isNotEmpty()) activeHolder.webView.findAllAsync(it) else activeHolder.webView.clearMatches()
                         },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -774,385 +1306,51 @@ fun BrowserScreen(
                             innerTextField()
                         }
                     )
-                    IconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(32.dp)) { Text("▲", fontSize = 12.sp, color = appTheme.onSurface) }
-                    IconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(32.dp)) { Text("▼", fontSize = 12.sp, color = appTheme.onSurface) }
+                    IconButton(onClick = { activeHolder.webView.findNext(false) }, modifier = Modifier.size(32.dp)) { Text("▲", fontSize = 12.sp, color = appTheme.onSurface) }
+                    IconButton(onClick = { activeHolder.webView.findNext(true) }, modifier = Modifier.size(32.dp)) { Text("▼", fontSize = 12.sp, color = appTheme.onSurface) }
                     IconButton(
-                        onClick = { showFindInPage = false; findQuery = ""; webViewInstance?.clearMatches() },
+                        onClick = { showFindInPage = false; findQuery = ""; activeHolder.webView.clearMatches() },
                         modifier = Modifier.size(32.dp)
                     ) { Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
                 }
             }
         }
 
-        if (isLoading && progress < 1f) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.5.dp), color = appTheme.primary, trackColor = barBg)
+        if (activeHolder.isLoading && activeHolder.progress < 1f) {
+            LinearProgressIndicator(progress = { activeHolder.progress }, modifier = Modifier.fillMaxWidth().height(2.5.dp), color = appTheme.primary, trackColor = barBg)
         }
 
         Box(modifier = Modifier.fillMaxWidth().weight(1f).background(appTheme.background)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        setBackgroundColor(webViewBgArgb)
-                        SystemWebViewEngine.applySettings(this, runtimeConfig)
-                        settings.setSupportMultipleWindows(false)
-                        settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
-                        lastAppliedConfig.value = runtimeConfig to shouldBlockPopups
-                        lastAppliedBgArgb.value = webViewBgArgb
-
-                        var accumulatedScrollDy = 0
-                        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-                            if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage) {
-                                accumulatedScrollDy = 0
-                                return@setOnScrollChangeListener
-                            }
-                            val dy = scrollY - oldScrollY
-                            if (scrollY <= 12) {
-                                accumulatedScrollDy = 0
-                                if (!latestBarsVisible) onBarsVisibilityChange(true)
-                                return@setOnScrollChangeListener
-                            }
-                            if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
-                                accumulatedScrollDy = 0
-                            }
-                            accumulatedScrollDy += dy
-                            if (accumulatedScrollDy > 36 && scrollY > 48) {
-                                accumulatedScrollDy = 0
-                                if (latestBarsVisible) onBarsVisibilityChange(false)
-                            } else if (accumulatedScrollDy < -28) {
-                                accumulatedScrollDy = 0
-                                if (!latestBarsVisible) onBarsVisibilityChange(true)
-                            }
-                        }
-
-                        setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
-                            val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
-                            val ext = fileName.substringAfterLast('.', "bin").lowercase()
-                            if (dlUrl.startsWith("http://") || dlUrl.startsWith("https://")) {
-                                runCatching {
-                                    val req = DownloadManager.Request(Uri.parse(dlUrl)).apply {
-                                        setMimeType(mimetype)
-                                        addRequestHeader("User-Agent", userAgent)
-                                        setTitle(fileName)
-                                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                        } else {
-                                            setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
-                                        }
-                                    }
-                                    (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
-                                }
-                            }
-                            onDownloadStarted(fileName, dlUrl, contentLength.coerceAtLeast(0L), ext)
-                            Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val reqUri = request?.url ?: return false
-                                val reqUrl = reqUri.toString()
-                                val scheme = reqUri.scheme?.lowercase().orEmpty()
-                                val host = reqUri.host?.lowercase()
-
-                                if (scheme == "http" || scheme == "https") {
-                                    val currentPageUrl = pageUrlHolder.get().orEmpty()
-                                    ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)?.let { decision ->
-                                        onAdBlocked()
-                                        if (decision.category == BlockerCategory.MALWARE) {
-                                            view?.post {
-                                                blockedSecurityTarget = reqUrl to decision
-                                                isLoading = false
-                                                hasPageCommitted = true
-                                            }
-                                        }
-                                        return true
-                                    }
-                                    if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
-                                        ContentBlockerEngine.recordFallbackAdBlocked(
-                                            host = host.orEmpty(),
-                                            pageHost = pageHostHolder.get().orEmpty(),
-                                            rule = "WebViewAdBlocker"
-                                        )
-                                        onAdBlocked()
-                                        return true
-                                    }
-                                    if (latestHttpsOnly && scheme == "http") {
-                                        view?.loadUrl(reqUrl.replaceFirst("http://", "https://"))
-                                        return true
-                                    }
-                                    return false
-                                }
-
-                                if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "view-source" || scheme == "javascript") {
-                                    return false
-                                }
-
-                                if (scheme == "intent") {
-                                    val handled = runCatching {
-                                        val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        if (intent.resolveActivity(ctx.packageManager) != null) {
-                                            ctx.startActivity(intent)
-                                            true
-                                        } else {
-                                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                                            if (!fallbackUrl.isNullOrBlank() &&
-                                                (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
-                                            ) {
-                                                view?.loadUrl(fallbackUrl)
-                                            }
-                                            true
-                                        }
-                                    }.getOrDefault(false)
-                                    if (handled) return true
-                                }
-
-                                runCatching {
-                                    val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    if (intent.resolveActivity(ctx.packageManager) != null) {
-                                        ctx.startActivity(intent)
-                                    }
-                                }
-                                return true
-                            }
-
-                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                val reqUri = request?.url ?: return super.shouldInterceptRequest(view, request)
-                                val reqUrl = reqUri.toString()
-                                val scheme = reqUri.scheme?.lowercase().orEmpty()
-                                if (scheme != "http" && scheme != "https") return super.shouldInterceptRequest(view, request)
-
-                                val host = reqUri.host?.lowercase()
-                                val pageHost = pageHostHolder.get()
-                                val pageUrl = pageUrlHolder.get().orEmpty()
-
-                                if (request.isForMainFrame) {
-                                    ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)?.let { decision ->
-                                        onAdBlocked()
-                                        view?.post {
-                                            blockedSecurityTarget = reqUrl to decision
-                                            isLoading = false
-                                            hasPageCommitted = true
-                                        }
-                                        return ContentBlockerEngine.buildSecurityBlockedHtmlResponse(decision)
-                                    }
-                                }
-
-                                ContentBlockerEngine.shouldInterceptWebResource(request, pageUrl)?.let { blocked ->
-                                    onAdBlocked()
-                                    return blocked
-                                }
-
-                                if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
-                                    ContentBlockerEngine.recordFallbackAdBlocked(
-                                        host = host.orEmpty(),
-                                        pageHost = pageHost.orEmpty(),
-                                        rule = "WebViewAdBlocker"
-                                    )
-                                    onAdBlocked()
-                                    return WebViewAdBlocker.blockedResponse(reqUrl)
-                                }
-
-                                val provider = latestDnsProvider
-                                val customDns = latestCustomDns
-                                val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
-                                if (!host.isNullOrBlank()) {
-                                    if (!usesCustomOrDohDns) {
-                                        if (request.isForMainFrame) {
-                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
-                                                lastReportedHost.set(host)
-                                                onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
-                                            }
-                                        }
-                                    } else if (request.isForMainFrame) {
-                                        val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
-                                            ?: WebViewDnsResolver.resolveHost(host, provider, customDns)
-                                        lastReportedHost.set(host)
-                                        onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
-                                        if (dnsResult.isBlocked) {
-                                            val providerLabel = customDns?.name ?: provider.label
-                                            ContentBlockerEngine.recordDnsBlockedEvent(
-                                                host = host,
-                                                pageHost = pageHost.orEmpty(),
-                                                providerLabel = providerLabel
-                                            )
-                                            onDnsBlocked()
-                                            return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
-                                        }
-                                    } else {
-                                        val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
-                                        if (cached != null) {
-                                            if (lastReportedHost.get() == null) {
-                                                lastReportedHost.set(host)
-                                                onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
-                                            }
-                                            if (cached.isBlocked) {
-                                                ContentBlockerEngine.recordDnsBlockedEvent(
-                                                    host = host,
-                                                    pageHost = pageHost.orEmpty(),
-                                                    providerLabel = customDns?.name ?: provider.label
-                                                )
-                                                onDnsBlocked()
-                                                return WebViewAdBlocker.blockedResponse(reqUrl)
-                                            }
-                                        } else {
-                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
-                                        }
-                                    }
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                isLoading = true
-                                pageError = null
-                                currentCommittedTabId.set(latestActiveTabId)
-                                if (url != null && url != lastCommittedUrlHolder.get()) {
-                                    hasPageCommitted = false
-                                    progress = 0f
-                                    onBarsVisibilityChange(true)
-                                }
-                                url?.let {
-                                    pageUrlHolder.set(it)
-                                    pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
-                                    currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
-                                }
-                            }
-
-                            override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                super.onPageCommitVisible(view, url)
-                                url?.let { lastCommittedUrlHolder.set(it) }
-                                hasPageCommitted = true
-                                val committedId = latestActiveTabId
-                                currentCommittedTabId.set(committedId)
-                                view?.postDelayed({
-                                    captureCurrentPreview(committedId, view)
-                                }, 250L)
-                            }
-
-                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                url?.let {
-                                    pageUrlHolder.set(it)
-                                    pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
-                                    currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                                hasPageCommitted = true
-                                val finishedId = latestActiveTabId
-                                currentCommittedTabId.set(finishedId)
-                                url?.let {
-                                    lastCommittedUrlHolder.set(it)
-                                    pageUrlHolder.set(it)
-                                    pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
-                                    currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
-                                }
-                                view?.title?.let { pageTitle = it }
-                                if (latestAdBlock) {
-                                    view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
-                                }
-                                if (latestForceDark) {
-                                    view?.evaluateJavascript("document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';", null)
-                                }
-                                if (latestReaderMode) {
-                                    view?.evaluateJavascript(READER_MODE_JS, null)
-                                }
-                                captureCurrentPreview(finishedId, view)
-                                view?.postDelayed({
-                                    captureCurrentPreview(finishedId, view)
-                                }, 300L)
-                            }
-
-                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                if (request?.isForMainFrame == true) {
-                                    isLoading = false
-                                    hasPageCommitted = true
-                                    pageError = error?.description?.toString() ?: "Unable to load page"
-                                }
-                            }
-
-                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                handler?.cancel()
-                                isLoading = false
-                                hasPageCommitted = true
-                                pageError = "Secure connection failed (SSL certificate error)"
-                            }
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                progress = newProgress / 100f
-                                if (newProgress >= 35) {
-                                    hasPageCommitted = true
-                                }
-                                if (newProgress == 100) {
-                                    isLoading = false
-                                    hasPageCommitted = true
-                                }
-                            }
-
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                title?.let { pageTitle = it }
-                            }
-
-                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                customFullscreenView = view
-                                customViewCallback = callback
-                            }
-
-                            override fun onHideCustomView() {
-                                customFullscreenView = null
-                                customViewCallback = null
-                            }
-                        }
-
-                        val startUrl = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
-                            "https://" + url.substring(7)
-                        } else {
-                            url
-                        }
-                        lastDispatchedNav.value = navigationTriggerId to startUrl
-                        navigateWebViewSafely(startUrl, this)
-                        webViewInstance = this
+                    FrameLayout(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        attachHolderToFrame(this, activeHolder)
                     }
                 },
-                update = { webView ->
-                    if (lastAppliedBgArgb.value != webViewBgArgb) {
-                        lastAppliedBgArgb.value = webViewBgArgb
-                        webView.setBackgroundColor(webViewBgArgb)
-                    }
-                    val desiredConfigKey = runtimeConfig to shouldBlockPopups
-                    if (lastAppliedConfig.value != desiredConfigKey) {
-                        lastAppliedConfig.value = desiredConfigKey
-                        SystemWebViewEngine.applySettings(webView, runtimeConfig)
-                        webView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
-                    }
+                update = { container ->
+                    attachHolderToFrame(container, activeHolder)
                 }
             )
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = !hasPageCommitted && pageError == null && blockedSecurityTarget == null,
+                visible = !activeHolder.hasPageCommitted && activeHolder.pageError == null && activeHolder.blockedSecurityTarget == null,
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(220)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 WebPageLoadingScreen(
-                    url = currentDisplayUrl,
-                    progress = progress,
+                    url = activeDisplayUrl,
+                    progress = activeHolder.progress,
                     isIncognito = isIncognitoMode
                 )
             }
 
-            blockedSecurityTarget?.let { (unsafeUrl, decision) ->
+            activeHolder.blockedSecurityTarget?.let { (unsafeUrl, decision) ->
                 Surface(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -1191,10 +1389,9 @@ fun BrowserScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
                             onClick = {
-                                blockedSecurityTarget = null
-                                val wv = webViewInstance
-                                if (wv?.canGoBack() == true) {
-                                    wv.goBack()
+                                activeHolder.blockedSecurityTarget = null
+                                if (activeHolder.webView.canGoBack()) {
+                                    activeHolder.webView.goBack()
                                 } else {
                                     onClose()
                                 }
@@ -1213,8 +1410,8 @@ fun BrowserScreen(
                         OutlinedButton(
                             onClick = {
                                 ContentBlockerEngine.allowUnsafeHostForSession(unsafeUrl)
-                                blockedSecurityTarget = null
-                                navigateWebViewSafely(unsafeUrl, webViewInstance)
+                                activeHolder.blockedSecurityTarget = null
+                                navigateWebViewSafely(unsafeUrl, activeHolder)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1226,7 +1423,7 @@ fun BrowserScreen(
                 }
             }
 
-            pageError?.let { errMsg ->
+            activeHolder.pageError?.let { errMsg ->
                 Surface(
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     shape = RoundedCornerShape(18.dp),
@@ -1241,11 +1438,11 @@ fun BrowserScreen(
                         Text(errMsg, fontSize = 12.sp, color = appTheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(onClick = {
-                            pageError = null
-                            hasPageCommitted = false
-                            isLoading = true
-                            progress = 0f
-                            webViewInstance?.reload()
+                            activeHolder.pageError = null
+                            activeHolder.hasPageCommitted = false
+                            activeHolder.isLoading = true
+                            activeHolder.progress = 0f
+                            activeHolder.webView.reload()
                         }) { Text("Retry") }
                     }
                 }
@@ -1279,9 +1476,10 @@ fun BrowserScreen(
                         val resolved = SystemWebViewEngine.formatAddressOrSearch(
                             input = target,
                             engineName = defaultSearchEngine,
-                            httpsOnly = latestHttpsOnly
+                            httpsOnly = effectiveHttpsOnly
                         )
-                        navigateWebViewSafely(resolved, webViewInstance)
+                        activeHolder.lastDispatchedUrl = resolved
+                        navigateWebViewSafely(resolved, activeHolder)
                     }
                 },
                 onInsertSuggestion = { suggestion ->
@@ -1296,6 +1494,62 @@ fun BrowserScreen(
         }
     }
 
+    longPressTarget?.let { target ->
+        WebContextMenuSheet(
+            target = target,
+            desktopMode = desktopMode,
+            readerModeActive = readerModeActive,
+            webViewProfile = webViewProfile,
+            onDismiss = { longPressTarget = null },
+            onOpenInNewTab = { targetUrl, incognito ->
+                if (targetUrl.isNotBlank()) {
+                    onOpenUrlInNewTab(targetUrl, incognito)
+                }
+            },
+            onCopyText = { label, value ->
+                clipboardManager.setText(AnnotatedString(value))
+                Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+            },
+            onShareUrl = { title, shareUrl ->
+                SystemWebViewEngine.sharePageUrl(context, title, shareUrl)
+            },
+            onDownloadUrl = { dlUrl, suggestedExt ->
+                enqueueDownload(dlUrl, activeHolder.webView.settings.userAgentString, null, if (suggestedExt == "jpg") "image/jpeg" else null)
+            },
+            onSearchSelectedText = { query ->
+                val searchUrl = SystemWebViewEngine.buildSearchUrl(query, defaultSearchEngine)
+                onOpenUrlInNewTab(searchUrl, isIncognitoMode)
+            },
+            onReloadPage = {
+                activeHolder.pageError = null
+                activeHolder.webView.reload()
+            },
+            onAddBookmark = {
+                onAddToBookmarks(activePageTitle.ifBlank { activeDisplayUrl }, activeDisplayUrl)
+                Toast.makeText(context, "Added to Bookmarks", Toast.LENGTH_SHORT).show()
+            },
+            onAddSpeedDial = {
+                onAddToSpeedDial(activePageTitle.ifBlank { activeDisplayUrl }, activeDisplayUrl)
+                Toast.makeText(context, "Added to Speed Dial", Toast.LENGTH_SHORT).show()
+            },
+            onToggleDesktop = onToggleDesktopMode,
+            onToggleReader = onToggleReaderMode,
+            onFindInPage = { showFindInPage = true },
+            onOpenProtectionAndProfile = { showProtectionDialog = true },
+            onSaveOfflinePage = {
+                SystemWebViewEngine.saveOfflineArchive(
+                    context = context,
+                    webView = activeHolder.webView,
+                    title = activePageTitle,
+                    url = activeDisplayUrl
+                ) { saved ->
+                    val msg = if (saved != null) "Saved offline: ${saved.title}" else "Unable to save page offline"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
     if (showProtectionDialog) {
         val osDnsStatus = remember(showProtectionDialog) { WebViewDnsResolver.inspectSystemPrivateDns(context) }
         AlertDialog(
@@ -1307,13 +1561,16 @@ fun BrowserScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = if (currentDisplayUrl.startsWith("https://")) "Encrypted HTTPS • ${extractDomain(currentDisplayUrl)}"
-                        else "Not Encrypted (HTTP) • ${extractDomain(currentDisplayUrl)}",
+                        text = if (activeDisplayUrl.startsWith("https://")) "Encrypted HTTPS • ${extractDomain(activeDisplayUrl)}"
+                        else "Not Encrypted (HTTP) • ${extractDomain(activeDisplayUrl)}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (currentDisplayUrl.startsWith("https://")) Color(0xFF10B981) else Color(0xFFD97706)
+                        color = if (activeDisplayUrl.startsWith("https://")) Color(0xFF10B981) else Color(0xFFD97706)
                     )
                     Text(
                         text = "Blocked: Ads ${blockerState.blockedAdsCount} • Trackers ${blockerState.blockedTrackersCount} • Security ${blockerState.blockedMalwareCount} • Pop-ups ${blockerState.blockedPopupsCount}",
@@ -1349,6 +1606,24 @@ fun BrowserScreen(
                     }
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.Tune, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                        Text("WebView Mode (${webViewProfile.label})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WebViewOptimizationProfile.entries.forEach { profile ->
+                            FilterChip(
+                                selected = webViewProfile == profile,
+                                onClick = {
+                                    onWebViewProfileChange(profile)
+                                    Toast.makeText(context, "WebView set to ${profile.label}", Toast.LENGTH_SHORT).show()
+                                },
+                                label = { Text(profile.label, fontSize = 11.sp) },
+                                modifier = Modifier.testTag("dialog_webview_profile_${profile.id}")
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Dns, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
                         val activeLabel = activeCustomDns?.name ?: dnsProvider.label
                         Text("WebView DNS ($activeLabel)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1371,7 +1646,7 @@ fun BrowserScreen(
                                 selected = activeCustomDns?.id == custom.id,
                                 onClick = {
                                     onSelectCustomDns(custom.id)
-                                    webViewInstance?.reload()
+                                    activeHolder.webView.reload()
                                 },
                                 label = { Text(custom.name, fontSize = 11.sp) }
                             )
@@ -1381,7 +1656,7 @@ fun BrowserScreen(
                                 selected = activeCustomDns == null && dnsProvider == provider,
                                 onClick = {
                                     onDnsProviderChange(provider)
-                                    webViewInstance?.reload()
+                                    activeHolder.webView.reload()
                                 },
                                 label = { Text(provider.label.substringBefore(" ("), fontSize = 11.sp) }
                             )

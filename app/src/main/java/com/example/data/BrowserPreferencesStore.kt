@@ -7,6 +7,7 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.SpeedDialItem
 import com.example.ui.BrowserUiState
 import com.example.ui.ThemeMode
+import com.example.webview.WebViewOptimizationProfile
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -48,6 +49,8 @@ object BrowserPreferencesStore {
     private const val KEY_SPEED_DIALS_SEEDED = "speed_dials_seeded"
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
+    private const val KEY_SHOW_TAB_BAR_OVERLAY = "show_tab_bar_overlay"
+    private const val KEY_WEBVIEW_PROFILE = "webview_optimization_profile"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -140,6 +143,9 @@ object BrowserPreferencesStore {
             forceDarkWeb = p.getBoolean(KEY_FORCE_DARK_WEB, current.forceDarkWeb),
             textZoomPercent = p.getInt(KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
             isFullscreen = p.getBoolean(KEY_IS_FULLSCREEN, current.isFullscreen),
+            showTabBarOverlay = p.getBoolean(KEY_SHOW_TAB_BAR_OVERLAY, current.showTabBarOverlay),
+            webViewProfile = p.getString(KEY_WEBVIEW_PROFILE, current.webViewProfile.id)
+                ?.let { WebViewOptimizationProfile.fromId(it) } ?: current.webViewProfile,
             activeToolMenuIds = activeToolMenu,
             availableToolMenuIds = availableToolMenu,
             activeToolbarToolIds = activeToolbar,
@@ -182,6 +188,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_FORCE_DARK_WEB, state.forceDarkWeb)
             putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent)
             putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
+            putBoolean(KEY_SHOW_TAB_BAR_OVERLAY, state.showTabBarOverlay)
+            putString(KEY_WEBVIEW_PROFILE, state.webViewProfile.id)
             putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(state.activeToolMenuIds))
             putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(state.availableToolMenuIds))
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))

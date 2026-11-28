@@ -259,4 +259,89 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_add_custom_button"))
         composeRule.onNodeWithTag("dns_add_custom_button").assertIsDisplayed()
     }
+
+    @Test
+    fun `settings screen supports theme selection javascript toggle and custom adblocker rules`() {
+        var selectedTheme: ThemeMode? = null
+        var jsEnabled: Boolean? = null
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.SYSTEM) {
+                SettingsScreen(
+                    uiState = BrowserUiState(themeMode = ThemeMode.SYSTEM, javaScriptEnabled = true),
+                    onBack = {},
+                    onThemeModeChange = { selectedTheme = it },
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectWallpaper = { _, _ -> },
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = { jsEnabled = it },
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Appearance -> Light / Dark / System theme selection
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_appearance"))
+        composeRule.onNodeWithTag("settings_menu_appearance").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_theme_light").assertIsDisplayed().performClick()
+        assertEquals(ThemeMode.LIGHT, selectedTheme)
+        composeRule.onNodeWithTag("settings_theme_dark").assertIsDisplayed().performClick()
+        assertEquals(ThemeMode.DARK, selectedTheme)
+        composeRule.onNodeWithTag("settings_theme_system").assertIsDisplayed().performClick()
+        assertEquals(ThemeMode.SYSTEM, selectedTheme)
+
+        // Back to folders -> Privacy & Security -> JavaScript Enabled toggle
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
+        composeRule.onNodeWithTag("settings_menu_security").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_privacy_security").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_javascript_enabled"))
+        composeRule.onNodeWithTag("toggle_javascript_enabled").assertIsDisplayed().performClick()
+        assertEquals(false, jsEnabled)
+
+        // Back to folders -> Ads Blocker -> custom filter rules entry point
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
+        composeRule.onNodeWithTag("settings_menu_ads_blocker").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_add_rules_button"))
+        composeRule.onNodeWithTag("blocker_add_rules_button").assertIsDisplayed()
+    }
 }

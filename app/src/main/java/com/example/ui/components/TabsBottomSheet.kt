@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -8,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +54,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.BrowserTab
 import com.example.ui.theme.EightyPercentWhite
 import kotlinx.coroutines.delay
@@ -99,8 +106,14 @@ fun TabsBottomSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
-    tabPreviews: Map<String, Bitmap> = emptyMap()
+    tabPreviews: Map<String, Bitmap> = emptyMap(),
+    showTabBarOverlay: Boolean = false,
+    onToggleTabBarOverlay: () -> Unit = {},
+    onCloseOtherTabs: (String) -> Unit = {},
+    onCloseAllTabs: (Boolean) -> Unit = {}
 ) {
+    BackHandler(onBack = onDismiss)
+
     val activeList = if (isIncognitoMode) incognitoTabs else tabs
     val listState = rememberLazyListState()
     var showTabMenu by remember { mutableStateOf(false) }
@@ -127,12 +140,13 @@ fun TabsBottomSheet(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val panelHeight = maxHeight * 0.40f
+        val panelHeight = (maxHeight * 0.44f).coerceAtLeast(290.dp)
         val cardWidth = if (maxWidth > 100.dp) (maxWidth - 36.dp) / 2.25f else 140.dp
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.28f))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
         )
 
@@ -150,13 +164,66 @@ fun TabsBottomSheet(
             color = panelBgColor,
             tonalElevation = 6.dp
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(top = 8.dp, bottom = 6.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
                         Box(modifier = Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(dragHandleColor))
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val headerText = if (isIncognitoMode) {
+                            "${stringResource(R.string.tabs_incognito_title)} (${activeList.size})"
+                        } else {
+                            "${stringResource(R.string.tabs_sheet_title)} (${activeList.size})"
+                        }
+                        Text(
+                            text = headerText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = iconTintActive,
+                            modifier = Modifier.testTag("tabs_sheet_header_count")
+                        )
+
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onToggleTabBarOverlay() }
+                                .testTag("tabs_sheet_overlay_toggle"),
+                            color = if (showTabBarOverlay) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else pillContainerBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (showTabBarOverlay) MaterialTheme.colorScheme.primary else pillContainerBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ViewAgenda,
+                                    contentDescription = stringResource(R.string.tabs_tab_bar_toggle),
+                                    tint = if (showTabBarOverlay) MaterialTheme.colorScheme.primary else iconTintInactive,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.tabs_tab_bar_toggle),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (showTabBarOverlay) MaterialTheme.colorScheme.primary else iconTintActive
+                                )
+                            }
+                        }
                     }
 
                     val isSingleTab = activeList.size <= 1
@@ -164,22 +231,53 @@ fun TabsBottomSheet(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = if (isSingleTab) Alignment.Center else Alignment.CenterStart
                     ) {
-                        LazyRow(
-                            state = listState,
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isSingleTab) Arrangement.Center else Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp)
-                        ) {
-                            items(activeList, key = { it.id }) { tab ->
-                                TabPosterView(
-                                    tab = tab,
-                                    isSelected = tab.id == activeTabId,
-                                    cardWidth = cardWidth,
-                                    previewBitmap = tabPreviews[tab.id],
-                                    onClick = { onSelectTab(tab.id) },
-                                    onClose = { onCloseTab(tab.id) },
-                                    modifier = Modifier.testTag("tab_poster_${tab.id}")
+                        if (activeList.isEmpty() && isIncognitoMode) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = Color(0xFFCE93D8),
+                                    modifier = Modifier.size(30.dp)
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "No incognito tabs open",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = iconTintActive
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = { onNewTab(true) },
+                                    modifier = Modifier.testTag("tabs_empty_new_incognito_btn")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Open Incognito Tab", fontSize = 12.sp)
+                                }
+                            }
+                        } else {
+                            LazyRow(
+                                state = listState,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (isSingleTab) Arrangement.Center else Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp)
+                            ) {
+                                items(activeList, key = { it.id }) { tab ->
+                                    TabPosterView(
+                                        tab = tab,
+                                        isSelected = tab.id == activeTabId,
+                                        cardWidth = cardWidth,
+                                        previewBitmap = tabPreviews[tab.id],
+                                        onClick = { onSelectTab(tab.id) },
+                                        onClose = { onCloseTab(tab.id) },
+                                        modifier = Modifier.testTag("tab_poster_${tab.id}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -254,7 +352,8 @@ fun TabsBottomSheet(
                                         .clip(CircleShape)
                                         .background(pillContainerBg)
                                         .border(1.dp, pillContainerBorder, CircleShape)
-                                        .clickable { showTabMenu = true },
+                                        .clickable { showTabMenu = true }
+                                        .testTag("tab_menu_more_btn"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(Icons.Filled.MoreVert, contentDescription = "Options", tint = actionBtnTint, modifier = Modifier.size(19.dp))
@@ -269,8 +368,22 @@ fun TabsBottomSheet(
                                         onClick = { showTabMenu = false; onNewTab(true) }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text(if (showTabBarOverlay) "Hide Tab Bar Overlay" else "Show Tab Bar Overlay") },
+                                        onClick = { showTabMenu = false; onToggleTabBarOverlay() }
+                                    )
+                                    if (activeList.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.tabs_close_others)) },
+                                            onClick = { showTabMenu = false; onCloseOtherTabs(activeTabId) }
+                                        )
+                                    }
+                                    DropdownMenuItem(
                                         text = { Text("Close Current Tab") },
                                         onClick = { showTabMenu = false; onCloseTab(activeTabId) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.tabs_close_all)) },
+                                        onClick = { showTabMenu = false; onCloseAllTabs(isIncognitoMode) }
                                     )
                                 }
                             }
@@ -396,19 +509,20 @@ private fun TabPosterView(
 
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
                             .clickable {
                                 coroutineScope.launch {
                                     offsetY.animateTo(-400f, tween(180))
                                     isDismissed = true
                                     onClose()
                                 }
-                            },
+                            }
+                            .testTag("tab_close_${tab.id}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Tab", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Close Tab", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                     }
                 }
 
@@ -470,11 +584,31 @@ private fun WebsitePreview(
                 contentDescription = "${tab.title.ifBlank { domain }} page preview",
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
-                filterQuality = FilterQuality.Low,
+                filterQuality = FilterQuality.Medium,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("tab_preview_image_${tab.id}")
             )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = tab.title.ifBlank { domain },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     } else {
         Box(

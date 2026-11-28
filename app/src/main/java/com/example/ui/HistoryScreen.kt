@@ -102,6 +102,7 @@ fun HistoryScreen(
     onClose: () -> Unit,
     onAddToBookmarks: ((String, String) -> Unit)? = null,
     onAddToSpeedDial: ((String, String) -> Unit)? = null,
+    onDeleteSince: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -323,10 +324,13 @@ fun HistoryScreen(
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                        onDeleteHistory(itemsInGroup.map { it.id }.toSet())
-                                        Toast.makeText(context, "Cleared ${timeGroup.title} history", Toast.LENGTH_SHORT).show()
-                                    }
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onDeleteHistory(itemsInGroup.map { it.id }.toSet())
+                                            Toast.makeText(context, "Cleared ${timeGroup.title} history", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .testTag("history_clear_group_${timeGroup.name.lowercase()}")
                                 ) {
                                     Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(12.dp))
@@ -390,13 +394,18 @@ fun HistoryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Choose the time range of browsing history to remove:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     listOf(
+                        "HOUR" to "Last Hour",
                         "TODAY" to "Last 24 Hours (Today)",
                         "WEEK" to "Last 7 Days",
                         "ALL" to "All Time"
                     ).forEach { (key, label) ->
                         val selected = selectedClearOption == key
                         Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { selectedClearOption = key },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedClearOption = key }
+                                .testTag("history_clear_option_${key.lowercase()}"),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ) {
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -418,13 +427,32 @@ fun HistoryScreen(
                     onClick = {
                         when (selectedClearOption) {
                             "ALL" -> onDeleteHistory(null)
+                            "HOUR" -> {
+                                val cutoff = System.currentTimeMillis() - 3600_000L
+                                if (onDeleteSince != null) {
+                                    onDeleteSince(cutoff)
+                                } else {
+                                    val ids = sortedItems.filter { it.timestamp >= cutoff }.map { it.id }.toSet()
+                                    if (ids.isNotEmpty()) onDeleteHistory(ids)
+                                }
+                            }
                             "TODAY" -> {
                                 val cutoff = System.currentTimeMillis() - 24 * 3600_000L
-                                onDeleteHistory(sortedItems.filter { it.timestamp >= cutoff }.map { it.id }.toSet())
+                                if (onDeleteSince != null) {
+                                    onDeleteSince(cutoff)
+                                } else {
+                                    val ids = sortedItems.filter { it.timestamp >= cutoff }.map { it.id }.toSet()
+                                    if (ids.isNotEmpty()) onDeleteHistory(ids)
+                                }
                             }
                             "WEEK" -> {
                                 val cutoff = System.currentTimeMillis() - 7 * 24 * 3600_000L
-                                onDeleteHistory(sortedItems.filter { it.timestamp >= cutoff }.map { it.id }.toSet())
+                                if (onDeleteSince != null) {
+                                    onDeleteSince(cutoff)
+                                } else {
+                                    val ids = sortedItems.filter { it.timestamp >= cutoff }.map { it.id }.toSet()
+                                    if (ids.isNotEmpty()) onDeleteHistory(ids)
+                                }
                             }
                         }
                         showClearRangeDialog = false
@@ -543,7 +571,7 @@ private fun HistoryItemRow(
                     SquareIconButton(Icons.Filled.Share, "Share", onShareClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f), iconTint = MaterialTheme.colorScheme.primary)
                     SquareIconButton(Icons.Filled.BookmarkAdd, "Bookmark", onBookmarkClick, size = 32.dp, iconSize = 16.dp, bgColor = Color(0xFFD1FAE5), iconTint = Color(0xFF059669))
                     SquareIconButton(Icons.Filled.Speed, "Add to Speed Dial", onSpeedDialClick, size = 32.dp, iconSize = 16.dp, bgColor = Color(0xFFFEF3C7), iconTint = Color(0xFFD97706))
-                    SquareIconButton(Icons.Filled.DeleteOutline, "Delete", onDeleteClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f), iconTint = MaterialTheme.colorScheme.error)
+                    SquareIconButton(Icons.Filled.DeleteOutline, "Delete", onDeleteClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f), iconTint = MaterialTheme.colorScheme.error, testTag = "history_item_delete_${item.id}")
                 }
             }
         }

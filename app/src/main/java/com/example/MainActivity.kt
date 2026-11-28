@@ -20,10 +20,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,18 +53,23 @@ import com.example.ui.components.BottomToolbar
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.TabBarOverlay
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.BrowserTabInstanceRegistry
+import com.example.webview.LocalBrowserInstanceRegistry
 import com.example.webview.SystemWebViewEngine
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: BrowserViewModel by viewModels()
+    private val tabRegistry = BrowserTabInstanceRegistry()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SystemWebViewEngine.warmUpSystemWebView(applicationContext)
         ContentBlockerEngine.init(applicationContext)
         CustomDnsStore.init(applicationContext)
         SearchSettingsStore.init(applicationContext)
@@ -71,6 +80,31 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(uiState.tabs, uiState.incognitoTabs, uiState.lastClosedTab) {
+                val keepIds = uiState.tabs.map { it.id }.toSet() +
+                    uiState.incognitoTabs.map { it.id }.toSet() +
+                    setOfNotNull(uiState.lastClosedTab?.takeIf { !it.isIncognito }?.id)
+                val incogClear = setOfNotNull(uiState.lastClosedTab?.takeIf { it.isIncognito }?.id)
+                tabRegistry.reconcile(
+                    context = applicationContext,
+                    keepTabIds = keepIds,
+                    incognitoClearIds = incogClear
+                )
+            }
+
+            LaunchedEffect(uiState.showTabsSheet, uiState.activeTabId) {
+                if (uiState.showTabsSheet && uiState.activeTabId.isNotBlank()) {
+                    val holder = tabRegistry.get(uiState.activeTabId)
+                    if (holder != null && holder.hasPageCommitted && holder.pageError == null) {
+                        SystemWebViewEngine.captureTabPreviewBitmap(holder.webView)?.let { bmp ->
+                            viewModel.updateTabPreview(uiState.activeTabId, bmp)
+                        }
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalBrowserInstanceRegistry provides tabRegistry) {
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK, ThemeMode.AMOLED -> true
@@ -241,7 +275,9 @@ class MainActivity : ComponentActivity() {
                             viewModel.closeSettingsScreen()
                             viewModel.openPrivacyDashboardScreen()
                         },
-                        onResetPrivacyStats = { viewModel.resetPrivacyStats() }
+                        onResetPrivacyStats = { viewModel.resetPrivacyStats() },
+                        onToggleTabBarOverlay = { viewModel.setTabBarOverlay(it) },
+                        onSelectWebViewProfile = { viewModel.setWebViewProfile(it) }
                     )
 
                     uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -272,7 +308,8 @@ class MainActivity : ComponentActivity() {
                         onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                         onAddToSpeedDial = { title, url ->
                             viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
-                        }
+                        },
+                        onDeleteSince = { viewModel.deleteHistorySince(it) }
                     )
 
                     uiState.showDownloadScreen -> DownloadScreen(
@@ -328,18 +365,34 @@ class MainActivity : ComponentActivity() {
                                         shrinkVertically(tween(barAnimMs), shrinkTowards = Alignment.Bottom) +
                                         fadeOut(tween(barAnimMs))
                                 ) {
-                                    BottomToolbar(
-                                        canGoBack = uiState.canGoBack,
-                                        canGoForward = uiState.canGoForward,
-                                        tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
-                                        onBackClick = { viewModel.goBack() },
-                                        onForwardClick = { viewModel.goForward() },
-                                        onHomeClick = { viewModel.goHome() },
-                                        onTabsClick = { viewModel.toggleTabsSheet() },
-                                        onMenuClick = { viewModel.openMenuSheet() },
-                                        toolbarToolIds = uiState.activeToolbarToolIds,
-                                        onToolAction = ::handleToolAction
-                                    )
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        AnimatedVisibility(visible = uiState.showTabBarOverlay) {
+                                            TabBarOverlay(
+                                                tabs = uiState.tabs,
+                                                incognitoTabs = uiState.incognitoTabs,
+                                                isIncognitoMode = uiState.isIncognitoMode,
+                                                activeTabId = uiState.activeTabId,
+                                                onSelectTab = { viewModel.selectTab(it) },
+                                                onCloseTab = { viewModel.closeTab(it) },
+                                                onNewTab = { viewModel.addNewTab(it) },
+                                                onToggleIncognito = { viewModel.setIncognitoMode(it) },
+                                                onOpenTabsSheet = { viewModel.openTabsSheet() },
+                                                onDismissOverlay = { viewModel.setTabBarOverlay(false) }
+                                            )
+                                        }
+                                        BottomToolbar(
+                                            canGoBack = uiState.canGoBack,
+                                            canGoForward = uiState.canGoForward,
+                                            tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                            onBackClick = { viewModel.goBack() },
+                                            onForwardClick = { viewModel.goForward() },
+                                            onHomeClick = { viewModel.goHome() },
+                                            onTabsClick = { viewModel.toggleTabsSheet() },
+                                            onMenuClick = { viewModel.openMenuSheet() },
+                                            toolbarToolIds = uiState.activeToolbarToolIds,
+                                            onToolAction = ::handleToolAction
+                                        )
+                                    }
                                 }
                             }
                         ) { innerPadding ->
@@ -408,7 +461,18 @@ class MainActivity : ComponentActivity() {
                                             searchSuggestions = uiState.searchSuggestions,
                                             onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
                                             onClearSuggestions = { viewModel.clearSearchSuggestions() },
-                                            onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() }
+                                            onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
+                                            tabNavToken = uiState.tabNavTriggers[uiState.activeTabId] ?: 0L,
+                                            webViewProfile = uiState.webViewProfile,
+                                            onWebViewProfileChange = { viewModel.setWebViewProfile(it) },
+                                            onTabNavigationUpdate = { tabId, u, t, canBack, canFwd, record ->
+                                                viewModel.onTabPageNavigated(tabId, u, t, canBack, canFwd, record)
+                                            },
+                                            onOpenUrlInNewTab = { targetUrl, incognito ->
+                                                viewModel.openUrlInNewTab(targetUrl, isIncognito = incognito)
+                                            },
+                                            onToggleDesktopMode = { viewModel.toggleDesktopMode() },
+                                            onToggleReaderMode = { viewModel.toggleReaderMode() }
                                         )
                                     } else {
                                         HomeScreen(
@@ -453,6 +517,10 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { viewModel.closeTabsSheet() },
                                         isDarkTheme = isDarkTheme,
                                         tabPreviews = uiState.tabPreviews,
+                                        showTabBarOverlay = uiState.showTabBarOverlay,
+                                        onToggleTabBarOverlay = { viewModel.toggleTabBarOverlay() },
+                                        onCloseOtherTabs = { viewModel.closeOtherTabs(it) },
+                                        onCloseAllTabs = { viewModel.closeAllTabs(it) },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -505,11 +573,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            }
         }
     }
 
     override fun onStop() {
         super.onStop()
         viewModel.flushPersistence()
+    }
+
+    override fun onDestroy() {
+        tabRegistry.destroyAll(this)
+        super.onDestroy()
     }
 }

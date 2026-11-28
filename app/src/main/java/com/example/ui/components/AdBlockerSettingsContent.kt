@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -49,10 +51,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,7 +104,8 @@ fun LazyListScope.adBlockerSettingsItems(
     onToggleUseAllFilterLists: (Boolean) -> Unit = {},
     onImportCustomFilterList: (Uri, BlockerCategory) -> Unit = { _, _ -> },
     onToggleCustomFilterList: (String, Boolean) -> Unit = { _, _ -> },
-    onRemoveCustomFilterList: (String) -> Unit = {}
+    onRemoveCustomFilterList: (String) -> Unit = {},
+    onAddCustomFilterRules: ((name: String, content: String, category: BlockerCategory) -> Unit)? = null
 ) {
     // 0. Shield Overview & Live Filter Sync Card
     item {
@@ -298,6 +304,7 @@ fun LazyListScope.adBlockerSettingsItems(
             onImportCustomFilterList = onImportCustomFilterList,
             onToggleCustomFilterList = onToggleCustomFilterList,
             onRemoveCustomFilterList = onRemoveCustomFilterList,
+            onAddCustomFilterRules = onAddCustomFilterRules,
             cardBgColor = cardBgColor,
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
@@ -951,6 +958,7 @@ private fun UploadedFilterListsCard(
     onImportCustomFilterList: (Uri, BlockerCategory) -> Unit,
     onToggleCustomFilterList: (String, Boolean) -> Unit,
     onRemoveCustomFilterList: (String) -> Unit,
+    onAddCustomFilterRules: ((name: String, content: String, category: BlockerCategory) -> Unit)?,
     cardBgColor: Color,
     cardBorderColor: Color,
     badgeBgColor: Color,
@@ -959,6 +967,9 @@ private fun UploadedFilterListsCard(
     secondaryTextColor: Color
 ) {
     var selectedCategory by remember { mutableStateOf(BlockerCategory.ADS) }
+    var showAddRulesDialog by remember { mutableStateOf(false) }
+    var customListName by remember { mutableStateOf("") }
+    var customRulesText by remember { mutableStateOf("") }
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -1031,6 +1042,30 @@ private fun UploadedFilterListsCard(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+
+            if (onAddCustomFilterRules != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showAddRulesDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("blocker_add_rules_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Paste Custom Filter Rules",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Paste Filter Rules / Domains",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -1107,5 +1142,67 @@ private fun UploadedFilterListsCard(
                 }
             }
         }
+    }
+
+    if (showAddRulesDialog && onAddCustomFilterRules != null) {
+        AlertDialog(
+            onDismissRequest = { showAddRulesDialog = false },
+            title = {
+                Text(
+                    text = "Add Custom Filter Rules",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customListName,
+                        onValueChange = { customListName = it },
+                        label = { Text("List Name") },
+                        placeholder = { Text("My AdBlock Rules") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("blocker_custom_name_input")
+                    )
+                    OutlinedTextField(
+                        value = customRulesText,
+                        onValueChange = { customRulesText = it },
+                        label = { Text("Filter Rules or Domains") },
+                        placeholder = { Text("||ads.example.com^\n0.0.0.0 tracker.example.net") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("blocker_custom_rules_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (customRulesText.isNotBlank()) {
+                            onAddCustomFilterRules(
+                                customListName.ifBlank { "Custom ${selectedCategory.label}" },
+                                customRulesText,
+                                selectedCategory
+                            )
+                            customListName = ""
+                            customRulesText = ""
+                            showAddRulesDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("blocker_custom_save_button")
+                ) {
+                    Text(stringResource(R.string.dialog_save), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddRulesDialog = false }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
     }
 }

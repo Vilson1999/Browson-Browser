@@ -97,4 +97,23 @@ class RoomHistoryManagerTest {
         assertEquals(initialCount, viewModel.uiState.value.historyItems.size)
         assertTrue(viewModel.uiState.value.historyItems.none { it.url == "https://private.example.com" })
     }
+
+    @Test
+    fun `deleteSince and deleteByUrl clear matching Room entries while ignoring blank and script urls`() = runBlocking {
+        repository.recordVisit(url = "about:blank", title = "Blank", timestamp = 500L)
+        repository.recordVisit(url = "javascript:void(0)", title = "JS", timestamp = 600L)
+        assertEquals(0, repository.getCount())
+
+        repository.recordVisit(url = "https://old.example.com", title = "Old", timestamp = 1000L)
+        repository.recordVisit(url = "https://recent.example.com", title = "Recent", timestamp = 5000L)
+        repository.recordVisit(url = "https://newest.example.com", title = "Newest", timestamp = 9000L)
+
+        repository.deleteSince(5000L)
+        val remainingAfterRange = repository.allHistory.first()
+        assertEquals(1, remainingAfterRange.size)
+        assertEquals("https://old.example.com", remainingAfterRange[0].url)
+
+        repository.deleteByUrl("https://old.example.com")
+        assertEquals(0, repository.getCount())
+    }
 }
