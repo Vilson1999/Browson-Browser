@@ -109,6 +109,9 @@ data class BrowserUiState(
     val adBlockEnabled: Boolean = true,
     val forceDarkWeb: Boolean = false,
     val textZoomPercent: Int = 100,
+    val webZoomPercent: Int = 100,
+    val pinchToZoomEnabled: Boolean = true,
+    val zoomControlsRequested: Boolean = false,
     val isFullscreen: Boolean = false,
     val findInPageRequested: Boolean = false,
     val readerModeActive: Boolean = false,
@@ -1301,8 +1304,47 @@ class BrowserViewModel(
     }
 
     fun setTextZoomPercent(percent: Int) {
-        _uiState.update { it.copy(textZoomPercent = percent) }
+        _uiState.update { it.copy(textZoomPercent = percent.coerceIn(50, 250)) }
         persistSettings()
+    }
+
+    fun setWebZoomPercent(percent: Int) {
+        _uiState.update { it.copy(webZoomPercent = percent.coerceIn(50, 200)) }
+        persistSettings()
+    }
+
+    fun zoomInWebPage() {
+        setWebZoomPercent((_uiState.value.webZoomPercent + 10).coerceAtMost(200))
+    }
+
+    fun zoomOutWebPage() {
+        setWebZoomPercent((_uiState.value.webZoomPercent - 10).coerceAtLeast(50))
+    }
+
+    fun resetWebZoom() {
+        setWebZoomPercent(100)
+    }
+
+    fun setPinchToZoomEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(pinchToZoomEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun requestZoomControls(show: Boolean = true) {
+        _uiState.update { it.copy(zoomControlsRequested = show) }
+    }
+
+    fun saveAllStateOnExit() {
+        val state = _uiState.value
+        BrowserPreferencesStore.saveSettings(state)
+        BrowserPreferencesStore.saveSpeedDials(state.speedDials)
+        BrowserPreferencesStore.saveNormalTabs(
+            tabs = state.tabs,
+            activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
+        )
+        SearchSettingsStore.setSuggestionsEnabled(state.searchSuggestionsEnabled)
+        CustomDnsStore.saveProvider(state.dnsProvider)
+        CustomDnsStore.saveActiveCustomId(state.activeCustomDnsId)
     }
 
     fun toggleFullscreen() {
@@ -1458,6 +1500,8 @@ class BrowserViewModel(
                 httpsOnlyMode = false,
                 forceDarkWeb = false,
                 textZoomPercent = 100,
+                webZoomPercent = 100,
+                pinchToZoomEnabled = true,
                 isFullscreen = false,
                 activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
                 availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,

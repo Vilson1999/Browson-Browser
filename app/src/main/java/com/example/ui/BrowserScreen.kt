@@ -26,7 +26,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -71,10 +76,14 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,6 +115,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
@@ -173,6 +184,12 @@ fun BrowserScreen(
     forceDarkWeb: Boolean = false,
     readerModeActive: Boolean = false,
     textZoomPercent: Int = 100,
+    webZoomPercent: Int = 100,
+    pinchToZoomEnabled: Boolean = true,
+    onWebZoomChange: (Int) -> Unit = {},
+    zoomControlsRequested: Boolean = false,
+    onZoomControlsHandled: () -> Unit = {},
+    onOpenZoomSettings: () -> Unit = {},
     isFullscreen: Boolean = false,
     findInPageRequested: Boolean = false,
     onFindInPageHandled: () -> Unit = {},
@@ -219,6 +236,9 @@ fun BrowserScreen(
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestReaderMode by rememberUpdatedState(readerModeActive)
+    val latestDesktopMode by rememberUpdatedState(desktopMode)
+    val latestWebZoomPercent by rememberUpdatedState(webZoomPercent)
+    val latestPinchToZoom by rememberUpdatedState(pinchToZoomEnabled)
     val latestHideBarsOnScroll by rememberUpdatedState(hideBarsOnScroll)
     val latestBarsVisible by rememberUpdatedState(areBarsVisible)
 
@@ -233,6 +253,7 @@ fun BrowserScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showProtectionDialog by remember { mutableStateOf(false) }
     var showFindInPage by remember { mutableStateOf(false) }
+    var showZoomBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var isEditingUrl by remember { mutableStateOf(false) }
     var editedUrlText by remember { mutableStateOf(url) }
@@ -245,6 +266,7 @@ fun BrowserScreen(
     val lastCommittedUrlHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
     val latestShowFindInPage by rememberUpdatedState(showFindInPage)
+    val latestShowZoomBar by rememberUpdatedState(showZoomBar)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
@@ -270,6 +292,8 @@ fun BrowserScreen(
         blockThirdPartyCookies = blockThirdPartyCookies,
         safeBrowsingEnabled = safeBrowsingEnabled,
         isIncognito = isIncognitoMode,
+        forceEnableZoom = pinchToZoomEnabled,
+        webZoomPercent = webZoomPercent,
         httpsOnlyMode = httpsOnlyMode,
         allowFileAccess = false
     )
@@ -418,6 +442,21 @@ fun BrowserScreen(
         }
     }
 
+    LaunchedEffect(zoomControlsRequested) {
+        if (zoomControlsRequested) {
+            showZoomBar = true
+            onZoomControlsHandled()
+        }
+    }
+
+    LaunchedEffect(webZoomPercent, pinchToZoomEnabled) {
+        val wv = webViewInstance ?: return@LaunchedEffect
+        wv.evaluateJavascript(
+            SystemWebViewEngine.buildWebZoomJs(webZoomPercent, pinchToZoomEnabled),
+            null
+        )
+    }
+
     LaunchedEffect(clearCacheTrigger) {
         if (clearCacheTrigger > 0) {
             webViewInstance?.clearCache(true)
@@ -461,6 +500,9 @@ fun BrowserScreen(
                 isEditingUrl = false
                 onClearSuggestions()
             }
+            showZoomBar -> {
+                showZoomBar = false
+            }
             showFindInPage -> {
                 showFindInPage = false
                 webViewInstance?.clearMatches()
@@ -496,7 +538,7 @@ fun BrowserScreen(
         label = "classicBarHeight"
     )
 
-    val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage)
+    val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
 
     Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
         if (!isFullscreen) {
@@ -728,6 +770,12 @@ fun BrowserScreen(
                                 modifier = Modifier.testTag("menu_option_find_in_page")
                             )
                             DropdownMenuItem(
+                                text = { Text("Zoom ($webZoomPercent%)", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Filled.ZoomIn, contentDescription = "Webpage Zoom", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                onClick = { showMenu = false; showZoomBar = !showZoomBar },
+                                modifier = Modifier.testTag("menu_option_zoom")
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Copy Link", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -784,6 +832,87 @@ fun BrowserScreen(
             }
         }
 
+        AnimatedVisibility(visible = showZoomBar, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("browser_zoom_bar"),
+                color = barBg,
+                border = BorderStroke(1.dp, barBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                        Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { onWebZoomChange((webZoomPercent - 10).coerceAtLeast(50)) },
+                            enabled = webZoomPercent > 50,
+                            modifier = Modifier.size(48.dp).testTag("browser_zoom_out_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ZoomOut,
+                                contentDescription = "Zoom Out",
+                                tint = if (webZoomPercent > 50) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = appTheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onWebZoomChange(100) }
+                                .testTag("browser_zoom_reset_btn")
+                        ) {
+                            Text(
+                                text = "$webZoomPercent%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onWebZoomChange((webZoomPercent + 10).coerceAtMost(200)) },
+                            enabled = webZoomPercent < 200,
+                            modifier = Modifier.size(48.dp).testTag("browser_zoom_in_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ZoomIn,
+                                contentDescription = "Zoom In",
+                                tint = if (webZoomPercent < 200) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                showZoomBar = false
+                                onOpenZoomSettings()
+                            },
+                            modifier = Modifier.size(40.dp).testTag("browser_zoom_settings_btn")
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { showZoomBar = false },
+                            modifier = Modifier.size(40.dp).testTag("browser_zoom_close_btn")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
         if (isLoading && progress < 1f) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.5.dp), color = appTheme.primary, trackColor = barBg)
         }
@@ -802,7 +931,7 @@ fun BrowserScreen(
 
                         var accumulatedScrollDy = 0
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-                            if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage) {
+                            if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage || latestShowZoomBar) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
@@ -1030,6 +1159,13 @@ fun BrowserScreen(
                                 hasPageCommitted = true
                                 val committedId = latestActiveTabId
                                 currentCommittedTabId.set(committedId)
+                                view?.evaluateJavascript(
+                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                    null
+                                )
+                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                }
                                 view?.postDelayed({
                                     captureCurrentPreview(committedId, view)
                                 }, 250L)
@@ -1041,6 +1177,13 @@ fun BrowserScreen(
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                }
+                                view?.evaluateJavascript(
+                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                    null
+                                )
+                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
                                 }
                             }
 
@@ -1065,6 +1208,13 @@ fun BrowserScreen(
                                 }
                                 if (latestReaderMode) {
                                     view?.evaluateJavascript(READER_MODE_JS, null)
+                                }
+                                view?.evaluateJavascript(
+                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                    null
+                                )
+                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
                                 }
                                 captureCurrentPreview(finishedId, view)
                                 view?.postDelayed({
@@ -1415,96 +1565,211 @@ private fun WebPageLoadingScreen(
 ) {
     val appTheme = LocalAppTheme.current
     val domain = remember(url) { extractDomain(url).ifBlank { url } }
+    val baseTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.08f else 0.07f)
+    val highlightTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.16f else 0.14f)
 
-    Box(
+    val shimmerOffset = if (appTheme.animationScale > 0f) {
+        val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
+        val duration = (1250 / appTheme.animationScale.coerceAtLeast(0.25f)).toInt().coerceIn(700, 2200)
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1200f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = duration, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shimmer_x"
+        )
+        animated
+    } else {
+        0f
+    }
+
+    val skeletonBrush = if (appTheme.animationScale > 0f) {
+        Brush.linearGradient(
+            colors = listOf(baseTint, highlightTint, baseTint),
+            start = Offset(shimmerOffset - 360f, 0f),
+            end = Offset(shimmerOffset, 260f)
+        )
+    } else {
+        SolidColor(baseTint)
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(appTheme.background)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("webview_loading_overlay"),
-        contentAlignment = Alignment.Center
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        // Top loading context pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(68.dp)) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(68.dp),
-                    color = appTheme.primary,
-                    trackColor = appTheme.primary.copy(alpha = 0.14f),
-                    strokeWidth = 3.5.dp
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = appTheme.cardBg,
-                    border = BorderStroke(1.dp, appTheme.cardBorder),
-                    modifier = Modifier.size(48.dp)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = appTheme.cardBg,
+                border = BorderStroke(1.dp, appTheme.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isIncognito) Icons.Filled.Shield else Icons.Filled.Language,
-                            contentDescription = "Loading page",
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isIncognito) Icons.Filled.Shield else Icons.Filled.Language,
+                        contentDescription = "Loading page",
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = domain.ifBlank { "Loading page" },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 190.dp)
+                    )
                 }
             }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
             Text(
-                text = domain.ifBlank { "Loading page" },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = appTheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = url.ifBlank { "Connecting..." },
-                fontSize = 12.sp,
-                color = appTheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            if (progress > 0.05f) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = appTheme.primary,
-                    trackColor = appTheme.primary.copy(alpha = 0.16f)
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = appTheme.primary,
-                    trackColor = appTheme.primary.copy(alpha = 0.16f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = if (progress > 0.05f) "Loading ${(progress * 100).toInt()}%" else "Connecting...",
+                text = if (progress > 0.05f) "${(progress * 100).toInt()}%" else "Connecting...",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurfaceVariant
             )
+        }
+
+        // Hero media skeleton
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(skeletonBrush)
+        )
+
+        // Headline & metadata skeleton
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(skeletonBrush)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.64f)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(skeletonBrush)
+            )
+        }
+
+        // Channel / author & action chips skeleton row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(skeletonBrush)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(skeletonBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.32f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(skeletonBrush)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(74.dp)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(skeletonBrush)
+            )
+        }
+
+        // Action pills row skeleton
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            repeat(4) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(skeletonBrush)
+                )
+            }
+        }
+
+        // Feed / related item skeleton cards
+        repeat(3) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(118.dp)
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(skeletonBrush)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.95f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(skeletonBrush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(skeletonBrush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(skeletonBrush)
+                    )
+                }
+            }
         }
     }
 }

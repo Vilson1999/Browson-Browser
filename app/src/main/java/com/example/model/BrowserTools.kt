@@ -49,7 +49,7 @@ object BrowserToolCatalog {
         BrowserTool("reader", Icons.Filled.MenuBook, "Reader mode"),
         BrowserTool("print", Icons.Filled.Print, "Save as PDF"),
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
-        BrowserTool("zoom", Icons.Filled.ZoomIn, "Text zoom"),
+        BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),

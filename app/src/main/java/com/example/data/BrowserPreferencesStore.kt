@@ -37,6 +37,8 @@ object BrowserPreferencesStore {
     private const val KEY_HTTPS_ONLY_MODE = "https_only_mode"
     private const val KEY_FORCE_DARK_WEB = "force_dark_web"
     private const val KEY_TEXT_ZOOM_PERCENT = "text_zoom_percent"
+    private const val KEY_WEB_ZOOM_PERCENT = "web_zoom_percent"
+    private const val KEY_PINCH_TO_ZOOM_ENABLED = "pinch_to_zoom_enabled"
     private const val KEY_IS_FULLSCREEN = "is_fullscreen"
     private const val KEY_ACTIVE_TOOL_MENU_IDS = "active_tool_menu_ids"
     private const val KEY_AVAILABLE_TOOL_MENU_IDS = "available_tool_menu_ids"
@@ -132,6 +134,8 @@ object BrowserPreferencesStore {
             httpsOnlyMode = p.getBoolean(KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
             forceDarkWeb = p.getBoolean(KEY_FORCE_DARK_WEB, current.forceDarkWeb),
             textZoomPercent = p.getInt(KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
+            webZoomPercent = p.getInt(KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(50, 200),
+            pinchToZoomEnabled = p.getBoolean(KEY_PINCH_TO_ZOOM_ENABLED, current.pinchToZoomEnabled),
             isFullscreen = p.getBoolean(KEY_IS_FULLSCREEN, current.isFullscreen),
             activeToolMenuIds = activeToolMenu,
             availableToolMenuIds = availableToolMenu,
@@ -174,6 +178,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_HTTPS_ONLY_MODE, state.httpsOnlyMode)
             putBoolean(KEY_FORCE_DARK_WEB, state.forceDarkWeb)
             putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent)
+            putInt(KEY_WEB_ZOOM_PERCENT, state.webZoomPercent.coerceIn(50, 200))
+            putBoolean(KEY_PINCH_TO_ZOOM_ENABLED, state.pinchToZoomEnabled)
             putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
             putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(state.activeToolMenuIds))
             putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(state.availableToolMenuIds))

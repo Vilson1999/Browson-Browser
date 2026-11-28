@@ -19,6 +19,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -72,6 +76,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -129,10 +135,11 @@ enum class SettingsMenuPage(val titleResId: Int) {
     DNS(R.string.settings_dns),
     PRIVACY_SECURITY(R.string.settings_security),
     BROWSER_CONTROLS(R.string.settings_accessibility),
+    WEBPAGE_ZOOM(R.string.settings_webpage_zoom),
     DEVELOPER_ABOUT(R.string.settings_about)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: BrowserUiState,
@@ -173,6 +180,8 @@ fun SettingsScreen(
     onToggleHttpsOnly: (Boolean) -> Unit,
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onTextZoomChange: (Int) -> Unit,
+    onWebZoomChange: (Int) -> Unit = {},
+    onTogglePinchToZoom: (Boolean) -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onClearBrowsingData: () -> Unit,
     onResetAllSettings: () -> Unit,
@@ -266,6 +275,7 @@ fun SettingsScreen(
                     item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
                     item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
                     item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_webpage_zoom), Icons.Filled.ZoomIn, { currentSubPage = SettingsMenuPage.WEBPAGE_ZOOM }, "settings_menu_webpage_zoom", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_about), Icons.Filled.Info, { currentSubPage = SettingsMenuPage.DEVELOPER_ABOUT }, "settings_menu_about", badgeBgColor) }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
@@ -838,6 +848,211 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         listOf(75, 100, 125, 150).forEach { zoom ->
+                                            FilterChip(
+                                                selected = uiState.textZoomPercent == zoom,
+                                                onClick = { onTextZoomChange(zoom) },
+                                                label = { Text("$zoom%", fontSize = 11.sp) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.2f),
+                                                    selectedLabelColor = appTheme.primary
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsMenuPage.WEBPAGE_ZOOM -> {
+                            item {
+                                SettingsOptionGroupCard("Webpage Zoom In / Out") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Default Page Zoom", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                                            Text("Scales entire webpage layout, images & text", fontSize = 11.sp, color = appTheme.onSurfaceVariant)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = appTheme.primary.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "${uiState.webZoomPercent}%",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = appTheme.primary,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    .testTag("settings_web_zoom_value")
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = badgeBgColor,
+                                            border = BorderStroke(1.dp, appTheme.cardBorder),
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            IconButton(
+                                                onClick = { onWebZoomChange((uiState.webZoomPercent - 10).coerceAtLeast(50)) },
+                                                enabled = uiState.webZoomPercent > 50,
+                                                modifier = Modifier.testTag("settings_zoom_out_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ZoomOut,
+                                                    contentDescription = stringResource(R.string.zoom_out),
+                                                    tint = if (uiState.webZoomPercent > 50) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                )
+                                            }
+                                        }
+                                        Slider(
+                                            value = uiState.webZoomPercent.toFloat(),
+                                            onValueChange = { raw ->
+                                                val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(50, 200)
+                                                onWebZoomChange(snapped)
+                                            },
+                                            valueRange = 50f..200f,
+                                            modifier = Modifier.weight(1f).testTag("settings_zoom_slider"),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = appTheme.primary,
+                                                activeTrackColor = appTheme.primary,
+                                                inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f)
+                                            )
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = badgeBgColor,
+                                            border = BorderStroke(1.dp, appTheme.cardBorder),
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            IconButton(
+                                                onClick = { onWebZoomChange((uiState.webZoomPercent + 10).coerceAtMost(200)) },
+                                                enabled = uiState.webZoomPercent < 200,
+                                                modifier = Modifier.testTag("settings_zoom_in_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ZoomIn,
+                                                    contentDescription = stringResource(R.string.zoom_in),
+                                                    tint = if (uiState.webZoomPercent < 200) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(75, 90, 100, 115, 125, 150, 175, 200).forEach { zoom ->
+                                            FilterChip(
+                                                selected = uiState.webZoomPercent == zoom,
+                                                onClick = { onWebZoomChange(zoom) },
+                                                label = { Text("$zoom%", fontSize = 11.sp) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.2f),
+                                                    selectedLabelColor = appTheme.primary
+                                                ),
+                                                modifier = Modifier.testTag("settings_zoom_chip_$zoom")
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = appTheme.background,
+                                        border = BorderStroke(1.dp, appTheme.cardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val previewScale = (uiState.webZoomPercent / 100f).coerceIn(0.5f, 2.0f)
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = "Live Preview (${uiState.webZoomPercent}%)",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = appTheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Article Headline",
+                                                fontSize = (14f * previewScale).coerceIn(9f, 26f).sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = appTheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Webpage content, cards, and media scale smoothly at ${uiState.webZoomPercent}%.",
+                                                fontSize = (11.5f * previewScale).coerceIn(8f, 22f).sp,
+                                                color = appTheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (uiState.webZoomPercent != 100) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onWebZoomChange(100) }
+                                                    .testTag("settings_zoom_reset_btn")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.zoom_reset), tint = appTheme.primary, modifier = Modifier.size(14.dp))
+                                                    Text("Reset to 100%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Pinch & Gesture Zoom") {
+                                    SettingToggleRow(
+                                        title = stringResource(R.string.zoom_pinch_title),
+                                        checked = uiState.pinchToZoomEnabled,
+                                        onCheckedChange = onTogglePinchToZoom,
+                                        modifier = Modifier.testTag("toggle_pinch_to_zoom")
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.zoom_pinch_desc),
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Text-Only Scaling") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Text Font Size", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
+                                        Text("${uiState.textZoomPercent}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = appTheme.primary)
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(75, 100, 125, 150, 175, 200).forEach { zoom ->
                                             FilterChip(
                                                 selected = uiState.textZoomPercent == zoom,
                                                 onClick = { onTextZoomChange(zoom) },

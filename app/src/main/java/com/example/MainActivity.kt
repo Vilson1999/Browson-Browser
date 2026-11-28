@@ -128,13 +128,11 @@ class MainActivity : ComponentActivity() {
                         else Toast.makeText(this, "Open an article to use Reader mode", Toast.LENGTH_SHORT).show()
                     }
                     "zoom" -> {
-                        val nextZoom = when (uiState.textZoomPercent) {
-                            100 -> 125
-                            125 -> 150
-                            else -> 100
+                        if (uiState.isViewingWeb) {
+                            viewModel.requestZoomControls(true)
+                        } else {
+                            viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM)
                         }
-                        viewModel.setTextZoomPercent(nextZoom)
-                        Toast.makeText(this, "Text zoom: $nextZoom%", Toast.LENGTH_SHORT).show()
                     }
                     "cookie" -> {
                         viewModel.setBlockThirdPartyCookies(!uiState.blockThirdPartyCookies)
@@ -232,6 +230,8 @@ class MainActivity : ComponentActivity() {
                         onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
                         onToggleForceDarkWeb = { viewModel.setForceDarkWeb(it) },
                         onTextZoomChange = { viewModel.setTextZoomPercent(it) },
+                        onWebZoomChange = { viewModel.setWebZoomPercent(it) },
+                        onTogglePinchToZoom = { viewModel.setPinchToZoomEnabled(it) },
                         onToggleFullscreen = { viewModel.toggleFullscreen() },
                         onClearBrowsingData = { viewModel.clearBrowsingData() },
                         onResetAllSettings = {
@@ -376,6 +376,12 @@ class MainActivity : ComponentActivity() {
                                             forceDarkWeb = uiState.forceDarkWeb,
                                             readerModeActive = uiState.readerModeActive,
                                             textZoomPercent = uiState.textZoomPercent,
+                                            webZoomPercent = uiState.webZoomPercent,
+                                            pinchToZoomEnabled = uiState.pinchToZoomEnabled,
+                                            onWebZoomChange = { viewModel.setWebZoomPercent(it) },
+                                            zoomControlsRequested = uiState.zoomControlsRequested,
+                                            onZoomControlsHandled = { viewModel.requestZoomControls(false) },
+                                            onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
                                             isFullscreen = uiState.isFullscreen,
                                             findInPageRequested = uiState.findInPageRequested,
                                             onFindInPageHandled = { viewModel.requestFindInPage(false) },
@@ -511,5 +517,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        viewModel.saveAllStateOnExit()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.saveAllStateOnExit()
+    }
+
+    override fun onDestroy() {
+        viewModel.saveAllStateOnExit()
+        super.onDestroy()
     }
 }

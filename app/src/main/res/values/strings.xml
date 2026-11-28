@@ -134,4 +134,11 @@
     <string name="privacy_dashboard_reset_stats">Reset Stats</string>
     <string name="privacy_dashboard_live_activity">Live Protection Activity</string>
     <string name="privacy_dashboard_no_events">No blocked requests recorded yet. Browse any site to inspect blocked ads, trackers, pop-ups &amp; DNS sinkholes in real time.</string>
+    <string name="settings_webpage_zoom">Webpage Zoom</string>
+    <string name="settings_webpage_zoom_desc">Zoom in or out on webpages, pinch zoom &amp; text scaling</string>
+    <string name="zoom_in">Zoom In</string>
+    <string name="zoom_out">Zoom Out</string>
+    <string name="zoom_reset">Reset</string>
+    <string name="zoom_pinch_title">Allow Pinch-to-Zoom on All Sites</string>
+    <string name="zoom_pinch_desc">Override site viewport rules that block two-finger zoom</string>
 </resources>
