@@ -10,6 +10,8 @@ import com.example.ui.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
 
+import java.lang.ref.WeakReference
+
 object BrowserPreferencesStore {
     private const val PREFS_NAME = "browson_app_preferences"
 
@@ -50,11 +52,16 @@ object BrowserPreferencesStore {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var initializedAppContextRef: WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs == null) {
+        val appContext = context.applicationContext ?: context
+        if (prefs == null || initializedAppContextRef?.get() !== appContext) {
             synchronized(this) {
-                if (prefs == null) {
-                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs == null || initializedAppContextRef?.get() !== appContext) {
+                    prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    initializedAppContextRef = WeakReference(appContext)
                 }
             }
         }

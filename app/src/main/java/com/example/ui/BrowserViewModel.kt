@@ -246,6 +246,12 @@ class BrowserViewModel(
         )
     }
 
+    fun flushPersistence() {
+        persistSettings()
+        persistNormalTabs()
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+    }
+
     fun updateSearchInput(query: String) {
         _uiState.update { it.copy(searchInput = query) }
         requestSearchSuggestions(query)
@@ -1301,8 +1307,22 @@ class BrowserViewModel(
     }
 
     fun setTextZoomPercent(percent: Int) {
-        _uiState.update { it.copy(textZoomPercent = percent) }
+        _uiState.update { it.copy(textZoomPercent = percent.coerceIn(50, 250)) }
         persistSettings()
+    }
+
+    fun cycleTextZoomPercent(): Int {
+        var nextZoom = 100
+        _uiState.update { current ->
+            nextZoom = when (current.textZoomPercent) {
+                100 -> 125
+                125 -> 150
+                else -> 100
+            }
+            current.copy(textZoomPercent = nextZoom)
+        }
+        persistSettings()
+        return nextZoom
     }
 
     fun toggleFullscreen() {

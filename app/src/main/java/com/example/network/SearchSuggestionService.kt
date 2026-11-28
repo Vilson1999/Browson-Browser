@@ -24,11 +24,16 @@ object SearchSettingsStore {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var initializedAppContextRef: java.lang.ref.WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs == null) {
+        val appContext = context.applicationContext ?: context
+        if (prefs == null || initializedAppContextRef?.get() !== appContext) {
             synchronized(this) {
-                if (prefs == null) {
-                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs == null || initializedAppContextRef?.get() !== appContext) {
+                    prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    initializedAppContextRef = java.lang.ref.WeakReference(appContext)
                 }
             }
         }

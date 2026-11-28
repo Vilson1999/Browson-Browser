@@ -128,12 +128,7 @@ class MainActivity : ComponentActivity() {
                         else Toast.makeText(this, "Open an article to use Reader mode", Toast.LENGTH_SHORT).show()
                     }
                     "zoom" -> {
-                        val nextZoom = when (uiState.textZoomPercent) {
-                            100 -> 125
-                            125 -> 150
-                            else -> 100
-                        }
-                        viewModel.setTextZoomPercent(nextZoom)
+                        val nextZoom = viewModel.cycleTextZoomPercent()
                         Toast.makeText(this, "Text zoom: $nextZoom%", Toast.LENGTH_SHORT).show()
                     }
                     "cookie" -> {
@@ -511,5 +506,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.flushPersistence()
     }
 }

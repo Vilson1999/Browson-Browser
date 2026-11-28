@@ -176,11 +176,22 @@ object CustomDnsStore {
     private const val KEY_ACTIVE_CUSTOM_ID = "active_custom_dns_id"
     private const val KEY_CUSTOM_LIST_JSON = "custom_dns_list_json"
 
+    @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var initializedAppContextRef: java.lang.ref.WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appContext = context.applicationContext ?: context
+        if (prefs == null || initializedAppContextRef?.get() !== appContext) {
+            synchronized(this) {
+                if (prefs == null || initializedAppContextRef?.get() !== appContext) {
+                    prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    initializedAppContextRef = java.lang.ref.WeakReference(appContext)
+                }
+            }
+        }
     }
 
     fun isInitialized(): Boolean = prefs != null

@@ -124,4 +124,19 @@ class ExampleUnitTest {
     viewModel.setThemeMode(com.example.ui.ThemeMode.AMOLED)
     assertEquals(com.example.ui.ThemeMode.AMOLED, viewModel.uiState.value.themeMode)
   }
+
+  @Test
+  fun testCycleTextZoomPercent() {
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertEquals(100, viewModel.uiState.value.textZoomPercent)
+
+    assertEquals(125, viewModel.cycleTextZoomPercent())
+    assertEquals(125, viewModel.uiState.value.textZoomPercent)
+
+    assertEquals(150, viewModel.cycleTextZoomPercent())
+    assertEquals(150, viewModel.uiState.value.textZoomPercent)
+
+    assertEquals(100, viewModel.cycleTextZoomPercent())
+    assertEquals(100, viewModel.uiState.value.textZoomPercent)
+  }
 }
