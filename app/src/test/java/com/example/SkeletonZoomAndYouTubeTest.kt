@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
@@ -155,13 +156,31 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.onNodeWithTag("settings_zoom_chip_150").performClick()
         assertEquals(150, currentZoom)
 
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_zoom_reset_btn"))
-        composeRule.onNodeWithTag("settings_zoom_reset_btn").performClick()
+        composeRule.onNodeWithTag("settings_zoom_reset_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertEquals(100, currentZoom)
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_pinch_to_zoom"))
-        composeRule.onNodeWithTag("toggle_pinch_to_zoom").performClick()
+        composeRule.onNodeWithTag("toggle_pinch_to_zoom").performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertFalse(pinchEnabled)
+    }
+
+    @Test
+    fun `skeleton loading renders search results layout when opening a search query`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://www.google.com/search?q=sarkari+result",
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("skeleton_search_layout").assertIsDisplayed()
+        composeRule.onNodeWithText("google.com").assertIsDisplayed()
     }
 
     @Test

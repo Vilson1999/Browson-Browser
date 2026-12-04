@@ -965,22 +965,38 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    if (uiState.webZoomPercent != 100) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            Surface(
+                                                onClick = { onWebZoomChange(100) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.testTag("settings_zoom_reset_btn")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.zoom_reset), tint = appTheme.primary, modifier = Modifier.size(16.dp))
+                                                    Text("Reset to 100%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Live Preview (${uiState.webZoomPercent}%)") {
+                                    val previewScale = (uiState.webZoomPercent / 100f).coerceIn(0.5f, 2.0f)
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = appTheme.background,
                                         border = BorderStroke(1.dp, appTheme.cardBorder),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        val previewScale = (uiState.webZoomPercent / 100f).coerceIn(0.5f, 2.0f)
                                         Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(
-                                                text = "Live Preview (${uiState.webZoomPercent}%)",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = appTheme.primary
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
                                             Text(
                                                 text = "Article Headline",
                                                 fontSize = (14f * previewScale).coerceIn(9f, 26f).sp,
@@ -996,28 +1012,6 @@ fun SettingsScreen(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                    }
-                                    if (uiState.webZoomPercent != 100) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onWebZoomChange(100) }
-                                                    .testTag("settings_zoom_reset_btn")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.zoom_reset), tint = appTheme.primary, modifier = Modifier.size(14.dp))
-                                                    Text("Reset to 100%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary)
-                                                }
-                                            }
                                         }
                                     }
                                 }

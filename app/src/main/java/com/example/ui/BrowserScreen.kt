@@ -87,7 +87,6 @@ import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -1565,6 +1564,23 @@ private fun WebPageLoadingScreen(
 ) {
     val appTheme = LocalAppTheme.current
     val domain = remember(url) { extractDomain(url).ifBlank { url } }
+    val searchQuery = remember(url) {
+        runCatching {
+            val uri = Uri.parse(url)
+            val host = uri.host?.lowercase().orEmpty()
+            val path = uri.path?.lowercase().orEmpty()
+            val isSearchUrl = path.contains("/search") ||
+                host.startsWith("duckduckgo.") ||
+                host.startsWith("search.") ||
+                uri.getQueryParameter("q") != null
+            if (isSearchUrl) {
+                (uri.getQueryParameter("q") ?: uri.getQueryParameter("p"))?.trim().orEmpty()
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+    }
+    val isSearchSkeleton = searchQuery.isNotBlank()
     val baseTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.08f else 0.07f)
     val highlightTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.16f else 0.14f)
 
@@ -1637,137 +1653,215 @@ private fun WebPageLoadingScreen(
                 }
             }
             Text(
-                text = if (progress > 0.05f) "${(progress * 100).toInt()}%" else "Connecting...",
+                text = if (progress > 0.05f) "${(progress * 100).toInt()}%" else "Loading...",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurfaceVariant
             )
         }
 
-        // Hero media skeleton
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(190.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(skeletonBrush)
-        )
-
-        // Headline & metadata skeleton
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(skeletonBrush)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.64f)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(skeletonBrush)
-            )
-        }
-
-        // Channel / author & action chips skeleton row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(skeletonBrush)
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(skeletonBrush)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.32f)
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(skeletonBrush)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(74.dp)
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(skeletonBrush)
-            )
-        }
-
-        // Action pills row skeleton
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            repeat(4) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(skeletonBrush)
-                )
-            }
-        }
-
-        // Feed / related item skeleton cards
-        repeat(3) {
+        if (isSearchSkeleton) {
+            // Search results skeleton layout
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                    .testTag("skeleton_search_layout"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                repeat(4) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (idx == 0) appTheme.primary.copy(alpha = 0.16f) else baseTint)
+                    )
+                }
+            }
+
+            // Summary / instant answer skeleton card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(106.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(skeletonBrush)
+            )
+
+            // Search result cards skeleton
+            repeat(4) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(skeletonBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.46f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(skeletonBrush)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .height(17.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(skeletonBrush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.96f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(skeletonBrush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.70f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(skeletonBrush)
+                    )
+                }
+            }
+        } else {
+            // Hero media skeleton
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(skeletonBrush)
+                    .testTag("skeleton_webpage_layout")
+            )
+
+            // Headline & metadata skeleton
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(skeletonBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.64f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(skeletonBrush)
+                )
+            }
+
+            // Channel / author & action chips skeleton row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .width(118.dp)
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(36.dp)
+                        .clip(CircleShape)
                         .background(skeletonBrush)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.95f)
-                            .height(14.dp)
+                            .fillMaxWidth(0.5f)
+                            .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(skeletonBrush)
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.72f)
-                            .height(13.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(skeletonBrush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.45f)
+                            .fillMaxWidth(0.32f)
                             .height(10.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(skeletonBrush)
                     )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(74.dp)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(skeletonBrush)
+                )
+            }
+
+            // Action pills row skeleton
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                repeat(4) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(skeletonBrush)
+                    )
+                }
+            }
+
+            // Feed / related item skeleton cards
+            repeat(3) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(118.dp)
+                            .height(68.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(skeletonBrush)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.95f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(skeletonBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(skeletonBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(skeletonBrush)
+                        )
+                    }
                 }
             }
         }
