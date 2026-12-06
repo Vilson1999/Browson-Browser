@@ -318,6 +318,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         val appTheme = LocalAppTheme.current
                         val showBottomToolbar = !uiState.isViewingWeb ||
+                            uiState.showClosedTabPopup ||
                             (!uiState.isFullscreen && (!uiState.hideBarsOnScroll || uiState.areWebBarsVisible))
                         val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
                         val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
@@ -343,7 +344,12 @@ class MainActivity : ComponentActivity() {
                                         onTabsClick = { viewModel.toggleTabsSheet() },
                                         onMenuClick = { viewModel.openMenuSheet() },
                                         toolbarToolIds = uiState.activeToolbarToolIds,
-                                        onToolAction = ::handleToolAction
+                                        onToolAction = ::handleToolAction,
+                                        showClosedTabPopup = uiState.showClosedTabPopup,
+                                        closedTabTitle = uiState.lastClosedTab?.title,
+                                        closedTabId = uiState.lastClosedTab?.id,
+                                        onUndoCloseTab = { viewModel.undoCloseTab() },
+                                        onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() }
                                     )
                                 }
                             }
@@ -467,6 +473,9 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { viewModel.closeTabsSheet() },
                                         isDarkTheme = isDarkTheme,
                                         tabPreviews = uiState.tabPreviews,
+                                        closedTabs = uiState.closedTabsHistory,
+                                        onReopenClosedTab = { viewModel.reopenClosedTab(it) },
+                                        onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }

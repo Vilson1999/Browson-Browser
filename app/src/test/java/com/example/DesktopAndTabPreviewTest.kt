@@ -4,15 +4,23 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.BrowserTab
+import com.example.model.ClosedTabEntry
 import com.example.ui.BrowserViewModel
 import com.example.ui.ThemeMode
+import com.example.ui.components.BottomToolbar
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
@@ -22,6 +30,7 @@ import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -156,5 +165,247 @@ class DesktopAndTabPreviewTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("tab_poster_tab-web-1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("tab_preview_image_tab-web-1", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `closed tabs history keeps recently closed at top and supports selective reopen and clear`() {
+        val viewModel = BrowserViewModel()
+        val tabAId = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://a.example.com", "Site A")
+
+        viewModel.addNewTab(isIncognito = false)
+        val tabBId = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://b.example.com", "Site B")
+
+        viewModel.addNewTab(isIncognito = false)
+        val tabCId = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://c.example.com", "Site C")
+
+        viewModel.closeTab(tabAId)
+        viewModel.closeTab(tabBId)
+        viewModel.closeTab(tabCId)
+
+        val closedOrder = viewModel.uiState.value.closedTabsHistory.map { it.tab.id }
+        assertEquals(listOf(tabCId, tabBId, tabAId), closedOrder)
+
+        // Dismissing the 3s pill must keep all closed tabs in history
+        viewModel.dismissClosedTabPopup()
+        assertFalse(viewModel.uiState.value.showClosedTabPopup)
+        assertEquals(listOf(tabCId, tabBId, tabAId), viewModel.uiState.value.closedTabsHistory.map { it.tab.id })
+
+        // Reopen Site B specifically
+        viewModel.reopenClosedTab(tabBId)
+        assertEquals(tabBId, viewModel.uiState.value.activeTabId)
+        assertEquals("https://b.example.com", viewModel.uiState.value.currentUrl)
+        assertEquals(listOf(tabCId, tabAId), viewModel.uiState.value.closedTabsHistory.map { it.tab.id })
+
+        // Clear remaining history
+        viewModel.clearClosedTabsHistory()
+        assertTrue(viewModel.uiState.value.closedTabsHistory.isEmpty())
+    }
+
+    @Test
+    fun `tabs sheet enforces 9_16 posters centered for 1 or 2 tabs and 2_5 across for 3 tabs`() {
+        val tab1 = BrowserTab(id = "t1", title = "One", url = "https://one.com", isHome = false)
+        val tab2 = BrowserTab(id = "t2", title = "Two", url = "https://two.com", isHome = false)
+        val tab3 = BrowserTab(id = "t3", title = "Three", url = "https://three.com", isHome = false)
+
+        // Case 1: Single tab centered and 9:16 ratio
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    TabsBottomSheet(
+                        tabs = listOf(tab1),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = tab1.id,
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val panelBounds = composeTestRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        val panelCenterX = (panelBounds.left.value + panelBounds.right.value) / 2f
+        val singleBounds = composeTestRule.onNodeWithTag("tab_poster_t1").getUnclippedBoundsInRoot()
+        val singleWidth = singleBounds.right.value - singleBounds.left.value
+        val singleHeight = singleBounds.bottom.value - singleBounds.top.value
+        val ratio = singleWidth / singleHeight
+        assertTrue("Expected 9:16 ratio (~0.5625), got $ratio", abs(ratio - (9f / 16f)) < 0.02f)
+        val singleCenterX = (singleBounds.left.value + singleBounds.right.value) / 2f
+        assertTrue(
+            "Expected single poster centered near $panelCenterX, got $singleCenterX",
+            abs(singleCenterX - panelCenterX) < 4f
+        )
+    }
+
+    @Test
+    fun `tabs sheet centers 2 tabs symmetrically`() {
+        val tab1 = BrowserTab(id = "t1", title = "One", url = "https://one.com", isHome = false)
+        val tab2 = BrowserTab(id = "t2", title = "Two", url = "https://two.com", isHome = false)
+
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    TabsBottomSheet(
+                        tabs = listOf(tab1, tab2),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = tab1.id,
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val panelBounds = composeTestRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        val panelCenterX = (panelBounds.left.value + panelBounds.right.value) / 2f
+        val b1 = composeTestRule.onNodeWithTag("tab_poster_t1").getUnclippedBoundsInRoot()
+        val b2 = composeTestRule.onNodeWithTag("tab_poster_t2").getUnclippedBoundsInRoot()
+        val pairMidX = (b1.left.value + b2.right.value) / 2f
+        assertTrue(
+            "Expected 2-tab pair centered near $panelCenterX, got $pairMidX",
+            abs(pairMidX - panelCenterX) < 4f
+        )
+    }
+
+    @Test
+    fun `tabs sheet fits 2 posters plus half 3rd when 3 tabs exist`() {
+        val tab1 = BrowserTab(id = "t1", title = "One", url = "https://one.com", isHome = false)
+        val tab2 = BrowserTab(id = "t2", title = "Two", url = "https://two.com", isHome = false)
+        val tab3 = BrowserTab(id = "t3", title = "Three", url = "https://three.com", isHome = false)
+
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    TabsBottomSheet(
+                        tabs = listOf(tab1, tab2, tab3),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = tab1.id,
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val panelBounds = composeTestRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        val thirdBounds = composeTestRule.onNodeWithTag("tab_poster_t3").getUnclippedBoundsInRoot()
+        val thirdWidth = thirdBounds.right.value - thirdBounds.left.value
+        val visibleThird = panelBounds.right.value - thirdBounds.left.value
+        val visibleFraction = visibleThird / thirdWidth
+        assertTrue("Expected ~50% of 3rd poster visible, got $visibleFraction", visibleFraction in 0.40f..0.60f)
+    }
+
+    @Test
+    fun `reopen button opens closed tabs list sorted newest first and restores selection`() {
+        val older = ClosedTabEntry(
+            tab = BrowserTab(id = "old-1", title = "Older Site", url = "https://older.example.com", isHome = false),
+            closedAtMillis = 1000L
+        )
+        val newest = ClosedTabEntry(
+            tab = BrowserTab(id = "new-2", title = "Newest Site", url = "https://newest.example.com", isHome = false),
+            closedAtMillis = 5000L
+        )
+        var reopenedId: String? = null
+        var cleared = false
+
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    TabsBottomSheet(
+                        tabs = listOf(BrowserTab(id = "home", title = "Home", url = "", isHome = true)),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = "home",
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {},
+                        closedTabs = listOf(older, newest),
+                        onReopenClosedTab = { reopenedId = it },
+                        onClearClosedTabs = { cleared = true }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("tab_menu_undo_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("closed_tabs_list_panel").assertIsDisplayed()
+        val newestBounds = composeTestRule.onNodeWithTag("closed_tab_item_new-2").getUnclippedBoundsInRoot()
+        val olderBounds = composeTestRule.onNodeWithTag("closed_tab_item_old-1").getUnclippedBoundsInRoot()
+        assertTrue("Newest closed tab must appear above older tab", newestBounds.top < olderBounds.top)
+
+        composeTestRule.onNodeWithTag("closed_tab_item_new-2").performClick()
+        assertEquals("new-2", reopenedId)
+
+        // Reopen panel and test Clear button
+        composeTestRule.onNodeWithTag("tab_menu_undo_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("closed_tabs_clear_btn").performClick()
+        assertTrue(cleared)
+    }
+
+    @Test
+    fun `bottom toolbar shows closed tab undo pill for 3 seconds only and handles undo click`() {
+        var undoClicked = false
+        var dismissed = false
+
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                BottomToolbar(
+                    canGoBack = false,
+                    canGoForward = false,
+                    tabsCount = 1,
+                    onBackClick = {},
+                    onForwardClick = {},
+                    onHomeClick = {},
+                    onTabsClick = {},
+                    onMenuClick = {},
+                    showClosedTabPopup = true,
+                    closedTabTitle = "Kotlin Docs",
+                    closedTabId = "closed-1",
+                    onUndoCloseTab = { undoClicked = true },
+                    onDismissClosedTabPopup = { dismissed = true }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("toolbar_closed_tab_undo_pill").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Closed: Kotlin Docs").assertIsDisplayed()
+
+        // Before 3s elapses, pill must not auto-dismiss yet
+        composeTestRule.mainClock.advanceTimeBy(2500L)
+        assertFalse(dismissed)
+
+        // Clicking Undo triggers callback
+        composeTestRule.onNodeWithTag("toolbar_closed_tab_undo_btn").performClick()
+        assertTrue(undoClicked)
+
+        // Crossing 3s threshold triggers dismissal
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        assertTrue(dismissed)
     }
 }

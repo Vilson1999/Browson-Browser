@@ -1,11 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -15,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
@@ -23,8 +31,12 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,11 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BrowserToolCatalog
 import com.example.ui.theme.LocalAppTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun BottomToolbar(
@@ -50,11 +64,23 @@ fun BottomToolbar(
     onMenuClick: () -> Unit,
     toolbarToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
     onToolAction: (String) -> Unit = {},
+    showClosedTabPopup: Boolean = false,
+    closedTabTitle: String? = null,
+    closedTabId: String? = null,
+    onUndoCloseTab: () -> Unit = {},
+    onDismissClosedTabPopup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val iconColor = appTheme.onSurface
     val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+
+    LaunchedEffect(showClosedTabPopup, closedTabId) {
+        if (showClosedTabPopup) {
+            delay(3000L)
+            onDismissClosedTabPopup()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -62,111 +88,180 @@ fun BottomToolbar(
             .background(appTheme.toolbarBg)
     ) {
         HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(48.dp)
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            toolbarToolIds.forEach { toolId ->
-                when (toolId) {
-                    "nav_back" -> IconButton(
-                        onClick = onBackClick,
-                        enabled = canGoBack,
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_back")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.nav_back),
-                            tint = if (canGoBack) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-
-                    "nav_forward" -> IconButton(
-                        onClick = onForwardClick,
-                        enabled = canGoForward,
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_forward")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = stringResource(R.string.nav_forward),
-                            tint = if (canGoForward) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-
-                    "nav_home" -> IconButton(
-                        onClick = onHomeClick,
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_home")
-                    ) {
-                        Icon(
-                            Icons.Filled.Home,
-                            contentDescription = stringResource(R.string.nav_home),
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    "nav_tabs" -> IconButton(
-                        onClick = onTabsClick,
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_tabs")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(21.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .border(1.6.dp, iconColor, RoundedCornerShape(5.dp)),
-                            contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                toolbarToolIds.forEach { toolId ->
+                    when (toolId) {
+                        "nav_back" -> IconButton(
+                            onClick = onBackClick,
+                            enabled = canGoBack,
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_back")
                         ) {
-                            Text(
-                                text = tabsCount.toString(),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = iconColor
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.nav_back),
+                                tint = if (canGoBack) iconColor else iconDisabledColor,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
-                    }
 
-                    "nav_menu" -> IconButton(
-                        onClick = onMenuClick,
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_me")
-                    ) {
-                        Icon(
-                            Icons.Filled.Person,
-                            contentDescription = stringResource(R.string.nav_me),
-                            tint = iconColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    "dark_mode" -> IconButton(
-                        onClick = { onToolAction("dark_mode") },
-                        modifier = Modifier.size(48.dp).testTag("toolbar_btn_dark_mode")
-                    ) {
-                        val modeIcon = when {
-                            appTheme.isAmoled -> Icons.Filled.Brightness4
-                            appTheme.isDark -> Icons.Filled.DarkMode
-                            else -> Icons.Filled.LightMode
-                        }
-                        val iconTint = when {
-                            appTheme.isAmoled -> Color(0xFF67E8F9)
-                            appTheme.isDark -> Color(0xFF90CAF9)
-                            else -> Color(0xFFF59E0B)
-                        }
-                        Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(21.dp))
-                    }
-
-                    else -> {
-                        val tool = BrowserToolCatalog.getTool(toolId)
-                        IconButton(
-                            onClick = { onToolAction(toolId) },
-                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_$toolId")
+                        "nav_forward" -> IconButton(
+                            onClick = onForwardClick,
+                            enabled = canGoForward,
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_forward")
                         ) {
-                            Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(21.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = stringResource(R.string.nav_forward),
+                                tint = if (canGoForward) iconColor else iconDisabledColor,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        "nav_home" -> IconButton(
+                            onClick = onHomeClick,
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_home")
+                        ) {
+                            Icon(
+                                Icons.Filled.Home,
+                                contentDescription = stringResource(R.string.nav_home),
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        "nav_tabs" -> IconButton(
+                            onClick = onTabsClick,
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_tabs")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .border(1.6.dp, iconColor, RoundedCornerShape(5.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tabsCount.toString(),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = iconColor
+                                )
+                            }
+                        }
+
+                        "nav_menu" -> IconButton(
+                            onClick = onMenuClick,
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_me")
+                        ) {
+                            Icon(
+                                Icons.Filled.Person,
+                                contentDescription = stringResource(R.string.nav_me),
+                                tint = iconColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        "dark_mode" -> IconButton(
+                            onClick = { onToolAction("dark_mode") },
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_dark_mode")
+                        ) {
+                            val modeIcon = when {
+                                appTheme.isAmoled -> Icons.Filled.Brightness4
+                                appTheme.isDark -> Icons.Filled.DarkMode
+                                else -> Icons.Filled.LightMode
+                            }
+                            val iconTint = when {
+                                appTheme.isAmoled -> Color(0xFF67E8F9)
+                                appTheme.isDark -> Color(0xFF90CAF9)
+                                else -> Color(0xFFF59E0B)
+                            }
+                            Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(21.dp))
+                        }
+
+                        else -> {
+                            val tool = BrowserToolCatalog.getTool(toolId)
+                            IconButton(
+                                onClick = { onToolAction(toolId) },
+                                modifier = Modifier.size(48.dp).testTag("toolbar_btn_$toolId")
+                            ) {
+                                Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(21.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showClosedTabPopup,
+                enter = fadeIn(tween(90)),
+                exit = fadeOut(tween(70)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, appTheme.toolbarBorder),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .testTag("toolbar_closed_tab_undo_pill")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = closedTabTitle?.takeIf { it.isNotBlank() }?.let { "Closed: $it" } ?: "Tab closed",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = onUndoCloseTab,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("toolbar_closed_tab_undo_btn")
+                        ) {
+                            Text(
+                                text = "Undo",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.primary
+                            )
                         }
                     }
                 }

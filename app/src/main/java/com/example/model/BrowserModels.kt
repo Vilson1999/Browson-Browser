@@ -47,6 +47,11 @@ data class BrowserTab(
     val isIncognito: Boolean = false
 )
 
+data class ClosedTabEntry(
+    val tab: BrowserTab,
+    val closedAtMillis: Long = System.currentTimeMillis()
+)
+
 data class HistoryItem(
     val id: String,
     val title: String,

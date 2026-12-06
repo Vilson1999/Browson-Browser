@@ -17,6 +17,7 @@ import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
+import com.example.model.ClosedTabEntry
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.HistoryItem
@@ -74,6 +75,7 @@ data class BrowserUiState(
     val showMenuSheet: Boolean = false,
     val showTabsSheet: Boolean = false,
     val lastClosedTab: BrowserTab? = null,
+    val closedTabsHistory: List<ClosedTabEntry> = emptyList(),
     val showClosedTabPopup: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val materialDesignUi: Boolean = false,
@@ -1128,10 +1130,26 @@ class BrowserViewModel(
 
     fun closeTab(tabId: String) {
         _uiState.update { state ->
-            val staleClosedId = state.lastClosedTab?.id?.takeIf { it != tabId }
-            val prunedPreviews = if (staleClosedId != null) state.tabPreviews - staleClosedId else state.tabPreviews
+            val closed = if (state.isIncognitoMode) {
+                state.incognitoTabs.firstOrNull { it.id == tabId }
+            } else {
+                state.tabs.firstOrNull { it.id == tabId }
+            }
+            val updatedClosedHistory = if (closed != null) {
+                val latestMillis = state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L
+                val entry = ClosedTabEntry(
+                    tab = closed,
+                    closedAtMillis = maxOf(System.currentTimeMillis(), latestMillis + 1L)
+                )
+                (listOf(entry) + state.closedTabsHistory.filterNot { it.tab.id == closed.id }).take(30)
+            } else {
+                state.closedTabsHistory
+            }
+            val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
+            val closedIds = updatedClosedHistory.map { it.tab.id }.toSet()
+            val prunedPreviews = state.tabPreviews.filterKeys { it in openIds || it in closedIds }
+
             if (state.isIncognitoMode) {
-                val closed = state.incognitoTabs.firstOrNull { it.id == tabId }
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
                     val fallbackTab = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
@@ -1146,6 +1164,7 @@ class BrowserViewModel(
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
                         lastClosedTab = closed,
+                        closedTabsHistory = updatedClosedHistory,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
                     )
@@ -1166,12 +1185,12 @@ class BrowserViewModel(
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
                         lastClosedTab = closed,
+                        closedTabsHistory = updatedClosedHistory,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
                     )
                 }
             } else {
-                val closed = state.tabs.firstOrNull { it.id == tabId }
                 val remaining = state.tabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
                     val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
@@ -1185,6 +1204,7 @@ class BrowserViewModel(
                         webPageTitle = "New Tab",
                         areWebBarsVisible = true,
                         lastClosedTab = closed,
+                        closedTabsHistory = updatedClosedHistory,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
                     )
@@ -1201,6 +1221,7 @@ class BrowserViewModel(
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
                         lastClosedTab = closed,
+                        closedTabsHistory = updatedClosedHistory,
                         showClosedTabPopup = closed != null,
                         tabPreviews = prunedPreviews
                     )
@@ -1211,8 +1232,16 @@ class BrowserViewModel(
     }
 
     fun undoCloseTab() {
-        val closed = _uiState.value.lastClosedTab ?: return
+        val target = _uiState.value.lastClosedTab ?: _uiState.value.closedTabsHistory.firstOrNull()?.tab ?: return
+        reopenClosedTab(target.id, fallbackTab = target)
+    }
+
+    fun reopenClosedTab(tabId: String, fallbackTab: BrowserTab? = null) {
+        val closed = _uiState.value.closedTabsHistory.firstOrNull { it.tab.id == tabId }?.tab
+            ?: fallbackTab
+            ?: return
         _uiState.update { state ->
+            val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == closed.id }
             state.copy(
                 incognitoTabs = if (closed.isIncognito) (state.incognitoTabs.filterNot { it.id == closed.id } + closed) else state.incognitoTabs,
                 tabs = if (closed.isIncognito) state.tabs else (state.tabs.filterNot { it.id == closed.id } + closed),
@@ -1224,21 +1253,29 @@ class BrowserViewModel(
                 webPageTitle = closed.title,
                 areWebBarsVisible = true,
                 navigationTriggerId = state.navigationTriggerId + 1,
-                lastClosedTab = null,
-                showClosedTabPopup = false
+                lastClosedTab = remainingClosed.firstOrNull()?.tab,
+                closedTabsHistory = remainingClosed,
+                showClosedTabPopup = false,
+                showTabsSheet = false
             )
         }
         if (!closed.isIncognito) persistNormalTabs()
     }
 
+    fun clearClosedTabsHistory() {
+        _uiState.update { state ->
+            val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
+            state.copy(
+                closedTabsHistory = emptyList(),
+                lastClosedTab = null,
+                showClosedTabPopup = false,
+                tabPreviews = state.tabPreviews.filterKeys { it in openIds }
+            )
+        }
+    }
+
     fun dismissClosedTabPopup() = _uiState.update { state ->
-        val closedId = state.lastClosedTab?.id
-        val isStillOpen = closedId != null && (state.tabs.any { it.id == closedId } || state.incognitoTabs.any { it.id == closedId })
-        state.copy(
-            showClosedTabPopup = false,
-            lastClosedTab = null,
-            tabPreviews = if (closedId != null && !isStillOpen) state.tabPreviews - closedId else state.tabPreviews
-        )
+        state.copy(showClosedTabPopup = false)
     }
 
     fun updateTabPreview(tabId: String, preview: Bitmap) {
