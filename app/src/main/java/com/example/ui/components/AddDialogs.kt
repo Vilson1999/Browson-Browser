@@ -102,7 +102,8 @@ private fun ShortcutDialog(
                 Text(stringResource(R.string.dialog_cancel))
             }
         },
-        shape = RoundedCornerShape(20.dp)
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 0.dp
     )
 }
 

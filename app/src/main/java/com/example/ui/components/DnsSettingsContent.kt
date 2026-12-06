@@ -97,8 +97,9 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_overview_card"),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
         ) {
             Column(
@@ -213,8 +214,9 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_custom_section_card"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
         ) {
             Column(
@@ -375,8 +377,9 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_builtin_providers_card"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
         ) {
             Column(
@@ -459,6 +462,8 @@ private fun AddCustomDnsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 0.dp,
         title = {
             Text(
                 text = stringResource(R.string.dns_add_custom),

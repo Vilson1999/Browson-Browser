@@ -176,10 +176,8 @@ object SystemWebViewEngine {
             WebViewCompat.startUpWebView(
                 appContext,
                 config,
-                WebViewCompat.WebViewStartUpCallback { result ->
-                    if (result != null) {
-                        _engineInfo.value = _engineInfo.value.copy(isWarmedUp = true)
-                    }
+                WebViewCompat.WebViewStartUpCallback { _ ->
+                    _engineInfo.value = _engineInfo.value.copy(isWarmedUp = true)
                 }
             )
         }.onFailure {

@@ -61,6 +61,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +97,7 @@ import com.example.model.BookmarkItem
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.SquareIconButton
 import com.example.ui.components.extractDomain
+import com.example.ui.theme.LocalAppTheme
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -150,30 +151,29 @@ fun BookmarkScreen(
         }
     }
 
-    Surface(modifier = modifier.fillMaxSize().testTag("bookmark_screen"), color = MaterialTheme.colorScheme.background) {
+    val appTheme = LocalAppTheme.current
+
+    Surface(modifier = modifier.fillMaxSize().testTag("bookmark_screen"), color = appTheme.background, tonalElevation = 0.dp) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            Surface(modifier = Modifier.fillMaxWidth().height(64.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Column(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg)) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(40.dp)) {
-                            IconButton(
-                                onClick = {
-                                    when {
-                                        isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
-                                        isSearching -> { isSearching = false; searchQuery = "" }
-                                        else -> onClose()
-                                    }
-                                },
-                                modifier = Modifier.testTag("bookmark_back_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isSelectionMode) "Cancel selection" else "Back", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                            }
+                        IconButton(
+                            onClick = {
+                                when {
+                                    isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
+                                    isSearching -> { isSearching = false; searchQuery = "" }
+                                    else -> onClose()
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("bookmark_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isSelectionMode) "Cancel selection" else "Back", tint = appTheme.onSurface, modifier = Modifier.size(20.dp))
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
                         when {
                             isSelectionMode -> Text("${selectedIds.size} selected", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
                             isSearching -> OutlinedTextField(
@@ -273,12 +273,13 @@ fun BookmarkScreen(
                         }
                     }
                 }
+                HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(appTheme.topBarBg)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -526,37 +527,39 @@ private fun BookmarkRowItem(
     onMoveClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val appTheme = LocalAppTheme.current
     var showItemMenu by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onItemClick, onLongClick = onLongClick)
             .testTag("bookmark_item_${item.id}"),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = if (isSelected) 4.dp else 1.dp
+        color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) appTheme.primary else appTheme.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isSelectionMode) {
-                Checkbox(checked = isSelected, onCheckedChange = { onItemClick() }, colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary), modifier = Modifier.padding(end = 6.dp))
+                Checkbox(checked = isSelected, onCheckedChange = { onItemClick() }, colors = CheckboxDefaults.colors(checkedColor = appTheme.primary), modifier = Modifier.padding(end = 6.dp))
             } else {
                 Box(
                     modifier = Modifier
-                        .size(width = 72.dp, height = 56.dp)
+                        .size(width = 68.dp, height = 52.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(item.colorHex).copy(alpha = 0.2f))
+                        .background(Color(item.colorHex).copy(alpha = 0.16f))
                 ) {
-                    val fallbackBrush = Brush.linearGradient(listOf(Color(item.colorHex).copy(alpha = 0.6f), Color(item.colorHex).copy(alpha = 0.25f)))
+                    val fallbackBg = Color(item.colorHex).copy(alpha = 0.2f)
                     SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context).data(item.displayPosterUrl).crossfade(true).build(),
+                        model = ImageRequest.Builder(context).data(item.displayPosterUrl).crossfade(false).build(),
                         contentDescription = "${item.title} Poster",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
-                        loading = { Box(Modifier.fillMaxSize().background(fallbackBrush)) },
-                        error = { Box(Modifier.fillMaxSize().background(fallbackBrush)) }
+                        loading = { Box(Modifier.fillMaxSize().background(fallbackBg)) },
+                        error = { Box(Modifier.fillMaxSize().background(fallbackBg)) }
                     )
                     Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
                         WebsiteFaviconBadge(item = item, size = 24.dp)
@@ -585,6 +588,16 @@ private fun BookmarkRowItem(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Bookmark Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.bookmark_copy_link)) },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                showItemMenu = false
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
+                                Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                            }
+                        )
                         DropdownMenuItem(text = { Text("Send") }, leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onSendClick() })
                         DropdownMenuItem(text = { Text("Add to Home") }, leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onAddToSpeedDial() })
                         DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onMoveClick() })

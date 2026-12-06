@@ -6,60 +6,60 @@ import androidx.compose.ui.graphics.Color
 val BrowsonRed = Color(0xFFE53935)
 val BrowsonGreen = Color(0xFF10B981)
 
-// 95% White base used in sheets and wallpaper presets
-val NinetyFivePercentWhite = Color(0xFFF2F2F2)
+// Clean neutral surface base used in sheets and wallpaper presets
+val NinetyFivePercentWhite = Color(0xFFF4F6FA)
 val EightyPercentWhite = NinetyFivePercentWhite
 
-// Dark palette
-val DarkBackground = Color(0xFF0F1117)
-val DarkSurface = Color(0xFF161922)
-val DarkSurfaceVariant = Color(0xFF1E2330)
-val DarkOnSurface = Color(0xFFF1F3F5)
-val DarkOnSurfaceVariant = Color(0xFFA0A5B5)
-val DarkOutline = Color(0xFF262C3A)
+// Dark palette (Crisp flat charcoal-slate for fast contrast & low glare)
+val DarkBackground = Color(0xFF0D1017)
+val DarkSurface = Color(0xFF151A24)
+val DarkSurfaceVariant = Color(0xFF1E2533)
+val DarkOnSurface = Color(0xFFF1F5F9)
+val DarkOnSurfaceVariant = Color(0xFF9CA3B5)
+val DarkOutline = Color(0xFF252D3D)
 
-// Light palette
-val LightBackground = Color(0xFFF8FAFC)
+// Light palette (Ultra-clean crisp white & slate canvas)
+val LightBackground = Color(0xFFF7F9FC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF1F5F9)
+val LightSurfaceVariant = Color(0xFFEEF2F7)
 val LightOnSurface = Color(0xFF0F172A)
-val LightOnSurfaceVariant = Color(0xFF334155)
+val LightOnSurfaceVariant = Color(0xFF475569)
 val LightOutline = Color(0xFFE2E8F0)
 
-// AMOLED palette
+// AMOLED palette (True pitch black with crisp hairline contrast)
 val AmoledBackground = Color(0xFF000000)
-val AmoledSurface = Color(0xFF0A0A0A)
-val AmoledSurfaceVariant = Color(0xFF141414)
+val AmoledSurface = Color(0xFF0A0A0D)
+val AmoledSurfaceVariant = Color(0xFF15151A)
 val AmoledOnSurface = Color(0xFFFFFFFF)
 val AmoledOnSurfaceVariant = Color(0xFFA1A1AA)
-val AmoledOutline = Color(0xFF27272A)
-val AmoledPrimary = Color(0xFFFF334B)
+val AmoledOutline = Color(0xFF232329)
+val AmoledPrimary = Color(0xFFFF3B52)
 val AmoledSecondary = Color(0xFF00E676)
 
 // Component-specific theme colors
 val SearchBarBgLight = Color(0xFFFFFFFF)
-val SearchBarBgDark = Color(0xFF161922)
-val SearchBarBgAmoled = Color(0xFF000000)
+val SearchBarBgDark = Color(0xFF151A24)
+val SearchBarBgAmoled = Color(0xFF08080A)
 
-val SearchBarOutlineLight = Color(0xFFE2E8F0)
-val SearchBarOutlineDark = Color(0xFF2C3342)
-val SearchBarOutlineAmoled = Color(0xFF27272A)
+val SearchBarOutlineLight = Color(0xFFDDE3EC)
+val SearchBarOutlineDark = Color(0xFF2A3242)
+val SearchBarOutlineAmoled = Color(0xFF26262C)
 
 val SectionCardBgLight = Color(0xFFFFFFFF)
-val SectionCardBgDark = Color(0xFF161922)
-val SectionCardBgAmoled = Color(0xFF090909)
+val SectionCardBgDark = Color(0xFF151A24)
+val SectionCardBgAmoled = Color(0xFF0A0A0D)
 
-val SectionCardOutlineLight = Color(0xFFE2E8F0)
-val SectionCardOutlineDark = Color(0xFF262C3A)
-val SectionCardOutlineAmoled = Color(0xFF1F1F23)
+val SectionCardOutlineLight = Color(0xFFE4E9F1)
+val SectionCardOutlineDark = Color(0xFF252D3D)
+val SectionCardOutlineAmoled = Color(0xFF1F1F26)
 
-val SectionIconBgLight = Color(0xFFF8FAFC)
-val SectionIconBgDark = Color(0xFF242938)
-val SectionIconBgAmoled = Color(0xFF161618)
+val SectionIconBgLight = Color(0xFFF1F5F9)
+val SectionIconBgDark = Color(0xFF1F2636)
+val SectionIconBgAmoled = Color(0xFF16161B)
 
 val SectionIconOutlineLight = Color(0xFFE2E8F0)
-val SectionIconOutlineDark = Color(0xFF333B4E)
-val SectionIconOutlineAmoled = Color(0xFF27272A)
+val SectionIconOutlineDark = Color(0xFF2E374B)
+val SectionIconOutlineAmoled = Color(0xFF26262C)
 
 val SpeedDialAddBgLight = Color(0xFFFEE2E2)
 val SpeedDialAddBgDark = Color(0xFF2D1E22)

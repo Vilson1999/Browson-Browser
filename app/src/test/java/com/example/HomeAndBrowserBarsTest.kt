@@ -245,8 +245,8 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_subpage_ads_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_normal"))
         composeRule.onNodeWithTag("ad_blocker_pill_normal").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_high"))
-        composeRule.onNodeWithTag("ad_blocker_pill_high").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_balanced"))
+        composeRule.onNodeWithTag("ad_blocker_pill_balanced").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_extreme"))
         composeRule.onNodeWithTag("ad_blocker_pill_extreme").assertIsDisplayed()
 

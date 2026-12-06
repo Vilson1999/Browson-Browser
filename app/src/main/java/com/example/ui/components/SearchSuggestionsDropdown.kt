@@ -1,10 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -51,24 +50,24 @@ fun SearchSuggestionsDropdown(
 
     AnimatedVisibility(
         visible = suggestions.isNotEmpty(),
-        enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-        exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+        enter = fadeIn(tween(80)),
+        exit = fadeOut(tween(60)),
         modifier = modifier
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("search_suggestions_container"),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             color = appTheme.cardBg,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             border = BorderStroke(1.dp, appTheme.cardBorder)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 300.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 suggestions.forEachIndexed { index, suggestion ->
@@ -114,7 +113,7 @@ fun SearchSuggestionsDropdown(
                     }
                     if (index < suggestions.lastIndex) {
                         HorizontalDivider(
-                            color = appTheme.cardBorder.copy(alpha = 0.55f),
+                            color = appTheme.cardBorder.copy(alpha = 0.6f),
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
                     }

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,7 +22,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -57,7 +54,7 @@ fun SpeedDialSection(
     val appTheme = LocalAppTheme.current
     val iconBg = when {
         appTheme.isAmoled -> Color(0xFF261908)
-        appTheme.isDark -> Color(0xFF38251B)
+        appTheme.isDark -> Color(0xFF332318)
         else -> Color(0xFFFEF3C7)
     }
     val iconTint = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
@@ -73,7 +70,7 @@ fun SpeedDialSection(
         Spacer(modifier = Modifier.height(10.dp))
 
         val columns = 5
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items.chunked(columns).forEach { rowItems ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     rowItems.forEach { item ->
@@ -103,49 +100,34 @@ fun SquareRoundedSpeedDialItem(
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
-    val isMaterialUi = appTheme.isMaterialDesignUi
     val itemColor = Color(item.colorHex)
-    val tileShape = RoundedCornerShape(if (isMaterialUi) 16.dp else 12.dp)
-    val iconOutline = if (appTheme.customIconBgColor != null) appTheme.iconBorder else itemColor.copy(alpha = 0.35f)
-    val iconGradient = Brush.linearGradient(
-        listOf(
-            itemColor.copy(alpha = if (appTheme.isDark) 0.45f else 0.30f),
-            appTheme.iconBg,
-            itemColor.copy(alpha = if (appTheme.isDark) 0.22f else 0.12f)
-        )
-    )
+    val tileShape = RoundedCornerShape(14.dp)
+    val tileBg = if (appTheme.isMaterialDesignUi) itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f) else appTheme.surfaceVariant
+    val tileBorder = if (appTheme.isMaterialDesignUi) itemColor.copy(alpha = 0.28f) else appTheme.cardBorder
 
     Column(
         modifier = modifier.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-            Surface(
+        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(50.dp)
                     .clip(tileShape)
+                    .background(tileBg)
+                    .border(1.dp, tileBorder, tileShape)
                     .combinedClickable(onClick = onClick, onLongClick = { showContextMenu = true })
-                    .then(if (isMaterialUi) Modifier.border(1.dp, iconOutline, tileShape) else Modifier)
+                    .padding(8.dp)
                     .testTag("speed_dial_${item.title.lowercase()}"),
-                color = if (isMaterialUi) Color.Transparent else appTheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = tileShape,
-                shadowElevation = if (isMaterialUi) 2.dp else 0.dp
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (isMaterialUi) Modifier.background(iconGradient) else Modifier)
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    FaviconImage(
-                        url = item.faviconUrl,
-                        contentDescription = "${item.title} Logo",
-                        fallbackText = item.initial,
-                        fallbackColor = itemColor,
-                        iconSize = 30.dp
-                    )
-                }
+                FaviconImage(
+                    url = item.faviconUrl,
+                    contentDescription = "${item.title} Logo",
+                    fallbackText = item.initial,
+                    fallbackColor = itemColor,
+                    iconSize = 28.dp
+                )
             }
 
             DropdownMenu(
@@ -168,13 +150,13 @@ fun SquareRoundedSpeedDialItem(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Text(
             text = item.title,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = appTheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center

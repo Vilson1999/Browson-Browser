@@ -48,6 +48,7 @@ object BrowserPreferencesStore {
     private const val KEY_SPEED_DIALS_SEEDED = "speed_dials_seeded"
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
+    private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -147,7 +148,8 @@ object BrowserPreferencesStore {
             isViewingWeb = restoreViewingWeb,
             currentUrl = if (restoreViewingWeb) activeTab!!.url else "",
             searchInput = if (restoreViewingWeb) activeTab!!.url else "",
-            webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home"
+            webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home",
+            wifiOnlyDownloads = p.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads)
         )
     }
 
@@ -185,6 +187,7 @@ object BrowserPreferencesStore {
             putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(state.availableToolMenuIds))
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
             putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
+            putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
             apply()
         }
     }

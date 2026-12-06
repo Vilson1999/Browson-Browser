@@ -680,7 +680,7 @@ object BuiltInBaselineFilters {
                     )
                 }
 
-                if (adMode == AdBlockerMode.HIGH || adMode == AdBlockerMode.EXTREME) {
+                if (adMode == AdBlockerMode.BALANCED || adMode == AdBlockerMode.EXTREME) {
                     val ublockAdDomains = listOf(
                         "mgid.com",
                         "revcontent.com",

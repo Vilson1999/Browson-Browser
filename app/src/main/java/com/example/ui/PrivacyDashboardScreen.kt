@@ -3,8 +3,6 @@ package com.example.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,7 +24,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Dns
@@ -63,15 +59,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -85,19 +84,31 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerSettingsState
 import com.example.blocker.PrivacyBlockEvent
 import com.example.network.WebViewDnsResolver
+import com.example.ui.components.LiteTopAppBar
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 
 private val ColorAd = Color(0xFF4F46E5)
 private val ColorTracker = Color(0xFF8B5CF6)
 private val ColorMalware = Color(0xFFDC2626)
 private val ColorPopup = Color(0xFFF59E0B)
 private val ColorDns = Color(0xFF10B981)
+
+private enum class PrivacyEventFilter(val label: String) {
+    ALL("All"),
+    ADS("Ads"),
+    TRACKERS("Trackers"),
+    MALWARE("Security"),
+    POPUPS("Pop-ups"),
+    DNS("DNS")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,6 +130,18 @@ fun PrivacyDashboardScreen(
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
     val osDnsStatus = remember { WebViewDnsResolver.inspectSystemPrivateDns(context) }
+    val engineInfo by SystemWebViewEngine.engineInfo.collectAsStateWithLifecycle()
+    var selectedEventFilter by remember { mutableStateOf(PrivacyEventFilter.ALL) }
+    val filteredEvents = remember(blockerState.recentBlockedEvents, selectedEventFilter) {
+        when (selectedEventFilter) {
+            PrivacyEventFilter.ALL -> blockerState.recentBlockedEvents
+            PrivacyEventFilter.ADS -> blockerState.recentBlockedEvents.filter { it.category == BlockerCategory.ADS }
+            PrivacyEventFilter.TRACKERS -> blockerState.recentBlockedEvents.filter { it.category == BlockerCategory.TRACKERS }
+            PrivacyEventFilter.MALWARE -> blockerState.recentBlockedEvents.filter { it.category == BlockerCategory.MALWARE }
+            PrivacyEventFilter.POPUPS -> blockerState.recentBlockedEvents.filter { it.category == BlockerCategory.POPUPS }
+            PrivacyEventFilter.DNS -> blockerState.recentBlockedEvents.filter { it.category == null }
+        }
+    }
 
     BackHandler { onClose() }
 
@@ -147,69 +170,22 @@ fun PrivacyDashboardScreen(
             .testTag("privacy_dashboard_screen"),
         containerColor = appTheme.background,
         topBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = appTheme.topBarBg,
-                tonalElevation = 2.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(64.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            IconButton(
-                                onClick = onClose,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("privacy_dashboard_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.nav_back),
-                                    tint = appTheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = stringResource(R.string.privacy_dashboard_title),
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = stringResource(R.string.privacy_dashboard_subtitle),
-                                fontSize = 11.sp,
-                                color = appTheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
+            LiteTopAppBar(
+                title = stringResource(R.string.privacy_dashboard_title),
+                subtitle = stringResource(R.string.privacy_dashboard_subtitle),
+                onBack = onClose,
+                backContentDescription = stringResource(R.string.nav_back),
+                backButtonTestTag = "privacy_dashboard_back_button",
+                actions = {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        color = appTheme.primary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.28f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 onResetStats()
                                 Toast.makeText(context, "Privacy counters reset", Toast.LENGTH_SHORT).show()
@@ -217,9 +193,9 @@ fun PrivacyDashboardScreen(
                             .testTag("privacy_dashboard_reset_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.RestartAlt,
@@ -236,7 +212,7 @@ fun PrivacyDashboardScreen(
                         }
                     }
                 }
-            }
+            )
         }
     ) { innerPadding ->
         BoxWithConstraints(
@@ -344,8 +320,9 @@ fun PrivacyDashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("privacy_dns_card"),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                         border = BorderStroke(1.dp, appTheme.cardBorder)
                     ) {
                         Column(
@@ -485,6 +462,16 @@ fun PrivacyDashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val engineLabel = if (engineInfo.isGoogleWebView) {
+                                    "Google WebView (${engineInfo.versionName})"
+                                } else {
+                                    "System WebView (${engineInfo.versionName})"
+                                }
+                                SecurityStatusBadge(
+                                    icon = Icons.Filled.GppGood,
+                                    label = engineLabel,
+                                    active = true
+                                )
                                 SecurityStatusBadge(
                                     icon = Icons.Filled.GppGood,
                                     label = if (uiState.safeBrowsingEnabled) "Safe Browsing ON" else "Safe Browsing OFF",
@@ -567,7 +554,7 @@ fun PrivacyDashboardScreen(
                             color = appTheme.primary.copy(alpha = 0.12f)
                         ) {
                             Text(
-                                text = "${blockerState.recentBlockedEvents.size} recent",
+                                text = "${filteredEvents.size} shown",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = appTheme.primary,
@@ -577,14 +564,54 @@ fun PrivacyDashboardScreen(
                     }
                 }
 
-                if (blockerState.recentBlockedEvents.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PrivacyEventFilter.entries.forEach { filter ->
+                            val selected = selectedEventFilter == filter
+                            val countForFilter = when (filter) {
+                                PrivacyEventFilter.ALL -> blockerState.recentBlockedEvents.size
+                                PrivacyEventFilter.ADS -> blockerState.recentBlockedEvents.count { it.category == BlockerCategory.ADS }
+                                PrivacyEventFilter.TRACKERS -> blockerState.recentBlockedEvents.count { it.category == BlockerCategory.TRACKERS }
+                                PrivacyEventFilter.MALWARE -> blockerState.recentBlockedEvents.count { it.category == BlockerCategory.MALWARE }
+                                PrivacyEventFilter.POPUPS -> blockerState.recentBlockedEvents.count { it.category == BlockerCategory.POPUPS }
+                                PrivacyEventFilter.DNS -> blockerState.recentBlockedEvents.count { it.category == null }
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedEventFilter = filter },
+                                label = {
+                                    Text(
+                                        text = if (countForFilter > 0) "${filter.label} ($countForFilter)" else filter.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
+                                    selectedLabelColor = appTheme.primary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("privacy_event_filter_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                if (filteredEvents.isEmpty()) {
                     item {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("privacy_empty_events_card"),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, appTheme.cardBorder)
                         ) {
                             Column(
@@ -609,13 +636,21 @@ fun PrivacyDashboardScreen(
                                     }
                                 }
                                 Text(
-                                    text = "Ready to Monitor Traffic",
+                                    text = if (selectedEventFilter == PrivacyEventFilter.ALL) {
+                                        "Ready to Monitor Traffic"
+                                    } else {
+                                        "No ${selectedEventFilter.label} Events"
+                                    },
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = appTheme.onSurface
                                 )
                                 Text(
-                                    text = stringResource(R.string.privacy_dashboard_no_events),
+                                    text = if (selectedEventFilter == PrivacyEventFilter.ALL) {
+                                        stringResource(R.string.privacy_dashboard_no_events)
+                                    } else {
+                                        "No blocked ${selectedEventFilter.label.lowercase()} events recorded yet."
+                                    },
                                     fontSize = 12.sp,
                                     color = appTheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -624,7 +659,7 @@ fun PrivacyDashboardScreen(
                         }
                     }
                 } else {
-                    items(blockerState.recentBlockedEvents, key = { it.id }) { event ->
+                    items(filteredEvents, key = { it.id }) { event ->
                         LiveBlockedEventRow(event = event)
                     }
                 }
@@ -651,24 +686,14 @@ private fun HeroTelemetryCard(
     onSyncFiltersNow: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
-    val gradientColors = if (shieldActive) {
-        listOf(
-            Color(0xFF064E3B).copy(alpha = if (appTheme.isDark) 0.55f else 0.12f),
-            appTheme.cardBg
-        )
-    } else {
-        listOf(
-            Color(0xFF7C2D12).copy(alpha = if (appTheme.isDark) 0.45f else 0.10f),
-            appTheme.cardBg
-        )
-    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("privacy_hero_card"),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(
             1.dp,
             if (shieldActive) ColorDns.copy(alpha = 0.45f) else appTheme.cardBorder
@@ -677,9 +702,8 @@ private fun HeroTelemetryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(gradientColors))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -791,11 +815,7 @@ private fun HeroTelemetryCard(
 
                     val maxSegment = segments.maxOfOrNull { it.count }?.coerceAtLeast(1) ?: 1
                     segments.forEach { seg ->
-                        val ratio by animateFloatAsState(
-                            targetValue = if (totalBlocked > 0) (seg.count.toFloat() / maxSegment.toFloat()).coerceIn(0f, 1f) else 0f,
-                            animationSpec = tween(350),
-                            label = "bar_${seg.label}"
-                        )
+                        val ratio = if (totalBlocked > 0) (seg.count.toFloat() / maxSegment.toFloat()).coerceIn(0f, 1f) else 0f
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -931,8 +951,9 @@ private fun CategoryMetricCard(
     val appTheme = LocalAppTheme.current
     Card(
         modifier = modifier.testTag(cardTag),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(
             1.dp,
             if (enabled) accentColor.copy(alpha = 0.35f) else appTheme.cardBorder
@@ -1056,8 +1077,9 @@ private fun LiveBlockedEventRow(event: PrivacyBlockEvent) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("privacy_event_row_${event.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, appTheme.cardBorder)
     ) {
         Row(

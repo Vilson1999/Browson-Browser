@@ -61,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -116,7 +115,7 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 1. Ad Blocker (Normal / High / Extreme modes)
+    // 1. Ad Blocker (Balanced / Normal / Extreme modes)
     item {
         AdBlockerModuleCard(
             enabled = blockerState.adBlockerEnabled,
@@ -202,8 +201,9 @@ fun LazyListScope.adBlockerSettingsItems(
     item {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
         ) {
             Column(
@@ -324,8 +324,9 @@ private fun ShieldOverviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("blocker_overview_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
@@ -339,16 +340,9 @@ private fun ShieldOverviewCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    accentTint.copy(alpha = 0.22f),
-                                    accentTint.copy(alpha = 0.08f)
-                                )
-                            )
-                        ),
+                        .background(accentTint.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -555,7 +549,7 @@ private fun AdBlockerModuleCard(
     val activeSources = remember(mode, useAllFilterLists) {
         if (useAllFilterLists) {
             (BlockerFilterCatalog.AD_NORMAL_SOURCES +
-                BlockerFilterCatalog.AD_HIGH_SOURCES +
+                BlockerFilterCatalog.AD_BALANCED_SOURCES +
                 BlockerFilterCatalog.AD_EXTREME_SOURCES).distinctBy { it.url }
         } else {
             BlockerFilterCatalog.sourcesForAdMode(mode)
@@ -566,8 +560,9 @@ private fun AdBlockerModuleCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("blocker_card_ads"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
@@ -789,8 +784,9 @@ private fun BlockerCategoryCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
@@ -971,8 +967,9 @@ private fun UploadedFilterListsCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("blocker_uploaded_lists_card"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(

@@ -1,13 +1,11 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,14 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -69,7 +65,6 @@ import com.example.ui.components.TopAddressBar
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
 import com.example.ui.theme.LocalAppTheme
-import com.example.ui.theme.WallpaperStylePresets
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -99,22 +94,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val isSystemDark = isSystemInDarkTheme()
-    val isDarkWallpaper = when (appTheme.wallpaperMode) {
-        "LIGHT" -> false
-        "DARK" -> true
-        else -> appTheme.isDark || isSystemDark
-    }
-    val wallpaperPreset = WallpaperStylePresets.find { it.id == appTheme.wallpaperStyle } ?: WallpaperStylePresets.first()
-    val wallpaperColors = if (isDarkWallpaper) wallpaperPreset.darkColors else wallpaperPreset.lightColors
-
     val isMaterialUi = appTheme.isMaterialDesignUi
-    val homeBgModifier = when {
-        appTheme.uiGradientBrush != null -> Modifier.background(appTheme.uiGradientBrush!!)
-        !isMaterialUi -> Modifier.background(appTheme.background)
-        !appTheme.isDark && !appTheme.isAmoled -> Modifier.background(Color(0xFFF8FAFC))
-        else -> Modifier.background(Brush.verticalGradient(wallpaperColors))
-    }
+    val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
 
     val pages = remember(showSpeedDials, showBookmarks, showRecent) {
         buildList {
@@ -135,7 +116,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(appTheme.searchBarBg)
+                .background(if (appTheme.uiGradientBrush != null) Color.Transparent else appTheme.background)
         )
 
         BoxWithConstraints(
@@ -148,10 +129,10 @@ fun HomeScreen(
                 modifier = Modifier
                     .widthIn(max = contentMaxWidth)
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 TopAddressBar(
                     query = searchQuery,
@@ -169,7 +150,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     if (pages.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
                             key(pages) {
                                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
@@ -178,11 +159,19 @@ fun HomeScreen(
                                     HomeThreePillMenuBar(
                                         pages = pages,
                                         selectedIndex = pagerState.currentPage,
-                                        onSelectIndex = { idx -> coroutineScope.launch { pagerState.animateScrollToPage(idx) } },
+                                        onSelectIndex = { idx ->
+                                            coroutineScope.launch {
+                                                if (appTheme.animationScale <= 0f) {
+                                                    pagerState.scrollToPage(idx)
+                                                } else {
+                                                    pagerState.animateScrollToPage(idx)
+                                                }
+                                            }
+                                        },
                                         isDark = appTheme.isDark || appTheme.isAmoled
                                     )
 
-                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Spacer(modifier = Modifier.height(12.dp))
                                 }
 
                                 HorizontalPager(
@@ -228,13 +217,13 @@ fun HomeScreen(
                                             Surface(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(vertical = 4.dp)
+                                                    .padding(vertical = 2.dp)
                                                     .testTag(pageTag),
-                                                shape = RoundedCornerShape(24.dp),
+                                                shape = RoundedCornerShape(16.dp),
                                                 color = appTheme.cardBg,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder),
-                                                tonalElevation = 2.dp,
-                                                shadowElevation = 1.dp
+                                                border = BorderStroke(1.dp, appTheme.cardBorder),
+                                                tonalElevation = 0.dp,
+                                                shadowElevation = 0.dp
                                             ) {
                                                 Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                                                     sectionContent()
@@ -244,13 +233,13 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                                                    .padding(horizontal = 2.dp, vertical = 4.dp)
                                                     .testTag(pageTag)
                                             ) {
                                                 sectionContent()
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(20.dp))
+                                        Spacer(modifier = Modifier.height(18.dp))
                                     }
                                 }
                             }
@@ -268,7 +257,7 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 8.dp)
+                            .padding(top = 6.dp)
                             .zIndex(10f)
                     )
                 }
@@ -284,9 +273,10 @@ private fun HomeThreePillMenuBar(
     onSelectIndex: (Int) -> Unit,
     isDark: Boolean
 ) {
-    val unselectedBg = if (isDark) Color(0xE6000000) else Color(0xFFE5E7EB)
-    val unselectedText = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
-    val unselectedBorder = if (isDark) Color(0x33FFFFFF) else Color(0xFFD1D5DB)
+    val appTheme = LocalAppTheme.current
+    val unselectedBg = appTheme.surfaceVariant
+    val unselectedText = appTheme.onSurfaceVariant
+    val unselectedBorder = appTheme.cardBorder
 
     Row(
         modifier = Modifier.fillMaxWidth().testTag("home_three_pill_menu_bar"),
@@ -299,9 +289,9 @@ private fun HomeThreePillMenuBar(
                     title = "Speed Dial",
                     icon = Icons.Filled.Speed,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = Color(0xFFDC2626),
-                    selectedPillColor = if (isDark) Color(0xFF451111) else Color(0xFFFFE4E6),
-                    selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.4f) else Color(0xFFFDA4AF),
+                    selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626),
+                    selectedPillColor = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6),
+                    selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
@@ -313,9 +303,9 @@ private fun HomeThreePillMenuBar(
                     title = "Bookmark",
                     icon = Icons.Filled.Bookmark,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = Color(0xFF16A34A),
-                    selectedPillColor = if (isDark) Color(0xFF0F391F) else Color(0xFFDCFCE7),
-                    selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.4f) else Color(0xFF86EFAC),
+                    selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
+                    selectedPillColor = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7),
+                    selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
@@ -327,9 +317,9 @@ private fun HomeThreePillMenuBar(
                     title = "Recent",
                     icon = Icons.Filled.History,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = Color(0xFF2563EB),
-                    selectedPillColor = if (isDark) Color(0xFF0C243B) else Color(0xFFDBEAFE),
-                    selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.4f) else Color(0xFF93C5FD),
+                    selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                    selectedPillColor = if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE),
+                    selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
@@ -357,37 +347,33 @@ private fun NarrowPillItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val animatedBg by animateColorAsState(if (isSelected) selectedPillColor else unselectedBg, tween(220), label = "pillBg")
-    val animatedText by animateColorAsState(if (isSelected) selectedTextColor else unselectedTextColor, tween(220), label = "pillText")
-    val animatedBorder by animateColorAsState(if (isSelected) selectedBorderColor else unselectedBorder, tween(220), label = "pillBorder")
+    val bgColor = if (isSelected) selectedPillColor else unselectedBg
+    val textColor = if (isSelected) selectedTextColor else unselectedTextColor
+    val borderColor = if (isSelected) selectedBorderColor else unselectedBorder
+    val pillShape = RoundedCornerShape(18.dp)
 
-    Surface(
+    Row(
         modifier = modifier
             .height(38.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(pillShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, pillShape)
             .clickable(onClick = onClick)
-            .border(if (isSelected) 1.2.dp else 1.dp, animatedBorder, RoundedCornerShape(20.dp))
+            .padding(horizontal = 8.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(20.dp),
-        color = animatedBg,
-        shadowElevation = if (isSelected) 2.dp else 0.dp
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(icon, contentDescription = title, tint = animatedText, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = title,
-                fontSize = 12.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = animatedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(icon, contentDescription = title, tint = textColor, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -416,14 +402,14 @@ private fun RecentVisitedIconsSection(
         if (recentHistory.isEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9),
-                        modifier = Modifier.size(48.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(appTheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (isDark) Color(0xFF64748B) else Color(0xFF94A3B8), modifier = Modifier.size(24.dp))
-                        }
+                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("No recent websites visited yet", style = MaterialTheme.typography.bodyMedium, color = appTheme.onSurfaceVariant)
@@ -432,7 +418,7 @@ private fun RecentVisitedIconsSection(
             }
         } else {
             val uniqueHistory = recentHistory.distinctBy { it.url }.take(15)
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 uniqueHistory.chunked(5).forEach { rowItems ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowItems.forEach { item ->
@@ -455,40 +441,39 @@ private fun RecentWebsiteIconItem(
     val appTheme = LocalAppTheme.current
     val host = extractDomain(item.url)
     val isDark = appTheme.isDark || appTheme.isAmoled
-    val isMaterialUi = appTheme.isMaterialDesignUi
+    val tileShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = modifier.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(if (isMaterialUi) 16.dp else 12.dp))
+                .size(50.dp)
+                .clip(tileShape)
+                .background(appTheme.surfaceVariant)
+                .border(1.dp, appTheme.cardBorder, tileShape)
                 .clickable(onClick = onClick)
-                .then(if (isMaterialUi) Modifier.border(1.dp, appTheme.iconBorder, RoundedCornerShape(16.dp)) else Modifier)
+                .padding(8.dp)
                 .testTag("recent_icon_${host.lowercase()}"),
-            color = if (isMaterialUi) appTheme.iconBg else appTheme.surfaceVariant.copy(alpha = 0.5f),
-            shape = RoundedCornerShape(if (isMaterialUi) 16.dp else 12.dp),
-            shadowElevation = if (isMaterialUi) 2.dp else 0.dp
+            contentAlignment = Alignment.Center
         ) {
-            Box(modifier = Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
-                FaviconImage(
-                    url = faviconForUrl(item.url, sizePx = 64),
-                    contentDescription = "${item.title} Logo",
-                    fallbackText = item.title.ifBlank { host }.take(1),
-                    fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6)
-                )
-            }
+            FaviconImage(
+                url = faviconForUrl(item.url, sizePx = 64),
+                contentDescription = "${item.title} Logo",
+                fallbackText = item.title.ifBlank { host }.take(1),
+                fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
+                iconSize = 28.dp
+            )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Text(
             text = item.title.ifBlank { host },
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = appTheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center

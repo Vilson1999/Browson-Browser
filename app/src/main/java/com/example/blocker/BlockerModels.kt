@@ -4,13 +4,13 @@ enum class AdBlockerMode(
     val label: String,
     val subtitle: String
 ) {
+    BALANCED(
+        label = "Balanced",
+        subtitle = "EasyList + uBlock"
+    ),
     NORMAL(
         label = "Normal",
         subtitle = "EasyList"
-    ),
-    HIGH(
-        label = "High",
-        subtitle = "EasyList + uBlock"
     ),
     EXTREME(
         label = "Extreme",
@@ -64,7 +64,7 @@ object BlockerFilterCatalog {
         name = "uBlock Origin Filters",
         url = URL_UBLOCK_FILTERS,
         category = BlockerCategory.ADS,
-        adMode = AdBlockerMode.HIGH
+        adMode = AdBlockerMode.BALANCED
     )
 
     private val SOURCE_ADGUARD_BASE_2 = FilterListSource(
@@ -85,7 +85,7 @@ object BlockerFilterCatalog {
 
     val AD_NORMAL_SOURCES = listOf(SOURCE_EASYLIST)
 
-    val AD_HIGH_SOURCES = listOf(SOURCE_EASYLIST, SOURCE_UBLOCK)
+    val AD_BALANCED_SOURCES = listOf(SOURCE_EASYLIST, SOURCE_UBLOCK)
 
     val AD_EXTREME_SOURCES = listOf(
         SOURCE_UBLOCK,
@@ -159,8 +159,8 @@ object BlockerFilterCatalog {
 
     fun sourcesForAdMode(mode: AdBlockerMode): List<FilterListSource> {
         return when (mode) {
+            AdBlockerMode.BALANCED -> AD_BALANCED_SOURCES
             AdBlockerMode.NORMAL -> AD_NORMAL_SOURCES
-            AdBlockerMode.HIGH -> AD_HIGH_SOURCES
             AdBlockerMode.EXTREME -> AD_EXTREME_SOURCES
         }
     }
@@ -176,7 +176,7 @@ object BlockerFilterCatalog {
         val result = mutableListOf<FilterListSource>()
         if (adBlockerEnabled) {
             if (useAllFilterLists) {
-                result += (AD_NORMAL_SOURCES + AD_HIGH_SOURCES + AD_EXTREME_SOURCES).distinctBy { it.url }
+                result += (AD_NORMAL_SOURCES + AD_BALANCED_SOURCES + AD_EXTREME_SOURCES).distinctBy { it.url }
             } else {
                 result += sourcesForAdMode(adBlockerMode)
             }
@@ -189,7 +189,7 @@ object BlockerFilterCatalog {
 
     val ALL_UNIQUE_SOURCES: List<FilterListSource> = (
         AD_NORMAL_SOURCES +
-            AD_HIGH_SOURCES +
+            AD_BALANCED_SOURCES +
             AD_EXTREME_SOURCES +
             TRACKER_SOURCES +
             MALWARE_SOURCES +

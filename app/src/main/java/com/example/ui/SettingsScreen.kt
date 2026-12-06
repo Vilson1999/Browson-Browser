@@ -3,6 +3,9 @@ package com.example.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -29,14 +32,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
@@ -112,8 +113,10 @@ import com.example.R
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
+import com.example.downloads.BrowserDownloadManager
 import com.example.model.BrowserToolCatalog
 import com.example.network.DnsProvider
+import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.adBlockerSettingsItems
 import com.example.ui.components.dnsSettingsItems
 import com.example.ui.theme.DualColorPresets
@@ -121,6 +124,7 @@ import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
 import com.example.ui.theme.UiGradientPresets
 import com.example.ui.theme.WallpaperStylePresets
+import com.example.webview.SystemWebViewEngine
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -192,10 +196,12 @@ fun SettingsScreen(
     onRemoveCustomDns: (String) -> Unit = {},
     initialSubPage: SettingsMenuPage? = null,
     onOpenPrivacyDashboard: () -> Unit = {},
-    onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() }
+    onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
+    onToggleWifiOnlyDownloads: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
+    val engineInfo by SystemWebViewEngine.engineInfo.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
@@ -210,13 +216,19 @@ fun SettingsScreen(
         else -> Color(0xFFEAF5EE)
     }
 
+    val navAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(45)
+
     AnimatedContent(
         targetState = currentSubPage,
         transitionSpec = {
-            if (targetState != null) {
-                (slideInHorizontally { it } + fadeIn()).togetherWith(slideOutHorizontally { -it / 3 } + fadeOut())
+            if (navAnimMs == 0) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (targetState != null) {
+                (slideInHorizontally(tween(navAnimMs)) { it / 3 } + fadeIn(tween(navAnimMs)))
+                    .togetherWith(slideOutHorizontally(tween(navAnimMs)) { -it / 4 } + fadeOut(tween(navAnimMs)))
             } else {
-                (slideInHorizontally { -it / 3 } + fadeIn()).togetherWith(slideOutHorizontally { it } + fadeOut())
+                (slideInHorizontally(tween(navAnimMs)) { -it / 4 } + fadeIn(tween(navAnimMs)))
+                    .togetherWith(slideOutHorizontally(tween(navAnimMs)) { it / 3 } + fadeOut(tween(navAnimMs)))
             }
         },
         label = "settings_navigation"
@@ -227,33 +239,12 @@ fun SettingsScreen(
             ),
             containerColor = appTheme.background,
             topBar = {
-                Surface(modifier = Modifier.fillMaxWidth(), color = appTheme.topBarBg, tonalElevation = 2.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(40.dp)) {
-                            IconButton(
-                                onClick = { if (targetPage == null) onBack() else currentSubPage = null },
-                                modifier = Modifier.testTag(if (targetPage == null) "settings_back_button" else "settings_subpage_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = if (targetPage == null) stringResource(R.string.nav_back) else "Back to Settings",
-                                    tint = appTheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(targetPage?.titleResId ?: R.string.settings_title),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = appTheme.onSurface
-                        )
-                    }
-                }
+                LiteTopAppBar(
+                    title = stringResource(targetPage?.titleResId ?: R.string.settings_title),
+                    onBack = { if (targetPage == null) onBack() else currentSubPage = null },
+                    backContentDescription = if (targetPage == null) stringResource(R.string.nav_back) else "Back to Settings",
+                    backButtonTestTag = if (targetPage == null) "settings_back_button" else "settings_subpage_back_button"
+                )
             }
         ) { innerPadding ->
             if (targetPage == null) {
@@ -676,6 +667,34 @@ fun SettingsScreen(
 
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
+                                val downloadDirPath = remember(context) {
+                                    BrowserDownloadManager.getDownloadsDirectory(context).absolutePath
+                                }
+                                SettingsOptionGroupCard("Download Preferences") {
+                                    SettingToggleRow(
+                                        title = stringResource(R.string.download_wifi_only),
+                                        checked = uiState.wifiOnlyDownloads,
+                                        onCheckedChange = onToggleWifiOnlyDownloads,
+                                        modifier = Modifier.testTag("toggle_wifi_only_downloads")
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.download_wifi_only_desc),
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Storage Location", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = downloadDirPath,
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            item {
                                 SettingsOptionGroupCard("Downloads") {
                                     Text("Saved Downloads: ${uiState.downloadItems.size}", fontSize = 13.sp, color = appTheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(10.dp))
@@ -683,7 +702,7 @@ fun SettingsScreen(
                                         onClick = onOpenDownloads,
                                         colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_open_downloads_btn")
                                     ) {
                                         Text("Open Download Manager", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -837,6 +856,32 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.BROWSER_CONTROLS -> {
+                            item {
+                                SettingsOptionGroupCard("Google / System WebView Render Engine") {
+                                    Text(
+                                        text = if (engineInfo.isGoogleWebView) "Google System WebView Active" else "System WebView Active",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = appTheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Package: ${engineInfo.packageName}",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Version: ${engineInfo.versionName} • Warmed up: ${if (engineInfo.isWarmedUp) "Yes" else "Ready"}",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Safe Browsing API: ${if (engineInfo.supportsSafeBrowsing) "Supported" else "Standard"} • Algorithmic Dark: ${if (engineInfo.supportsAlgorithmicDarkening) "Supported" else "CSS Fallback"}",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Page & Viewing Controls") {
                                     SettingToggleRow("Desktop Site Mode", uiState.desktopMode, onToggleDesktopMode)
@@ -1066,8 +1111,9 @@ fun SettingsScreen(
                             item {
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                     border = BorderStroke(1.dp, appTheme.cardBorder)
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1117,27 +1163,27 @@ private fun SettingsMenuItemCard(title: String, icon: ImageVector, onClick: () -
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(if (isMaterialUi) 18.dp else 10.dp))
+            .clip(RoundedCornerShape(if (isMaterialUi) 14.dp else 10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
-        shape = RoundedCornerShape(if (isMaterialUi) 18.dp else 10.dp),
+        shape = RoundedCornerShape(if (isMaterialUi) 14.dp else 10.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isMaterialUi) appTheme.cardBg else Color.Transparent
         ),
         border = if (isMaterialUi) BorderStroke(1.dp, appTheme.cardBorder) else null,
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isMaterialUi) 2.dp else 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (isMaterialUi) 16.dp else 8.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (isMaterialUi) 14.dp else 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isMaterialUi) {
-                Box(modifier = Modifier.size(42.dp).clip(CircleShape).background(badgeBgColor), contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(22.dp))
+                Box(modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(badgeBgColor), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(20.dp))
                 }
             } else {
-                Icon(icon, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface, modifier = Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open $title", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open $title", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1148,12 +1194,12 @@ private fun SettingsOptionGroupCard(title: String, content: @Composable () -> Un
     val isMaterialUi = appTheme.isMaterialDesignUi
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (isMaterialUi) 20.dp else 12.dp),
+        shape = RoundedCornerShape(if (isMaterialUi) 14.dp else 10.dp),
         colors = CardDefaults.cardColors(containerColor = if (isMaterialUi) appTheme.cardBg else appTheme.surfaceVariant.copy(alpha = 0.25f)),
         border = if (isMaterialUi) BorderStroke(1.dp, appTheme.cardBorder) else null,
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isMaterialUi) 2.dp else 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = appTheme.onSurface)
             Spacer(modifier = Modifier.height(10.dp))
             content()
@@ -1201,8 +1247,9 @@ private fun ToolCustomizationBox(
     val itemCardBg = if (appTheme.isDark || appTheme.isAmoled) Color(0xFF233027) else Color(0xFFEAF4EE)
     Card(
         modifier = Modifier.fillMaxWidth().testTag(boxTag),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, appTheme.cardBorder)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -1330,38 +1377,36 @@ private fun ReorderableToolGrid(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(if (isBeingDragged) 2.5.dp else 1.dp, if (isBeingDragged) Color(0xFF43A047) else accentTint.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(if (isBeingDragged) 2.dp else 1.dp, if (isBeingDragged) Color(0xFF43A047) else accentTint.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                 .let { if (onCardClick != null) it.clickable { onCardClick(toolId) } else it },
-                            color = if (isBeingDragged) accentTint.copy(alpha = 0.25f) else cardBgColor,
-                            shape = RoundedCornerShape(16.dp),
-                            tonalElevation = if (isBeingDragged) 6.dp else 1.dp
+                            color = if (isBeingDragged) accentTint.copy(alpha = 0.22f) else cardBgColor,
+                            shape = RoundedCornerShape(14.dp),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(tool.icon, contentDescription = null, tint = accentTint, modifier = Modifier.size(26.dp))
+                                Icon(tool.icon, contentDescription = null, tint = accentTint, modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(tool.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                             }
                         }
 
-                        Surface(
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(4.dp)
                                 .size(24.dp)
                                 .clip(CircleShape)
+                                .background(badgeColor)
                                 .clickable { onBadgeClick(toolId) }
                                 .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
-                            color = badgeColor,
-                            shape = CircleShape,
-                            shadowElevation = 3.dp
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
-                            }
+                            Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                     }
                 }

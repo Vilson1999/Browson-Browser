@@ -127,8 +127,8 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- HIGH MODE (EasyList + uBlock) ---
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        // --- BALANCED MODE (EasyList + uBlock) ---
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.BALANCED)
 
         // YouTube 1st-party midroll / ptracking / player ad_break / api/stats/ads endpoints blocked
         assertEquals(
@@ -366,13 +366,16 @@ class BrowserSiteAuditAndDashboardTest {
         assertTrue(adBlockerSettingsOpened)
         assertTrue(dnsSettingsOpened)
 
-        // Scroll to live events section and verify recent event row rendered
+        // Scroll to live events section, verify filter chips and recent event row rendered
         composeTestRule.onNodeWithTag("privacy_dashboard_list")
             .performScrollToNode(hasTestTag("privacy_live_events_section"))
+        composeTestRule.onNodeWithTag("privacy_event_filter_dns").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         val newestEventId = ContentBlockerEngine.state.value.recentBlockedEvents.first().id
         composeTestRule.onNodeWithTag("privacy_dashboard_list")
             .performScrollToNode(hasTestTag("privacy_event_row_$newestEventId"))
         composeTestRule.onNodeWithTag("privacy_event_row_$newestEventId").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("privacy_event_filter_all").performScrollTo().performClick()
 
         // Reset stats returns counter to 0 and shows empty state
         composeTestRule.onNodeWithTag("privacy_dashboard_reset_button").performClick()

@@ -3,6 +3,7 @@ package com.example.model
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -16,7 +17,6 @@ import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -46,7 +46,7 @@ object BrowserToolCatalog {
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
         BrowserTool("translate", Icons.Filled.Translate, "Translate"),
         BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito"),
-        BrowserTool("reader", Icons.Filled.MenuBook, "Reader mode"),
+        BrowserTool("reader", Icons.AutoMirrored.Filled.MenuBook, "Reader mode"),
         BrowserTool("print", Icons.Filled.Print, "Save as PDF"),
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),

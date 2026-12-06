@@ -44,13 +44,13 @@ class ContentBlockerTest {
             normalUrls
         )
 
-        val highUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
+        val balancedUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.BALANCED).map { it.url }
         assertEquals(
             listOf(
                 "https://easylist.to/easylist/easylist.txt",
                 "https://ublockorigin.github.io/uAssets/filters/filters.txt"
             ),
-            highUrls
+            balancedUrls
         )
 
         val extremeUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
@@ -268,13 +268,13 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.POPUPS, popupHit?.category)
 
-        // 5. High mode (EasyList + uBlock) & Extreme mode (uBlock + EasyList + AdGuard)
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
-        val highHit = ContentBlockerEngine.shouldBlockResource(
+        // 5. Balanced mode (EasyList + uBlock) & Extreme mode (uBlock + EasyList + AdGuard)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.BALANCED)
+        val balancedHit = ContentBlockerEngine.shouldBlockResource(
             requestUrl = "https://cdn.mgid.com/widget.js",
             pageUrl = "https://news.example.com"
         )
-        assertEquals(BlockerCategory.ADS, highHit?.category)
+        assertEquals(BlockerCategory.ADS, balancedHit?.category)
 
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
         val extremeHit = ContentBlockerEngine.shouldBlockResource(

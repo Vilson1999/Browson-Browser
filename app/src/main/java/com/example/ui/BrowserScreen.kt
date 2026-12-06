@@ -25,18 +25,9 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -114,8 +105,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
@@ -209,6 +198,7 @@ fun BrowserScreen(
     onDnsProviderChange: (DnsProvider) -> Unit = {},
     onSelectCustomDns: (String) -> Unit = {},
     onDownloadStarted: (fileName: String, url: String, totalBytes: Long, ext: String) -> Unit = { _, _, _, _ -> },
+    onEnqueueDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long) -> Unit)? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onAddToBookmarks: (String, String) -> Unit = { _, _ -> },
@@ -310,11 +300,6 @@ fun BrowserScreen(
         )?.let { preview ->
             latestOnTabPreviewCaptured(targetTabId, preview)
         }
-    }
-
-    var morphedToClassic by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        morphedToClassic = true
     }
 
     LaunchedEffect(hideBarsOnScroll) {
@@ -511,31 +496,9 @@ fun BrowserScreen(
         }
     }
 
-    val barBg = appTheme.searchBarBg
-    val barBorder = appTheme.searchBarBorder
-    val animDurationMs = if (appTheme.animationScale <= 0f) 0 else (260 * appTheme.animationScale).toInt().coerceAtLeast(80)
-    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (210 * appTheme.animationScale).toInt().coerceAtLeast(70)
-
-    val morphTopPad by animateDpAsState(
-        targetValue = if (morphedToClassic) 0.dp else 14.dp,
-        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
-        label = "morphTopPad"
-    )
-    val morphHorizPad by animateDpAsState(
-        targetValue = if (morphedToClassic) 0.dp else 16.dp,
-        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
-        label = "morphHorizPad"
-    )
-    val morphCornerRadius by animateDpAsState(
-        targetValue = if (morphedToClassic) 0.dp else 28.dp,
-        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
-        label = "morphCornerRadius"
-    )
-    val classicBarHeight by animateDpAsState(
-        targetValue = if (morphedToClassic) 48.5.dp else 56.dp,
-        animationSpec = tween(animDurationMs, easing = FastOutSlowInEasing),
-        label = "classicBarHeight"
-    )
+    val barBg = appTheme.topBarBg
+    val barBorder = appTheme.topBarBorder
+    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
 
     val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
 
@@ -551,56 +514,47 @@ fun BrowserScreen(
 
         AnimatedVisibility(
             visible = showTopAddressBar,
-            enter = slideInVertically(tween(barToggleDurationMs)) { -it } +
-                expandVertically(tween(barToggleDurationMs), expandFrom = Alignment.Top) +
-                fadeIn(tween(barToggleDurationMs)),
-            exit = slideOutVertically(tween(barToggleDurationMs)) { -it } +
-                shrinkVertically(tween(barToggleDurationMs), shrinkTowards = Alignment.Top) +
-                fadeOut(tween(barToggleDurationMs))
+            enter = slideInVertically(tween(barToggleDurationMs)) { -it } + fadeIn(tween(barToggleDurationMs)),
+            exit = slideOutVertically(tween(barToggleDurationMs)) { -it } + fadeOut(tween(barToggleDurationMs))
         ) {
-            Box(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = morphTopPad, start = morphHorizPad, end = morphHorizPad)
+                    .height(50.dp)
+                    .testTag("classic_top_address_bar"),
+                color = barBg,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
             ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(classicBarHeight)
-                        .testTag("classic_top_address_bar"),
-                    shape = RoundedCornerShape(morphCornerRadius),
-                    color = barBg,
-                    border = if (morphedToClassic) null else BorderStroke(1.dp, barBorder)
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val isHttps = currentDisplayUrl.startsWith("https://")
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
+                                    Color(0xFF10B981).copy(alpha = 0.14f)
+                                } else if (isHttps) {
+                                    appTheme.primary.copy(alpha = 0.12f)
+                                } else {
+                                    Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                }
+                            )
+                            .clickable { showProtectionDialog = true }
+                            .testTag("webview_protection_shield")
                     ) {
-                        val isHttps = currentDisplayUrl.startsWith("https://")
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
-                                Color(0xFF10B981).copy(alpha = 0.16f)
-                            } else if (isHttps) {
-                                appTheme.primary.copy(alpha = 0.14f)
-                            } else {
-                                Color(0xFFF59E0B).copy(alpha = 0.18f)
-                            },
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable { showProtectionDialog = true }
-                                .testTag("webview_protection_shield")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                                    contentDescription = "Site Security, AdBlocker & DNS",
-                                    tint = if (isHttps) Color(0xFF10B981) else Color(0xFFD97706),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = "Site Security, AdBlocker & DNS",
+                            tint = if (isHttps) Color(0xFF10B981) else Color(0xFFD97706),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
 
                         Spacer(modifier = Modifier.width(8.dp))
 
@@ -793,17 +747,26 @@ fun BrowserScreen(
                         }
                     }
                 }
-                }
             }
         }
 
-        if (showTopAddressBar && morphedToClassic) {
+        if (showTopAddressBar) {
             HorizontalDivider(thickness = 1.dp, color = barBorder)
         }
 
-        AnimatedVisibility(visible = showFindInPage, enter = fadeIn(), exit = fadeOut()) {
-            Surface(modifier = Modifier.fillMaxWidth().height(48.dp), color = barBg, border = BorderStroke(1.dp, barBorder)) {
-                Row(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedVisibility(
+            visible = showFindInPage,
+            enter = fadeIn(tween(90)),
+            exit = fadeOut(tween(70))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().background(barBg)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(Icons.Filled.FindInPage, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     BasicTextField(
@@ -821,28 +784,38 @@ fun BrowserScreen(
                             innerTextField()
                         }
                     )
-                    IconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(32.dp)) { Text("▲", fontSize = 12.sp, color = appTheme.onSurface) }
-                    IconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(32.dp)) { Text("▼", fontSize = 12.sp, color = appTheme.onSurface) }
+                    IconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(36.dp)) {
+                        Text("▲", fontSize = 12.sp, color = appTheme.onSurface)
+                    }
+                    IconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(36.dp)) {
+                        Text("▼", fontSize = 12.sp, color = appTheme.onSurface)
+                    }
                     IconButton(
                         onClick = { showFindInPage = false; findQuery = ""; webViewInstance?.clearMatches() },
-                        modifier = Modifier.size(32.dp)
-                    ) { Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
                 }
+                HorizontalDivider(thickness = 1.dp, color = barBorder)
             }
         }
 
-        AnimatedVisibility(visible = showZoomBar, enter = fadeIn(), exit = fadeOut()) {
-            Surface(
+        AnimatedVisibility(
+            visible = showZoomBar,
+            enter = fadeIn(tween(90)),
+            exit = fadeOut(tween(70))
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("browser_zoom_bar"),
-                color = barBg,
-                border = BorderStroke(1.dp, barBorder)
+                    .background(barBg)
+                    .testTag("browser_zoom_bar")
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .height(52.dp)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -909,11 +882,12 @@ fun BrowserScreen(
                         }
                     }
                 }
+                HorizontalDivider(thickness = 1.dp, color = barBorder)
             }
         }
 
         if (isLoading && progress < 1f) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.5.dp), color = appTheme.primary, trackColor = barBg)
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp), color = appTheme.primary, trackColor = barBg)
         }
 
         Box(modifier = Modifier.fillMaxWidth().weight(1f).background(appTheme.background)) {
@@ -956,23 +930,28 @@ fun BrowserScreen(
                         setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
                             val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
                             val ext = fileName.substringAfterLast('.', "bin").lowercase()
-                            if (dlUrl.startsWith("http://") || dlUrl.startsWith("https://")) {
-                                runCatching {
-                                    val req = DownloadManager.Request(Uri.parse(dlUrl)).apply {
-                                        setMimeType(mimetype)
-                                        addRequestHeader("User-Agent", userAgent)
-                                        setTitle(fileName)
-                                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                        } else {
-                                            setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
+                            val enqueueHandler = onEnqueueDownload
+                            if (enqueueHandler != null) {
+                                enqueueHandler(dlUrl, userAgent, contentDisposition, mimetype, contentLength)
+                            } else {
+                                if (dlUrl.startsWith("http://") || dlUrl.startsWith("https://")) {
+                                    runCatching {
+                                        val req = DownloadManager.Request(Uri.parse(dlUrl)).apply {
+                                            setMimeType(mimetype)
+                                            addRequestHeader("User-Agent", userAgent)
+                                            setTitle(fileName)
+                                            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                            } else {
+                                                setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
+                                            }
                                         }
+                                        (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
                                     }
-                                    (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
                                 }
+                                onDownloadStarted(fileName, dlUrl, contentLength.coerceAtLeast(0L), ext)
                             }
-                            onDownloadStarted(fileName, dlUrl, contentLength.coerceAtLeast(0L), ext)
                             Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
                         }
 
@@ -1290,8 +1269,8 @@ fun BrowserScreen(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = !hasPageCommitted && pageError == null && blockedSecurityTarget == null,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(220)),
+                enter = fadeIn(tween(80)),
+                exit = fadeOut(tween(110)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 WebPageLoadingScreen(
@@ -1581,35 +1560,8 @@ private fun WebPageLoadingScreen(
         }.getOrDefault("")
     }
     val isSearchSkeleton = searchQuery.isNotBlank()
-    val baseTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.08f else 0.07f)
-    val highlightTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.16f else 0.14f)
-
-    val shimmerOffset = if (appTheme.animationScale > 0f) {
-        val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
-        val duration = (1250 / appTheme.animationScale.coerceAtLeast(0.25f)).toInt().coerceIn(700, 2200)
-        val animated by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1200f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = duration, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shimmer_x"
-        )
-        animated
-    } else {
-        0f
-    }
-
-    val skeletonBrush = if (appTheme.animationScale > 0f) {
-        Brush.linearGradient(
-            colors = listOf(baseTint, highlightTint, baseTint),
-            start = Offset(shimmerOffset - 360f, 0f),
-            end = Offset(shimmerOffset, 260f)
-        )
-    } else {
-        SolidColor(baseTint)
-    }
+    val baseTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.08f else 0.06f)
+    val skeletonBrush = remember(baseTint) { SolidColor(baseTint) }
 
     Column(
         modifier = Modifier

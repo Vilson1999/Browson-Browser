@@ -1,6 +1,8 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -50,60 +51,30 @@ fun TopAddressBar(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
-    val isMaterialUi = appTheme.isMaterialDesignUi
-    val searchLensBg = when {
-        appTheme.isAmoled -> Color(0xFF1E1E22)
-        appTheme.isDark -> Color(0xFF283347)
-        else -> Color(0xFFF1F5F9)
-    }
+    val barShape = RoundedCornerShape(25.dp)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .shadow(
-                elevation = if (!isMaterialUi || appTheme.isAmoled) 0.dp else 4.dp,
-                shape = RoundedCornerShape(28.dp),
-                spotColor = Color.Black.copy(alpha = if (appTheme.isDark) 0.35f else 0.08f)
-            )
-            .clip(RoundedCornerShape(28.dp))
-            .border(
-                width = if (appTheme.isAmoled) 1.5.dp else 1.dp,
-                color = appTheme.searchBarBorder,
-                shape = RoundedCornerShape(28.dp)
-            ),
+            .height(50.dp),
         color = appTheme.searchBarBg,
-        shape = RoundedCornerShape(28.dp)
+        shape = barShape,
+        border = BorderStroke(1.dp, appTheme.searchBarBorder),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .padding(start = 14.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isMaterialUi) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = searchLensBg,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Search",
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = "Search",
-                    tint = appTheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "Search",
+                tint = appTheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
 
             Spacer(modifier = Modifier.width(10.dp))
 
@@ -146,46 +117,41 @@ fun TopAddressBar(
 
             if (query.isNotEmpty()) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (appTheme.isDark) Color(0xFF2A3441) else Color(0xFFE2E8F0),
-                        modifier = Modifier.size(38.dp)
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("address_bar_clear_btn")
                     ) {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.size(38.dp).testTag("address_bar_clear_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Clear,
-                                contentDescription = "Clear input",
-                                tint = appTheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Clear,
+                            contentDescription = "Clear input",
+                            tint = appTheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = appTheme.primary,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(appTheme.primary)
+                            .clickable {
                                 keyboardController?.hide()
                                 onSubmit(query)
-                            },
-                            modifier = Modifier.size(40.dp).testTag("address_bar_go_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Go",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            }
+                            .testTag("address_bar_go_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Go",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

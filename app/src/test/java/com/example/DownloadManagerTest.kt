@@ -238,4 +238,21 @@ class DownloadManagerTest {
         assertEquals("application/pdf", BrowserDownloadManager.resolveMimeType("quarterly-report.pdf", null))
         assertEquals("Insufficient storage", BrowserDownloadManager.mapDownloadErrorReason(DownloadManager.ERROR_INSUFFICIENT_SPACE))
     }
+
+    @Test
+    fun `wifiOnlyDownloads setting persists and opens Download Manager subpage`() {
+        com.example.data.BrowserPreferencesStore.init(context)
+        val viewModel = BrowserViewModel()
+        viewModel.setWifiOnlyDownloads(true)
+        assertTrue(viewModel.uiState.value.wifiOnlyDownloads)
+
+        val restored = com.example.data.BrowserPreferencesStore.applyToState(com.example.ui.BrowserUiState())
+        assertTrue(restored.wifiOnlyDownloads)
+
+        viewModel.openSettingsScreen(com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER)
+        assertEquals(com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER, viewModel.uiState.value.initialSettingsSubPage)
+        assertTrue(viewModel.uiState.value.showSettingsScreen)
+
+        viewModel.setWifiOnlyDownloads(false)
+    }
 }

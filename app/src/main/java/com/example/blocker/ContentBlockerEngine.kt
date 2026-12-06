@@ -124,10 +124,10 @@ object ContentBlockerEngine {
         }
 
         val p = prefs!!
-        val savedMode = try {
-            AdBlockerMode.valueOf(p.getString(KEY_AD_MODE, AdBlockerMode.NORMAL.name) ?: AdBlockerMode.NORMAL.name)
-        } catch (_: Exception) {
-            AdBlockerMode.NORMAL
+        val savedMode = when (val raw = p.getString(KEY_AD_MODE, AdBlockerMode.NORMAL.name)) {
+            "HIGH" -> AdBlockerMode.BALANCED
+            null -> AdBlockerMode.NORMAL
+            else -> runCatching { AdBlockerMode.valueOf(raw) }.getOrDefault(AdBlockerMode.NORMAL)
         }
         val savedCustomLists = loadCustomListsMetadata(p)
 

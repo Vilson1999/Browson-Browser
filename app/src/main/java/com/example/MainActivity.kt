@@ -10,10 +10,8 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -61,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SystemWebViewEngine.warmUpSystemWebView(applicationContext)
         ContentBlockerEngine.init(applicationContext)
         CustomDnsStore.init(applicationContext)
         SearchSettingsStore.init(applicationContext)
@@ -246,7 +245,8 @@ class MainActivity : ComponentActivity() {
                             viewModel.closeSettingsScreen()
                             viewModel.openPrivacyDashboardScreen()
                         },
-                        onResetPrivacyStats = { viewModel.resetPrivacyStats() }
+                        onResetPrivacyStats = { viewModel.resetPrivacyStats() },
+                        onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) }
                     )
 
                     uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -283,12 +283,16 @@ class MainActivity : ComponentActivity() {
                     uiState.showDownloadScreen -> DownloadScreen(
                         downloadItems = uiState.downloadItems,
                         onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
+                        onRetryDownload = { viewModel.retryDownload(it) },
                         onDeleteDownload = { viewModel.deleteDownload(it) },
                         onPauseAll = { viewModel.pauseAllDownloads() },
                         onResumeAll = { viewModel.resumeAllDownloads() },
                         onClearCompleted = { viewModel.clearCompletedDownloads() },
                         onClearAllDownloads = { viewModel.clearAllDownloads() },
-                        onOpenSettings = { viewModel.closeDownloadScreen(); viewModel.openSettingsScreen() },
+                        onOpenSettings = {
+                            viewModel.closeDownloadScreen()
+                            viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
+                        },
                         onClose = { viewModel.closeDownloadScreen() }
                     )
 
@@ -315,8 +319,8 @@ class MainActivity : ComponentActivity() {
                         val appTheme = LocalAppTheme.current
                         val showBottomToolbar = !uiState.isViewingWeb ||
                             (!uiState.isFullscreen && (!uiState.hideBarsOnScroll || uiState.areWebBarsVisible))
-                        val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (210 * appTheme.animationScale).toInt().coerceAtLeast(70)
-                        val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (220 * appTheme.animationScale).toInt().coerceAtLeast(70)
+                        val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
+                        val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
 
                         Scaffold(
                             modifier = Modifier.fillMaxSize().let {
@@ -326,12 +330,8 @@ class MainActivity : ComponentActivity() {
                             bottomBar = {
                                 AnimatedVisibility(
                                     visible = showBottomToolbar,
-                                    enter = slideInVertically(tween(barAnimMs)) { it } +
-                                        expandVertically(tween(barAnimMs), expandFrom = Alignment.Bottom) +
-                                        fadeIn(tween(barAnimMs)),
-                                    exit = slideOutVertically(tween(barAnimMs)) { it } +
-                                        shrinkVertically(tween(barAnimMs), shrinkTowards = Alignment.Bottom) +
-                                        fadeOut(tween(barAnimMs))
+                                    enter = slideInVertically(tween(barAnimMs)) { it } + fadeIn(tween(barAnimMs)),
+                                    exit = slideOutVertically(tween(barAnimMs)) { it } + fadeOut(tween(barAnimMs))
                                 ) {
                                     BottomToolbar(
                                         canGoBack = uiState.canGoBack,
@@ -407,6 +407,9 @@ class MainActivity : ComponentActivity() {
                                             onDnsProviderChange = { viewModel.setDnsProvider(it) },
                                             onSelectCustomDns = { viewModel.selectCustomDns(it) },
                                             onDownloadStarted = { name, dlUrl, bytes, ext -> viewModel.addDownloadItem(name, dlUrl, bytes, ext) },
+                                            onEnqueueDownload = { dlUrl, ua, cd, mime, len ->
+                                                viewModel.enqueueWebDownload(dlUrl, ua, cd, mime, len)
+                                            },
                                             onClose = { viewModel.goHome() },
                                             onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                                             onAddToSpeedDial = { title, url ->

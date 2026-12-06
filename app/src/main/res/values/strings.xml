@@ -141,4 +141,11 @@
     <string name="zoom_reset">Reset</string>
     <string name="zoom_pinch_title">Allow Pinch-to-Zoom on All Sites</string>
     <string name="zoom_pinch_desc">Override site viewport rules that block two-finger zoom</string>
+    <string name="download_wifi_only">Download on Wi-Fi only</string>
+    <string name="download_wifi_only_desc">Hold new downloads on metered cellular data until Wi-Fi is connected</string>
+    <string name="download_open_file">Open file</string>
+    <string name="download_copy_link">Copy link</string>
+    <string name="download_share_link">Share link</string>
+    <string name="download_retry">Retry</string>
+    <string name="bookmark_copy_link">Copy Link</string>
 </resources>

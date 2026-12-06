@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import com.example.webview.SystemWebViewEngine
@@ -34,10 +36,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
@@ -47,8 +51,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +88,7 @@ import com.example.ui.components.FaviconImage
 import com.example.ui.components.SquareIconButton
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
+import com.example.ui.theme.LocalAppTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -131,30 +139,30 @@ fun HistoryScreen(
         }
     }
 
-    Surface(modifier = modifier.fillMaxSize().testTag("history_screen"), color = MaterialTheme.colorScheme.background) {
+    val appTheme = LocalAppTheme.current
+
+    Surface(modifier = modifier.fillMaxSize().testTag("history_screen"), color = appTheme.background, tonalElevation = 0.dp) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            Surface(modifier = Modifier.fillMaxWidth().height(64.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Column(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg)) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(40.dp)) {
-                            IconButton(
-                                onClick = {
-                                    when {
-                                        isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
-                                        isSearching -> { isSearching = false; searchQuery = "" }
-                                        else -> onClose()
-                                    }
-                                },
-                                modifier = Modifier.size(40.dp).testTag("history_back_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isSelectionMode) "Cancel selection" else "Back", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                            }
+                        IconButton(
+                            onClick = {
+                                when {
+                                    isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
+                                    isSearching -> { isSearching = false; searchQuery = "" }
+                                    else -> onClose()
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("history_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isSelectionMode) "Cancel selection" else "Back", tint = appTheme.onSurface, modifier = Modifier.size(20.dp))
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         when {
                             isSelectionMode -> Column {
                                 Text("${selectedIds.size} selected", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -223,12 +231,13 @@ fun HistoryScreen(
                         }
                     }
                 }
+                HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(appTheme.topBarBg)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -483,19 +492,23 @@ private fun HistoryItemRow(
     onBookmarkClick: () -> Unit,
     onSpeedDialClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val appTheme = LocalAppTheme.current
     val domain = remember(item.url) { extractDomain(item.url) }
     val formattedTime = remember(item.timestamp) { formatHistoryTime(item.timestamp) }
+    var showRowMenu by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("history_item_${item.id}"),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = if (isSelected) 4.dp else 1.dp
+        color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) appTheme.primary else appTheme.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isSelectionMode) {
@@ -542,8 +555,37 @@ private fun HistoryItemRow(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     SquareIconButton(Icons.Filled.Share, "Share", onShareClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f), iconTint = MaterialTheme.colorScheme.primary)
                     SquareIconButton(Icons.Filled.BookmarkAdd, "Bookmark", onBookmarkClick, size = 32.dp, iconSize = 16.dp, bgColor = Color(0xFFD1FAE5), iconTint = Color(0xFF059669))
-                    SquareIconButton(Icons.Filled.Speed, "Add to Speed Dial", onSpeedDialClick, size = 32.dp, iconSize = 16.dp, bgColor = Color(0xFFFEF3C7), iconTint = Color(0xFFD97706))
                     SquareIconButton(Icons.Filled.DeleteOutline, "Delete", onDeleteClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f), iconTint = MaterialTheme.colorScheme.error)
+                    Box {
+                        SquareIconButton(Icons.Filled.MoreVert, "History item options", { showRowMenu = true }, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f), iconTint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.history_copy_link)) },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
+                                onClick = {
+                                    showRowMenu = false
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
+                                    Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.history_add_speed_dial)) },
+                                leadingIcon = { Icon(Icons.Filled.Speed, null, Modifier.size(18.dp)) },
+                                onClick = { showRowMenu = false; onSpeedDialClick() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.history_share)) },
+                                leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                                onClick = { showRowMenu = false; onShareClick() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.history_add_bookmark)) },
+                                leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null, Modifier.size(18.dp)) },
+                                onClick = { showRowMenu = false; onBookmarkClick() }
+                            )
+                        }
+                    }
                 }
             }
         }

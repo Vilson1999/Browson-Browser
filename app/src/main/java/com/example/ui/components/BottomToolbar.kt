@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,19 +20,15 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,27 +53,21 @@ fun BottomToolbar(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val isMaterialUi = appTheme.isMaterialDesignUi
     val iconColor = appTheme.onSurface
     val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
 
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(elevation = if (!isMaterialUi || appTheme.isAmoled) 0.dp else 4.dp, shape = RectangleShape)
-            .drawBehind {
-                drawLine(appTheme.toolbarBorder, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
-            },
-        color = appTheme.toolbarBg,
-        tonalElevation = if (isMaterialUi) 3.dp else 0.dp,
-        shape = RectangleShape
+            .background(appTheme.toolbarBg)
     ) {
+        HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(48.dp)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -90,7 +82,7 @@ fun BottomToolbar(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.nav_back),
                             tint = if (canGoBack) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -103,7 +95,7 @@ fun BottomToolbar(
                             Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = stringResource(R.string.nav_forward),
                             tint = if (canGoForward) iconColor else iconDisabledColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -114,8 +106,8 @@ fun BottomToolbar(
                         Icon(
                             Icons.Filled.Home,
                             contentDescription = stringResource(R.string.nav_home),
-                            tint = if (isMaterialUi) appTheme.primary else iconColor,
-                            modifier = Modifier.size(23.dp)
+                            tint = appTheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -127,10 +119,15 @@ fun BottomToolbar(
                             modifier = Modifier
                                 .size(21.dp)
                                 .clip(RoundedCornerShape(5.dp))
-                                .border(1.8.dp, iconColor, RoundedCornerShape(5.dp)),
+                                .border(1.6.dp, iconColor, RoundedCornerShape(5.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(tabsCount.toString(), fontSize = 11.sp, fontWeight = FontWeight.Black, color = iconColor)
+                            Text(
+                                text = tabsCount.toString(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = iconColor
+                            )
                         }
                     }
 
@@ -138,19 +135,12 @@ fun BottomToolbar(
                         onClick = onMenuClick,
                         modifier = Modifier.size(48.dp).testTag("toolbar_btn_me")
                     ) {
-                        if (isMaterialUi) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = appTheme.primary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = appTheme.primary, modifier = Modifier.size(19.dp))
-                                }
-                            }
-                        } else {
-                            Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.nav_me), tint = iconColor, modifier = Modifier.size(23.dp))
-                        }
+                        Icon(
+                            Icons.Filled.Person,
+                            contentDescription = stringResource(R.string.nav_me),
+                            tint = iconColor,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
 
                     "dark_mode" -> IconButton(
@@ -167,7 +157,7 @@ fun BottomToolbar(
                             appTheme.isDark -> Color(0xFF90CAF9)
                             else -> Color(0xFFF59E0B)
                         }
-                        Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(22.dp))
+                        Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(21.dp))
                     }
 
                     else -> {
@@ -176,7 +166,7 @@ fun BottomToolbar(
                             onClick = { onToolAction(toolId) },
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_$toolId")
                         ) {
-                            Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(22.dp))
+                            Icon(tool.icon, contentDescription = tool.label, tint = iconColor, modifier = Modifier.size(21.dp))
                         }
                     }
                 }

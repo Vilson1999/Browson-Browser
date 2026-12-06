@@ -18,15 +18,15 @@ class DnsAndAdBlockerUnitTest {
 
     @Test
     fun `three ad blocker modes map to exact requested filter lists`() {
-        assertEquals(listOf(AdBlockerMode.NORMAL, AdBlockerMode.HIGH, AdBlockerMode.EXTREME), AdBlockerMode.entries)
+        assertEquals(listOf(AdBlockerMode.BALANCED, AdBlockerMode.NORMAL, AdBlockerMode.EXTREME), AdBlockerMode.entries)
 
         val normal = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL)
         assertEquals(listOf(BlockerFilterCatalog.URL_EASYLIST), normal.map { it.url })
 
-        val high = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH)
+        val balanced = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.BALANCED)
         assertEquals(
             listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_UBLOCK_FILTERS),
-            high.map { it.url }
+            balanced.map { it.url }
         )
 
         val extreme = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME)
@@ -42,21 +42,21 @@ class DnsAndAdBlockerUnitTest {
     }
 
     @Test
-    fun `baseline rules scale from normal to high to extreme`() {
+    fun `baseline rules scale from normal to balanced to extreme`() {
         val normalBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
-        val highBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.HIGH)
+        val balancedBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.BALANCED)
         val extremeBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.EXTREME)
 
-        assertTrue(highBucket.totalRuleCount > normalBucket.totalRuleCount)
-        assertTrue(extremeBucket.totalRuleCount > highBucket.totalRuleCount)
+        assertTrue(balancedBucket.totalRuleCount > normalBucket.totalRuleCount)
+        assertTrue(extremeBucket.totalRuleCount > balancedBucket.totalRuleCount)
 
         // Normal blocks EasyList baseline ad host, leaves AdGuard-extreme network untouched
         assertNotNull(normalBucket.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/ad.js", isThirdParty = true))
         assertNull(normalBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
 
-        // High adds uBlock rules
-        assertNotNull(highBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
-        assertNull(highBucket.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
+        // Balanced adds uBlock rules
+        assertNotNull(balancedBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        assertNull(balancedBucket.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
 
         // Extreme adds AdGuard aggressive rules on top of uBlock + EasyList
         assertNotNull(extremeBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))

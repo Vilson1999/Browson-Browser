@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.BrowserPreferencesStore
 import com.example.data.bookmarks.BookmarkRepository
 import com.example.data.downloads.DownloadRepository
+import com.example.downloads.BrowserDownloadManager
 import com.example.data.history.BrowsonDatabase
 import com.example.data.history.HistoryRepository
 import com.example.dns.CustomDnsServer
@@ -130,7 +131,8 @@ data class BrowserUiState(
     val webCommand: Pair<Long, String>? = null,
     val hideBarsOnScroll: Boolean = true,
     val areWebBarsVisible: Boolean = true,
-    val tabPreviews: Map<String, Bitmap> = emptyMap()
+    val tabPreviews: Map<String, Bitmap> = emptyMap(),
+    val wifiOnlyDownloads: Boolean = false
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -153,6 +155,7 @@ class BrowserViewModel(
     private var bookmarkRepository: BookmarkRepository? = null
     private var historyRepository: HistoryRepository? = null
     private var downloadRepository: DownloadRepository? = null
+    private var downloadManager: BrowserDownloadManager? = null
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -230,11 +233,21 @@ class BrowserViewModel(
             }
         }
 
+        val dlMgr = BrowserDownloadManager(appContext, dlRepo).apply {
+            wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
+        }
+        downloadManager = dlMgr
+
         viewModelScope.launch {
             dlRepo.allDownloads.collect { items ->
                 _uiState.update { it.copy(downloadItems = items) }
             }
         }
+    }
+
+    override fun onCleared() {
+        downloadManager?.release()
+        super.onCleared()
     }
 
     private fun persistSettings() {
@@ -777,11 +790,23 @@ class BrowserViewModel(
     fun closeDownloadScreen() = _uiState.update { it.copy(showDownloadScreen = false) }
 
     fun deleteDownload(id: String) {
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id }
         _uiState.update { it.copy(downloadItems = it.downloadItems.filterNot { d -> d.id == id }) }
-        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteById(id) }
+        val mgr = downloadManager
+        if (mgr != null && target != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.deleteDownload(target) }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteById(id) }
+        }
     }
 
     fun pauseOrResumeDownload(id: String) {
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id } ?: return
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.pauseOrResume(target) }
+            return
+        }
         var updatedItem: DownloadItem? = null
         _uiState.update { state ->
             state.copy(downloadItems = state.downloadItems.map {
@@ -800,7 +825,22 @@ class BrowserViewModel(
         }
     }
 
+    fun retryDownload(id: String) {
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id } ?: return
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.retryOrResume(target) }
+        } else {
+            pauseOrResumeDownload(id)
+        }
+    }
+
     fun pauseAllDownloads() {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.pauseAll() }
+            return
+        }
         val updated = mutableListOf<DownloadItem>()
         _uiState.update { state ->
             val list = state.downloadItems.map {
@@ -816,6 +856,11 @@ class BrowserViewModel(
     }
 
     fun resumeAllDownloads() {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.resumeAll() }
+            return
+        }
         val updated = mutableListOf<DownloadItem>()
         _uiState.update { state ->
             val list = state.downloadItems.map {
@@ -831,15 +876,56 @@ class BrowserViewModel(
     }
 
     fun clearCompletedDownloads() {
+        val mgr = downloadManager
         _uiState.update { state ->
-            state.copy(downloadItems = state.downloadItems.filter { it.downloadedBytes < it.totalBytes })
+            state.copy(downloadItems = state.downloadItems.filter { !it.isCompleted })
         }
-        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteCompleted() }
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.clearCompleted() }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteCompleted() }
+        }
     }
 
     fun clearAllDownloads() {
+        val mgr = downloadManager
         _uiState.update { it.copy(downloadItems = emptyList()) }
-        viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteAll() }
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.clearAll() }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteAll() }
+        }
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        downloadManager?.wifiOnlyDownloads = enabled
+        _uiState.update { it.copy(wifiOnlyDownloads = enabled) }
+        persistSettings()
+    }
+
+    fun enqueueWebDownload(
+        url: String,
+        userAgent: String = "",
+        contentDisposition: String? = null,
+        mimeType: String? = null,
+        contentLength: Long = -1L
+    ) {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                mgr.enqueueWebDownload(
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    contentLength = contentLength
+                )
+            }
+        } else {
+            val fileName = BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
+            val ext = fileName.substringAfterLast('.', "bin").lowercase()
+            addDownloadItem(fileName, url, contentLength.coerceAtLeast(0L), ext)
+        }
     }
 
     fun addDownloadItem(fileName: String, url: String, totalBytes: Long, extension: String): String {
@@ -1506,7 +1592,8 @@ class BrowserViewModel(
                 activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
                 availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
                 activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
-                availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS
+                availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
+                wifiOnlyDownloads = false
             )
         }
         persistSettings()

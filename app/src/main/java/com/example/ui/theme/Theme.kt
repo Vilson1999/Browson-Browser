@@ -251,18 +251,26 @@ fun BrowsonTheme(
         isDark -> darkColorScheme(
             primary = effectivePrimary,
             onPrimary = Color.White,
+            secondary = effectiveSecondary,
             background = if (isAmoled) AmoledBackground else DarkBackground,
             surface = baseSurface,
             onSurface = appThemeColors.onSurface,
-            surfaceVariant = effectiveIconBg
+            onSurfaceVariant = appThemeColors.onSurfaceVariant,
+            surfaceVariant = baseSurfaceVariant,
+            outline = baseOutline,
+            outlineVariant = baseOutline
         )
         else -> lightColorScheme(
             primary = effectivePrimary,
             onPrimary = Color.White,
+            secondary = effectiveSecondary,
             background = LightBackground,
             surface = LightSurface,
             onSurface = LightOnSurface,
-            surfaceVariant = effectiveIconBg
+            onSurfaceVariant = LightOnSurfaceVariant,
+            surfaceVariant = LightSurfaceVariant,
+            outline = LightOutline,
+            outlineVariant = LightOutline
         )
     }
 

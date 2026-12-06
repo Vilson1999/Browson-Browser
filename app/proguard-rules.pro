@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep R8 fast while retaining class/method shrinking and resource shrinking
+-dontoptimize
+

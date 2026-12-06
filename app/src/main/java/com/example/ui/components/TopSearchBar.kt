@@ -1,11 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -37,7 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -55,11 +55,6 @@ import com.example.R
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 
-/**
- * Material 3 TextField-based top search and address bar component.
- * Validates website inputs and updates the WebView URL when a valid website
- * (or search query, when [allowSearchQueries] is enabled) is submitted.
- */
 @Composable
 fun TopSearchBar(
     query: String,
@@ -129,16 +124,11 @@ fun TopSearchBar(
     val containerColor = appTheme.searchBarBg
     val borderColor = when {
         isError -> MaterialTheme.colorScheme.error
-        isFocused -> appTheme.primary.copy(alpha = 0.7f)
+        isFocused -> appTheme.primary
         else -> appTheme.searchBarBorder
     }
-    val searchLensBg = when {
-        isError -> MaterialTheme.colorScheme.errorContainer
-        appTheme.isAmoled -> Color(0xFF1E1E22)
-        appTheme.isDark -> Color(0xFF283347)
-        else -> Color(0xFFF1F5F9)
-    }
     val showEditingControls = query.isNotEmpty() && (!showEditActionsOnlyWhenFocused || isFocused)
+    val barShape = RoundedCornerShape(25.dp)
 
     Column(modifier = modifier.fillMaxWidth()) {
         TextField(
@@ -151,15 +141,10 @@ fun TopSearchBar(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = if (appTheme.isAmoled) 0.dp else 4.dp,
-                    shape = RoundedCornerShape(28.dp),
-                    spotColor = Color.Black.copy(alpha = if (appTheme.isDark) 0.35f else 0.08f)
-                )
                 .border(
-                    width = if (isError || isFocused || appTheme.isAmoled) 1.5.dp else 1.dp,
+                    width = if (isError || isFocused) 1.5.dp else 1.dp,
                     color = borderColor,
-                    shape = RoundedCornerShape(28.dp)
+                    shape = barShape
                 )
                 .onFocusChanged { focusState ->
                     isFocused = focusState.isFocused
@@ -183,35 +168,25 @@ fun TopSearchBar(
                 )
             },
             leadingIcon = leadingContent ?: {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = searchLensBg,
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .size(36.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when {
-                                isError -> Icons.Filled.ErrorOutline
-                                isValidSite -> Icons.Filled.Language
-                                else -> Icons.Filled.Search
-                            },
-                            contentDescription = when {
-                                isError -> stringResource(R.string.error_invalid_website)
-                                isValidSite -> "Valid website"
-                                else -> "Search"
-                            },
-                            tint = if (isError) MaterialTheme.colorScheme.error else appTheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = when {
+                        isError -> Icons.Filled.ErrorOutline
+                        isValidSite -> Icons.Filled.Language
+                        else -> Icons.Filled.Search
+                    },
+                    contentDescription = when {
+                        isError -> stringResource(R.string.error_invalid_website)
+                        isValidSite -> "Valid website"
+                        else -> "Search"
+                    },
+                    tint = if (isError) MaterialTheme.colorScheme.error else appTheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
             },
             trailingIcon = {
                 if (showEditingControls) {
                     Row(
-                        modifier = Modifier.padding(end = 4.dp),
+                        modifier = Modifier.padding(end = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -224,42 +199,29 @@ fun TopSearchBar(
                                 .size(48.dp)
                                 .testTag(clearButtonTestTag)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (appTheme.isDark) Color(0xFF2A3441) else Color(0xFFE2E8F0),
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Clear,
-                                        contentDescription = stringResource(R.string.action_clear_input),
-                                        tint = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Clear,
+                                contentDescription = stringResource(R.string.action_clear_input),
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
 
-                        IconButton(
-                            onClick = { submitInput() },
+                        Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag(goButtonTestTag)
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(appTheme.primary)
+                                .clickable { submitInput() }
+                                .testTag(goButtonTestTag),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = appTheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = stringResource(R.string.action_go),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = stringResource(R.string.action_go),
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 } else if (trailingIdleContent != null) {
@@ -271,7 +233,7 @@ fun TopSearchBar(
                     }
                 }
             },
-            shape = RoundedCornerShape(28.dp),
+            shape = barShape,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = containerColor,
                 unfocusedContainerColor = containerColor,
@@ -300,8 +262,8 @@ fun TopSearchBar(
 
         AnimatedVisibility(
             visible = validationError != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
+            enter = fadeIn(tween(90)),
+            exit = fadeOut(tween(70))
         ) {
             Text(
                 text = validationError.orEmpty(),

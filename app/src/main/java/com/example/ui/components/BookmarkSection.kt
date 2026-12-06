@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +23,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,7 +72,7 @@ fun BookmarkSection(
         Spacer(modifier = Modifier.height(10.dp))
 
         val columns = 5
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items.chunked(columns).forEach { rowItems ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     rowItems.forEach { item ->
@@ -104,34 +104,31 @@ fun BookmarkIconItem(
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
-    val isMaterialUi = appTheme.isMaterialDesignUi
-    val tileShape = RoundedCornerShape(if (isMaterialUi) 16.dp else 12.dp)
+    val tileShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = modifier.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-            Surface(
+        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(50.dp)
                     .clip(tileShape)
+                    .background(appTheme.surfaceVariant)
+                    .border(1.dp, appTheme.cardBorder, tileShape)
                     .combinedClickable(onClick = onClick, onLongClick = { showContextMenu = true })
-                    .then(if (isMaterialUi) Modifier.border(1.dp, appTheme.iconBorder, tileShape) else Modifier)
+                    .padding(8.dp)
                     .testTag("bookmark_${item.title.lowercase()}"),
-                color = if (isMaterialUi) appTheme.iconBg else appTheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = tileShape,
-                shadowElevation = if (isMaterialUi) 2.dp else 0.dp
+                contentAlignment = Alignment.Center
             ) {
-                Box(modifier = Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
-                    FaviconImage(
-                        url = item.faviconUrl,
-                        contentDescription = "${item.title} Logo",
-                        fallbackText = item.initial,
-                        fallbackColor = Color(item.colorHex),
-                        iconSize = 28.dp
-                    )
-                }
+                FaviconImage(
+                    url = item.faviconUrl,
+                    contentDescription = "${item.title} Logo",
+                    fallbackText = item.initial,
+                    fallbackColor = Color(item.colorHex),
+                    iconSize = 28.dp
+                )
             }
 
             DropdownMenu(
@@ -160,13 +157,13 @@ fun BookmarkIconItem(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Text(
             text = item.title,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = appTheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
