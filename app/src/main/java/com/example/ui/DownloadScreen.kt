@@ -82,6 +82,7 @@ import com.example.R
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
+import com.example.model.DownloadStatus
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.theme.LocalAppTheme
 
@@ -109,12 +110,17 @@ fun DownloadScreen(
         DownloadCategory.values().filter { it != DownloadCategory.ALL && downloadItems.any { item -> matchesCategory(item, it) } }
     }
     val filteredItems = remember(downloadItems, selectedCategory) {
-        selectedCategory?.let { cat -> downloadItems.filter { matchesCategory(it, cat) } } ?: downloadItems
+        val list = selectedCategory?.let { cat -> downloadItems.filter { matchesCategory(it, cat) } } ?: downloadItems
+        list.distinctBy { it.id }
     }
     val activeDownloads = remember(downloadItems) {
-        downloadItems.filter { it.isDownloading && it.downloadedBytes < it.totalBytes }
+        downloadItems.filter {
+            it.status == DownloadStatus.RUNNING ||
+                it.status == DownloadStatus.QUEUED ||
+                it.isDownloading
+        }
     }
-    val totalDownloadingSize = activeDownloads.sumOf { it.totalBytes }
+    val totalDownloadingSize = activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes) }
     val totalSpeedBytes = activeDownloads.sumOf { it.speedBytesPerSec }
     val totalRemainingBytes = activeDownloads.sumOf { (it.totalBytes - it.downloadedBytes).coerceAtLeast(0L) }
     val remainingSeconds = if (totalSpeedBytes > 0) totalRemainingBytes / totalSpeedBytes else 0L
@@ -298,8 +304,8 @@ fun DownloadScreen(
                                 }
                             },
                             onCopyLink = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
                                 Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
                             },
                             onShareLink = {
@@ -308,7 +314,11 @@ fun DownloadScreen(
                                     putExtra(Intent.EXTRA_TEXT, item.url)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
+                                }.onFailure {
+                                    Toast.makeText(context, "Unable to share link", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             onDelete = { onDeleteDownload(item.id) }
                         )
@@ -354,6 +364,8 @@ private fun DownloadItemCard(
 ) {
     val appTheme = LocalAppTheme.current
     val isComplete = item.isCompleted
+    val isFailed = item.status == DownloadStatus.FAILED
+    val isActive = item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED || item.isDownloading
     var showItemMenu by remember { mutableStateOf(false) }
     val progress = if (item.totalBytes > 0) (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val (fileIcon, iconTint) = when (item.extension.lowercase()) {
@@ -392,19 +404,39 @@ private fun DownloadItemCard(
                     Text(
                         text = when {
                             isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(maxOf(item.totalBytes, item.downloadedBytes))}"
-                            item.errorReason != null -> "${item.errorReason} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
+                            isFailed -> "${item.errorReason ?: "Download failed"} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
+                            item.status == DownloadStatus.PAUSED -> "Paused • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
+                                if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
+                            item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
+                                item.errorReason ?: "Starting download..."
                             item.totalBytes > 0 -> "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${BrowserDownloadManager.formatBytes(item.totalBytes)}"
                             else -> "Downloading • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                         },
                         fontSize = 11.sp,
-                        color = if (item.errorReason != null && !isComplete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isFailed || (item.errorReason != null && !isComplete)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (!isComplete) {
-                    IconButton(onClick = onTogglePause, modifier = Modifier.size(40.dp).testTag("download_pause_resume_${item.id}")) {
-                        Icon(if (item.isDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (item.isDownloading) "Pause" else "Resume", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    IconButton(
+                        onClick = if (isFailed) onRetry else onTogglePause,
+                        modifier = Modifier.size(40.dp).testTag("download_pause_resume_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isFailed -> Icons.Filled.Refresh
+                                isActive -> Icons.Filled.Pause
+                                else -> Icons.Filled.PlayArrow
+                            },
+                            contentDescription = when {
+                                isFailed -> stringResource(R.string.download_retry)
+                                isActive -> "Pause"
+                                else -> "Resume"
+                            },
+                            tint = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 } else {
                     IconButton(onClick = onOpenFile, modifier = Modifier.size(40.dp).testTag("download_open_${item.id}")) {
@@ -424,11 +456,11 @@ private fun DownloadItemCard(
                             )
                         } else {
                             DropdownMenuItem(
-                                text = { Text(if (item.isDownloading) "Pause" else stringResource(R.string.download_retry)) },
-                                leadingIcon = { Icon(if (item.isDownloading) Icons.Filled.Pause else Icons.Filled.Refresh, null, Modifier.size(18.dp)) },
+                                text = { Text(if (isActive) "Pause" else stringResource(R.string.download_retry)) },
+                                leadingIcon = { Icon(if (isActive) Icons.Filled.Pause else Icons.Filled.Refresh, null, Modifier.size(18.dp)) },
                                 onClick = {
                                     showItemMenu = false
-                                    if (item.isDownloading) onTogglePause() else onRetry()
+                                    if (isActive) onTogglePause() else onRetry()
                                 }
                             )
                         }
@@ -457,10 +489,10 @@ private fun DownloadItemCard(
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
-                    } else if (item.isDownloading) {
+                    } else if (isActive) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                             color = MaterialTheme.colorScheme.primary,
@@ -469,18 +501,24 @@ private fun DownloadItemCard(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = if (item.totalBytes > 0L) "${(progress * 100).toInt()}%" else "--",
+                            text = if (item.totalBytes > 0L) "${(progress * 100).toInt()}%" else if (isFailed) "Failed" else "--",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         )
                         val itemRemainingSec = if (item.speedBytesPerSec > 0 && item.totalBytes > 0L) {
                             (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBytesPerSec
                         } else 0L
                         Text(
-                            text = if (item.isDownloading) "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}" else "Paused",
+                            text = when {
+                                isFailed -> item.errorReason ?: "Tap retry"
+                                item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
+                                    item.errorReason ?: "Connecting..."
+                                isActive -> "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
+                                else -> "Paused"
+                            },
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

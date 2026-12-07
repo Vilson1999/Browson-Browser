@@ -73,7 +73,7 @@ object BrowserToolCatalog {
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
         .map { it.id }
-        .filterNot { it in DEFAULT_ACTIVE_IDS || it.startsWith("nav_") }
+        .filterNot { it in DEFAULT_ACTIVE_IDS || it.startsWith("nav_") || it == "privacy_dashboard" }
 
     val DEFAULT_ACTIVE_TOOLBAR_IDS: List<String> = listOf(
         "nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu"

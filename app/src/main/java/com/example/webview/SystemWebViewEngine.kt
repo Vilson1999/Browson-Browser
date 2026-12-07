@@ -50,6 +50,21 @@ data class WebViewEngineInfo(
     val supportsRenderProcessClient: Boolean = false
 )
 
+enum class WebMediaKind {
+    NONE,
+    IMAGE,
+    VIDEO,
+    AUDIO
+}
+
+data class WebLongPressTarget(
+    val linkUrl: String? = null,
+    val mediaUrl: String? = null,
+    val mediaKind: WebMediaKind = WebMediaKind.NONE,
+    val linkText: String? = null,
+    val pageUrl: String = ""
+)
+
 data class WebViewRuntimeConfig(
     val isDesktopSite: Boolean = false,
     val isDarkWeb: Boolean = false,
@@ -130,31 +145,41 @@ class TabWebViewSession(
     var wasReaderApplied: Boolean = false,
     var lastAppliedBgArgb: Int? = null,
     var lastAppliedConfig: Pair<WebViewRuntimeConfig, Boolean>? = null,
-    var lastDesktopMode: Boolean? = null
+    var lastDesktopMode: Boolean? = null,
+    @Volatile var isDestroyed: Boolean = false
 )
 
 class TabWebViewPool {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
 
-    fun get(tabId: String): TabWebViewSession? = sessions[tabId]
+    fun get(tabId: String): TabWebViewSession? = sessions[tabId]?.takeIf { !it.isDestroyed }
 
     fun getOrCreate(tabId: String, factory: () -> WebView): TabWebViewSession {
-        return sessions.getOrPut(tabId) { TabWebViewSession(webView = factory()) }
+        val existing = sessions[tabId]
+        if (existing != null && !existing.isDestroyed) {
+            return existing
+        }
+        if (existing != null) {
+            sessions.remove(tabId)
+        }
+        return TabWebViewSession(webView = factory()).also { sessions[tabId] = it }
+    }
+
+    fun remove(tabId: String) {
+        val session = sessions.remove(tabId) ?: return
+        destroySessionSafely(session)
     }
 
     fun retainOnlyTabs(activeWebTabIds: Set<String>) {
         val toRemove = sessions.keys.filter { it !in activeWebTabIds }
         toRemove.forEach { id ->
-            sessions.remove(id)?.webView?.let { wv ->
-                (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.stopLoading()
-                wv.destroy()
-            }
+            sessions.remove(id)?.let { destroySessionSafely(it) }
         }
     }
 
     fun pauseOthers(activeTabId: String?) {
         sessions.forEach { (id, session) ->
+            if (session.isDestroyed) return@forEach
             if (id == activeTabId) {
                 runCatching { session.webView.onResume() }
             } else {
@@ -166,10 +191,17 @@ class TabWebViewPool {
     fun destroyAll() {
         val all = sessions.values.toList()
         sessions.clear()
-        all.forEach { session ->
-            (session.webView.parent as? ViewGroup)?.removeView(session.webView)
-            session.webView.stopLoading()
-            session.webView.destroy()
+        all.forEach { destroySessionSafely(it) }
+    }
+
+    private fun destroySessionSafely(session: TabWebViewSession) {
+        if (session.isDestroyed) return
+        session.isDestroyed = true
+        runCatching {
+            val wv = session.webView
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.stopLoading()
+            wv.destroy()
         }
     }
 }
@@ -274,7 +306,7 @@ object SystemWebViewEngine {
         settings.setSupportZoom(config.forceEnableZoom)
         settings.builtInZoomControls = config.forceEnableZoom
         settings.displayZoomControls = false
-        settings.textZoom = config.textZoomPercent.coerceIn(50, 250)
+        settings.textZoom = config.textZoomPercent.coerceIn(70, 150)
         settings.mixedContentMode = if (config.httpsOnlyMode) {
             WebSettings.MIXED_CONTENT_NEVER_ALLOW
         } else {
@@ -293,23 +325,13 @@ object SystemWebViewEngine {
         if (settings.userAgentString != desiredUa) {
             settings.userAgentString = desiredUa
         }
-        settings.layoutAlgorithm = if (config.isDesktopSite) {
-            WebSettings.LayoutAlgorithm.NORMAL
-        } else {
-            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
-        }
+        settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+        runCatching { webView.setInitialScale(0) }
 
-        // Hardware acceleration and smooth scrolling
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // Keep WebView default LAYER_TYPE_NONE so hardware-accelerated <video> surfaces compose without blank/black frames
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
         webView.isVerticalScrollBarEnabled = true
         webView.isHorizontalScrollBarEnabled = true
-
-        // Jetpack Webkit optimizations
-        runCatching {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {
-                WebSettingsCompat.setOffscreenPreRaster(settings, true)
-            }
-        }
 
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
@@ -638,13 +660,13 @@ object SystemWebViewEngine {
                         inPreferredConfig = Bitmap.Config.RGB_565
                     }
                     val compressed = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    if (compressed != null) {
+                    if (compressed != null && !compressed.isRecycled) {
                         if (compressed !== rawBitmap) rawBitmap.recycle()
                         return@runCatching compressed
                     }
                 }
             }
-            rawBitmap
+            rawBitmap.takeIf { !it.isRecycled }
         }.getOrNull()
     }
 
@@ -912,15 +934,22 @@ object SystemWebViewEngine {
     }
 
     fun buildWebZoomJs(zoomPercent: Int, forceEnablePinchZoom: Boolean = true): String {
-        val clampedZoom = zoomPercent.coerceIn(50, 200)
+        val clampedZoom = zoomPercent.coerceIn(70, 150)
         val zoomValue = if (clampedZoom == 100) "" else "$clampedZoom%"
         val allowPinch = if (forceEnablePinchZoom) "true" else "false"
         val isCustomZoom = if (clampedZoom != 100) "true" else "false"
         return """
             (function() {
                 try {
-                    if (document.documentElement) {
-                        document.documentElement.style.zoom = '$zoomValue';
+                    var docEl = document.documentElement;
+                    if (docEl) {
+                        if ($isCustomZoom) {
+                            docEl.dataset.browsonZoom = '1';
+                            docEl.style.zoom = '$zoomValue';
+                        } else if (docEl.dataset.browsonZoom === '1') {
+                            delete docEl.dataset.browsonZoom;
+                            docEl.style.zoom = '';
+                        }
                     }
                     var host = (window.location && window.location.hostname || '').toLowerCase();
                     var isYt = host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
@@ -928,12 +957,16 @@ object SystemWebViewEngine {
                         var meta = document.querySelector('meta[name="viewport"]');
                         if (meta) {
                             var content = meta.getAttribute('content') || '';
-                            var parts = content.split(',').map(function(p) { return p.trim(); }).filter(function(p) {
-                                return p && !/^user-scalable\s*=/i.test(p) && !/^maximum-scale\s*=/i.test(p);
-                            });
-                            parts.push('user-scalable=yes');
-                            parts.push('maximum-scale=5.0');
-                            meta.setAttribute('content', parts.join(', '));
+                            var blocksZoom = /user-scalable\s*=\s*(no|0)/i.test(content) ||
+                                /maximum-scale\s*=\s*1(\.0+)?(\s|,|$)/i.test(content);
+                            if ($isCustomZoom || blocksZoom) {
+                                var parts = content.split(',').map(function(p) { return p.trim(); }).filter(function(p) {
+                                    return p && !/^user-scalable\s*=/i.test(p) && !/^maximum-scale\s*=/i.test(p);
+                                });
+                                parts.push('user-scalable=yes');
+                                parts.push('maximum-scale=5.0');
+                                meta.setAttribute('content', parts.join(', '));
+                            }
                         }
                     }
                 } catch (e) {}
@@ -970,6 +1003,7 @@ object SystemWebViewEngine {
                     '  width: 100% !important;',
                     '  max-width: 100vw !important;',
                     '  min-width: 100% !important;',
+                    '  aspect-ratio: 16 / 9;',
                     '  left: 0 !important;',
                     '  right: 0 !important;',
                     '  margin-left: 0 !important;',
@@ -983,11 +1017,12 @@ object SystemWebViewEngine {
                     '  position: relative !important;',
                     '  width: 100% !important;',
                     '  height: auto !important;',
-                    '  min-height: 0 !important;',
+                    '  min-height: 180px !important;',
                     '  max-height: none !important;',
                     '  aspect-ratio: 16 / 9 !important;',
                     '  padding-bottom: 0 !important;',
                     '  overflow: hidden !important;',
+                    '  background: #000 !important;',
                     '}',
                     'html.browson-yt-watch:not(:fullscreen) #movie_player:not(.ytp-fullscreen),',
                     'html.browson-yt-watch:not(:fullscreen) .html5-video-player:not(.ytp-fullscreen),',
@@ -1004,15 +1039,14 @@ object SystemWebViewEngine {
                     '  top: 0 !important;',
                     '}',
                     'html.browson-yt-watch:not(:fullscreen) #movie_player:not(.ytp-fullscreen) video.html5-main-video {',
-                    '  position: absolute !important;',
-                    '  inset: 0 !important;',
                     '  width: 100% !important;',
                     '  height: 100% !important;',
                     '  left: 0 !important;',
                     '  top: 0 !important;',
                     '  margin: 0 !important;',
+                    '  opacity: 1 !important;',
+                    '  visibility: visible !important;',
                     '  object-fit: contain !important;',
-                    '  transform: none !important;',
                     '}',
                     'html.browson-yt-watch ytm-single-column-watch-next-results-renderer,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer,',
@@ -1248,19 +1282,19 @@ object SystemWebViewEngine {
                             }
                         }
                         var mp = document.getElementById('movie_player');
-                        if (mp) {
-                            if (typeof mp.isMuted === 'function' && mp.isMuted() && typeof mp.unMute === 'function') {
-                                mp.unMute();
-                            }
-                            if (typeof mp.setVolume === 'function') {
-                                mp.setVolume(100);
-                            }
+                        if (mp && typeof mp.isMuted === 'function' && mp.isMuted() && typeof mp.unMute === 'function') {
+                            mp.unMute();
                         }
                         var videos = document.querySelectorAll('video');
                         for (var j = 0; j < videos.length; j++) {
                             var v = videos[j];
-                            if (v.muted) v.muted = false;
-                            if (v.volume < 0.99) v.volume = 1.0;
+                            if (!v.hasAttribute('playsinline')) v.setAttribute('playsinline', '');
+                            if (!v.hasAttribute('webkit-playsinline')) v.setAttribute('webkit-playsinline', '');
+                            if (!v.dataset.browsonSoundInit) {
+                                v.dataset.browsonSoundInit = '1';
+                                if (v.muted) v.muted = false;
+                                if (v.volume < 0.99) v.volume = 1.0;
+                            }
                         }
                     } catch (e) {}
                 }
@@ -1274,14 +1308,8 @@ object SystemWebViewEngine {
                     if (document.documentElement) {
                         var shouldEnableWatch = isWatch && !isFs;
                         var shouldEnableResults = isResults && !isFs;
-                        var prevWatch = document.documentElement.classList.contains('browson-yt-watch');
                         document.documentElement.classList.toggle('browson-yt-watch', shouldEnableWatch);
                         document.documentElement.classList.toggle('browson-yt-results', shouldEnableResults);
-                        if (shouldEnableWatch && !prevWatch) {
-                            setTimeout(function() {
-                                try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-                            }, 80);
-                        }
                     }
                     enforceYouTubeSound();
                 }
@@ -1294,13 +1322,125 @@ object SystemWebViewEngine {
                     window.addEventListener('hashchange', updateRouteClasses, true);
                     window.addEventListener('fullscreenchange', updateRouteClasses, true);
                     window.addEventListener('webkitfullscreenchange', updateRouteClasses, true);
-                    document.addEventListener('play', enforceYouTubeSound, true);
-                    document.addEventListener('playing', enforceYouTubeSound, true);
                     document.addEventListener('loadedmetadata', enforceYouTubeSound, true);
-                    document.addEventListener('volumechange', enforceYouTubeSound, true);
+                    document.addEventListener('playing', enforceYouTubeSound, true);
                 }
                 updateRouteClasses();
             } catch (e) {}
         })();
     """.trimIndent()
+
+    fun buildHitTestDetailsJs(cssX: Float, cssY: Float): String = """
+        (function() {
+            try {
+                var x = Math.max(0, Math.min(window.innerWidth - 1, ${cssX.toInt()}));
+                var y = Math.max(0, Math.min(window.innerHeight - 1, ${cssY.toInt()}));
+                var el = document.elementFromPoint(x, y);
+                if (!el) return '';
+                var linkEl = el.closest ? el.closest('a[href]') : null;
+                var linkUrl = linkEl && linkEl.href ? linkEl.href : '';
+                var linkText = linkEl ? ((linkEl.innerText || linkEl.getAttribute('aria-label') || linkEl.title || '').trim()) : '';
+
+                var imgEl = el.tagName === 'IMG' ? el : (el.closest ? el.closest('img') : null);
+                var videoEl = el.tagName === 'VIDEO' ? el : (el.closest ? el.closest('video') : null);
+                if (!videoEl && el.parentElement) {
+                    videoEl = el.parentElement.querySelector('video');
+                }
+                var audioEl = el.tagName === 'AUDIO' ? el : (el.closest ? el.closest('audio') : null);
+
+                var mediaUrl = '';
+                var mediaKind = 'NONE';
+                var altText = '';
+
+                if (videoEl) {
+                    mediaUrl = videoEl.currentSrc || videoEl.src || '';
+                    if (!mediaUrl) {
+                        var srcEl = videoEl.querySelector('source[src]');
+                        if (srcEl) mediaUrl = srcEl.src || srcEl.getAttribute('src') || '';
+                    }
+                    mediaKind = mediaUrl ? 'VIDEO' : 'NONE';
+                    altText = videoEl.getAttribute('aria-label') || videoEl.getAttribute('title') || '';
+                } else if (imgEl) {
+                    mediaUrl = imgEl.currentSrc || imgEl.src || imgEl.getAttribute('data-src') || '';
+                    mediaKind = mediaUrl ? 'IMAGE' : 'NONE';
+                    altText = imgEl.alt || imgEl.getAttribute('aria-label') || imgEl.title || '';
+                } else if (audioEl) {
+                    mediaUrl = audioEl.currentSrc || audioEl.src || '';
+                    mediaKind = mediaUrl ? 'AUDIO' : 'NONE';
+                }
+
+                return JSON.stringify({
+                    linkUrl: linkUrl,
+                    mediaUrl: mediaUrl,
+                    mediaKind: mediaKind,
+                    linkText: (linkText || altText || '').slice(0, 140)
+                });
+            } catch (e) {
+                return '';
+            }
+        })();
+    """.trimIndent()
+
+    fun mergeLongPressTarget(
+        hitType: Int,
+        hitExtra: String?,
+        jsJson: String?,
+        pageUrl: String
+    ): WebLongPressTarget? {
+        val cleanExtra = hitExtra?.trim()?.takeIf { it.isNotBlank() }
+        val decoded = decodeJsStringResult(jsJson)
+        var jsLinkUrl: String? = null
+        var jsMediaUrl: String? = null
+        var jsMediaKind = WebMediaKind.NONE
+        var jsLinkText: String? = null
+
+        if (decoded.isNotBlank() && decoded.startsWith("{")) {
+            runCatching {
+                val obj = JSONObject(decoded)
+                jsLinkUrl = obj.optString("linkUrl").trim().takeIf { it.isNotBlank() }
+                jsMediaUrl = obj.optString("mediaUrl").trim().takeIf { it.isNotBlank() }
+                jsMediaKind = runCatching {
+                    WebMediaKind.valueOf(obj.optString("mediaKind", "NONE").uppercase())
+                }.getOrDefault(WebMediaKind.NONE)
+                jsLinkText = obj.optString("linkText").trim().takeIf { it.isNotBlank() }
+            }
+        }
+
+        val hitLinkUrl = when (hitType) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE,
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> cleanExtra
+            else -> null
+        }
+        val hitImageUrl = when (hitType) {
+            WebView.HitTestResult.IMAGE_TYPE,
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> cleanExtra
+            else -> null
+        }
+
+        val resolvedLinkUrl = (jsLinkUrl ?: hitLinkUrl)?.takeIf {
+            it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("https://", ignoreCase = true)
+        }
+        val resolvedMediaUrl = (jsMediaUrl ?: hitImageUrl)?.takeIf {
+            it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("https://", ignoreCase = true) ||
+                it.startsWith("data:", ignoreCase = true) ||
+                it.startsWith("blob:", ignoreCase = true)
+        }
+        val resolvedKind = when {
+            resolvedMediaUrl == null -> WebMediaKind.NONE
+            jsMediaKind != WebMediaKind.NONE -> jsMediaKind
+            hitImageUrl != null -> WebMediaKind.IMAGE
+            else -> WebMediaKind.NONE
+        }
+
+        if (resolvedLinkUrl == null && resolvedMediaUrl == null) return null
+        return WebLongPressTarget(
+            linkUrl = resolvedLinkUrl,
+            mediaUrl = resolvedMediaUrl,
+            mediaKind = resolvedKind,
+            linkText = jsLinkText,
+            pageUrl = pageUrl
+        )
+    }
 }

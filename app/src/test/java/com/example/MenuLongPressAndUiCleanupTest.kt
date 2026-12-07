@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -154,6 +155,7 @@ class MenuLongPressAndUiCleanupTest {
                     onOpenBookmarks = { bookmarksOpened = true },
                     onAddBookmark = { bookmarkAdded = true },
                     onToolSelected = {},
+                    activeToolIds = listOf("history", "bookmarks", "privacy_dashboard"),
                     blockedAdsCount = 42,
                     blockedTrackersCount = 17,
                     blockedPrivacyCount = 9,
@@ -169,12 +171,26 @@ class MenuLongPressAndUiCleanupTest {
         composeRule.onNodeWithTag("menu_stat_ad_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_stat_tracker_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_stat_privacy_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_privacy_dashboard_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("tool_privacy_dashboard").assertDoesNotExist()
         composeRule.onNodeWithText("42").assertIsDisplayed()
         composeRule.onNodeWithText("17").assertIsDisplayed()
         composeRule.onNodeWithText("9").assertIsDisplayed()
         composeRule.onAllNodesWithText("Ads").assertCountEquals(0)
         composeRule.onAllNodesWithText("Tracker").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Privacy").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Privacy").assertCountEquals(0)
+
+        val rowBounds = composeRule.onNodeWithTag("menu_blocker_stats_row").getUnclippedBoundsInRoot()
+        val adsBounds = composeRule.onNodeWithTag("menu_stat_ad_blocker").getUnclippedBoundsInRoot()
+        val trackerBounds = composeRule.onNodeWithTag("menu_stat_tracker_blocker").getUnclippedBoundsInRoot()
+        val privacyBounds = composeRule.onNodeWithTag("menu_stat_privacy_blocker").getUnclippedBoundsInRoot()
+        val adsWidth = adsBounds.right.value - adsBounds.left.value
+        val trackerWidth = trackerBounds.right.value - trackerBounds.left.value
+        val privacyWidth = privacyBounds.right.value - privacyBounds.left.value
+        val rowWidth = rowBounds.right.value - rowBounds.left.value
+        assertTrue(kotlin.math.abs(adsWidth - trackerWidth) < 2f)
+        assertTrue(kotlin.math.abs(trackerWidth - privacyWidth) < 2f)
+        assertTrue(adsWidth + trackerWidth + privacyWidth > rowWidth * 0.8f)
 
         composeRule.onNodeWithTag("tool_menu_bottom_bookmark").performClick()
         composeRule.onNodeWithTag("tool_menu_bottom_speed_dial").performClick()

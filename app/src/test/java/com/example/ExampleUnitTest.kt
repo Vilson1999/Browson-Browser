@@ -121,7 +121,7 @@ class ExampleUnitTest {
     viewModel.setThemeMode(com.example.ui.ThemeMode.DARK)
     assertEquals(com.example.ui.ThemeMode.DARK, viewModel.uiState.value.themeMode)
 
-    viewModel.setThemeMode(com.example.ui.ThemeMode.AMOLED)
-    assertEquals(com.example.ui.ThemeMode.AMOLED, viewModel.uiState.value.themeMode)
+    viewModel.setAmoledMode(true)
+    assertTrue(viewModel.uiState.value.amoledMode)
   }
 }

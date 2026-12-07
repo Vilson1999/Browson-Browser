@@ -401,7 +401,8 @@ class BrowserSiteAuditAndDashboardTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("menu_privacy_dashboard_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("menu_privacy_dashboard_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("menu_stat_privacy_blocker").assertIsDisplayed().performClick()
         assertTrue(menuPrivacyClicked)
     }
 

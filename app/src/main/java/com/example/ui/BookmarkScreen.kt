@@ -148,7 +148,7 @@ fun BookmarkScreen(
                 bm.title.contains(searchQuery, ignoreCase = true) ||
                 bm.url.contains(searchQuery, ignoreCase = true)
             matchesFolder && matchesSearch
-        }
+        }.distinctBy { it.id }
     }
 
     val appTheme = LocalAppTheme.current
@@ -593,8 +593,8 @@ private fun BookmarkRowItem(
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                             onClick = {
                                 showItemMenu = false
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
                                 Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
                             }
                         )
@@ -758,8 +758,8 @@ private fun ExportBookmarksDialog(onDismiss: () -> Unit, onExportJson: () -> Str
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Bookmarks", exportedData))
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmarks", exportedData))
                             Toast.makeText(context, "Copied bookmarks to clipboard", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.weight(1f)
@@ -775,7 +775,11 @@ private fun ExportBookmarksDialog(onDismiss: () -> Unit, onExportJson: () -> Str
                                 putExtra(Intent.EXTRA_TEXT, exportedData)
                                 type = if (exportFormat == "JSON") "application/json" else "text/html"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "Export Bookmarks via"))
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Export Bookmarks via"))
+                            }.onFailure {
+                                Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -859,5 +863,9 @@ private fun sendBookmark(context: Context, item: BookmarkItem) {
         putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
         type = "text/plain"
     }
-    context.startActivity(Intent.createChooser(sendIntent, "Send bookmark via"))
+    runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "Send bookmark via"))
+    }.onFailure {
+        Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+    }
 }

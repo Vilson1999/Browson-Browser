@@ -306,7 +306,7 @@ object YouTubeAdBlocker {
                                 video.__browsonPreAdMuted = video.muted;
                             }
                             video.muted = true;
-                            if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
+                            if (video.readyState >= 2 && isFinite(video.duration) && video.duration > 0 && video.duration < 180 && video.currentTime < video.duration - 0.15) {
                                 video.currentTime = video.duration;
                             }
                         }
@@ -332,11 +332,8 @@ object YouTubeAdBlocker {
                         var origFetch = window.fetch;
                         window.fetch = function(input, init) {
                             var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-                            var isYtApi = urlStr.indexOf('/youtubei/v1/player') !== -1 ||
-                                          urlStr.indexOf('/youtubei/v1/next') !== -1 ||
-                                          urlStr.indexOf('/youtubei/v1/browse') !== -1 ||
-                                          urlStr.indexOf('/youtubei/v1/search') !== -1;
-                            if (!isYtApi) {
+                            var isYtPlayerApi = urlStr.indexOf('/youtubei/v1/player') !== -1;
+                            if (!isYtPlayerApi) {
                                 return origFetch.apply(this, arguments);
                             }
                             return origFetch.apply(this, arguments).then(function(response) {
@@ -345,8 +342,15 @@ object YouTubeAdBlocker {
                                     var cloned = response.clone();
                                     return cloned.text().then(function(bodyText) {
                                         try {
+                                            if (bodyText.indexOf('adPlacements') === -1 &&
+                                                bodyText.indexOf('playerAds') === -1 &&
+                                                bodyText.indexOf('adSlots') === -1) {
+                                                return response;
+                                            }
                                             var data = JSON.parse(bodyText);
-                                            sanitizePlayerJson(data, 0);
+                                            for (var p = 0; p < AD_PAYLOAD_KEYS.length; p++) {
+                                                delete data[AD_PAYLOAD_KEYS[p]];
+                                            }
                                             return new Response(JSON.stringify(data), {
                                                 status: response.status,
                                                 statusText: response.statusText,
@@ -365,19 +369,13 @@ object YouTubeAdBlocker {
                         };
                     }
 
-                    var rafScheduled = false;
+                    var cleanupTimer = 0;
                     var scheduleCleanup = function() {
-                        if (rafScheduled) return;
-                        rafScheduled = true;
-                        var run = function() {
-                            rafScheduled = false;
+                        if (cleanupTimer) return;
+                        cleanupTimer = setTimeout(function() {
+                            cleanupTimer = 0;
                             hideDomAdNodes();
-                        };
-                        if (typeof window.requestAnimationFrame === 'function') {
-                            window.requestAnimationFrame(run);
-                        } else {
-                            setTimeout(run, 16);
-                        }
+                        }, 180);
                     };
 
                     var targetRoot = document.body || document.documentElement;
@@ -385,9 +383,7 @@ object YouTubeAdBlocker {
                         var observer = new MutationObserver(scheduleCleanup);
                         observer.observe(targetRoot, {
                             childList: true,
-                            subtree: true,
-                            attributes: true,
-                            attributeFilter: ['class']
+                            subtree: true
                         });
                     }
 

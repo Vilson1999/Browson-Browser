@@ -14,6 +14,7 @@ object BrowserPreferencesStore {
     private const val PREFS_NAME = "browson_app_preferences"
 
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_AMOLED_MODE = "amoled_mode"
     private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
@@ -54,11 +55,16 @@ object BrowserPreferencesStore {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var boundAppContext: java.lang.ref.WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs == null) {
+        val appCtx = context.applicationContext ?: context
+        if (prefs == null || boundAppContext?.get() !== appCtx) {
             synchronized(this) {
-                if (prefs == null) {
-                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs == null || boundAppContext?.get() !== appCtx) {
+                    prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    boundAppContext = java.lang.ref.WeakReference(appCtx)
                 }
             }
         }
@@ -69,16 +75,27 @@ object BrowserPreferencesStore {
     fun applyToState(current: BrowserUiState): BrowserUiState {
         val p = prefs ?: return current
 
-        val themeMode = safeString(p, KEY_THEME_MODE, current.themeMode.name)
-            ?.let { raw -> runCatching { ThemeMode.valueOf(raw) }.getOrNull() }
-            ?: current.themeMode
+        val rawTheme = safeString(p, KEY_THEME_MODE, current.themeMode.name)
+        val migratedFromAmoled = rawTheme == "AMOLED"
+        val themeMode = when {
+            migratedFromAmoled -> ThemeMode.DARK
+            rawTheme != null -> runCatching { ThemeMode.valueOf(rawTheme) }.getOrNull() ?: current.themeMode
+            else -> current.themeMode
+        }
+        val amoledMode = safeBoolean(
+            p,
+            KEY_AMOLED_MODE,
+            if (migratedFromAmoled) true else current.amoledMode
+        )
 
-        val activeToolMenu = loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds
-        val loadedAvailableMenu = loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds
+        val activeToolMenu = (loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds)
+            .filterNot { it == "privacy_dashboard" }
+        val loadedAvailableMenu = (loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds)
+            .filterNot { it == "privacy_dashboard" }
         val knownMenuTools = (activeToolMenu + loadedAvailableMenu).toSet()
         val availableToolMenu = loadedAvailableMenu + BrowserToolCatalog.ALL_TOOLS
             .map { it.id }
-            .filter { it !in knownMenuTools }
+            .filter { it !in knownMenuTools && it != "privacy_dashboard" }
 
         val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
         val activeToolbar = if (loadedToolbar != null && loadedToolbar.size in 4..6) {
@@ -124,6 +141,7 @@ object BrowserPreferencesStore {
 
         return current.copy(
             themeMode = themeMode,
+            amoledMode = amoledMode,
             materialDesignUi = safeBoolean(p, KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
             animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale),
@@ -148,8 +166,8 @@ object BrowserPreferencesStore {
             safeBrowsingEnabled = safeBoolean(p, KEY_SAFE_BROWSING_ENABLED, current.safeBrowsingEnabled),
             httpsOnlyMode = safeBoolean(p, KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
             forceDarkWeb = safeBoolean(p, KEY_FORCE_DARK_WEB, current.forceDarkWeb),
-            textZoomPercent = safeInt(p, KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
-            webZoomPercent = safeInt(p, KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(50, 200),
+            textZoomPercent = safeInt(p, KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent).coerceIn(70, 150),
+            webZoomPercent = safeInt(p, KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(70, 150),
             pinchToZoomEnabled = safeBoolean(p, KEY_PINCH_TO_ZOOM_ENABLED, current.pinchToZoomEnabled),
             isFullscreen = safeBoolean(p, KEY_IS_FULLSCREEN, current.isFullscreen),
             activeToolMenuIds = activeToolMenu,
@@ -212,6 +230,7 @@ object BrowserPreferencesStore {
         val p = prefs ?: return
         p.edit().apply {
             putString(KEY_THEME_MODE, state.themeMode.name)
+            putBoolean(KEY_AMOLED_MODE, state.amoledMode)
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
@@ -234,8 +253,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SAFE_BROWSING_ENABLED, state.safeBrowsingEnabled)
             putBoolean(KEY_HTTPS_ONLY_MODE, state.httpsOnlyMode)
             putBoolean(KEY_FORCE_DARK_WEB, state.forceDarkWeb)
-            putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent)
-            putInt(KEY_WEB_ZOOM_PERCENT, state.webZoomPercent.coerceIn(50, 200))
+            putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent.coerceIn(70, 150))
+            putInt(KEY_WEB_ZOOM_PERCENT, state.webZoomPercent.coerceIn(70, 150))
             putBoolean(KEY_PINCH_TO_ZOOM_ENABLED, state.pinchToZoomEnabled)
             putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
             putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(state.activeToolMenuIds))
@@ -347,7 +366,7 @@ object BrowserPreferencesStore {
                         )
                     )
                 }
-            }
+            }.distinctBy { it.id }
         }.getOrNull()
     }
 

@@ -120,7 +120,7 @@ fun HistoryScreen(
     var selectedGroupFilter by remember { mutableStateOf<HistoryTimeGroup?>(null) }
     var showClearRangeDialog by remember { mutableStateOf(false) }
 
-    val sortedItems = remember(historyItems) { historyItems.sortedByDescending { it.timestamp } }
+    val sortedItems = remember(historyItems) { historyItems.distinctBy { it.id }.sortedByDescending { it.timestamp } }
     val filteredItems = remember(sortedItems, searchQuery, selectedGroupFilter) {
         sortedItems.filter { item ->
             val matchesSearch = searchQuery.isBlank() ||
@@ -564,8 +564,8 @@ private fun HistoryItemRow(
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                                 onClick = {
                                     showRowMenu = false
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
                                     Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
                                 }
                             )

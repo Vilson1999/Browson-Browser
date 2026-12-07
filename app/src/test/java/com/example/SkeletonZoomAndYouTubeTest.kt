@@ -20,10 +20,16 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import android.view.View
+import android.webkit.WebSettings
 import android.webkit.WebView
+import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.theme.BrowsonTheme
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
+import com.example.webview.WebLongPressTarget
+import com.example.webview.WebMediaKind
+import com.example.webview.WebViewRuntimeConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -71,20 +77,31 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(viewModel.uiState.value.pinchToZoomEnabled)
 
         viewModel.zoomInWebPage()
-        assertEquals(110, viewModel.uiState.value.webZoomPercent)
+        assertEquals(105, viewModel.uiState.value.webZoomPercent)
 
         viewModel.zoomInWebPage()
-        assertEquals(120, viewModel.uiState.value.webZoomPercent)
-
-        viewModel.zoomOutWebPage()
         assertEquals(110, viewModel.uiState.value.webZoomPercent)
 
+        viewModel.zoomOutWebPage()
+        assertEquals(105, viewModel.uiState.value.webZoomPercent)
+
+        viewModel.setWebZoomPercent(60)
+        assertEquals(70, viewModel.uiState.value.webZoomPercent)
+        viewModel.setWebZoomPercent(200)
+        assertEquals(150, viewModel.uiState.value.webZoomPercent)
+        viewModel.setTextZoomPercent(55)
+        assertEquals(70, viewModel.uiState.value.textZoomPercent)
+        viewModel.setTextZoomPercent(190)
+        assertEquals(150, viewModel.uiState.value.textZoomPercent)
+
+        viewModel.setWebZoomPercent(105)
         viewModel.setPinchToZoomEnabled(false)
         assertFalse(viewModel.uiState.value.pinchToZoomEnabled)
 
         viewModel.saveAllStateOnExit()
         val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
-        assertEquals(110, restored.webZoomPercent)
+        assertEquals(105, restored.webZoomPercent)
+        assertEquals(150, restored.textZoomPercent)
         assertFalse(restored.pinchToZoomEnabled)
 
         viewModel.resetWebZoom()
@@ -153,17 +170,25 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.onNodeWithTag("settings_subpage_webpage_zoom").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_zoom_in_btn").performClick()
-        assertEquals(110, currentZoom)
+        assertEquals(105, currentZoom)
 
         composeRule.onNodeWithTag("settings_zoom_out_btn").performClick()
         assertEquals(100, currentZoom)
 
-        composeRule.onNodeWithTag("settings_zoom_chip_150").performClick()
+        composeRule.onNodeWithTag("settings_zoom_chip_70").performScrollTo().performClick()
+        assertEquals(70, currentZoom)
+
+        composeRule.onNodeWithTag("settings_zoom_chip_150").performScrollTo().performClick()
         assertEquals(150, currentZoom)
 
         composeRule.onNodeWithTag("settings_zoom_reset_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(100, currentZoom)
+
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_chip_70"))
+        composeRule.onNodeWithTag("settings_text_zoom_chip_70").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_chip_150"))
+        composeRule.onNodeWithTag("settings_text_zoom_chip_150").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_pinch_to_zoom"))
         composeRule.onNodeWithTag("toggle_pinch_to_zoom").performScrollTo().performClick()
@@ -211,7 +236,7 @@ class SkeletonZoomAndYouTubeTest {
 
         composeRule.onNodeWithTag("browser_zoom_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("browser_zoom_in_btn").performClick()
-        assertEquals(110, zoom)
+        assertEquals(105, zoom)
         composeRule.onNodeWithTag("browser_zoom_out_btn").performClick()
         assertEquals(100, zoom)
     }
@@ -302,5 +327,112 @@ class SkeletonZoomAndYouTubeTest {
 
         pool.destroyAll()
         assertNull(pool.get(tab1Id))
+    }
+
+    @Test
+    fun `applySettings enforces NORMAL layout algorithm and hardware-safe layer type`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+        SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(isDesktopSite = false))
+
+        assertEquals(WebSettings.LayoutAlgorithm.NORMAL, webView.settings.layoutAlgorithm)
+        assertEquals(View.LAYER_TYPE_NONE, webView.layerType)
+    }
+
+    @Test
+    fun `mergeLongPressTarget extracts link, image, video, and returns null for plain text`() {
+        val linkAndVideo = SystemWebViewEngine.mergeLongPressTarget(
+            hitType = WebView.HitTestResult.SRC_ANCHOR_TYPE,
+            hitExtra = "https://example.com/watch",
+            jsJson = "\"{\\\"linkUrl\\\":\\\"https://example.com/watch\\\",\\\"mediaUrl\\\":\\\"https://cdn.example.com/video.mp4\\\",\\\"mediaKind\\\":\\\"VIDEO\\\",\\\"linkText\\\":\\\"Sample Video\\\"}\"",
+            pageUrl = "https://example.com"
+        )
+        assertNotNull(linkAndVideo)
+        assertEquals("https://example.com/watch", linkAndVideo?.linkUrl)
+        assertEquals("https://cdn.example.com/video.mp4", linkAndVideo?.mediaUrl)
+        assertEquals(WebMediaKind.VIDEO, linkAndVideo?.mediaKind)
+        assertEquals("Sample Video", linkAndVideo?.linkText)
+
+        val imageOnly = SystemWebViewEngine.mergeLongPressTarget(
+            hitType = WebView.HitTestResult.IMAGE_TYPE,
+            hitExtra = "https://example.com/photo.jpg",
+            jsJson = null,
+            pageUrl = "https://example.com"
+        )
+        assertNotNull(imageOnly)
+        assertNull(imageOnly?.linkUrl)
+        assertEquals("https://example.com/photo.jpg", imageOnly?.mediaUrl)
+        assertEquals(WebMediaKind.IMAGE, imageOnly?.mediaKind)
+
+        val plainText = SystemWebViewEngine.mergeLongPressTarget(
+            hitType = WebView.HitTestResult.UNKNOWN_TYPE,
+            hitExtra = null,
+            jsJson = "\"\"",
+            pageUrl = "https://example.com"
+        )
+        assertNull(plainText)
+    }
+
+    @Test
+    fun `openUrlInNewTab creates normal and private tabs and WebpageLongPressSheet renders actions`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+
+        val initialTabsCount = viewModel.uiState.value.tabs.size
+        val initialIncognitoCount = viewModel.uiState.value.incognitoTabs.size
+
+        viewModel.openUrlInNewTab("https://example.com/article", isIncognito = false)
+        assertFalse(viewModel.uiState.value.isIncognitoMode)
+        assertEquals("https://example.com/article", viewModel.uiState.value.currentUrl)
+        assertEquals(initialTabsCount + 1, viewModel.uiState.value.tabs.size)
+
+        viewModel.openUrlInNewTab("https://example.com/private", isIncognito = true)
+        assertTrue(viewModel.uiState.value.isIncognitoMode)
+        assertEquals("https://example.com/private", viewModel.uiState.value.currentUrl)
+        assertEquals(initialIncognitoCount + 1, viewModel.uiState.value.incognitoTabs.size)
+
+        var openedNewTab: String? = null
+        var openedPrivateTab: String? = null
+        var copiedUrl: String? = null
+        var sharedUrl: String? = null
+        var downloadedUrl: String? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                WebpageLongPressSheet(
+                    target = WebLongPressTarget(
+                        linkUrl = "https://example.com/post",
+                        mediaUrl = "https://cdn.example.com/clip.mp4",
+                        mediaKind = WebMediaKind.VIDEO,
+                        linkText = "Demo Clip",
+                        pageUrl = "https://example.com"
+                    ),
+                    onDismiss = {},
+                    onOpenInNewTab = { openedNewTab = it },
+                    onOpenInPrivateTab = { openedPrivateTab = it },
+                    onCopyUrl = { _, url -> copiedUrl = url },
+                    onShareUrl = { _, url -> sharedUrl = url },
+                    onDownloadUrl = { url, _ -> downloadedUrl = url }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("webpage_long_press_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("long_press_open_new_tab").assertIsDisplayed().performClick()
+        assertEquals("https://example.com/post", openedNewTab)
+
+        composeRule.onNodeWithTag("long_press_open_private_tab").assertIsDisplayed().performClick()
+        assertEquals("https://example.com/post", openedPrivateTab)
+
+        composeRule.onNodeWithTag("long_press_copy_link").assertIsDisplayed().performClick()
+        assertEquals("https://example.com/post", copiedUrl)
+
+        composeRule.onNodeWithTag("long_press_share_link").assertIsDisplayed().performClick()
+        assertEquals("https://example.com/post", sharedUrl)
+
+        composeRule.onNodeWithTag("long_press_download_media").assertIsDisplayed().performClick()
+        assertEquals("https://cdn.example.com/clip.mp4", downloadedUrl)
     }
 }

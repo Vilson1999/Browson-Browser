@@ -234,6 +234,8 @@ class HomeAndBrowserBarsTest {
 
         val initialWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val initialHeight = initialWebViewBounds.bottom.value - initialWebViewBounds.top.value
+        assertTrue("Expected WebView top (${initialWebViewBounds.top.value}) below top bar", initialWebViewBounds.top.value >= 45f)
+        assertTrue("Expected WebView bottom (${initialWebViewBounds.bottom.value}) inside viewport", initialWebViewBounds.bottom.value <= 640.5f)
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
         barsVisible = false
@@ -243,8 +245,8 @@ class HomeAndBrowserBarsTest {
         val hiddenWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val hiddenHeight = hiddenWebViewBounds.bottom.value - hiddenWebViewBounds.top.value
         assertTrue(
-            "Expected WebView height to remain constant ($initialHeight vs $hiddenHeight)",
-            abs(initialHeight - hiddenHeight) < 1f
+            "Expected WebView to expand smoothly when top bar hides ($initialHeight -> $hiddenHeight)",
+            hiddenHeight > initialHeight && hiddenWebViewBounds.top.value <= 1f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
 
@@ -255,7 +257,7 @@ class HomeAndBrowserBarsTest {
         val restoredWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val restoredHeight = restoredWebViewBounds.bottom.value - restoredWebViewBounds.top.value
         assertTrue(
-            "Expected WebView height to stay constant after restore ($initialHeight vs $restoredHeight)",
+            "Expected WebView height to restore cleanly after bar reappears ($initialHeight vs $restoredHeight)",
             abs(initialHeight - restoredHeight) < 1f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()

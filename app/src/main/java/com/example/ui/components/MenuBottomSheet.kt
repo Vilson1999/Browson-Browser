@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -131,7 +130,7 @@ fun MenuBottomSheet(
                         .weight(1f)
                         .testTag("menu_blocker_stats_row"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HeaderBlockerStatChip(
                         icon = Icons.Filled.Block,
@@ -179,48 +178,26 @@ fun MenuBottomSheet(
                         }
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                IconButton(
+                    onClick = onCloseApp,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(closeAppColor.copy(alpha = 0.12f))
+                        .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
+                        .testTag("tool_menu_close_button")
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(appTheme.primary.copy(alpha = 0.12f))
-                            .border(1.dp, appTheme.primary.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                            .clickable {
-                                onDismiss()
-                                onOpenPrivacyDashboard()
-                            }
-                            .padding(horizontal = 9.dp)
-                            .testTag("menu_privacy_dashboard_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(15.dp))
-                        Text("Privacy", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary, maxLines = 1)
-                    }
-                    IconButton(
-                        onClick = onCloseApp,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(closeAppColor.copy(alpha = 0.12f))
-                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
-                            .testTag("tool_menu_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PowerSettingsNew,
-                            contentDescription = stringResource(R.string.tool_close_app),
-                            tint = closeAppColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.PowerSettingsNew,
+                        contentDescription = stringResource(R.string.tool_close_app),
+                        tint = closeAppColor,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
+            val visibleToolIds = activeToolIds.filterNot { it == "privacy_dashboard" }
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                activeToolIds.chunked(3).forEach { rowTools ->
+                visibleToolIds.chunked(3).forEach { rowTools ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -264,7 +241,6 @@ fun MenuBottomSheet(
             Spacer(modifier = Modifier.height(12.dp))
 
             val (themeIcon, themeTint) = when (themeMode) {
-                ThemeMode.AMOLED -> Icons.Filled.Brightness4 to Color(0xFF67E8F9)
                 ThemeMode.DARK -> Icons.Filled.DarkMode to Color(0xFF90CAF9)
                 ThemeMode.LIGHT -> Icons.Filled.LightMode to Color(0xFFF59E0B)
                 ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode to Color(0xFF90CAF9) else Icons.Filled.LightMode to Color(0xFFF59E0B)
@@ -297,7 +273,7 @@ fun MenuBottomSheet(
                 )
                 BottomActionPill(
                     icon = themeIcon,
-                    contentDescription = "Switch Theme (Light, Dark, AMOLED)",
+                    contentDescription = "Switch Theme (Light, Dark)",
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = themeTint,
@@ -307,8 +283,7 @@ fun MenuBottomSheet(
                         onThemeModeChange(
                             when (themeMode) {
                                 ThemeMode.LIGHT -> ThemeMode.DARK
-                                ThemeMode.DARK -> ThemeMode.AMOLED
-                                ThemeMode.AMOLED -> ThemeMode.LIGHT
+                                ThemeMode.DARK -> ThemeMode.LIGHT
                                 ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
                             }
                         )

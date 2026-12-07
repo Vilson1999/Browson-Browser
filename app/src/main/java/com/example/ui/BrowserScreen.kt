@@ -9,9 +9,12 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
@@ -141,11 +144,13 @@ import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.SearchSuggestionsDropdown
+import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
 import com.example.webview.TabWebViewSession
+import com.example.webview.WebLongPressTarget
 import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -227,7 +232,9 @@ fun BrowserScreen(
     searchSuggestions: List<String> = emptyList(),
     onSuggestionQueryChange: (String) -> Unit = {},
     onClearSuggestions: () -> Unit = {},
-    onOpenPrivacyDashboard: () -> Unit = {}
+    onOpenPrivacyDashboard: () -> Unit = {},
+    bottomOverlayHeightPx: Int = 0,
+    onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -254,6 +261,7 @@ fun BrowserScreen(
     val effectiveTabKey = activeTabId.ifBlank { "default-single-tab" }
     var activeSession by remember { mutableStateOf<TabWebViewSession?>(null) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var webViewRecreateKey by remember { mutableIntStateOf(0) }
     var pageTitle by remember { mutableStateOf(url) }
     var currentDisplayUrl by remember { mutableStateOf(url) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -275,14 +283,19 @@ fun BrowserScreen(
     val pageUrlHolder = remember { java.util.concurrent.atomic.AtomicReference(url) }
     val lastReportedHost = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val lastCommittedUrlHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+    val lastYtHistoryUrlHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
     val latestShowFindInPage by rememberUpdatedState(showFindInPage)
     val latestShowZoomBar by rememberUpdatedState(showZoomBar)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
+    val latestOnEnqueueDownload by rememberUpdatedState(onEnqueueDownload)
+    val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
+    val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
+    var longPressTarget by remember { mutableStateOf<WebLongPressTarget?>(null) }
 
     val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
         appTheme.background.toArgb()
@@ -310,13 +323,17 @@ fun BrowserScreen(
         val wv = view ?: return
         if (isWebViewDestroyed || targetTabId.isBlank() || pageError != null || !hasPageCommitted) return
         if (currentCommittedTabId.get() != targetTabId) return
+        val poolSession = pool.get(targetTabId) ?: return
+        if (poolSession.isDestroyed || poolSession.webView !== wv) return
         SystemWebViewEngine.captureTabPreviewBitmap(
             webView = wv,
             maxWidthPx = 200,
             jpegQuality = 40,
             backgroundColor = webViewBgArgb
         )?.let { preview ->
-            latestOnTabPreviewCaptured(targetTabId, preview)
+            if (!preview.isRecycled) {
+                latestOnTabPreviewCaptured(targetTabId, preview)
+            }
         }
     }
 
@@ -431,7 +448,7 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(desktopMode) {
-        val session = activeSession ?: return@LaunchedEffect
+        val session = activeSession?.takeIf { !it.isDestroyed } ?: return@LaunchedEffect
         val wv = webViewInstance
         if (session.lastDesktopMode != desktopMode) {
             session.lastDesktopMode = desktopMode
@@ -444,7 +461,7 @@ fun BrowserScreen(
                 if (rewritten != null) {
                     navigateWebViewSafely(rewritten, wv, session)
                 } else {
-                    wv.reload()
+                    runCatching { wv.reload() }
                 }
             }
         }
@@ -452,13 +469,15 @@ fun BrowserScreen(
 
     LaunchedEffect(webCommand) {
         val cmd = webCommand?.second ?: return@LaunchedEffect
-        val wv = webViewInstance
-        when (cmd) {
-            "back" -> if (wv?.canGoBack() == true) wv.goBack() else onClose()
-            "forward" -> if (wv?.canGoForward() == true) wv.goForward()
-            "reload" -> wv?.reload()
-            "print" -> wv?.let { view ->
-                SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
+        runCatching {
+            when (cmd) {
+                "back" -> if (wv?.canGoBack() == true) wv.goBack() else onClose()
+                "forward" -> if (wv?.canGoForward() == true) wv.goForward()
+                "reload" -> wv?.reload()
+                "print" -> wv?.let { view ->
+                    SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
+                }
             }
         }
         onWebCommandHandled()
@@ -479,42 +498,51 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(webZoomPercent, pinchToZoomEnabled) {
-        val wv = webViewInstance ?: return@LaunchedEffect
-        wv.evaluateJavascript(
-            SystemWebViewEngine.buildWebZoomJs(webZoomPercent, pinchToZoomEnabled),
-            null
-        )
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        runCatching {
+            wv.evaluateJavascript(
+                SystemWebViewEngine.buildWebZoomJs(webZoomPercent, pinchToZoomEnabled),
+                null
+            )
+        }
     }
 
     LaunchedEffect(clearCacheTrigger) {
         if (clearCacheTrigger > 0) {
-            webViewInstance?.clearCache(true)
-            webViewInstance?.clearHistory()
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            runCatching {
+                if (activeSession?.isDestroyed != true) {
+                    webViewInstance?.clearCache(true)
+                    webViewInstance?.clearHistory()
+                }
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            }
         }
     }
 
     LaunchedEffect(readerModeActive) {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
         if (readerModeActive) {
             wasReaderApplied = true
-            webViewInstance?.evaluateJavascript(READER_MODE_JS, null)
+            runCatching { wv?.evaluateJavascript(READER_MODE_JS, null) }
         } else if (wasReaderApplied) {
             wasReaderApplied = false
-            webViewInstance?.reload()
+            runCatching { wv?.reload() }
         }
     }
 
     LaunchedEffect(forceDarkWeb) {
-        val wv = webViewInstance ?: return@LaunchedEffect
-        SystemWebViewEngine.applySettings(wv, runtimeConfig)
-        if (forceDarkWeb) {
-            wv.evaluateJavascript(
-                "document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';",
-                null
-            )
-        } else {
-            wv.evaluateJavascript("document.documentElement.style.filter='';", null)
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        runCatching {
+            SystemWebViewEngine.applySettings(wv, runtimeConfig)
+            if (forceDarkWeb) {
+                wv.evaluateJavascript(
+                    "document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';",
+                    null
+                )
+            } else {
+                wv.evaluateJavascript("document.documentElement.style.filter='';", null)
+            }
         }
     }
 
@@ -899,14 +927,14 @@ fun BrowserScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         IconButton(
-                            onClick = { onWebZoomChange((webZoomPercent - 10).coerceAtLeast(50)) },
-                            enabled = webZoomPercent > 50,
+                            onClick = { onWebZoomChange((webZoomPercent - 5).coerceAtLeast(70)) },
+                            enabled = webZoomPercent > 70,
                             modifier = Modifier.size(48.dp).testTag("browser_zoom_out_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ZoomOut,
                                 contentDescription = "Zoom Out",
-                                tint = if (webZoomPercent > 50) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                tint = if (webZoomPercent > 70) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -927,14 +955,14 @@ fun BrowserScreen(
                             )
                         }
                         IconButton(
-                            onClick = { onWebZoomChange((webZoomPercent + 10).coerceAtMost(200)) },
-                            enabled = webZoomPercent < 200,
+                            onClick = { onWebZoomChange((webZoomPercent + 5).coerceAtMost(150)) },
+                            enabled = webZoomPercent < 150,
                             modifier = Modifier.size(48.dp).testTag("browser_zoom_in_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ZoomIn,
                                 contentDescription = "Zoom In",
-                                tint = if (webZoomPercent < 200) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                tint = if (webZoomPercent < 150) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -975,19 +1003,24 @@ fun BrowserScreen(
                 )
             }
 
+            val topPaddingDp = when {
+                isFullscreen -> 0.dp
+                !hideAddressBarOnScroll -> topHeaderHeightDp
+                else -> with(density) { webViewTopOffsetPx.coerceAtLeast(0).toDp() }
+            }
+            val bottomPaddingDp = if (isFullscreen) {
+                0.dp
+            } else {
+                with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .let { base ->
-                        if (!isFullscreen && !hideAddressBarOnScroll) {
-                            base.padding(top = topHeaderHeightDp)
-                        } else {
-                            base.offset { IntOffset(0, webViewTopOffsetPx) }
-                        }
-                    }
+                    .padding(top = topPaddingDp, bottom = bottomPaddingDp)
                     .background(appTheme.background)
             ) {
-            key(effectiveTabKey) {
+            key(effectiveTabKey, webViewRecreateKey) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
@@ -1005,19 +1038,99 @@ fun BrowserScreen(
                             session.lastDesktopMode = desktopMode
                         }
 
+                        runCatching { removeJavascriptInterface("BrowsonBlobBridge") }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onBlobData(dataUrl: String?, fileName: String?, mimeType: String?) {
+                                    val cleanData = dataUrl?.trim().orEmpty()
+                                    if (!cleanData.startsWith("data:", ignoreCase = true)) return
+                                    val safeName = fileName?.trim()?.takeIf { it.isNotBlank() }
+                                    val cd = safeName?.let { "attachment; filename=\"$it\"" }
+                                    post {
+                                        val enqueueHandler = latestOnEnqueueDownload
+                                        if (enqueueHandler != null) {
+                                            enqueueHandler(cleanData, "", cd, mimeType, -1L)
+                                        }
+                                    }
+                                }
+                            },
+                            "BrowsonBlobBridge"
+                        )
+
                         var accumulatedScrollDy = 0
                         var lastBarToggleTimeMs = 0L
+                        var lastLayoutResizeTimeMs = 0L
+                        var lastTouchCssX = 0f
+                        var lastTouchCssY = 0f
                         val hideThresholdPx = (48f * resources.displayMetrics.density).toInt().coerceAtLeast(72)
                         val showThresholdPx = (36f * resources.displayMetrics.density).toInt().coerceAtLeast(56)
                         val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
                         val minScrollYToHidePx = (64f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
 
+                        addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                            if (bottom - top != oldBottom - oldTop) {
+                                lastLayoutResizeTimeMs = android.os.SystemClock.uptimeMillis()
+                            }
+                        }
+
+                        setOnTouchListener { v, event ->
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                                event.actionMasked == MotionEvent.ACTION_POINTER_DOWN ||
+                                event.actionMasked == MotionEvent.ACTION_MOVE
+                            ) {
+                                val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                                lastTouchCssX = event.x / d
+                                lastTouchCssY = event.y / d
+                            }
+                            false
+                        }
+
+                        setOnLongClickListener { view ->
+                            val wv = view as? WebView ?: return@setOnLongClickListener false
+                            if (session.isDestroyed || isWebViewDestroyed) return@setOnLongClickListener false
+                            val hit = wv.hitTestResult
+                            val hitType = hit.type
+                            val hitExtra = hit.extra
+                            val currentPage = pageUrlHolder.get().orEmpty()
+                            val likelyInteractive = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                                hitType == WebView.HitTestResult.IMAGE_TYPE ||
+                                hitType == WebView.HitTestResult.UNKNOWN_TYPE
+                            if (!likelyInteractive) {
+                                return@setOnLongClickListener false
+                            }
+                            runCatching {
+                                wv.evaluateJavascript(
+                                    SystemWebViewEngine.buildHitTestDetailsJs(lastTouchCssX, lastTouchCssY)
+                                ) { jsResult ->
+                                    val resolved = SystemWebViewEngine.mergeLongPressTarget(
+                                        hitType = hitType,
+                                        hitExtra = hitExtra,
+                                        jsJson = jsResult,
+                                        pageUrl = currentPage
+                                    )
+                                    if (resolved != null) {
+                                        longPressTarget = resolved
+                                    }
+                                }
+                            }
+                            hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                                hitType == WebView.HitTestResult.IMAGE_TYPE
+                        }
+
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                            if (session.isDestroyed || isWebViewDestroyed) return@setOnScrollChangeListener
                             if ((!latestHideAddressBarOnScroll && !latestHideToolbarOnScroll) || latestIsEditingUrl || latestShowFindInPage || latestShowZoomBar) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
                             val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastLayoutResizeTimeMs < 220L) {
+                                accumulatedScrollDy = 0
+                                return@setOnScrollChangeListener
+                            }
                             val dy = scrollY - oldScrollY
                             if (dy == 0) return@setOnScrollChangeListener
 
@@ -1057,29 +1170,40 @@ fun BrowserScreen(
                         }
 
                         setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
-                            val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
+                            val cleanUrl = dlUrl?.trim().orEmpty()
+                            if (cleanUrl.isBlank()) return@setDownloadListener
+                            val fileName = URLUtil.guessFileName(cleanUrl, contentDisposition, mimetype)
                             val ext = fileName.substringAfterLast('.', "bin").lowercase()
-                            val enqueueHandler = onEnqueueDownload
+
+                            if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
+                                val escapedUrl = org.json.JSONObject.quote(cleanUrl)
+                                val escapedName = org.json.JSONObject.quote(fileName)
+                                val escapedMime = org.json.JSONObject.quote(mimetype ?: "")
+                                val blobScript = """
+                                    (function() {
+                                        try {
+                                            fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+                                                var reader = new FileReader();
+                                                reader.onloadend = function() {
+                                                    if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
+                                                        window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                                    }
+                                                };
+                                                reader.readAsDataURL(blob);
+                                            }).catch(function() {});
+                                        } catch (e) {}
+                                    })();
+                                """.trimIndent()
+                                runCatching { evaluateJavascript(blobScript, null) }
+                                Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                                return@setDownloadListener
+                            }
+
+                            val enqueueHandler = latestOnEnqueueDownload
                             if (enqueueHandler != null) {
-                                enqueueHandler(dlUrl, userAgent, contentDisposition, mimetype, contentLength)
+                                enqueueHandler(cleanUrl, userAgent.orEmpty(), contentDisposition, mimetype, contentLength)
                             } else {
-                                if (dlUrl.startsWith("http://") || dlUrl.startsWith("https://")) {
-                                    runCatching {
-                                        val req = DownloadManager.Request(Uri.parse(dlUrl)).apply {
-                                            setMimeType(mimetype)
-                                            addRequestHeader("User-Agent", userAgent)
-                                            setTitle(fileName)
-                                            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                            } else {
-                                                setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
-                                            }
-                                        }
-                                        (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(req)
-                                    }
-                                }
-                                onDownloadStarted(fileName, dlUrl, contentLength.coerceAtLeast(0L), ext)
+                                latestOnDownloadStarted(fileName, cleanUrl, contentLength.coerceAtLeast(0L), ext)
                             }
                             Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
                         }
@@ -1236,7 +1360,14 @@ fun BrowserScreen(
                                                 return WebViewAdBlocker.blockedResponse(reqUrl)
                                             }
                                         } else {
-                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                            val isHighFreqMediaCdn = host.endsWith(".googlevideo.com") ||
+                                                host == "googlevideo.com" ||
+                                                host.endsWith(".ytimg.com") ||
+                                                host == "ytimg.com" ||
+                                                host.endsWith(".ggpht.com")
+                                            if (!isHighFreqMediaCdn) {
+                                                WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                            }
                                         }
                                     }
                                 }
@@ -1272,6 +1403,7 @@ fun BrowserScreen(
 
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
+                                if (session.isDestroyed || isWebViewDestroyed) return
                                 val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
                                 session.hasPageCommitted = true
                                 url?.let { session.currentDisplayUrl = it }
@@ -1281,22 +1413,27 @@ fun BrowserScreen(
                                     currentCommittedTabId.set(tabKeyForClient)
                                 }
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
-                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
-                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
-                                    if (!latestDesktopMode) {
-                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                runCatching {
+                                    if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                        view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                        if (!latestDesktopMode) {
+                                            view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                        }
                                     }
+                                    view?.evaluateJavascript(
+                                        SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                        null
+                                    )
                                 }
-                                view?.evaluateJavascript(
-                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
-                                    null
-                                )
                                 view?.postDelayed({
-                                    captureCurrentPreview(tabKeyForClient, view)
+                                    if (!session.isDestroyed && !isWebViewDestroyed) {
+                                        captureCurrentPreview(tabKeyForClient, view)
+                                    }
                                 }, 250L)
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                if (session.isDestroyed || isWebViewDestroyed) return
                                 val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
                                 url?.let { session.currentDisplayUrl = it }
                                 view?.title?.let { session.pageTitle = it }
@@ -1309,19 +1446,25 @@ fun BrowserScreen(
                                     }
                                 }
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
-                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
-                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
-                                    if (!latestDesktopMode) {
-                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                val previousHistoryUrl = lastYtHistoryUrlHolder.getAndSet(targetUrl)
+                                if (targetUrl != previousHistoryUrl) {
+                                    runCatching {
+                                        if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                            view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                            if (!latestDesktopMode) {
+                                                view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                            }
+                                        }
+                                        view?.evaluateJavascript(
+                                            SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                            null
+                                        )
                                     }
                                 }
-                                view?.evaluateJavascript(
-                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
-                                    null
-                                )
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                if (session.isDestroyed || isWebViewDestroyed) return
                                 val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
                                 session.isLoading = false
                                 session.hasPageCommitted = true
@@ -1341,32 +1484,37 @@ fun BrowserScreen(
                                     view?.title?.let { pageTitle = it }
                                 }
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
-                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
-                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
-                                    if (!latestDesktopMode) {
-                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                runCatching {
+                                    if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                        view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                        if (!latestDesktopMode) {
+                                            view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                        }
                                     }
+                                    if (latestAdBlock) {
+                                        view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
+                                    }
+                                    if (latestForceDark) {
+                                        view?.evaluateJavascript("document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';", null)
+                                    }
+                                    if (latestReaderMode) {
+                                        view?.evaluateJavascript(READER_MODE_JS, null)
+                                    }
+                                    view?.evaluateJavascript(
+                                        SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
+                                        null
+                                    )
                                 }
-                                if (latestAdBlock) {
-                                    view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
-                                }
-                                if (latestForceDark) {
-                                    view?.evaluateJavascript("document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';", null)
-                                }
-                                if (latestReaderMode) {
-                                    view?.evaluateJavascript(READER_MODE_JS, null)
-                                }
-                                view?.evaluateJavascript(
-                                    SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
-                                    null
-                                )
                                 captureCurrentPreview(tabKeyForClient, view)
                                 view?.postDelayed({
-                                    captureCurrentPreview(tabKeyForClient, view)
+                                    if (!session.isDestroyed && !isWebViewDestroyed) {
+                                        captureCurrentPreview(tabKeyForClient, view)
+                                    }
                                 }, 300L)
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                if (session.isDestroyed) return
                                 if (request?.isForMainFrame == true) {
                                     val msg = error?.description?.toString() ?: "Unable to load page"
                                     session.isLoading = false
@@ -1382,6 +1530,7 @@ fun BrowserScreen(
 
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                                 handler?.cancel()
+                                if (session.isDestroyed) return
                                 val msg = "Secure connection failed (SSL certificate error)"
                                 session.isLoading = false
                                 session.hasPageCommitted = true
@@ -1391,6 +1540,23 @@ fun BrowserScreen(
                                     hasPageCommitted = true
                                     pageError = msg
                                 }
+                            }
+
+                            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                session.isDestroyed = true
+                                pool.remove(tabKeyForClient)
+                                session.isLoading = false
+                                session.hasPageCommitted = true
+                                val msg = "Web page renderer stopped unexpectedly. Tap Retry to reload."
+                                session.pageError = msg
+                                if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                    if (webViewInstance === view) webViewInstance = null
+                                    if (activeSession === session) activeSession = null
+                                    isLoading = false
+                                    hasPageCommitted = true
+                                    pageError = msg
+                                }
+                                return true
                             }
                         }
 
@@ -1582,7 +1748,18 @@ fun BrowserScreen(
                             hasPageCommitted = false
                             isLoading = true
                             progress = 0f
-                            webViewInstance?.reload()
+                            val wv = webViewInstance
+                            if (wv != null && activeSession?.isDestroyed != true) {
+                                runCatching { wv.reload() }.onFailure {
+                                    pool.remove(effectiveTabKey)
+                                    webViewInstance = null
+                                    activeSession = null
+                                    webViewRecreateKey++
+                                }
+                            } else {
+                                pool.remove(effectiveTabKey)
+                                webViewRecreateKey++
+                            }
                         }) { Text("Retry") }
                     }
                 }
@@ -1761,6 +1938,63 @@ fun BrowserScreen(
                     modifier = Modifier.testTag("dialog_open_privacy_dashboard")
                 ) {
                     Text("Privacy Dashboard")
+                }
+            }
+        )
+    }
+
+    longPressTarget?.let { target ->
+        WebpageLongPressSheet(
+            target = target,
+            onDismiss = { longPressTarget = null },
+            onOpenInNewTab = { targetUrl ->
+                latestOnOpenUrlInNewTab(targetUrl, isIncognitoMode)
+            },
+            onOpenInPrivateTab = { targetUrl ->
+                latestOnOpenUrlInNewTab(targetUrl, true)
+            },
+            onCopyUrl = { label, copiedUrl ->
+                clipboardManager.setText(AnnotatedString(copiedUrl))
+                Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+            },
+            onShareUrl = { title, shareUrl ->
+                SystemWebViewEngine.sharePageUrl(context, title ?: pageTitle, shareUrl)
+            },
+            onDownloadUrl = { dlUrl, suggestedMime ->
+                val ua = webViewInstance?.settings?.userAgentString.orEmpty()
+                val cleanUrl = dlUrl.trim()
+                if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
+                    val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+                    val escapedUrl = org.json.JSONObject.quote(cleanUrl)
+                    val escapedName = org.json.JSONObject.quote(fileName)
+                    val escapedMime = org.json.JSONObject.quote(suggestedMime.orEmpty())
+                    val blobScript = """
+                        (function() {
+                            try {
+                                fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+                                    var reader = new FileReader();
+                                    reader.onloadend = function() {
+                                        if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
+                                            window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                        }
+                                    };
+                                    reader.readAsDataURL(blob);
+                                }).catch(function() {});
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
+                    Toast.makeText(context, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                } else {
+                    val enqueueHandler = latestOnEnqueueDownload
+                    val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+                    if (enqueueHandler != null) {
+                        enqueueHandler(cleanUrl, ua, null, suggestedMime, -1L)
+                    } else {
+                        val ext = guessedName.substringAfterLast('.', "bin").lowercase()
+                        latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
+                    }
+                    Toast.makeText(context, "Downloading $guessedName", Toast.LENGTH_SHORT).show()
                 }
             }
         )

@@ -34,6 +34,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -254,5 +257,137 @@ class DownloadManagerTest {
         assertTrue(viewModel.uiState.value.showSettingsScreen)
 
         viewModel.setWifiOnlyDownloads(false)
+    }
+
+    @Test
+    fun `enqueueWebDownload streams http payload to completion on disk`(): Unit = runBlocking {
+        val payload = ByteArray(32_768) { (it % 251).toByte() }
+        val serverSocket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverAccepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val serverError = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val serverThread = thread(start = true) {
+            try {
+                serverSocket.accept().use { client ->
+                    serverAccepted.set(true)
+                    val reader = client.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val header = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/octet-stream\r\n" +
+                            "Content-Disposition: attachment; filename=\"sample.bin\"\r\n" +
+                            "Content-Length: ${payload.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    val out = client.getOutputStream()
+                    out.write(header)
+                    out.write(payload)
+                    out.flush()
+                    runCatching { client.shutdownOutput() }
+                }
+            } catch (t: Throwable) {
+                serverError.set("${t::class.simpleName}:${t.message}")
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/download?id=1",
+                contentDisposition = "attachment; filename=\"sample.bin\"",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong()
+            )
+
+            val terminal = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                repository.allDownloads.first { list ->
+                    val st = list.firstOrNull { it.id == queued.id }?.status
+                    st == DownloadStatus.COMPLETED || st == DownloadStatus.FAILED
+                }.first { it.id == queued.id }
+            } ?: run {
+                val snap = repository.getById(queued.id)
+                val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+                val part = File(dir, "${queued.fileName}.part")
+                val target = File(dir, queued.fileName)
+                val workerStacks = Thread.getAllStackTraces().entries
+                    .filter { (t, st) ->
+                        st.any { el ->
+                            el.className.contains("BrowserDownloadManager") ||
+                                el.className.contains("Download")
+                        } || t.name.contains("DefaultDispatcher") || t.name.contains("arch_disk")
+                    }
+                    .joinToString("\n  ") { (t, st) ->
+                        "${t.name}[${t.state}]:\n    ${st.take(20).joinToString(" -> ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }}"
+                    }
+                throw AssertionError(
+                    "Timed out! stage=${manager.debugStage} serverAccepted=${serverAccepted.get()} serverError=${serverError.get()} " +
+                        "part=${part.exists()}/${part.length()} target=${target.exists()}/${target.length()} " +
+                        "snap=$snap\nstacks=[\n  $workerStacks\n]"
+                )
+            }
+
+            assertEquals("Expected completed but failed with: ${terminal.errorReason}", DownloadStatus.COMPLETED, terminal.status)
+            assertFalse(terminal.isDownloading)
+            assertEquals(payload.size.toLong(), terminal.downloadedBytes)
+            assertEquals(payload.size.toLong(), terminal.totalBytes)
+
+            val savedFile = File(BrowserDownloadManager.getDownloadsDirectory(context), terminal.fileName)
+            assertTrue(savedFile.exists())
+            assertEquals(payload.size, savedFile.readBytes().size)
+            savedFile.delete()
+        } finally {
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `enqueueWebDownload marks http 404 as failed cleanly instead of hanging`(): Unit = runBlocking {
+        val serverSocket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(start = true) {
+            runCatching {
+                serverSocket.accept().use { client ->
+                    val reader = client.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val response = (
+                        "HTTP/1.1 404 Not Found\r\n" +
+                            "Content-Length: 0\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    client.getOutputStream().write(response)
+                    client.getOutputStream().flush()
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/missing.zip",
+                mimeType = "application/zip"
+            )
+
+            val failed = withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.FAILED
+                }.first { it.id == queued.id }
+            }
+
+            assertEquals(DownloadStatus.FAILED, failed.status)
+            assertFalse(failed.isDownloading)
+            assertEquals("File not found (HTTP 404)", failed.errorReason)
+        } finally {
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
     }
 }

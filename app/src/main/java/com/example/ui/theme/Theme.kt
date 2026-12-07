@@ -87,6 +87,7 @@ val LocalAppTheme = staticCompositionLocalOf {
 @Composable
 fun BrowsonTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    amoledMode: Boolean = false,
     materialDesignUi: Boolean = false,
     reduceAnimations: Boolean = false,
     animationScale: Float = 0.75f,
@@ -104,8 +105,8 @@ fun BrowsonTheme(
         themeMode
     }
 
-    val isAmoled = resolvedMode == ThemeMode.AMOLED
-    val isDark = resolvedMode == ThemeMode.DARK || isAmoled
+    val isDark = resolvedMode == ThemeMode.DARK
+    val isAmoled = isDark && amoledMode
     val resolvedGradient = UiGradientPresets.find { it.id == uiGradientId }?.colors
 
     val dynamicScheme = if (materialDesignUi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

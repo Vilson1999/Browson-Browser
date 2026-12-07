@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class ThemeMode {
-    SYSTEM, DARK, LIGHT, AMOLED
+    SYSTEM, DARK, LIGHT
 }
 
 val DEFAULT_BOOKMARK_FOLDERS = listOf(
@@ -78,6 +78,7 @@ data class BrowserUiState(
     val closedTabsHistory: List<ClosedTabEntry> = emptyList(),
     val showClosedTabPopup: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val amoledMode: Boolean = false,
     val materialDesignUi: Boolean = false,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,
@@ -1136,8 +1137,12 @@ class BrowserViewModel(
     }
 
     fun addNewTab(isIncognito: Boolean = _uiState.value.isIncognitoMode) {
-        val count = if (isIncognito) _uiState.value.incognitoTabs.size + 1 else _uiState.value.tabs.size + 1
-        val newId = if (isIncognito) "incog-tab-$count" else "tab-$count"
+        val existingIds = (_uiState.value.tabs + _uiState.value.incognitoTabs).map { it.id }.toSet()
+        val prefix = if (isIncognito) "incog-tab" else "tab"
+        var newId: String
+        do {
+            newId = "$prefix-${UUID.randomUUID().toString().take(8)}"
+        } while (newId in existingIds)
         val newTab = BrowserTab(newId, "New Tab", "", isHome = true, isIncognito = isIncognito)
         _uiState.update { state ->
             state.copy(
@@ -1154,6 +1159,50 @@ class BrowserViewModel(
             )
         }
         if (!isIncognito) persistNormalTabs()
+    }
+
+    fun openUrlInNewTab(url: String, isIncognito: Boolean = false) {
+        val normalized = normalizeUrl(url)
+        if (normalized.isBlank()) return
+        val existingIds = (_uiState.value.tabs + _uiState.value.incognitoTabs).map { it.id }.toSet()
+        val prefix = if (isIncognito) "incog-tab" else "tab"
+        var newId: String
+        do {
+            newId = "$prefix-${UUID.randomUUID().toString().take(8)}"
+        } while (newId in existingIds)
+        val newTab = BrowserTab(
+            id = newId,
+            title = normalized,
+            url = normalized,
+            isHome = false,
+            isIncognito = isIncognito,
+            navId = System.nanoTime()
+        )
+        _uiState.update { state ->
+            state.copy(
+                incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
+                tabs = if (isIncognito) state.tabs else state.tabs + newTab,
+                activeTabId = newId,
+                isIncognitoMode = isIncognito,
+                isViewingWeb = true,
+                currentUrl = normalized,
+                searchInput = normalized,
+                webPageTitle = normalized,
+                canGoBack = false,
+                canGoForward = false,
+                readerModeActive = false,
+                areWebBarsVisible = true,
+                navigationTriggerId = state.navigationTriggerId + 1,
+                showTabsSheet = false,
+                showMenuSheet = false
+            )
+        }
+        if (!isIncognito) {
+            persistNormalTabs()
+            viewModelScope.launch(Dispatchers.IO) {
+                historyRepository?.recordVisit(normalized, normalized)
+            }
+        }
     }
 
     fun selectTab(tabId: String) {
@@ -1202,15 +1251,18 @@ class BrowserViewModel(
             if (state.isIncognitoMode) {
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
-                    val fallbackTab = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
+                    val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
+                    val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
                     state.copy(
+                        tabs = ensuredTabs,
                         incognitoTabs = emptyList(),
-                        activeTabId = fallbackTab?.id ?: "tab-1",
+                        activeTabId = ensuredTab.id,
                         isIncognitoMode = false,
-                        isViewingWeb = fallbackTab?.isHome == false,
-                        currentUrl = fallbackTab?.url ?: "",
-                        searchInput = fallbackTab?.url ?: "",
-                        webPageTitle = fallbackTab?.title ?: "Home",
+                        isViewingWeb = !ensuredTab.isHome,
+                        currentUrl = ensuredTab.url,
+                        searchInput = ensuredTab.url,
+                        webPageTitle = ensuredTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
                         lastClosedTab = closed,
@@ -1330,7 +1382,7 @@ class BrowserViewModel(
     }
 
     fun updateTabPreview(tabId: String, preview: Bitmap) {
-        if (tabId.isBlank()) return
+        if (tabId.isBlank() || preview.isRecycled) return
         _uiState.update { state ->
             state.copy(tabPreviews = state.tabPreviews + (tabId to preview))
         }
@@ -1339,6 +1391,11 @@ class BrowserViewModel(
     // Settings & Preferences
     fun setThemeMode(mode: ThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
+        persistSettings()
+    }
+
+    fun setAmoledMode(enabled: Boolean) {
+        _uiState.update { it.copy(amoledMode = enabled) }
         persistSettings()
     }
 
@@ -1482,21 +1539,21 @@ class BrowserViewModel(
     }
 
     fun setTextZoomPercent(percent: Int) {
-        _uiState.update { it.copy(textZoomPercent = percent.coerceIn(50, 250)) }
+        _uiState.update { it.copy(textZoomPercent = percent.coerceIn(70, 150)) }
         persistSettings()
     }
 
     fun setWebZoomPercent(percent: Int) {
-        _uiState.update { it.copy(webZoomPercent = percent.coerceIn(50, 200)) }
+        _uiState.update { it.copy(webZoomPercent = percent.coerceIn(70, 150)) }
         persistSettings()
     }
 
     fun zoomInWebPage() {
-        setWebZoomPercent((_uiState.value.webZoomPercent + 10).coerceAtMost(200))
+        setWebZoomPercent((_uiState.value.webZoomPercent + 5).coerceAtMost(150))
     }
 
     fun zoomOutWebPage() {
-        setWebZoomPercent((_uiState.value.webZoomPercent - 10).coerceAtLeast(50))
+        setWebZoomPercent((_uiState.value.webZoomPercent - 5).coerceAtLeast(70))
     }
 
     fun resetWebZoom() {
@@ -1653,6 +1710,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 themeMode = ThemeMode.SYSTEM,
+                amoledMode = false,
                 materialDesignUi = false,
                 reduceAnimations = false,
                 animationScale = 0.75f,

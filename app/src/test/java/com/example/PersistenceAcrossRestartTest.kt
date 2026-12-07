@@ -54,7 +54,8 @@ class PersistenceAcrossRestartTest {
         drainMainAndIo(250L)
 
         // 1. Change settings across Appearance, Search, Home, Privacy, Controls, Toolbars
-        vm1.setThemeMode(ThemeMode.AMOLED)
+        vm1.setThemeMode(ThemeMode.DARK)
+        vm1.setAmoledMode(true)
         vm1.setMaterialDesignUi(true)
         vm1.setReduceAnimations(true)
         vm1.setAnimationScale(0.35f)
@@ -95,7 +96,8 @@ class PersistenceAcrossRestartTest {
         drainMainAndIo(350L)
 
         val restored = vm2.uiState.value
-        assertEquals(ThemeMode.AMOLED, restored.themeMode)
+        assertEquals(ThemeMode.DARK, restored.themeMode)
+        assertTrue(restored.amoledMode)
         assertTrue(restored.materialDesignUi)
         assertTrue(restored.reduceAnimations)
         assertEquals(0.35f, restored.animationScale, 0.001f)

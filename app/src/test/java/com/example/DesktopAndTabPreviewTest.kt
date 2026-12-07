@@ -96,7 +96,7 @@ class DesktopAndTabPreviewTest {
         assertTrue(webView.settings.userAgentString.contains("X11; Linux x86_64"))
 
         SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(isDesktopSite = false))
-        assertEquals(WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING, webView.settings.layoutAlgorithm)
+        assertEquals(WebSettings.LayoutAlgorithm.NORMAL, webView.settings.layoutAlgorithm)
         assertFalse(webView.settings.userAgentString.contains("X11; Linux x86_64"))
 
         assertEquals(
@@ -430,5 +430,24 @@ class DesktopAndTabPreviewTest {
         composeTestRule.mainClock.advanceTimeBy(600L)
         composeTestRule.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `closing middle tab and adding new tab produces strictly unique tab ids`() {
+        val viewModel = BrowserViewModel()
+        val id1 = viewModel.uiState.value.activeTabId
+        viewModel.addNewTab(isIncognito = false)
+        val id2 = viewModel.uiState.value.activeTabId
+        viewModel.addNewTab(isIncognito = false)
+        val id3 = viewModel.uiState.value.activeTabId
+
+        viewModel.closeTab(id2)
+        viewModel.addNewTab(isIncognito = false)
+
+        val ids = viewModel.uiState.value.tabs.map { it.id }
+        assertEquals(3, ids.size)
+        assertEquals(ids.size, ids.distinct().size)
+        assertTrue(id1 in ids)
+        assertTrue(id3 in ids)
     }
 }

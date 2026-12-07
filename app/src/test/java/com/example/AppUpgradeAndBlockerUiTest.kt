@@ -100,7 +100,8 @@ class AppUpgradeAndBlockerUiTest {
         assertFalse(restored.hideToolbarOnScroll)
         assertEquals(0x123456L, restored.customPrimaryHex)
         assertTrue(restored.availableToolMenuIds.containsAll(
-            BrowserToolCatalog.ALL_TOOLS.map { it.id }.filterNot { it in restored.activeToolMenuIds }
+            BrowserToolCatalog.ALL_TOOLS.map { it.id }
+                .filterNot { it in restored.activeToolMenuIds || it == "privacy_dashboard" }
         ))
 
         // Subsequent launch on same version is idempotent

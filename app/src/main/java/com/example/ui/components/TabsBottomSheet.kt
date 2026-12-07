@@ -104,13 +104,15 @@ fun TabsBottomSheet(
     onClearClosedTabs: () -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
-    val activeList = if (isIncognitoMode) incognitoTabs else tabs
+    val activeList = remember(isIncognitoMode, incognitoTabs, tabs) {
+        (if (isIncognitoMode) incognitoTabs else tabs).distinctBy { it.id }
+    }
     val listState = rememberLazyListState()
     var showTabMenu by remember { mutableStateOf(false) }
     var showClosedTabsList by remember { mutableStateOf(false) }
 
     val sortedClosedTabs = remember(closedTabs) {
-        closedTabs.sortedByDescending { it.closedAtMillis }
+        closedTabs.distinctBy { "${it.tab.id}_${it.closedAtMillis}" }.sortedByDescending { it.closedAtMillis }
     }
 
     val panelBgColor = appTheme.surface
@@ -769,8 +771,14 @@ private fun WebsitePreview(
 ) {
     val appTheme = LocalAppTheme.current
     val domain = extractDomain(tab.url).ifBlank { tab.title }
-    if (previewBitmap != null) {
-        val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
+    val imageBitmap = remember(previewBitmap) {
+        if (previewBitmap != null && !previewBitmap.isRecycled) {
+            runCatching { previewBitmap.asImageBitmap() }.getOrNull()
+        } else {
+            null
+        }
+    }
+    if (imageBitmap != null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

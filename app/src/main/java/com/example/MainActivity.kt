@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
 import com.example.dns.CustomDnsStore
+import com.example.downloads.BrowserDownloadManager
 import com.example.network.SearchSettingsStore
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
@@ -63,6 +64,7 @@ import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
 import java.util.UUID
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
@@ -80,12 +82,15 @@ class MainActivity : ComponentActivity() {
         viewModel.loadPersistedDnsSettings()
         viewModel.loadPersistedSearchSettings()
         viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
+        if (intent?.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false) == true) {
+            viewModel.openDownloadScreen()
+        }
         enableEdgeToEdge()
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.DARK, ThemeMode.AMOLED -> true
+                ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
 
@@ -124,8 +129,7 @@ class MainActivity : ComponentActivity() {
                     "dark_mode" -> {
                         val nextMode = when (uiState.themeMode) {
                             ThemeMode.LIGHT -> ThemeMode.DARK
-                            ThemeMode.DARK -> ThemeMode.AMOLED
-                            ThemeMode.AMOLED -> ThemeMode.LIGHT
+                            ThemeMode.DARK -> ThemeMode.LIGHT
                             ThemeMode.SYSTEM -> if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
                         }
                         viewModel.setThemeMode(nextMode)
@@ -204,10 +208,11 @@ class MainActivity : ComponentActivity() {
 
             BrowsonTheme(
                 themeMode = uiState.themeMode,
+                amoledMode = uiState.amoledMode,
                 materialDesignUi = uiState.materialDesignUi,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
-                uiGradientId = uiState.uiGradientId,
+                uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex,
                 useTopBarForStatusBar = isSecondaryScreenOpen
@@ -226,7 +231,13 @@ class MainActivity : ComponentActivity() {
                         animationSpec = tween(durationMillis = barAnimMs, easing = FastOutSlowInEasing),
                         label = "bottom_toolbar_visibility"
                     )
-                    var bottomToolbarHeightPx by remember { mutableIntStateOf(0) }
+                    val defaultBottomToolbarPx = remember(density) { with(density) { 58.dp.toPx() }.toInt() }
+                    var bottomToolbarHeightPx by remember { mutableIntStateOf(defaultBottomToolbarPx) }
+                    val bottomOverlayHeightPx = if (useOverlayBottomToolbar) {
+                        (bottomToolbarHeightPx * bottomToolbarVisibility).roundToInt()
+                    } else {
+                        0
+                    }
 
                     Scaffold(
                         modifier = Modifier.fillMaxSize().let {
@@ -333,7 +344,9 @@ class MainActivity : ComponentActivity() {
                                         searchSuggestions = uiState.searchSuggestions,
                                         onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
                                         onClearSuggestions = { viewModel.clearSearchSuggestions() },
-                                        onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() }
+                                        onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
+                                        bottomOverlayHeightPx = bottomOverlayHeightPx,
+                                        onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) }
                                     )
                                 } else {
                                     HomeScreen(
@@ -517,6 +530,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             onBack = { viewModel.closeSettingsScreen() },
                             onThemeModeChange = { viewModel.setThemeMode(it) },
+                            onToggleAmoledMode = { viewModel.setAmoledMode(it) },
                             onToggleMaterialDesignUi = { viewModel.setMaterialDesignUi(it) },
                             onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
                             onAnimationScaleChange = { viewModel.setAnimationScale(it) },
@@ -643,6 +657,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false)) {
+            viewModel.openDownloadScreen()
         }
     }
 

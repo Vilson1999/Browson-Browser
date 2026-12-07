@@ -41,7 +41,7 @@
     <string name="settings_home_screen">Home Screen</string>
     <string name="settings_home_screen_desc">Speed dials, search engine &amp; shortcuts</string>
     <string name="settings_appearance">Appearance</string>
-    <string name="settings_appearance_desc">UI background, colours &amp; animations</string>
+    <string name="settings_appearance_desc">Theme mode, AMOLED black, colours &amp; animations</string>
     <string name="settings_ui_background">UI Background</string>
     <string name="settings_ui_background_desc">Select from 10 gradient colors for the entire browser interface</string>
     <string name="settings_app_colour">Colour</string>

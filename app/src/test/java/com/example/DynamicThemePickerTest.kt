@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
@@ -26,11 +27,12 @@ class DynamicThemePickerTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `settings home hides granular theme picker and opens appearance subpage`() {
+    fun `settings home hides granular theme picker and opens appearance subpage without ui background or amoled theme chip`() {
+        var amoledEnabled = false
         composeRule.setContent {
-            BrowsonTheme(themeMode = ThemeMode.SYSTEM, materialDesignUi = false) {
+            BrowsonTheme(themeMode = ThemeMode.DARK, amoledMode = amoledEnabled, materialDesignUi = false) {
                 SettingsScreen(
-                    uiState = BrowserUiState(),
+                    uiState = BrowserUiState(themeMode = ThemeMode.DARK, amoledMode = amoledEnabled),
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},
@@ -53,6 +55,7 @@ class DynamicThemePickerTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
+                    onToggleAmoledMode = { amoledEnabled = it },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},
@@ -76,14 +79,20 @@ class DynamicThemePickerTest {
         composeRule.onNodeWithTag("settings_menu_appearance").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_appearance").assertIsDisplayed()
+        composeRule.onNodeWithText("UI Background").assertDoesNotExist()
+        composeRule.onNodeWithText("AMOLED").assertDoesNotExist()
+        composeRule.onNodeWithTag("toggle_amoled_mode").assertIsDisplayed().performClick()
+        assertTrue(amoledEnabled)
     }
 
     @Test
     fun `browson theme and viewModel resolve dark amoled and material ui flags`() {
         val viewModel = BrowserViewModel()
-        viewModel.setThemeMode(ThemeMode.AMOLED)
+        viewModel.setThemeMode(ThemeMode.DARK)
+        viewModel.setAmoledMode(true)
         viewModel.setMaterialDesignUi(true)
-        assertEquals(ThemeMode.AMOLED, viewModel.uiState.value.themeMode)
+        assertEquals(ThemeMode.DARK, viewModel.uiState.value.themeMode)
+        assertTrue(viewModel.uiState.value.amoledMode)
         assertTrue(viewModel.uiState.value.materialDesignUi)
 
         var resolvedDark = false
@@ -91,7 +100,7 @@ class DynamicThemePickerTest {
         var resolvedMaterial = false
 
         composeRule.setContent {
-            BrowsonTheme(themeMode = ThemeMode.AMOLED, materialDesignUi = true) {
+            BrowsonTheme(themeMode = ThemeMode.DARK, amoledMode = true, materialDesignUi = true) {
                 resolvedDark = LocalAppTheme.current.isDark
                 resolvedAmoled = LocalAppTheme.current.isAmoled
                 resolvedMaterial = LocalAppTheme.current.isMaterialDesignUi
