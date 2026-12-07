@@ -12,8 +12,12 @@ android {
     applicationId = "com.aistudio.browson.vskxyz"
     minSdk = 28
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val resolvedVersionCode = (providers.gradleProperty("appVersionCode").orNull
+      ?: System.getenv("APP_VERSION_CODE"))?.toIntOrNull()?.coerceAtLeast(2) ?: 2
+    val resolvedVersionName = (providers.gradleProperty("appVersionName").orNull
+      ?: System.getenv("APP_VERSION_NAME"))?.takeIf { it.isNotBlank() } ?: "1.1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,6 +71,7 @@ android {
   }
   buildFeatures {
     compose = true
+    buildConfig = true
   }
   packaging {
     resources {

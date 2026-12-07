@@ -1,14 +1,9 @@
 package com.example.ui.components
 
 import android.net.Uri
-import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,43 +16,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GppGood
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,13 +46,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerCategory
-import com.example.blocker.BlockerFilterCatalog
 import com.example.blocker.BlockerSettingsState
-import com.example.blocker.CustomFilterList
-import com.example.blocker.FilterListSource
-import com.example.blocker.FilterSourceStatus
-import java.util.Date
 
+@Suppress("UNUSED_PARAMETER")
 fun LazyListScope.adBlockerSettingsItems(
     blockerState: BlockerSettingsState,
     onToggleAdBlocker: (Boolean) -> Unit,
@@ -100,11 +70,10 @@ fun LazyListScope.adBlockerSettingsItems(
     onToggleCustomFilterList: (String, Boolean) -> Unit = { _, _ -> },
     onRemoveCustomFilterList: (String) -> Unit = {}
 ) {
-    // 0. Shield Overview & Live Filter Sync Card
+    // 0. Shield Overview Card
     item {
         ShieldOverviewCard(
             blockerState = blockerState,
-            onSyncFiltersNow = onSyncFiltersNow,
             onResetCounters = onResetCounters,
             cardBgColor = cardBgColor,
             cardBorderColor = cardBorderColor,
@@ -115,18 +84,20 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    val effectiveMode = if (blockerState.useAllFilterLists) AdBlockerMode.EXTREME else blockerState.adBlockerMode
-
-    // 1. Ad Blocker & Global Tier Mode (Normal / High / Extreme)
+    // 1. Ad Blocker
     item {
-        AdBlockerModuleCard(
+        BlockerOptionCard(
+            title = "Ad Blocker",
+            description = if (blockerState.adBlockerEnabled) {
+                "Blocks banner, video & webpage ads"
+            } else {
+                "Disabled"
+            },
+            icon = Icons.Filled.Block,
             enabled = blockerState.adBlockerEnabled,
-            mode = blockerState.adBlockerMode,
-            useAllFilterLists = blockerState.useAllFilterLists,
-            rulesCount = blockerState.adsRulesCount,
-            sourceStatuses = blockerState.sourceStatuses,
+            cardTestTag = "blocker_card_ads",
+            toggleTestTag = "blocker_toggle_ads",
             onToggle = onToggleAdBlocker,
-            onSelectMode = onSelectAdBlockerMode,
             cardBgColor = cardBgColor,
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
@@ -136,58 +107,18 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 2. Tracker Blocker
+    // 2. Pop-up Blocker
     item {
-        BlockerCategoryCard(
-            title = "2. Tracker Blocker",
-            subtitle = "${effectiveMode.label} tier • Blocks analytics, telemetry & tracking scripts",
-            icon = Icons.Filled.VisibilityOff,
-            enabled = blockerState.trackerBlockerEnabled,
-            rulesCount = blockerState.trackerRulesCount,
-            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, effectiveMode),
-            sourceStatuses = blockerState.sourceStatuses,
-            toggleTestTag = "blocker_toggle_tracker",
-            onToggle = onToggleTrackerBlocker,
-            cardBgColor = cardBgColor,
-            cardBorderColor = cardBorderColor,
-            badgeBgColor = badgeBgColor,
-            accentTint = accentTint,
-            primaryTextColor = primaryTextColor,
-            secondaryTextColor = secondaryTextColor
-        )
-    }
-
-    // 3. Privacy Protection
-    item {
-        BlockerCategoryCard(
-            title = "3. Privacy Protection",
-            subtitle = "${effectiveMode.label} tier • URL tracking removal, adware hosts & malware protection",
-            icon = Icons.Filled.Security,
-            enabled = blockerState.malwareBlockerEnabled,
-            rulesCount = blockerState.malwareRulesCount,
-            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, effectiveMode),
-            sourceStatuses = blockerState.sourceStatuses,
-            toggleTestTag = "blocker_toggle_malware",
-            onToggle = onToggleMalwareBlocker,
-            cardBgColor = cardBgColor,
-            cardBorderColor = cardBorderColor,
-            badgeBgColor = badgeBgColor,
-            accentTint = Color(0xFFDC2626),
-            primaryTextColor = primaryTextColor,
-            secondaryTextColor = secondaryTextColor
-        )
-    }
-
-    // 4. Pop-ups & Annoyances
-    item {
-        BlockerCategoryCard(
-            title = "4. Pop-ups & Annoyances",
-            subtitle = "${effectiveMode.label} tier • Suppresses pop-ups, overlays & clutter",
+        BlockerOptionCard(
+            title = "Pop-up Blocker",
+            description = if (blockerState.popupBlockerEnabled) {
+                "Blocks pop-ups, redirects & intrusive overlays"
+            } else {
+                "Disabled"
+            },
             icon = Icons.AutoMirrored.Filled.OpenInNew,
             enabled = blockerState.popupBlockerEnabled,
-            rulesCount = blockerState.popupRulesCount,
-            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, effectiveMode),
-            sourceStatuses = blockerState.sourceStatuses,
+            cardTestTag = "blocker_card_popup",
             toggleTestTag = "blocker_toggle_popup",
             onToggle = onTogglePopupBlocker,
             cardBgColor = cardBgColor,
@@ -199,107 +130,43 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 5. Filter Updates & Use All Lists Preferences
+    // 3. Privacy Protection
     item {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBgColor),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, cardBorderColor)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = "Filter List Updates",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryTextColor
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable { onToggleUseAllFilterLists(!blockerState.useAllFilterLists) }
-                        .padding(vertical = 6.dp)
-                        .testTag("blocker_toggle_use_all_lists"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.blocker_use_all_lists),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = stringResource(R.string.blocker_use_all_lists_desc),
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = blockerState.useAllFilterLists,
-                        onCheckedChange = onToggleUseAllFilterLists,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = accentTint
-                        )
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-                HorizontalDivider(color = cardBorderColor)
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable { onToggleAutoUpdate(!blockerState.autoUpdateFilters) }
-                        .padding(vertical = 6.dp)
-                        .testTag("blocker_toggle_auto_update"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto-Update Filter Lists",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = "Refresh community blocklists automatically every 24 hours",
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = blockerState.autoUpdateFilters,
-                        onCheckedChange = onToggleAutoUpdate,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = accentTint
-                        )
-                    )
-                }
-            }
-        }
+        BlockerOptionCard(
+            title = "Privacy Protection",
+            description = if (blockerState.malwareBlockerEnabled) {
+                "Protects against adware, unsafe links & URL tracking"
+            } else {
+                "Disabled"
+            },
+            icon = Icons.Filled.Security,
+            enabled = blockerState.malwareBlockerEnabled,
+            cardTestTag = "blocker_card_privacy",
+            toggleTestTag = "blocker_toggle_malware",
+            onToggle = onToggleMalwareBlocker,
+            cardBgColor = cardBgColor,
+            cardBorderColor = cardBorderColor,
+            badgeBgColor = badgeBgColor,
+            accentTint = Color(0xFFDC2626),
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor
+        )
     }
 
-    // 6. Uploaded Custom Filter Lists
+    // 4. Tracker Blocker
     item {
-        UploadedFilterListsCard(
-            customLists = blockerState.customFilterLists,
-            onImportCustomFilterList = onImportCustomFilterList,
-            onToggleCustomFilterList = onToggleCustomFilterList,
-            onRemoveCustomFilterList = onRemoveCustomFilterList,
+        BlockerOptionCard(
+            title = "Tracker Blocker",
+            description = if (blockerState.trackerBlockerEnabled) {
+                "Blocks analytics, telemetry & tracking scripts"
+            } else {
+                "Disabled"
+            },
+            icon = Icons.Filled.VisibilityOff,
+            enabled = blockerState.trackerBlockerEnabled,
+            cardTestTag = "blocker_card_tracker",
+            toggleTestTag = "blocker_toggle_tracker",
+            onToggle = onToggleTrackerBlocker,
             cardBgColor = cardBgColor,
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
@@ -313,7 +180,6 @@ fun LazyListScope.adBlockerSettingsItems(
 @Composable
 private fun ShieldOverviewCard(
     blockerState: BlockerSettingsState,
-    onSyncFiltersNow: () -> Unit,
     onResetCounters: () -> Unit,
     cardBgColor: Color,
     cardBorderColor: Color,
@@ -365,7 +231,7 @@ private fun ShieldOverviewCard(
                         color = primaryTextColor
                     )
                     Text(
-                        text = blockerState.syncStatusMessage,
+                        text = "${blockerState.totalBlockedCount} blocked across ads, trackers, privacy & pop-ups",
                         fontSize = 12.sp,
                         color = secondaryTextColor
                     )
@@ -374,7 +240,6 @@ private fun ShieldOverviewCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Blocked Counters Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -384,25 +249,6 @@ private fun ShieldOverviewCard(
                     value = blockerState.blockedAdsCount.toString(),
                     bgColor = badgeBgColor,
                     accentColor = accentTint,
-                    textColor = primaryTextColor,
-                    secondaryColor = secondaryTextColor,
-                    modifier = Modifier.weight(1f)
-                )
-                StatChip(
-                    label = "Trackers",
-                    value = blockerState.blockedTrackersCount.toString(),
-                    bgColor = badgeBgColor,
-                    accentColor = accentTint,
-                    textColor = primaryTextColor,
-                    secondaryColor = secondaryTextColor,
-                    modifier = Modifier.weight(1f)
-                )
-                StatChip(
-                    label = "Malware",
-                    value = blockerState.blockedMalwareCount.toString(),
-                    bgColor = badgeBgColor,
-                    accentColor = Color(0xFFDC2626),
-                    textColor = primaryTextColor,
                     secondaryColor = secondaryTextColor,
                     modifier = Modifier.weight(1f)
                 )
@@ -411,21 +257,24 @@ private fun ShieldOverviewCard(
                     value = blockerState.blockedPopupsCount.toString(),
                     bgColor = badgeBgColor,
                     accentColor = accentTint,
-                    textColor = primaryTextColor,
                     secondaryColor = secondaryTextColor,
                     modifier = Modifier.weight(1f)
                 )
-            }
-
-            if (blockerState.lastSyncMillis > 0L) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val formatted = remember(blockerState.lastSyncMillis) {
-                    DateFormat.format("MMM dd, hh:mm a", Date(blockerState.lastSyncMillis)).toString()
-                }
-                Text(
-                    text = "Last filter sync: $formatted • ${blockerState.totalRulesLoaded} rules active",
-                    fontSize = 11.sp,
-                    color = secondaryTextColor
+                StatChip(
+                    label = "Privacy",
+                    value = blockerState.blockedMalwareCount.toString(),
+                    bgColor = badgeBgColor,
+                    accentColor = Color(0xFFDC2626),
+                    secondaryColor = secondaryTextColor,
+                    modifier = Modifier.weight(1f)
+                )
+                StatChip(
+                    label = "Trackers",
+                    value = blockerState.blockedTrackersCount.toString(),
+                    bgColor = badgeBgColor,
+                    accentColor = accentTint,
+                    secondaryColor = secondaryTextColor,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -474,65 +323,28 @@ private fun ShieldOverviewCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onSyncFiltersNow,
-                    enabled = !blockerState.isSyncing,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentTint,
-                        contentColor = Color.White
-                    ),
+            if (blockerState.totalBlockedCount > 0) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
                     shape = RoundedCornerShape(12.dp),
+                    color = badgeBgColor,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("blocker_sync_now_button")
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onResetCounters)
+                        .testTag("blocker_reset_counters_button")
                 ) {
-                    if (blockerState.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Syncing Lists...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Update Filter Lists",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Update Filter Lists", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                if (blockerState.totalBlockedCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = badgeBgColor,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onResetCounters)
-                            .testTag("blocker_reset_counters_button")
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Reset Stats",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accentTint
-                            )
-                        }
+                        Text(
+                            text = "Reset Stats",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentTint
+                        )
                     }
                 }
             }
@@ -546,7 +358,6 @@ private fun StatChip(
     value: String,
     bgColor: Color,
     accentColor: Color,
-    textColor: Color,
     secondaryColor: Color,
     modifier: Modifier = Modifier
 ) {
@@ -577,244 +388,12 @@ private fun StatChip(
 }
 
 @Composable
-private fun AdBlockerModuleCard(
-    enabled: Boolean,
-    mode: AdBlockerMode,
-    useAllFilterLists: Boolean,
-    rulesCount: Int,
-    sourceStatuses: List<FilterSourceStatus>,
-    onToggle: (Boolean) -> Unit,
-    onSelectMode: (AdBlockerMode) -> Unit,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    badgeBgColor: Color,
-    accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    var modeMenuExpanded by remember { mutableStateOf(false) }
-    val activeSources = remember(mode, useAllFilterLists) {
-        val effectiveMode = if (useAllFilterLists) AdBlockerMode.EXTREME else mode
-        BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.ADS, effectiveMode)
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("blocker_card_ads"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBgColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, cardBorderColor)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onToggle(!enabled) },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Block,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "1. Ad Blocker",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = if (enabled) {
-                            "${mode.label} mode • $rulesCount active rules"
-                        } else {
-                            "Disabled"
-                        },
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.testTag("blocker_toggle_ads"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = accentTint
-                    )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = cardBorderColor)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Mode Selection Dropdown Menu (Normal / High / Extreme cumulative tiers)
-            Text(
-                text = "Filter Protection Tier (All 4 Categories)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = secondaryTextColor
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accentTint.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, accentTint.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { modeMenuExpanded = true }
-                        .testTag("ad_blocker_mode_menu_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Mode: ${mode.label}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryTextColor
-                            )
-                            Text(
-                                text = mode.subtitle,
-                                fontSize = 11.sp,
-                                color = secondaryTextColor
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Filled.ArrowDropDown,
-                            contentDescription = "Select Ad Blocker Mode",
-                            tint = accentTint,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = modeMenuExpanded,
-                    onDismissRequest = { modeMenuExpanded = false },
-                    modifier = Modifier.testTag("ad_blocker_mode_dropdown")
-                ) {
-                    AdBlockerMode.entries.forEach { option ->
-                        val isSelected = option == mode
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        text = option.label,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 14.sp
-                                    )
-                                    Text(
-                                        text = option.subtitle,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            trailingIcon = {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = "Selected",
-                                        tint = accentTint
-                                    )
-                                }
-                            },
-                            onClick = {
-                                modeMenuExpanded = false
-                                onSelectMode(option)
-                            },
-                            modifier = Modifier.testTag("ad_blocker_mode_option_${option.name.lowercase()}")
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Quick Mode Pills + Active Filter URLs
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AdBlockerMode.entries.forEach { option ->
-                    val isSelected = option == mode
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) accentTint else badgeBgColor,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectMode(option) }
-                            .testTag("ad_blocker_pill_${option.name.lowercase()}")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = option.label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) Color.White else primaryTextColor
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            FilterSourcesList(
-                sources = activeSources,
-                sourceStatuses = sourceStatuses,
-                badgeBgColor = badgeBgColor,
-                accentTint = accentTint,
-                primaryTextColor = primaryTextColor,
-                secondaryTextColor = secondaryTextColor
-            )
-        }
-    }
-}
-
-@Composable
-private fun BlockerCategoryCard(
+private fun BlockerOptionCard(
     title: String,
-    subtitle: String,
+    description: String,
     icon: ImageVector,
     enabled: Boolean,
-    rulesCount: Int,
-    sources: List<FilterListSource>,
-    sourceStatuses: List<FilterSourceStatus>,
+    cardTestTag: String,
     toggleTestTag: String,
     onToggle: (Boolean) -> Unit,
     cardBgColor: Color,
@@ -825,348 +404,60 @@ private fun BlockerCategoryCard(
     secondaryTextColor: Color
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBgColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, cardBorderColor)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onToggle(!enabled) },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = if (enabled) "$subtitle • $rulesCount rules" else "Disabled",
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.testTag(toggleTestTag),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = accentTint
-                    )
-                )
-            }
-
-            AnimatedVisibility(visible = enabled) {
-                Column {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    FilterSourcesList(
-                        sources = sources,
-                        sourceStatuses = sourceStatuses,
-                        badgeBgColor = badgeBgColor,
-                        accentTint = accentTint,
-                        primaryTextColor = primaryTextColor,
-                        secondaryTextColor = secondaryTextColor
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterSourcesList(
-    sources: List<FilterListSource>,
-    sourceStatuses: List<FilterSourceStatus>,
-    badgeBgColor: Color,
-    accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        sources.forEach { src ->
-            val status = sourceStatuses.firstOrNull { it.source.url == src.url }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = badgeBgColor.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = src.name,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = primaryTextColor,
-                                modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            src.adMode?.let { tier ->
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = accentTint.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = tier.label.uppercase(),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accentTint,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = src.url,
-                            fontSize = 10.sp,
-                            color = secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    when {
-                        status?.isUpdating == true -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = accentTint
-                            )
-                        }
-                        status?.isCached == true -> {
-                            Text(
-                                text = "${status.ruleCount}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentTint
-                            )
-                        }
-                        status?.errorMessage != null -> {
-                            Text(
-                                text = "Baseline",
-                                fontSize = 10.sp,
-                                color = secondaryTextColor
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = "Ready",
-                                fontSize = 10.sp,
-                                color = secondaryTextColor
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UploadedFilterListsCard(
-    customLists: List<CustomFilterList>,
-    onImportCustomFilterList: (Uri, BlockerCategory) -> Unit,
-    onToggleCustomFilterList: (String, Boolean) -> Unit,
-    onRemoveCustomFilterList: (String) -> Unit,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    badgeBgColor: Color,
-    accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    var selectedCategory by remember { mutableStateOf(BlockerCategory.ADS) }
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            onImportCustomFilterList(uri, selectedCategory)
-        }
-    }
-
-    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("blocker_uploaded_lists_card"),
+            .testTag(cardTestTag),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .heightIn(min = 64.dp)
+                .clickable { onToggle(!enabled) }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.blocker_uploaded_lists_title),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = primaryTextColor
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BlockerCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        label = { Text(text = cat.label, fontSize = 12.sp) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocker_upload_category_${cat.name.lowercase()}")
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Button(
-                onClick = { filePickerLauncher.launch(arrayOf("text/plain", "text/*", "*/*")) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = accentTint,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("blocker_upload_filter_button")
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(badgeBgColor),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.UploadFile,
-                    contentDescription = stringResource(R.string.blocker_upload_filter_list),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.blocker_upload_filter_list),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentTint,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (customLists.isEmpty()) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.blocker_uploaded_lists_empty),
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor
+                )
+                Text(
+                    text = description,
                     fontSize = 12.sp,
                     color = secondaryTextColor
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    customLists.forEach { item ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = badgeBgColor.copy(alpha = 0.7f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("blocker_custom_item_${item.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Description,
-                                    contentDescription = null,
-                                    tint = accentTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.name,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primaryTextColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${item.category.label} • ${item.ruleCount} rules",
-                                        fontSize = 11.sp,
-                                        color = secondaryTextColor
-                                    )
-                                }
-                                Switch(
-                                    checked = item.enabled,
-                                    onCheckedChange = { onToggleCustomFilterList(item.id, it) },
-                                    modifier = Modifier.testTag("blocker_custom_toggle_${item.id}"),
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = accentTint
-                                    )
-                                )
-                                IconButton(
-                                    onClick = { onRemoveCustomFilterList(item.id) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("blocker_custom_delete_${item.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = stringResource(R.string.blocker_delete_list),
-                                        tint = Color(0xFFDC2626),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag(toggleTestTag),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = accentTint
+                )
+            )
         }
     }
 }

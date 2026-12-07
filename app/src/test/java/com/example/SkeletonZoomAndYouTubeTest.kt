@@ -20,10 +20,15 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import android.webkit.WebView
 import com.example.ui.theme.BrowsonTheme
 import com.example.webview.SystemWebViewEngine
+import com.example.webview.TabWebViewPool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -213,7 +218,7 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `youtube host detection, mobile user agent sanitization, and watch single-grid layout script work cleanly`() {
+    fun `youtube script enforces sound, hides mute button, fixes related grid, and shrinks search thumbnails`() {
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://m.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://www.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://youtu.be/abc"))
@@ -231,10 +236,71 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(ytJs.contains("aspect-ratio: 16 / 9"))
         assertTrue(ytJs.contains("object-fit: contain"))
         assertTrue(ytJs.contains("compact-media-item"))
+        assertTrue(ytJs.contains("video-thumbnail-container-compact"))
+        assertTrue(ytJs.contains("compact-media-item-metadata"))
         assertTrue(ytJs.contains("related-items"))
+        assertTrue(ytJs.contains("ytp-unmute"))
+        assertTrue(ytJs.contains("enforceYouTubeSound"))
+        assertTrue(ytJs.contains("unMute"))
+        assertTrue(ytJs.contains("browson-yt-results"))
+        assertTrue(ytJs.contains("width: 60% !important"))
 
         val zoomJs = SystemWebViewEngine.buildWebZoomJs(130, forceEnablePinchZoom = true)
         assertTrue(zoomJs.contains("130%"))
         assertTrue(zoomJs.contains("user-scalable=yes"))
+    }
+
+    @Test
+    fun `switching tabs or opening menus keeps tab navId unchanged and WebView pool alive`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+
+        viewModel.navigateToUrl("https://m.youtube.com/watch?v=abc", "YouTube")
+        val tab1Id = viewModel.uiState.value.activeTabId
+        val tab1NavAfterLoad = viewModel.uiState.value.tabs.first { it.id == tab1Id }.navId
+        assertTrue(tab1NavAfterLoad > 0L)
+        assertEquals(tab1NavAfterLoad, viewModel.uiState.value.activeTabNavId)
+
+        viewModel.addNewTab(false)
+        val tab2Id = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://en.wikipedia.org", "Wikipedia")
+        val tab2NavAfterLoad = viewModel.uiState.value.tabs.first { it.id == tab2Id }.navId
+        assertTrue(tab2NavAfterLoad > tab1NavAfterLoad)
+
+        // Switching tabs & opening/closing settings/menus must not bump navId
+        viewModel.selectTab(tab1Id)
+        assertEquals(tab1NavAfterLoad, viewModel.uiState.value.activeTabNavId)
+
+        viewModel.openSettingsScreen()
+        viewModel.closeSettingsScreen()
+        assertEquals(tab1NavAfterLoad, viewModel.uiState.value.activeTabNavId)
+
+        viewModel.openMenuSheet()
+        viewModel.closeMenuSheet()
+        assertEquals(tab1NavAfterLoad, viewModel.uiState.value.activeTabNavId)
+
+        viewModel.selectTab(tab2Id)
+        assertEquals(tab2NavAfterLoad, viewModel.uiState.value.activeTabNavId)
+
+        // WebViewPool keeps live sessions across switches and destroys only removed tabs
+        val pool = TabWebViewPool()
+        val s1 = pool.getOrCreate(tab1Id) { WebView(context) }
+        val s2 = pool.getOrCreate(tab2Id) { WebView(context) }
+        assertSame(s1, pool.get(tab1Id))
+        assertSame(s2, pool.get(tab2Id))
+
+        pool.pauseOthers(tab1Id)
+        assertNotNull(pool.get(tab1Id))
+        assertNotNull(pool.get(tab2Id))
+
+        pool.retainOnlyTabs(setOf(tab1Id))
+        assertSame(s1, pool.get(tab1Id))
+        assertNull(pool.get(tab2Id))
+
+        pool.destroyAll()
+        assertNull(pool.get(tab1Id))
     }
 }

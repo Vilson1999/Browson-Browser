@@ -15,6 +15,7 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebStorage
@@ -114,6 +115,63 @@ sealed interface WebViewCommand {
         val clearCookies: Boolean
     ) : WebViewCommand
     data object ClearPrivateSession : WebViewCommand
+}
+
+class TabWebViewSession(
+    val webView: WebView,
+    var loadedNavId: Long = -1L,
+    var loadedUrl: String = "",
+    var pageTitle: String = "",
+    var currentDisplayUrl: String = "",
+    var isLoading: Boolean = false,
+    var hasPageCommitted: Boolean = false,
+    var pageError: String? = null,
+    var progress: Float = 0f,
+    var wasReaderApplied: Boolean = false,
+    var lastAppliedBgArgb: Int? = null,
+    var lastAppliedConfig: Pair<WebViewRuntimeConfig, Boolean>? = null,
+    var lastDesktopMode: Boolean? = null
+)
+
+class TabWebViewPool {
+    private val sessions = linkedMapOf<String, TabWebViewSession>()
+
+    fun get(tabId: String): TabWebViewSession? = sessions[tabId]
+
+    fun getOrCreate(tabId: String, factory: () -> WebView): TabWebViewSession {
+        return sessions.getOrPut(tabId) { TabWebViewSession(webView = factory()) }
+    }
+
+    fun retainOnlyTabs(activeWebTabIds: Set<String>) {
+        val toRemove = sessions.keys.filter { it !in activeWebTabIds }
+        toRemove.forEach { id ->
+            sessions.remove(id)?.webView?.let { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.destroy()
+            }
+        }
+    }
+
+    fun pauseOthers(activeTabId: String?) {
+        sessions.forEach { (id, session) ->
+            if (id == activeTabId) {
+                runCatching { session.webView.onResume() }
+            } else {
+                runCatching { session.webView.onPause() }
+            }
+        }
+    }
+
+    fun destroyAll() {
+        val all = sessions.values.toList()
+        sessions.clear()
+        all.forEach { session ->
+            (session.webView.parent as? ViewGroup)?.removeView(session.webView)
+            session.webView.stopLoading()
+            session.webView.destroy()
+        }
+    }
 }
 
 object SystemWebViewEngine {
@@ -897,6 +955,12 @@ object SystemWebViewEngine {
                     var s = document.createElement('style');
                     s.id = CSS_ID;
                     s.textContent = [
+                        'button.ytp-unmute, .ytp-unmute, .ytp-unmute-inner, .ytp-unmute-icon, .ytm-unmute-icon, .ytp-mobile-unmute-button {',
+                        '  display: none !important;',
+                        '  opacity: 0 !important;',
+                        '  visibility: hidden !important;',
+                        '  pointer-events: none !important;',
+                        '}',
                         'html.browson-yt-watch, html.browson-yt-watch body {',
                         '  -webkit-text-size-adjust: 100% !important;',
                         '  text-size-adjust: 100% !important;',
@@ -958,43 +1022,52 @@ object SystemWebViewEngine {
                         '  display: flex !important;',
                         '  flex-direction: column !important;',
                         '  width: 100% !important;',
-                        '  gap: 10px !important;',
+                        '  gap: 12px !important;',
                         '}',
                         'html.browson-yt-watch ytm-compact-video-renderer,',
                         'html.browson-yt-watch ytm-compact-playlist-renderer,',
                         'html.browson-yt-watch ytm-compact-radio-renderer,',
                         'html.browson-yt-watch ytm-compact-show-renderer,',
                         'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-video-with-context-renderer,',
-                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-video-with-context-renderer {',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-video-with-context-renderer,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-lockup-view-model {',
                         '  display: block !important;',
                         '  width: 100% !important;',
                         '  max-width: 100% !important;',
+                        '  height: auto !important;',
                         '  padding: 0 !important;',
                         '  margin: 0 !important;',
                         '}',
                         'html.browson-yt-watch .compact-media-item,',
-                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item {',
-                        '  display: flex !important;',
-                        '  flex-direction: column !important;',
-                        '  align-items: stretch !important;',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model--horizontal {',
+                        '  display: block !important;',
                         '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  height: auto !important;',
                         '  padding: 0 0 8px 0 !important;',
                         '  margin: 0 !important;',
-                        '  gap: 0 !important;',
                         '}',
                         'html.browson-yt-watch .compact-media-item-image,',
                         'html.browson-yt-watch a.compact-media-item-image,',
+                        'html.browson-yt-watch ytm-compact-video-renderer .video-thumbnail-container-compact,',
+                        'html.browson-yt-watch ytm-compact-playlist-renderer .video-thumbnail-container-compact,',
+                        'html.browson-yt-watch ytm-compact-radio-renderer .video-thumbnail-container-compact,',
                         'html.browson-yt-watch ytm-compact-video-renderer ytm-thumbnail-cover,',
                         'html.browson-yt-watch ytm-compact-playlist-renderer ytm-thumbnail-cover,',
                         'html.browson-yt-watch ytm-compact-radio-renderer ytm-thumbnail-cover,',
                         'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item-thumbnail-container,',
-                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container {',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model__content-image {',
                         '  display: block !important;',
                         '  position: relative !important;',
                         '  width: 100% !important;',
                         '  max-width: 100% !important;',
                         '  min-width: 100% !important;',
                         '  height: auto !important;',
+                        '  min-height: 0 !important;',
+                        '  max-height: none !important;',
                         '  aspect-ratio: 16 / 9 !important;',
                         '  margin: 0 !important;',
                         '  padding: 0 !important;',
@@ -1003,61 +1076,228 @@ object SystemWebViewEngine {
                         '  overflow: hidden !important;',
                         '}',
                         'html.browson-yt-watch .compact-media-item-image img,',
-                        'html.browson-yt-watch ytm-compact-video-renderer ytm-thumbnail-cover img,',
-                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-img {',
+                        'html.browson-yt-watch ytm-compact-video-renderer .video-thumbnail-img,',
+                        'html.browson-yt-watch ytm-compact-playlist-renderer .video-thumbnail-img,',
+                        'html.browson-yt-watch ytm-compact-radio-renderer .video-thumbnail-img,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-img,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-core-image {',
+                        '  position: relative !important;',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  max-height: none !important;',
+                        '  object-fit: cover !important;',
+                        '  display: block !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-metadata,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .details,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .details {',
+                        '  display: flex !important;',
+                        '  flex-direction: row !important;',
+                        '  align-items: flex-start !important;',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  height: auto !important;',
+                        '  min-height: 0 !important;',
+                        '  max-height: none !important;',
+                        '  flex: none !important;',
+                        '  margin: 0 !important;',
+                        '  padding: 10px 12px 4px 12px !important;',
+                        '  box-sizing: border-box !important;',
+                        '  overflow: visible !important;',
+                        '  opacity: 1 !important;',
+                        '  visibility: visible !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-metadata-content,',
+                        'html.browson-yt-watch a.compact-media-item-metadata-content {',
+                        '  display: block !important;',
+                        '  flex: 1 1 auto !important;',
+                        '  width: auto !important;',
+                        '  min-width: 0 !important;',
+                        '  height: auto !important;',
+                        '  max-height: none !important;',
+                        '  margin: 0 !important;',
+                        '  padding: 0 8px 0 0 !important;',
+                        '  box-sizing: border-box !important;',
+                        '  overflow: visible !important;',
+                        '  opacity: 1 !important;',
+                        '  visibility: visible !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-headline,',
+                        'html.browson-yt-watch .compact-media-item-byline,',
+                        'html.browson-yt-watch .compact-media-item-facts {',
+                        '  display: block !important;',
+                        '  height: auto !important;',
+                        '  max-height: none !important;',
+                        '  overflow: visible !important;',
+                        '  white-space: normal !important;',
+                        '  opacity: 1 !important;',
+                        '  visibility: visible !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-headline {',
+                        '  font-size: 14px !important;',
+                        '  line-height: 1.35 !important;',
+                        '  margin-bottom: 4px !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-menu {',
+                        '  flex: 0 0 auto !important;',
+                        '  height: auto !important;',
+                        '}',
+                        'html.browson-yt-results ytm-search ytm-video-with-context-renderer,',
+                        'html.browson-yt-results ytm-item-section-renderer ytm-video-with-context-renderer {',
+                        '  display: block !important;',
+                        '  width: 100% !important;',
+                        '  padding: 8px 12px !important;',
+                        '  box-sizing: border-box !important;',
+                        '}',
+                        'html.browson-yt-results ytm-search ytm-video-with-context-renderer .media-item,',
+                        'html.browson-yt-results ytm-item-section-renderer ytm-video-with-context-renderer .media-item,',
+                        'html.browson-yt-results ytm-search ytm-compact-video-renderer .compact-media-item,',
+                        'html.browson-yt-results ytm-item-section-renderer ytm-compact-video-renderer .compact-media-item,',
+                        'html.browson-yt-results ytm-search ytm-compact-playlist-renderer .compact-media-item {',
+                        '  display: flex !important;',
+                        '  flex-direction: row !important;',
+                        '  align-items: flex-start !important;',
+                        '  gap: 10px !important;',
+                        '  width: 100% !important;',
+                        '  padding: 0 !important;',
+                        '  margin: 0 !important;',
+                        '  box-sizing: border-box !important;',
+                        '}',
+                        'html.browson-yt-results ytm-video-with-context-renderer .media-item-thumbnail-container,',
+                        'html.browson-yt-results ytm-video-with-context-renderer a.media-item-thumbnail-container,',
+                        'html.browson-yt-results ytm-compact-video-renderer .compact-media-item-image,',
+                        'html.browson-yt-results ytm-compact-playlist-renderer .compact-media-item-image {',
+                        '  display: block !important;',
+                        '  position: relative !important;',
+                        '  width: 60% !important;',
+                        '  max-width: 60% !important;',
+                        '  min-width: 60% !important;',
+                        '  flex: 0 0 60% !important;',
+                        '  height: auto !important;',
+                        '  padding: 0 !important;',
+                        '  aspect-ratio: 16 / 9 !important;',
+                        '  border-radius: 8px !important;',
+                        '  overflow: hidden !important;',
+                        '  margin: 0 !important;',
+                        '}',
+                        'html.browson-yt-results ytm-video-with-context-renderer .video-thumbnail-container-large,',
+                        'html.browson-yt-results ytm-video-with-context-renderer ytm-thumbnail-cover,',
+                        'html.browson-yt-results ytm-compact-video-renderer .video-thumbnail-container-compact,',
+                        'html.browson-yt-results ytm-compact-video-renderer ytm-thumbnail-cover,',
+                        'html.browson-yt-results ytm-compact-playlist-renderer ytm-thumbnail-cover {',
+                        '  display: block !important;',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  min-width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  padding: 0 !important;',
+                        '  aspect-ratio: 16 / 9 !important;',
+                        '  border-radius: 8px !important;',
+                        '  overflow: hidden !important;',
+                        '  margin: 0 !important;',
+                        '}',
+                        'html.browson-yt-results ytm-video-with-context-renderer .media-item-thumbnail-container .video-thumbnail-img,',
+                        'html.browson-yt-results ytm-compact-video-renderer .video-thumbnail-img,',
+                        'html.browson-yt-results ytm-compact-playlist-renderer .video-thumbnail-img {',
                         '  width: 100% !important;',
                         '  height: 100% !important;',
                         '  object-fit: cover !important;',
                         '  display: block !important;',
                         '}',
-                        'html.browson-yt-watch .compact-media-item-metadata,',
-                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .details {',
-                        '  width: 100% !important;',
-                        '  max-width: 100% !important;',
+                        'html.browson-yt-results ytm-video-with-context-renderer .details,',
+                        'html.browson-yt-results ytm-compact-video-renderer .compact-media-item-metadata,',
+                        'html.browson-yt-results ytm-compact-playlist-renderer .compact-media-item-metadata {',
+                        '  flex: 1 1 0% !important;',
+                        '  min-width: 0 !important;',
+                        '  width: auto !important;',
+                        '  height: auto !important;',
                         '  margin: 0 !important;',
-                        '  padding: 10px 12px 4px 12px !important;',
-                        '  box-sizing: border-box !important;',
-                        '  flex: none !important;',
+                        '  padding: 0 !important;',
                         '}',
-                        'html.browson-yt-watch .compact-media-item-metadata-content {',
-                        '  width: 100% !important;',
-                        '  padding-right: 28px !important;',
-                        '  box-sizing: border-box !important;',
+                        'html.browson-yt-results ytm-video-with-context-renderer .media-channel-thumbnail {',
+                        '  display: none !important;',
                         '}',
-                        'html.browson-yt-watch .compact-media-item-headline {',
-                        '  font-size: 14px !important;',
-                        '  line-height: 1.35 !important;',
-                        '  max-height: none !important;',
-                        '  white-space: normal !important;',
+                        'html.browson-yt-results ytm-video-with-context-renderer .media-item-headline,',
+                        'html.browson-yt-results ytm-compact-video-renderer .compact-media-item-headline {',
+                        '  font-size: 13px !important;',
+                        '  line-height: 1.28 !important;',
+                        '  display: -webkit-box !important;',
+                        '  -webkit-line-clamp: 3 !important;',
+                        '  -webkit-box-orient: vertical !important;',
+                        '  overflow: hidden !important;',
+                        '}',
+                        'html.browson-yt-results ytm-video-with-context-renderer .media-item-metadata {',
+                        '  font-size: 11px !important;',
                         '}'
                     ].join('\n');
                     (document.head || document.documentElement).appendChild(s);
                 }
 
-                function updateWatchClass() {
-                    var isWatch = (window.location && window.location.pathname || '').indexOf('/watch') === 0;
+                function enforceYouTubeSound() {
+                    try {
+                        var unmuteBtns = document.querySelectorAll('button.ytp-unmute, .ytp-unmute, .ytp-mobile-unmute-button');
+                        for (var i = 0; i < unmuteBtns.length; i++) {
+                            var btn = unmuteBtns[i];
+                            if (btn && btn.offsetParent !== null && !btn.dataset.browsonClicked) {
+                                btn.dataset.browsonClicked = '1';
+                                try { btn.click(); } catch (e) {}
+                            }
+                            if (btn && btn.style) {
+                                btn.style.display = 'none';
+                            }
+                        }
+                        var mp = document.getElementById('movie_player');
+                        if (mp) {
+                            if (typeof mp.isMuted === 'function' && mp.isMuted() && typeof mp.unMute === 'function') {
+                                mp.unMute();
+                            }
+                            if (typeof mp.setVolume === 'function') {
+                                mp.setVolume(100);
+                            }
+                        }
+                        var videos = document.querySelectorAll('video');
+                        for (var j = 0; j < videos.length; j++) {
+                            var v = videos[j];
+                            if (v.muted) v.muted = false;
+                            if (v.volume < 0.99) v.volume = 1.0;
+                        }
+                    } catch (e) {}
+                }
+
+                function updateRouteClasses() {
+                    var pathname = (window.location && window.location.pathname || '');
+                    var isWatch = pathname.indexOf('/watch') === 0;
+                    var isResults = pathname.indexOf('/results') === 0;
                     var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
                     if (document.documentElement) {
-                        var shouldEnable = isWatch && !isFs;
-                        var prev = document.documentElement.classList.contains('browson-yt-watch');
-                        document.documentElement.classList.toggle('browson-yt-watch', shouldEnable);
-                        if (shouldEnable && !prev) {
+                        var shouldEnableWatch = isWatch && !isFs;
+                        var shouldEnableResults = isResults && !isFs;
+                        var prevWatch = document.documentElement.classList.contains('browson-yt-watch');
+                        document.documentElement.classList.toggle('browson-yt-watch', shouldEnableWatch);
+                        document.documentElement.classList.toggle('browson-yt-results', shouldEnableResults);
+                        if (shouldEnableWatch && !prevWatch) {
                             setTimeout(function() {
                                 try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                             }, 80);
                         }
                     }
+                    enforceYouTubeSound();
                 }
 
                 if (!window.__browsonYtLayoutV2Installed) {
                     window.__browsonYtLayoutV2Installed = true;
-                    window.addEventListener('yt-navigate-finish', updateWatchClass, true);
-                    window.addEventListener('yt-page-data-updated', updateWatchClass, true);
-                    window.addEventListener('popstate', updateWatchClass, true);
-                    window.addEventListener('fullscreenchange', updateWatchClass, true);
-                    window.addEventListener('webkitfullscreenchange', updateWatchClass, true);
+                    window.addEventListener('yt-navigate-finish', updateRouteClasses, true);
+                    window.addEventListener('yt-page-data-updated', updateRouteClasses, true);
+                    window.addEventListener('popstate', updateRouteClasses, true);
+                    window.addEventListener('fullscreenchange', updateRouteClasses, true);
+                    window.addEventListener('webkitfullscreenchange', updateRouteClasses, true);
+                    document.addEventListener('play', enforceYouTubeSound, true);
+                    document.addEventListener('playing', enforceYouTubeSound, true);
+                    document.addEventListener('loadedmetadata', enforceYouTubeSound, true);
+                    document.addEventListener('volumechange', enforceYouTubeSound, true);
                 }
-                updateWatchClass();
+                updateRouteClasses();
             } catch (e) {}
         })();
     """.trimIndent()

@@ -69,12 +69,16 @@ object BrowserPreferencesStore {
     fun applyToState(current: BrowserUiState): BrowserUiState {
         val p = prefs ?: return current
 
-        val themeMode = p.getString(KEY_THEME_MODE, current.themeMode.name)
+        val themeMode = safeString(p, KEY_THEME_MODE, current.themeMode.name)
             ?.let { raw -> runCatching { ThemeMode.valueOf(raw) }.getOrNull() }
             ?: current.themeMode
 
         val activeToolMenu = loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds
-        val availableToolMenu = loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds
+        val loadedAvailableMenu = loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds
+        val knownMenuTools = (activeToolMenu + loadedAvailableMenu).toSet()
+        val availableToolMenu = loadedAvailableMenu + BrowserToolCatalog.ALL_TOOLS
+            .map { it.id }
+            .filter { it !in knownMenuTools }
 
         val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
         val activeToolbar = if (loadedToolbar != null && loadedToolbar.size in 4..6) {
@@ -82,9 +86,13 @@ object BrowserPreferencesStore {
         } else {
             current.activeToolbarToolIds
         }
-        val availableToolbar = loadStringList(p, KEY_AVAILABLE_TOOLBAR_TOOL_IDS) ?: current.availableToolbarToolIds
+        val loadedAvailableToolbar = loadStringList(p, KEY_AVAILABLE_TOOLBAR_TOOL_IDS) ?: current.availableToolbarToolIds
+        val knownToolbarTools = (activeToolbar + loadedAvailableToolbar).toSet()
+        val availableToolbar = loadedAvailableToolbar + BrowserToolCatalog.ALL_TOOLS
+            .map { it.id }
+            .filter { it !in knownToolbarTools }
 
-        val resolvedSpeedDials = if (p.getBoolean(KEY_SPEED_DIALS_SEEDED, false)) {
+        val resolvedSpeedDials = if (safeBoolean(p, KEY_SPEED_DIALS_SEEDED, false) || p.contains(KEY_SPEED_DIALS_JSON)) {
             loadSpeedDials(p) ?: current.speedDials
         } else {
             saveSpeedDialsInternal(p, current.speedDials)
@@ -93,57 +101,57 @@ object BrowserPreferencesStore {
 
         val savedTabs = loadTabs(p)
         val resolvedTabs = if (!savedTabs.isNullOrEmpty()) savedTabs else current.tabs
-        val savedActiveId = p.getString(KEY_ACTIVE_NORMAL_TAB_ID, null)
+        val savedActiveId = safeString(p, KEY_ACTIVE_NORMAL_TAB_ID, null)
         val activeTab = resolvedTabs.firstOrNull { it.id == savedActiveId } ?: resolvedTabs.firstOrNull()
         val resolvedActiveTabId = activeTab?.id ?: current.activeTabId
         val restoreViewingWeb = !current.isIncognitoMode && activeTab != null && !activeTab.isHome && activeTab.url.isNotBlank()
 
         val customPrimary = if (p.contains(KEY_CUSTOM_PRIMARY_HEX)) {
-            p.getLong(KEY_CUSTOM_PRIMARY_HEX, 0L)
+            safeLong(p, KEY_CUSTOM_PRIMARY_HEX, current.customPrimaryHex ?: 0L)
         } else {
             current.customPrimaryHex
         }
         val customIconBg = if (p.contains(KEY_CUSTOM_ICON_BG_HEX)) {
-            p.getLong(KEY_CUSTOM_ICON_BG_HEX, 0L)
+            safeLong(p, KEY_CUSTOM_ICON_BG_HEX, current.customIconBgHex ?: 0L)
         } else {
             current.customIconBgHex
         }
 
-        val legacyHideBars = p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, true)
-        val hideAddressBar = p.getBoolean(KEY_HIDE_ADDRESS_BAR_ON_SCROLL, legacyHideBars)
-        val hideToolbar = p.getBoolean(KEY_HIDE_TOOLBAR_ON_SCROLL, legacyHideBars)
+        val legacyHideBars = safeBoolean(p, KEY_HIDE_BARS_ON_SCROLL, true)
+        val hideAddressBar = safeBoolean(p, KEY_HIDE_ADDRESS_BAR_ON_SCROLL, legacyHideBars)
+        val hideToolbar = safeBoolean(p, KEY_HIDE_TOOLBAR_ON_SCROLL, legacyHideBars)
         val recentSearches = loadPlainStringList(p, KEY_RECENT_SEARCHES) ?: current.recentSearches
 
         return current.copy(
             themeMode = themeMode,
-            materialDesignUi = p.getBoolean(KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
-            reduceAnimations = p.getBoolean(KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
-            animationScale = p.getFloat(KEY_ANIMATION_SCALE, current.animationScale),
-            defaultSearchEngine = p.getString(KEY_DEFAULT_SEARCH_ENGINE, current.defaultSearchEngine)
+            materialDesignUi = safeBoolean(p, KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
+            reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
+            animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale),
+            defaultSearchEngine = safeString(p, KEY_DEFAULT_SEARCH_ENGINE, current.defaultSearchEngine)
                 ?.takeIf { it.isNotBlank() } ?: current.defaultSearchEngine,
-            searchSuggestionsEnabled = p.getBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
+            searchSuggestionsEnabled = safeBoolean(p, KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
             recentSearches = recentSearches,
-            uiGradientId = p.getString(KEY_UI_GRADIENT_ID, current.uiGradientId),
+            uiGradientId = safeString(p, KEY_UI_GRADIENT_ID, current.uiGradientId),
             customPrimaryHex = customPrimary,
             customIconBgHex = customIconBg,
-            isDualColorActive = p.getBoolean(KEY_IS_DUAL_COLOR_ACTIVE, current.isDualColorActive),
-            showSpeedDialsOnHome = p.getBoolean(KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
-            showBookmarksOnHome = p.getBoolean(KEY_SHOW_BOOKMARKS, current.showBookmarksOnHome),
-            showRecentOnHome = p.getBoolean(KEY_SHOW_RECENT, current.showRecentOnHome),
+            isDualColorActive = safeBoolean(p, KEY_IS_DUAL_COLOR_ACTIVE, current.isDualColorActive),
+            showSpeedDialsOnHome = safeBoolean(p, KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
+            showBookmarksOnHome = safeBoolean(p, KEY_SHOW_BOOKMARKS, current.showBookmarksOnHome),
+            showRecentOnHome = safeBoolean(p, KEY_SHOW_RECENT, current.showRecentOnHome),
             hideAddressBarOnScroll = hideAddressBar,
             hideToolbarOnScroll = hideToolbar,
             areWebBarsVisible = if (!hideAddressBar && !hideToolbar) true else current.areWebBarsVisible,
-            desktopMode = p.getBoolean(KEY_DESKTOP_MODE, current.desktopMode),
-            javaScriptEnabled = p.getBoolean(KEY_JAVASCRIPT_ENABLED, current.javaScriptEnabled),
-            blockThirdPartyCookies = p.getBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, current.blockThirdPartyCookies),
-            adBlockEnabled = p.getBoolean(KEY_AD_BLOCK_ENABLED, current.adBlockEnabled),
-            safeBrowsingEnabled = p.getBoolean(KEY_SAFE_BROWSING_ENABLED, current.safeBrowsingEnabled),
-            httpsOnlyMode = p.getBoolean(KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
-            forceDarkWeb = p.getBoolean(KEY_FORCE_DARK_WEB, current.forceDarkWeb),
-            textZoomPercent = p.getInt(KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
-            webZoomPercent = p.getInt(KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(50, 200),
-            pinchToZoomEnabled = p.getBoolean(KEY_PINCH_TO_ZOOM_ENABLED, current.pinchToZoomEnabled),
-            isFullscreen = p.getBoolean(KEY_IS_FULLSCREEN, current.isFullscreen),
+            desktopMode = safeBoolean(p, KEY_DESKTOP_MODE, current.desktopMode),
+            javaScriptEnabled = safeBoolean(p, KEY_JAVASCRIPT_ENABLED, current.javaScriptEnabled),
+            blockThirdPartyCookies = safeBoolean(p, KEY_BLOCK_THIRD_PARTY_COOKIES, current.blockThirdPartyCookies),
+            adBlockEnabled = safeBoolean(p, KEY_AD_BLOCK_ENABLED, current.adBlockEnabled),
+            safeBrowsingEnabled = safeBoolean(p, KEY_SAFE_BROWSING_ENABLED, current.safeBrowsingEnabled),
+            httpsOnlyMode = safeBoolean(p, KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
+            forceDarkWeb = safeBoolean(p, KEY_FORCE_DARK_WEB, current.forceDarkWeb),
+            textZoomPercent = safeInt(p, KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent),
+            webZoomPercent = safeInt(p, KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(50, 200),
+            pinchToZoomEnabled = safeBoolean(p, KEY_PINCH_TO_ZOOM_ENABLED, current.pinchToZoomEnabled),
+            isFullscreen = safeBoolean(p, KEY_IS_FULLSCREEN, current.isFullscreen),
             activeToolMenuIds = activeToolMenu,
             availableToolMenuIds = availableToolMenu,
             activeToolbarToolIds = activeToolbar,
@@ -155,9 +163,50 @@ object BrowserPreferencesStore {
             currentUrl = if (restoreViewingWeb) activeTab!!.url else "",
             searchInput = if (restoreViewingWeb) activeTab!!.url else "",
             webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home",
-            wifiOnlyDownloads = p.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads)
+            wifiOnlyDownloads = safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads)
         )
     }
+
+    private fun safeBoolean(p: SharedPreferences, key: String, fallback: Boolean): Boolean =
+        when (val v = p.all[key]) {
+            is Boolean -> v
+            is String -> v.toBooleanStrictOrNull() ?: fallback
+            else -> fallback
+        }
+
+    private fun safeInt(p: SharedPreferences, key: String, fallback: Int): Int =
+        when (val v = p.all[key]) {
+            is Int -> v
+            is Long -> v.toInt()
+            is Float -> v.toInt()
+            is String -> v.toIntOrNull() ?: fallback
+            else -> fallback
+        }
+
+    private fun safeLong(p: SharedPreferences, key: String, fallback: Long): Long =
+        when (val v = p.all[key]) {
+            is Long -> v
+            is Int -> v.toLong()
+            is String -> v.toLongOrNull() ?: fallback
+            else -> fallback
+        }
+
+    private fun safeFloat(p: SharedPreferences, key: String, fallback: Float): Float =
+        when (val v = p.all[key]) {
+            is Float -> v
+            is Double -> v.toFloat()
+            is Int -> v.toFloat()
+            is Long -> v.toFloat()
+            is String -> v.toFloatOrNull() ?: fallback
+            else -> fallback
+        }
+
+    private fun safeString(p: SharedPreferences, key: String, fallback: String?): String? =
+        when (val v = p.all[key]) {
+            is String -> v
+            null -> fallback
+            else -> runCatching { p.getString(key, fallback) }.getOrDefault(fallback)
+        }
 
     fun saveSettings(state: BrowserUiState, sync: Boolean = false) {
         val p = prefs ?: return

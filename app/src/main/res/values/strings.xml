@@ -72,7 +72,7 @@
     <string name="settings_privacy_data">Privacy &amp; Data</string>
     <string name="settings_privacy_data_desc">Clear cache, cookies, tracking protection &amp; autofill</string>
     <string name="settings_about">About Browson</string>
-    <string name="settings_about_desc">Developer Vilson Sonkar, v1.0, updates &amp; licenses</string>
+    <string name="settings_about_desc">Developer Vilson Sonkar, version info &amp; maintenance</string>
     <string name="history_title">History</string>
     <string name="history_clear_all">Clear all history</string>
     <string name="history_clear_confirm">Delete all browsing history?</string>

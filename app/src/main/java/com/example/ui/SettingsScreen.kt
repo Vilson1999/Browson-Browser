@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsServer
@@ -1120,7 +1121,11 @@ fun SettingsScreen(
                                         Text("Vilson Sonkar", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = appTheme.onSurface)
                                         Text("Lead Android Developer & Creator", fontSize = 13.sp, color = appTheme.primary, fontWeight = FontWeight.Medium)
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Text("Browson Native Web Browser v1.0.0", fontSize = 12.sp, color = appTheme.onSurfaceVariant)
+                                        Text(
+                                            text = "Browson Native Web Browser v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                            fontSize = 12.sp,
+                                            color = appTheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }

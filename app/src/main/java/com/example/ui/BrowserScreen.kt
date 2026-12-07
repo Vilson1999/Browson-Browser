@@ -95,6 +95,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +137,8 @@ import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
+import com.example.webview.TabWebViewPool
+import com.example.webview.TabWebViewSession
 import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.delay
 
@@ -206,6 +209,9 @@ fun BrowserScreen(
     onAddToBookmarks: (String, String) -> Unit = { _, _ -> },
     onAddToSpeedDial: (String, String) -> Unit = { _, _ -> },
     activeTabId: String = "",
+    tabNavId: Long = navigationTriggerId,
+    tabWebViewPool: TabWebViewPool? = null,
+    isScreenActive: Boolean = true,
     capturePreviewSignal: Boolean = false,
     onTabPreviewCaptured: (String, Bitmap) -> Unit = { _, _ -> },
     searchSuggestionsEnabled: Boolean = true,
@@ -234,6 +240,10 @@ fun BrowserScreen(
     val latestHideToolbarOnScroll by rememberUpdatedState(hideToolbarOnScroll)
     val latestBarsVisible by rememberUpdatedState(areBarsVisible)
 
+    val ownedPool = remember { if (tabWebViewPool == null) TabWebViewPool() else null }
+    val pool = tabWebViewPool ?: ownedPool!!
+    val effectiveTabKey = activeTabId.ifBlank { "default-single-tab" }
+    var activeSession by remember { mutableStateOf<TabWebViewSession?>(null) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var pageTitle by remember { mutableStateOf(url) }
     var currentDisplayUrl by remember { mutableStateOf(url) }
@@ -262,10 +272,6 @@ fun BrowserScreen(
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
-    val lastDispatchedNav = remember { mutableStateOf<Pair<Long, String>?>(null) }
-    val lastAppliedConfig = remember { mutableStateOf<Pair<WebViewRuntimeConfig, Boolean>?>(null) }
-    val lastAppliedBgArgb = remember { mutableStateOf<Int?>(null) }
-    val lastDesktopMode = remember { mutableStateOf(desktopMode) }
     val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
 
@@ -331,15 +337,23 @@ fun BrowserScreen(
                 captureCurrentPreview(tabId, webViewInstance)
             }
             isWebViewDestroyed = true
-            webViewInstance?.apply {
-                stopLoading()
-                destroy()
+            if (ownedPool != null) {
+                ownedPool.destroyAll()
+            } else {
+                webViewInstance?.let { wv ->
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                }
             }
             webViewInstance = null
+            activeSession = null
         }
     }
 
-    fun navigateWebViewSafely(targetUrl: String, targetView: WebView?) {
+    fun navigateWebViewSafely(
+        targetUrl: String,
+        targetView: WebView?,
+        session: TabWebViewSession? = activeSession
+    ) {
         val securityDecision = ContentBlockerEngine.shouldBlockMainFrameSecurity(targetUrl)
         if (securityDecision != null) {
             blockedSecurityTarget = targetUrl to securityDecision
@@ -348,6 +362,14 @@ fun BrowserScreen(
             isLoading = false
             hasPageCommitted = true
             currentDisplayUrl = targetUrl
+            session?.apply {
+                loadedUrl = targetUrl
+                currentDisplayUrl = targetUrl
+                isLoading = false
+                hasPageCommitted = true
+                pageError = null
+                progress = 0f
+            }
             onAdBlocked()
         } else {
             blockedSecurityTarget = null
@@ -358,21 +380,30 @@ fun BrowserScreen(
             lastCommittedUrlHolder.set(null)
             currentDisplayUrl = targetUrl
             pageUrlHolder.set(targetUrl)
+            session?.apply {
+                loadedUrl = targetUrl
+                currentDisplayUrl = targetUrl
+                isLoading = true
+                hasPageCommitted = false
+                pageError = null
+                progress = 0f
+            }
             onBarsVisibilityChange(true)
             targetView?.loadUrl(targetUrl)
         }
     }
 
-    LaunchedEffect(navigationTriggerId, url) {
+    LaunchedEffect(effectiveTabKey, tabNavId) {
+        val session = activeSession ?: return@LaunchedEffect
+        val wv = webViewInstance ?: return@LaunchedEffect
         val target = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
             "https://" + url.substring(7)
         } else {
             url
         }
-        val key = navigationTriggerId to target
-        if (target.isNotBlank() && webViewInstance != null && lastDispatchedNav.value != key) {
-            lastDispatchedNav.value = key
-            navigateWebViewSafely(target, webViewInstance)
+        if (target.isNotBlank() && session.loadedNavId != tabNavId) {
+            session.loadedNavId = tabNavId
+            navigateWebViewSafely(target, wv, session)
         }
     }
 
@@ -382,17 +413,19 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(isLoading, hasPageCommitted, navigationTriggerId, url) {
+    LaunchedEffect(isLoading, hasPageCommitted, effectiveTabKey, tabNavId) {
         if (!hasPageCommitted && isLoading) {
             delay(4500L)
             hasPageCommitted = true
+            activeSession?.hasPageCommitted = true
         }
     }
 
     LaunchedEffect(desktopMode) {
+        val session = activeSession ?: return@LaunchedEffect
         val wv = webViewInstance
-        if (lastDesktopMode.value != desktopMode) {
-            lastDesktopMode.value = desktopMode
+        if (session.lastDesktopMode != desktopMode) {
+            session.lastDesktopMode = desktopMode
             if (wv != null && currentDisplayUrl.isNotBlank()) {
                 val rewritten = if (desktopMode) {
                     SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(currentDisplayUrl)
@@ -400,7 +433,7 @@ fun BrowserScreen(
                     null
                 }
                 if (rewritten != null) {
-                    navigateWebViewSafely(rewritten, wv)
+                    navigateWebViewSafely(rewritten, wv, session)
                 } else {
                     wv.reload()
                 }
@@ -476,7 +509,7 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = isScreenActive) {
         when {
             customFullscreenView != null -> {
                 customViewCallback?.onCustomViewHidden()
@@ -894,16 +927,23 @@ fun BrowserScreen(
         }
 
         Box(modifier = Modifier.fillMaxWidth().weight(1f).background(appTheme.background)) {
+            key(effectiveTabKey) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
-                    WebView(ctx).apply {
+                    val session = pool.getOrCreate(effectiveTabKey) { WebView(ctx) }
+                    val tabKeyForClient = effectiveTabKey
+                    session.webView.apply {
+                        (parent as? ViewGroup)?.removeView(this)
                         setBackgroundColor(webViewBgArgb)
                         SystemWebViewEngine.applySettings(this, runtimeConfig)
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
-                        lastAppliedConfig.value = runtimeConfig to shouldBlockPopups
-                        lastAppliedBgArgb.value = webViewBgArgb
+                        session.lastAppliedConfig = runtimeConfig to shouldBlockPopups
+                        session.lastAppliedBgArgb = webViewBgArgb
+                        if (session.lastDesktopMode == null) {
+                            session.lastDesktopMode = desktopMode
+                        }
 
                         var accumulatedScrollDy = 0
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
@@ -1118,9 +1158,19 @@ fun BrowserScreen(
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                session.isLoading = true
+                                session.pageError = null
+                                if (url != null && url != lastCommittedUrlHolder.get()) {
+                                    session.hasPageCommitted = false
+                                    session.progress = 0f
+                                }
+                                url?.let { session.currentDisplayUrl = it }
+                                if (!isCurrentTab) return
+
                                 isLoading = true
                                 pageError = null
-                                currentCommittedTabId.set(latestActiveTabId)
+                                currentCommittedTabId.set(tabKeyForClient)
                                 if (url != null && url != lastCommittedUrlHolder.get()) {
                                     hasPageCommitted = false
                                     progress = 0f
@@ -1136,11 +1186,15 @@ fun BrowserScreen(
 
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
-                                url?.let { lastCommittedUrlHolder.set(it) }
-                                hasPageCommitted = true
-                                val committedId = latestActiveTabId
-                                currentCommittedTabId.set(committedId)
-                                val targetUrl = url ?: pageUrlHolder.get()
+                                val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                session.hasPageCommitted = true
+                                url?.let { session.currentDisplayUrl = it }
+                                if (isCurrentTab) {
+                                    url?.let { lastCommittedUrlHolder.set(it) }
+                                    hasPageCommitted = true
+                                    currentCommittedTabId.set(tabKeyForClient)
+                                }
+                                val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
                                     if (!latestDesktopMode) {
@@ -1152,18 +1206,23 @@ fun BrowserScreen(
                                     null
                                 )
                                 view?.postDelayed({
-                                    captureCurrentPreview(committedId, view)
+                                    captureCurrentPreview(tabKeyForClient, view)
                                 }, 250L)
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                url?.let {
-                                    pageUrlHolder.set(it)
-                                    pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
-                                    currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                url?.let { session.currentDisplayUrl = it }
+                                view?.title?.let { session.pageTitle = it }
+                                if (isCurrentTab) {
+                                    url?.let {
+                                        pageUrlHolder.set(it)
+                                        pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
+                                        currentDisplayUrl = it
+                                        onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    }
                                 }
-                                val targetUrl = url ?: pageUrlHolder.get()
+                                val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
                                     if (!latestDesktopMode) {
@@ -1177,19 +1236,25 @@ fun BrowserScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                                hasPageCommitted = true
-                                val finishedId = latestActiveTabId
-                                currentCommittedTabId.set(finishedId)
-                                url?.let {
-                                    lastCommittedUrlHolder.set(it)
-                                    pageUrlHolder.set(it)
-                                    pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
-                                    currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
+                                val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                session.isLoading = false
+                                session.hasPageCommitted = true
+                                url?.let { session.currentDisplayUrl = it }
+                                view?.title?.let { session.pageTitle = it }
+                                if (isCurrentTab) {
+                                    isLoading = false
+                                    hasPageCommitted = true
+                                    currentCommittedTabId.set(tabKeyForClient)
+                                    url?.let {
+                                        lastCommittedUrlHolder.set(it)
+                                        pageUrlHolder.set(it)
+                                        pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
+                                        currentDisplayUrl = it
+                                        onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
+                                    }
+                                    view?.title?.let { pageTitle = it }
                                 }
-                                view?.title?.let { pageTitle = it }
-                                val targetUrl = url ?: pageUrlHolder.get()
+                                val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
                                     if (!latestDesktopMode) {
@@ -1209,42 +1274,68 @@ fun BrowserScreen(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                     null
                                 )
-                                captureCurrentPreview(finishedId, view)
+                                captureCurrentPreview(tabKeyForClient, view)
                                 view?.postDelayed({
-                                    captureCurrentPreview(finishedId, view)
+                                    captureCurrentPreview(tabKeyForClient, view)
                                 }, 300L)
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
-                                    isLoading = false
-                                    hasPageCommitted = true
-                                    pageError = error?.description?.toString() ?: "Unable to load page"
+                                    val msg = error?.description?.toString() ?: "Unable to load page"
+                                    session.isLoading = false
+                                    session.hasPageCommitted = true
+                                    session.pageError = msg
+                                    if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                        isLoading = false
+                                        hasPageCommitted = true
+                                        pageError = msg
+                                    }
                                 }
                             }
 
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                                 handler?.cancel()
-                                isLoading = false
-                                hasPageCommitted = true
-                                pageError = "Secure connection failed (SSL certificate error)"
+                                val msg = "Secure connection failed (SSL certificate error)"
+                                session.isLoading = false
+                                session.hasPageCommitted = true
+                                session.pageError = msg
+                                if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                    isLoading = false
+                                    hasPageCommitted = true
+                                    pageError = msg
+                                }
                             }
                         }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                progress = newProgress / 100f
-                                if (newProgress >= 35) {
-                                    hasPageCommitted = true
-                                }
+                                val nextProg = newProgress / 100f
+                                session.progress = nextProg
+                                if (newProgress >= 35) session.hasPageCommitted = true
                                 if (newProgress == 100) {
-                                    isLoading = false
-                                    hasPageCommitted = true
+                                    session.isLoading = false
+                                    session.hasPageCommitted = true
+                                }
+                                if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                    progress = nextProg
+                                    if (newProgress >= 35) {
+                                        hasPageCommitted = true
+                                    }
+                                    if (newProgress == 100) {
+                                        isLoading = false
+                                        hasPageCommitted = true
+                                    }
                                 }
                             }
 
                             override fun onReceivedTitle(view: WebView?, title: String?) {
-                                title?.let { pageTitle = it }
+                                title?.let {
+                                    session.pageTitle = it
+                                    if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                        pageTitle = it
+                                    }
+                                }
                             }
 
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -1263,24 +1354,53 @@ fun BrowserScreen(
                         } else {
                             url
                         }
-                        lastDispatchedNav.value = navigationTriggerId to startUrl
-                        navigateWebViewSafely(startUrl, this)
+                        val alreadyLoaded = session.loadedNavId == tabNavId &&
+                            (this.url != null || session.loadedUrl.isNotBlank())
+                        if (alreadyLoaded) {
+                            val restoredUrl = session.currentDisplayUrl.ifBlank { this.url ?: startUrl }
+                            val restoredTitle = session.pageTitle.ifBlank { this.title ?: restoredUrl }
+                            currentDisplayUrl = restoredUrl
+                            pageTitle = restoredTitle
+                            pageUrlHolder.set(restoredUrl)
+                            pageHostHolder.set(runCatching { Uri.parse(restoredUrl).host }.getOrNull())
+                            lastCommittedUrlHolder.set(restoredUrl)
+                            progress = session.progress
+                            isLoading = session.isLoading
+                            hasPageCommitted = session.hasPageCommitted || this.url != null
+                            pageError = session.pageError
+                            blockedSecurityTarget = null
+                            wasReaderApplied = session.wasReaderApplied
+                            currentCommittedTabId.set(tabKeyForClient)
+                            runCatching { onResume() }
+                            post {
+                                onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                            }
+                        } else {
+                            session.loadedNavId = tabNavId
+                            session.lastDesktopMode = desktopMode
+                            navigateWebViewSafely(startUrl, this, session)
+                        }
+                        activeSession = session
                         webViewInstance = this
                     }
                 },
                 update = { webView ->
-                    if (lastAppliedBgArgb.value != webViewBgArgb) {
-                        lastAppliedBgArgb.value = webViewBgArgb
-                        webView.setBackgroundColor(webViewBgArgb)
-                    }
-                    val desiredConfigKey = runtimeConfig to shouldBlockPopups
-                    if (lastAppliedConfig.value != desiredConfigKey) {
-                        lastAppliedConfig.value = desiredConfigKey
-                        SystemWebViewEngine.applySettings(webView, runtimeConfig)
-                        webView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
+                    val session = activeSession?.takeIf { it.webView === webView }
+                    if (session != null) {
+                        if (session.lastAppliedBgArgb != webViewBgArgb) {
+                            session.lastAppliedBgArgb = webViewBgArgb
+                            webView.setBackgroundColor(webViewBgArgb)
+                        }
+                        val desiredConfigKey = runtimeConfig to shouldBlockPopups
+                        if (session.lastAppliedConfig != desiredConfigKey) {
+                            session.lastAppliedConfig = desiredConfigKey
+                            SystemWebViewEngine.applySettings(webView, runtimeConfig)
+                            webView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
+                        }
                     }
                 }
             )
+            }
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = !hasPageCommitted && pageError == null && blockedSecurityTarget == null,

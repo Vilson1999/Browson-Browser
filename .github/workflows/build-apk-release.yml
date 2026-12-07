@@ -113,7 +113,13 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare release signing keystore
+      - name: Cache CI fallback release keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.browson-ci-keystore
+          key: browson-ci-release-keystore-v1
+
+      - name: Prepare release signing keystore and version
         id: keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -121,6 +127,16 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          BASE_VER=$(sed -n 's/.*"\([0-9][0-9.]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          BASE_VER="${BASE_VER:-1.1.0}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VER_FROM_REF="${GITHUB_REF#refs/tags/v}"
+            BASE_VER="${VER_FROM_REF:-$BASE_VER}"
+          fi
+          NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
+          echo "APP_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${BASE_VER}" >> "$GITHUB_ENV"
+
           KEYSTORE_B64="${ANDROID_KEYSTORE_BASE64:-$RELEASE_KEYSTORE_BASE64}"
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
@@ -129,20 +145,27 @@ jobs:
             echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
             echo "signing_mode=secret" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Release signing secrets not set; generating CI upload keystore for release build."
-            keytool -genkeypair -v \
-              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
-              -storepass "browson-ci-release" \
-              -alias upload \
-              -keypass "browson-ci-release" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 3650 \
-              -dname "CN=Browson, O=Browson, C=US"
+            mkdir -p "${HOME}/.browson-ci-keystore"
+            CACHED_JKS="${HOME}/.browson-ci-keystore/my-upload-key.jks"
+            if [ ! -s "$CACHED_JKS" ]; then
+              echo "::notice::Release signing secrets not set; generating persistent CI upload keystore."
+              keytool -genkeypair -v \
+                -keystore "$CACHED_JKS" \
+                -storepass "browson-ci-release" \
+                -alias upload \
+                -keypass "browson-ci-release" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 3650 \
+                -dname "CN=Browson, O=Browson, C=US"
+            else
+              echo "::notice::Reusing cached CI upload keystore so APKs update cleanly over previous builds."
+            fi
+            cp -f "$CACHED_JKS" "${GITHUB_WORKSPACE}/my-upload-key.jks"
             echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=browson-ci-release" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=browson-ci-release" >> "$GITHUB_ENV"
-            echo "signing_mode=ci-generated" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=ci-cached" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
@@ -151,8 +174,7 @@ jobs:
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks
         run: |
-          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
-          VERSION_NAME="${VERSION_NAME:-1.0}"
+          VERSION_NAME="${APP_VERSION_NAME:-1.1.0}"
 
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"

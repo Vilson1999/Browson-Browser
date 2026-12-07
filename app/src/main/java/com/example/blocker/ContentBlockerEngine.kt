@@ -70,6 +70,7 @@ object ContentBlockerEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
+    private val reloadLock = Any()
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
@@ -153,15 +154,9 @@ object ContentBlockerEngine {
     fun setAdBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_AD_ENABLED, enabled)?.apply()
         _state.update { it.copy(adBlockerEnabled = enabled) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (enabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
@@ -169,60 +164,36 @@ object ContentBlockerEngine {
         if (_state.value.adBlockerMode == mode) return
         prefs?.edit()?.putString(KEY_AD_MODE, mode.name)?.apply()
         _state.update { it.copy(adBlockerMode = mode) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (_state.value.adBlockerEnabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && _state.value.adBlockerEnabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
     fun setTrackerBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_TRACKER_ENABLED, enabled)?.apply()
         _state.update { it.copy(trackerBlockerEnabled = enabled) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (enabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
     fun setMalwareBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_MALWARE_ENABLED, enabled)?.apply()
         _state.update { it.copy(malwareBlockerEnabled = enabled) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (enabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
     fun setPopupBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_POPUP_ENABLED, enabled)?.apply()
         _state.update { it.copy(popupBlockerEnabled = enabled) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (enabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
@@ -237,15 +208,9 @@ object ContentBlockerEngine {
     fun setUseAllFilterLists(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, enabled)?.apply()
         _state.update { it.copy(useAllFilterLists = enabled) }
-        if (filtersDir == null) {
-            reloadFromCache()
-        } else {
-            scope.launch {
-                reloadFromCache()
-                if (enabled && _state.value.autoUpdateFilters) {
-                    syncMissingActiveSources()
-                }
-            }
+        reloadFromCache()
+        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
+            scope.launch { syncMissingActiveSources() }
         }
     }
 
@@ -919,6 +884,12 @@ object ContentBlockerEngine {
     }
 
     private fun reloadFromCache() {
+        synchronized(reloadLock) {
+            reloadFromCacheLocked()
+        }
+    }
+
+    private fun reloadFromCacheLocked() {
         val s = _state.value
         val dir = filtersDir
         val p = prefs

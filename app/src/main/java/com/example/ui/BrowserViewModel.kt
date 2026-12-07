@@ -141,6 +141,14 @@ data class BrowserUiState(
 
     val activeDnsLabel: String
         get() = activeCustomDns?.name ?: dnsProvider.label
+
+    val activeTabNavId: Long
+        get() {
+            val activeList = if (isIncognitoMode) incognitoTabs else tabs
+            return activeList.firstOrNull { it.id == activeTabId }?.navId
+                ?: (tabs.firstOrNull { it.id == activeTabId } ?: incognitoTabs.firstOrNull { it.id == activeTabId })?.navId
+                ?: navigationTriggerId
+        }
 }
 
 class BrowserViewModel(
@@ -357,8 +365,13 @@ class BrowserViewModel(
             } else {
                 state.historyItems
             }
+            val nextTrigger = state.navigationTriggerId + 1L
             val updateTab: (BrowserTab) -> BrowserTab = { tab ->
-                if (tab.id == state.activeTabId) tab.copy(title = pageTitle, url = url, isHome = false) else tab
+                if (tab.id == state.activeTabId) {
+                    tab.copy(title = pageTitle, url = url, isHome = false, navId = nextTrigger)
+                } else {
+                    tab
+                }
             }
             state.copy(
                 currentUrl = url,
@@ -372,7 +385,7 @@ class BrowserViewModel(
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
                 readerModeActive = false,
                 areWebBarsVisible = true,
-                navigationTriggerId = state.navigationTriggerId + 1,
+                navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
         }
@@ -428,7 +441,11 @@ class BrowserViewModel(
         clearSearchSuggestions()
         _uiState.update { state ->
             val resetTab: (BrowserTab) -> BrowserTab = { tab ->
-                if (tab.id == state.activeTabId) tab.copy(title = "Home", url = "", isHome = true) else tab
+                if (tab.id == state.activeTabId) {
+                    tab.copy(title = "Home", url = "", isHome = true, navId = tab.navId + 1L)
+                } else {
+                    tab
+                }
             }
             state.copy(
                 currentUrl = "",
@@ -1275,15 +1292,16 @@ class BrowserViewModel(
             ?: return
         _uiState.update { state ->
             val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == closed.id }
+            val reopenedTab = closed.copy(navId = closed.navId + 1L)
             state.copy(
-                incognitoTabs = if (closed.isIncognito) (state.incognitoTabs.filterNot { it.id == closed.id } + closed) else state.incognitoTabs,
-                tabs = if (closed.isIncognito) state.tabs else (state.tabs.filterNot { it.id == closed.id } + closed),
-                activeTabId = closed.id,
-                isIncognitoMode = closed.isIncognito,
-                isViewingWeb = !closed.isHome,
-                currentUrl = closed.url,
-                searchInput = closed.url,
-                webPageTitle = closed.title,
+                incognitoTabs = if (reopenedTab.isIncognito) (state.incognitoTabs.filterNot { it.id == reopenedTab.id } + reopenedTab) else state.incognitoTabs,
+                tabs = if (reopenedTab.isIncognito) state.tabs else (state.tabs.filterNot { it.id == reopenedTab.id } + reopenedTab),
+                activeTabId = reopenedTab.id,
+                isIncognitoMode = reopenedTab.isIncognito,
+                isViewingWeb = !reopenedTab.isHome,
+                currentUrl = reopenedTab.url,
+                searchInput = reopenedTab.url,
+                webPageTitle = reopenedTab.title,
                 areWebBarsVisible = true,
                 navigationTriggerId = state.navigationTriggerId + 1,
                 lastClosedTab = remainingClosed.firstOrNull()?.tab,
