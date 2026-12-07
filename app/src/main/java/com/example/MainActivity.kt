@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -514,7 +515,40 @@ class MainActivity : ComponentActivity() {
                                 MenuBottomSheet(
                                     themeMode = uiState.themeMode,
                                     onThemeModeChange = { viewModel.setThemeMode(it) },
-                                    onAddSpeedDial = { viewModel.closeMenuSheet(); viewModel.openAddSpeedDialDialog() },
+                                    onAddBookmark = {
+                                        viewModel.closeMenuSheet()
+                                        val targetUrl = uiState.currentUrl.trim()
+                                        if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
+                                            val added = viewModel.addCurrentPageToBookmarks(
+                                                title = uiState.webPageTitle.ifBlank { targetUrl },
+                                                url = targetUrl
+                                            )
+                                            Toast.makeText(
+                                                this,
+                                                if (added) "Added to Bookmarks" else "Already in Bookmarks",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            viewModel.openAddBookmarkDialog()
+                                        }
+                                    },
+                                    onAddSpeedDial = {
+                                        viewModel.closeMenuSheet()
+                                        val targetUrl = uiState.currentUrl.trim()
+                                        if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
+                                            val added = viewModel.addCurrentPageToSpeedDial(
+                                                title = uiState.webPageTitle.ifBlank { targetUrl },
+                                                url = targetUrl
+                                            )
+                                            Toast.makeText(
+                                                this,
+                                                if (added) "Added to Speed Dial" else "Already in Speed Dial",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            viewModel.openAddSpeedDialDialog()
+                                        }
+                                    },
                                     onOpenSettings = { viewModel.openSettingsScreen() },
                                     onOpenBookmarks = { viewModel.openBookmarkScreen() },
                                     onToolSelected = ::handleToolAction,
@@ -529,7 +563,16 @@ class MainActivity : ComponentActivity() {
                                     isIncognito = uiState.isIncognitoMode,
                                     adBlockEnabled = uiState.adBlockEnabled,
                                     readerModeActive = uiState.readerModeActive,
+                                    blockedAdsCount = blockerState.blockedAdsCount,
+                                    blockedTrackersCount = blockerState.blockedTrackersCount,
+                                    blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                                     onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
+                                    onCloseApp = {
+                                        viewModel.closeMenuSheet()
+                                        viewModel.saveAllStateOnExit(sync = true)
+                                        runCatching { CookieManager.getInstance().flush() }
+                                        finishAndRemoveTask()
+                                    },
                                     onDismiss = { viewModel.closeMenuSheet() }
                                 )
                             }

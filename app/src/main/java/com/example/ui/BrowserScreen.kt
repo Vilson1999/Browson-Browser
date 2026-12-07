@@ -1143,6 +1143,9 @@ fun BrowserScreen(
                                 val targetUrl = url ?: pageUrlHolder.get()
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                    if (!latestDesktopMode) {
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                    }
                                 }
                                 view?.evaluateJavascript(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
@@ -1163,6 +1166,9 @@ fun BrowserScreen(
                                 val targetUrl = url ?: pageUrlHolder.get()
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                    if (!latestDesktopMode) {
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                    }
                                 }
                                 view?.evaluateJavascript(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
@@ -1186,6 +1192,9 @@ fun BrowserScreen(
                                 val targetUrl = url ?: pageUrlHolder.get()
                                 if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
                                     view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                    if (!latestDesktopMode) {
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                    }
                                 }
                                 if (latestAdBlock) {
                                     view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)

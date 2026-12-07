@@ -1,21 +1,26 @@
 package com.example
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.example.model.BrowserToolCatalog
 import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.theme.BrowsonTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -129,5 +134,70 @@ class MenuLongPressAndUiCleanupTest {
         composeRule.onNodeWithTag("settings_subpage_appearance").assertIsDisplayed()
         composeRule.onNodeWithText("Home Wallpaper").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_home_wallpaper").assertDoesNotExist()
+    }
+
+    @Test
+    fun `menu bottom sheet shows single-row blocker stats, app close button, and direct add actions`() {
+        var closeAppClicked = false
+        var dismissed = false
+        var bookmarkAdded = false
+        var speedDialAdded = false
+        var bookmarksOpened = false
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                MenuBottomSheet(
+                    themeMode = ThemeMode.LIGHT,
+                    onThemeModeChange = {},
+                    onAddSpeedDial = { speedDialAdded = true },
+                    onOpenSettings = {},
+                    onOpenBookmarks = { bookmarksOpened = true },
+                    onAddBookmark = { bookmarkAdded = true },
+                    onToolSelected = {},
+                    blockedAdsCount = 42,
+                    blockedTrackersCount = 17,
+                    blockedPrivacyCount = 9,
+                    onCloseApp = { closeAppClicked = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Browser Tools").assertCountEquals(0)
+        composeRule.onNodeWithTag("menu_blocker_stats_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_stat_ad_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_stat_tracker_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_stat_privacy_blocker").assertIsDisplayed()
+        composeRule.onNodeWithText("42").assertIsDisplayed()
+        composeRule.onNodeWithText("17").assertIsDisplayed()
+        composeRule.onNodeWithText("9").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("tool_menu_bottom_bookmark").performClick()
+        composeRule.onNodeWithTag("tool_menu_bottom_speed_dial").performClick()
+        composeRule.onNodeWithTag("tool_menu_close_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(bookmarkAdded)
+        assertTrue(speedDialAdded)
+        assertFalse(bookmarksOpened)
+        assertTrue(closeAppClicked)
+        assertFalse(dismissed)
+    }
+
+    @Test
+    fun `viewmodel direct current page bookmark and speed dial helpers add without opening bookmarks`() {
+        val viewModel = BrowserViewModel()
+        val url = "https://developer.android.com/compose"
+
+        assertTrue(viewModel.addCurrentPageToBookmarks("Compose Docs", url))
+        assertFalse(viewModel.addCurrentPageToBookmarks("Compose Docs", url))
+        assertTrue(viewModel.uiState.value.bookmarks.any { it.url == url })
+        assertFalse(viewModel.uiState.value.showBookmarkScreen)
+
+        assertTrue(viewModel.addCurrentPageToSpeedDial("Compose Docs", url))
+        assertFalse(viewModel.addCurrentPageToSpeedDial("Compose Docs", url))
+        assertTrue(viewModel.uiState.value.speedDials.any { it.url == url })
+        assertFalse(viewModel.uiState.value.showBookmarkScreen)
     }
 }

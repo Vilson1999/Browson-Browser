@@ -120,12 +120,26 @@ object SystemWebViewEngine {
     private const val TAG = "SystemWebViewEngine"
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val MOBILE_CHROME_FALLBACK_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val _engineInfo = MutableStateFlow(WebViewEngineInfo())
     val engineInfo: StateFlow<WebViewEngineInfo> = _engineInfo.asStateFlow()
 
     @Volatile
     private var cachedDefaultMobileUserAgent: String? = null
+
+    internal fun sanitizeMobileUserAgent(rawUserAgent: String?): String {
+        val raw = rawUserAgent?.trim().orEmpty()
+        if (raw.isEmpty()) return MOBILE_CHROME_FALLBACK_USER_AGENT
+        val sanitized = raw
+            .replace(Regex(";\\s*wv(?=\\s*[;)])", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*\\s*", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\(\\s*;\\s*"), "(")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+        return sanitized.ifEmpty { MOBILE_CHROME_FALLBACK_USER_AGENT }
+    }
 
     val SUPPORTED_TRANSLATE_LANGUAGES = listOf(
         TranslateLanguageOption("en", "English"),
@@ -188,9 +202,10 @@ object SystemWebViewEngine {
     fun applySettings(webView: WebView, config: WebViewRuntimeConfig) {
         val settings = webView.settings
         if (cachedDefaultMobileUserAgent == null) {
-            cachedDefaultMobileUserAgent = runCatching {
+            val rawDefault = runCatching {
                 WebSettings.getDefaultUserAgent(webView.context)
             }.getOrNull() ?: settings.userAgentString
+            cachedDefaultMobileUserAgent = sanitizeMobileUserAgent(rawDefault)
         }
 
         val isPrivate = config.isPrivateSession
@@ -842,13 +857,16 @@ object SystemWebViewEngine {
         val clampedZoom = zoomPercent.coerceIn(50, 200)
         val zoomValue = if (clampedZoom == 100) "" else "$clampedZoom%"
         val allowPinch = if (forceEnablePinchZoom) "true" else "false"
+        val isCustomZoom = if (clampedZoom != 100) "true" else "false"
         return """
             (function() {
                 try {
                     if (document.documentElement) {
                         document.documentElement.style.zoom = '$zoomValue';
                     }
-                    if ($allowPinch) {
+                    var host = (window.location && window.location.hostname || '').toLowerCase();
+                    var isYt = host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
+                    if ($allowPinch && (!isYt || $isCustomZoom)) {
                         var meta = document.querySelector('meta[name="viewport"]');
                         if (meta) {
                             var content = meta.getAttribute('content') || '';
@@ -865,5 +883,182 @@ object SystemWebViewEngine {
         """.trimIndent()
     }
 
-    fun buildYouTubeLayoutFixJs(): String = ""
+    fun buildYouTubeLayoutFixJs(): String = """
+        (function() {
+            try {
+                var host = (window.location && window.location.hostname || '').toLowerCase();
+                var isYt = host === 'youtube.com' || host.endsWith('.youtube.com') ||
+                           host === 'youtu.be' || host.endsWith('.youtu.be') ||
+                           host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com');
+                if (!isYt) return;
+
+                var CSS_ID = 'browson-yt-watch-layout-css';
+                if (!document.getElementById(CSS_ID)) {
+                    var s = document.createElement('style');
+                    s.id = CSS_ID;
+                    s.textContent = [
+                        'html.browson-yt-watch, html.browson-yt-watch body {',
+                        '  -webkit-text-size-adjust: 100% !important;',
+                        '  text-size-adjust: 100% !important;',
+                        '}',
+                        'html.browson-yt-watch:not(:fullscreen) #player-container-id,',
+                        'html.browson-yt-watch:not(:fullscreen) .player-container,',
+                        'html.browson-yt-watch:not(:fullscreen) #player,',
+                        'html.browson-yt-watch:not(:fullscreen) ytm-player#player {',
+                        '  width: 100% !important;',
+                        '  max-width: 100vw !important;',
+                        '  min-width: 100% !important;',
+                        '  left: 0 !important;',
+                        '  right: 0 !important;',
+                        '  margin-left: 0 !important;',
+                        '  margin-right: 0 !important;',
+                        '  padding-left: 0 !important;',
+                        '  padding-right: 0 !important;',
+                        '  box-sizing: border-box !important;',
+                        '}',
+                        'html.browson-yt-watch:not(:fullscreen) #player.player-size,',
+                        'html.browson-yt-watch:not(:fullscreen) .player-size {',
+                        '  position: relative !important;',
+                        '  width: 100% !important;',
+                        '  height: auto !important;',
+                        '  min-height: 0 !important;',
+                        '  max-height: none !important;',
+                        '  aspect-ratio: 16 / 9 !important;',
+                        '  padding-bottom: 0 !important;',
+                        '  overflow: hidden !important;',
+                        '}',
+                        'html.browson-yt-watch:not(:fullscreen) #movie_player:not(.ytp-fullscreen),',
+                        'html.browson-yt-watch:not(:fullscreen) .html5-video-player:not(.ytp-fullscreen),',
+                        'html.browson-yt-watch:not(:fullscreen) #movie_player:not(.ytp-fullscreen) .html5-video-container,',
+                        'html.browson-yt-watch:not(:fullscreen) #player-control-overlay,',
+                        'html.browson-yt-watch:not(:fullscreen) ytm-custom-control {',
+                        '  position: absolute !important;',
+                        '  inset: 0 !important;',
+                        '  width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  min-width: 100% !important;',
+                        '  min-height: 100% !important;',
+                        '  left: 0 !important;',
+                        '  top: 0 !important;',
+                        '}',
+                        'html.browson-yt-watch:not(:fullscreen) #movie_player:not(.ytp-fullscreen) video.html5-main-video {',
+                        '  position: absolute !important;',
+                        '  inset: 0 !important;',
+                        '  width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  left: 0 !important;',
+                        '  top: 0 !important;',
+                        '  margin: 0 !important;',
+                        '  object-fit: contain !important;',
+                        '  transform: none !important;',
+                        '}',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] lazy-list,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer lazy-list,',
+                        'html.browson-yt-watch ytm-single-column-watch-next-results-renderer {',
+                        '  display: flex !important;',
+                        '  flex-direction: column !important;',
+                        '  width: 100% !important;',
+                        '  gap: 10px !important;',
+                        '}',
+                        'html.browson-yt-watch ytm-compact-video-renderer,',
+                        'html.browson-yt-watch ytm-compact-playlist-renderer,',
+                        'html.browson-yt-watch ytm-compact-radio-renderer,',
+                        'html.browson-yt-watch ytm-compact-show-renderer,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-video-with-context-renderer,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-video-with-context-renderer {',
+                        '  display: block !important;',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  padding: 0 !important;',
+                        '  margin: 0 !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item {',
+                        '  display: flex !important;',
+                        '  flex-direction: column !important;',
+                        '  align-items: stretch !important;',
+                        '  width: 100% !important;',
+                        '  padding: 0 0 8px 0 !important;',
+                        '  margin: 0 !important;',
+                        '  gap: 0 !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-image,',
+                        'html.browson-yt-watch a.compact-media-item-image,',
+                        'html.browson-yt-watch ytm-compact-video-renderer ytm-thumbnail-cover,',
+                        'html.browson-yt-watch ytm-compact-playlist-renderer ytm-thumbnail-cover,',
+                        'html.browson-yt-watch ytm-compact-radio-renderer ytm-thumbnail-cover,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item-thumbnail-container,',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container {',
+                        '  display: block !important;',
+                        '  position: relative !important;',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  min-width: 100% !important;',
+                        '  height: auto !important;',
+                        '  aspect-ratio: 16 / 9 !important;',
+                        '  margin: 0 !important;',
+                        '  padding: 0 !important;',
+                        '  flex: none !important;',
+                        '  border-radius: 0 !important;',
+                        '  overflow: hidden !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-image img,',
+                        'html.browson-yt-watch ytm-compact-video-renderer ytm-thumbnail-cover img,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-img {',
+                        '  width: 100% !important;',
+                        '  height: 100% !important;',
+                        '  object-fit: cover !important;',
+                        '  display: block !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-metadata,',
+                        'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .details {',
+                        '  width: 100% !important;',
+                        '  max-width: 100% !important;',
+                        '  margin: 0 !important;',
+                        '  padding: 10px 12px 4px 12px !important;',
+                        '  box-sizing: border-box !important;',
+                        '  flex: none !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-metadata-content {',
+                        '  width: 100% !important;',
+                        '  padding-right: 28px !important;',
+                        '  box-sizing: border-box !important;',
+                        '}',
+                        'html.browson-yt-watch .compact-media-item-headline {',
+                        '  font-size: 14px !important;',
+                        '  line-height: 1.35 !important;',
+                        '  max-height: none !important;',
+                        '  white-space: normal !important;',
+                        '}'
+                    ].join('\n');
+                    (document.head || document.documentElement).appendChild(s);
+                }
+
+                function updateWatchClass() {
+                    var isWatch = (window.location && window.location.pathname || '').indexOf('/watch') === 0;
+                    var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+                    if (document.documentElement) {
+                        var shouldEnable = isWatch && !isFs;
+                        var prev = document.documentElement.classList.contains('browson-yt-watch');
+                        document.documentElement.classList.toggle('browson-yt-watch', shouldEnable);
+                        if (shouldEnable && !prev) {
+                            setTimeout(function() {
+                                try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                            }, 80);
+                        }
+                    }
+                }
+
+                if (!window.__browsonYtLayoutV2Installed) {
+                    window.__browsonYtLayoutV2Installed = true;
+                    window.addEventListener('yt-navigate-finish', updateWatchClass, true);
+                    window.addEventListener('yt-page-data-updated', updateWatchClass, true);
+                    window.addEventListener('popstate', updateWatchClass, true);
+                    window.addEventListener('fullscreenchange', updateWatchClass, true);
+                    window.addEventListener('webkitfullscreenchange', updateWatchClass, true);
+                }
+                updateWatchClass();
+            } catch (e) {}
+        })();
+    """.trimIndent()
 }

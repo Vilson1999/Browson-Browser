@@ -213,14 +213,25 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `youtube host detection and zoom or layout scripts generate expected css rules`() {
+    fun `youtube host detection, mobile user agent sanitization, and watch single-grid layout script work cleanly`() {
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://m.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://www.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://youtu.be/abc"))
         assertFalse(SystemWebViewEngine.isYouTubeHost("https://example.com"))
 
+        val cleanUa = SystemWebViewEngine.sanitizeMobileUserAgent(
+            "Mozilla/5.0 (Linux; Android 16; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
+        )
+        assertFalse(cleanUa.contains("; wv"))
+        assertFalse(cleanUa.contains("Version/4.0"))
+        assertTrue(cleanUa.contains("Chrome/131.0.0.0 Mobile Safari/537.36"))
+
         val ytJs = SystemWebViewEngine.buildYouTubeLayoutFixJs()
-        assertTrue(ytJs.isEmpty())
+        assertTrue(ytJs.contains("browson-yt-watch"))
+        assertTrue(ytJs.contains("aspect-ratio: 16 / 9"))
+        assertTrue(ytJs.contains("object-fit: contain"))
+        assertTrue(ytJs.contains("compact-media-item"))
+        assertTrue(ytJs.contains("related-items"))
 
         val zoomJs = SystemWebViewEngine.buildWebZoomJs(130, forceEnablePinchZoom = true)
         assertTrue(zoomJs.contains("130%"))

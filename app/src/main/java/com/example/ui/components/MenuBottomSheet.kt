@@ -22,13 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Brightness4
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import com.example.R
 import com.example.model.BrowserToolCatalog
 import com.example.ui.ThemeMode
 import com.example.ui.theme.LocalAppTheme
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -62,7 +65,8 @@ fun MenuBottomSheet(
     onThemeModeChange: (ThemeMode) -> Unit,
     onAddSpeedDial: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenBookmarks: () -> Unit,
+    onOpenBookmarks: () -> Unit = {},
+    onAddBookmark: () -> Unit = {},
     onToolSelected: (String) -> Unit,
     onToolLongPress: (String) -> Unit = {},
     activeToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
@@ -70,7 +74,11 @@ fun MenuBottomSheet(
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
     readerModeActive: Boolean = false,
+    blockedAdsCount: Int = 0,
+    blockedTrackersCount: Int = 0,
+    blockedPrivacyCount: Int = 0,
     onOpenPrivacyDashboard: () -> Unit = {},
+    onCloseApp: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -80,6 +88,10 @@ fun MenuBottomSheet(
     val containerColor = appTheme.surface
     val tileBg = appTheme.surfaceVariant
     val tileBorder = appTheme.cardBorder
+    val adsColor = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val trackerColor = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val privacyColor = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val closeAppColor = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -89,66 +101,14 @@ fun MenuBottomSheet(
         scrimColor = Color.Black.copy(alpha = 0.45f),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(appTheme.onSurfaceVariant.copy(alpha = 0.3f))
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Browser Tools",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = appTheme.onSurface
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(appTheme.primary.copy(alpha = 0.12f))
-                                .border(1.dp, appTheme.primary.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onOpenPrivacyDashboard()
-                                }
-                                .padding(horizontal = 10.dp)
-                                .testTag("menu_privacy_dashboard_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(16.dp))
-                            Text("Privacy", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary)
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(tileBg)
-                                .testTag("tool_menu_close_button")
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(appTheme.onSurfaceVariant.copy(alpha = 0.3f))
+            )
         },
         modifier = Modifier.testTag("tool_menu_bottom_sheet")
     ) {
@@ -159,6 +119,109 @@ fun MenuBottomSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("menu_blocker_stats_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    HeaderBlockerStatChip(
+                        icon = Icons.Filled.Block,
+                        label = "Ads",
+                        count = blockedAdsCount,
+                        accentColor = adsColor,
+                        backgroundColor = tileBg,
+                        borderColor = tileBorder,
+                        textColor = appTheme.onSurface,
+                        subTextColor = appTheme.onSurfaceVariant,
+                        testTag = "menu_stat_ad_blocker",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onOpenPrivacyDashboard()
+                        }
+                    )
+                    HeaderBlockerStatChip(
+                        icon = Icons.Filled.VisibilityOff,
+                        label = "Tracker",
+                        count = blockedTrackersCount,
+                        accentColor = trackerColor,
+                        backgroundColor = tileBg,
+                        borderColor = tileBorder,
+                        textColor = appTheme.onSurface,
+                        subTextColor = appTheme.onSurfaceVariant,
+                        testTag = "menu_stat_tracker_blocker",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onOpenPrivacyDashboard()
+                        }
+                    )
+                    HeaderBlockerStatChip(
+                        icon = Icons.Filled.Security,
+                        label = "Privacy",
+                        count = blockedPrivacyCount,
+                        accentColor = privacyColor,
+                        backgroundColor = tileBg,
+                        borderColor = tileBorder,
+                        textColor = appTheme.onSurface,
+                        subTextColor = appTheme.onSurfaceVariant,
+                        testTag = "menu_stat_privacy_blocker",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onOpenPrivacyDashboard()
+                        }
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(appTheme.primary.copy(alpha = 0.12f))
+                            .border(1.dp, appTheme.primary.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                onDismiss()
+                                onOpenPrivacyDashboard()
+                            }
+                            .padding(horizontal = 9.dp)
+                            .testTag("menu_privacy_dashboard_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = "Privacy Dashboard", tint = appTheme.primary, modifier = Modifier.size(15.dp))
+                        Text("Privacy", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary, maxLines = 1)
+                    }
+                    IconButton(
+                        onClick = onCloseApp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(closeAppColor.copy(alpha = 0.12f))
+                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
+                            .testTag("tool_menu_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PowerSettingsNew,
+                            contentDescription = stringResource(R.string.tool_close_app),
+                            tint = closeAppColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 activeToolIds.chunked(3).forEach { rowTools ->
                     Row(
@@ -216,17 +279,14 @@ fun MenuBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomActionPill(
-                    icon = Icons.Filled.Bookmark,
-                    contentDescription = stringResource(R.string.bookmark_menu_title),
+                    icon = Icons.Filled.BookmarkAdd,
+                    contentDescription = stringResource(R.string.add_bookmark),
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669),
                     testTag = "tool_menu_bottom_bookmark",
                     modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDismiss()
-                        onOpenBookmarks()
-                    }
+                    onClick = onAddBookmark
                 )
                 BottomActionPill(
                     icon = Icons.Filled.AddCircleOutline,
@@ -269,6 +329,73 @@ fun MenuBottomSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HeaderBlockerStatChip(
+    icon: ImageVector,
+    label: String,
+    count: Int,
+    accentColor: Color,
+    backgroundColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    subTextColor: Color,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        modifier = modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(backgroundColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(
+                text = formatCompactStat(count),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = subTextColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun formatCompactStat(count: Int): String {
+    return when {
+        count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000f).removeSuffix(".0")
+        count >= 10_000 -> "${count / 1_000}K"
+        count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1_000f).removeSuffix(".0")
+        else -> count.toString()
     }
 }
 

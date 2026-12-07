@@ -568,6 +568,14 @@ class BrowserViewModel(
         }
     }
 
+    fun addCurrentPageToBookmarks(title: String, url: String): Boolean {
+        val normalized = normalizeUrl(url)
+        if (normalized.isBlank()) return false
+        if (_uiState.value.bookmarks.any { it.url.equals(normalized, ignoreCase = true) }) return false
+        addBookmark(title.trim().ifBlank { normalized }, normalized)
+        return true
+    }
+
     fun removeBookmark(id: String) {
         _uiState.update { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.id == id }) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -608,6 +616,14 @@ class BrowserViewModel(
         )
         _uiState.update { it.copy(speedDials = it.speedDials + newDial) }
         BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+        return true
+    }
+
+    fun addCurrentPageToSpeedDial(title: String, url: String): Boolean {
+        val normalized = normalizeUrl(url)
+        if (normalized.isBlank()) return false
+        if (_uiState.value.speedDials.any { it.url.equals(normalized, ignoreCase = true) }) return false
+        addSpeedDial(title.trim().ifBlank { normalized }, normalized)
         return true
     }
 
@@ -1478,13 +1494,14 @@ class BrowserViewModel(
         _uiState.update { it.copy(zoomControlsRequested = show) }
     }
 
-    fun saveAllStateOnExit() {
+    fun saveAllStateOnExit(sync: Boolean = false) {
         val state = _uiState.value
-        BrowserPreferencesStore.saveSettings(state)
-        BrowserPreferencesStore.saveSpeedDials(state.speedDials)
+        BrowserPreferencesStore.saveSettings(state, sync = sync)
+        BrowserPreferencesStore.saveSpeedDials(state.speedDials, sync = sync)
         BrowserPreferencesStore.saveNormalTabs(
             tabs = state.tabs,
-            activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
+            activeTabId = if (!state.isIncognitoMode) state.activeTabId else null,
+            sync = sync
         )
         SearchSettingsStore.setSuggestionsEnabled(state.searchSuggestionsEnabled)
         CustomDnsStore.saveProvider(state.dnsProvider)

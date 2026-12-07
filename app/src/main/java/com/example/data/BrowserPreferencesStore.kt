@@ -159,7 +159,7 @@ object BrowserPreferencesStore {
         )
     }
 
-    fun saveSettings(state: BrowserUiState) {
+    fun saveSettings(state: BrowserUiState, sync: Boolean = false) {
         val p = prefs ?: return
         p.edit().apply {
             putString(KEY_THEME_MODE, state.themeMode.name)
@@ -194,16 +194,16 @@ object BrowserPreferencesStore {
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
             putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
-            apply()
+            if (sync) commit() else apply()
         }
     }
 
-    fun saveSpeedDials(speedDials: List<SpeedDialItem>) {
+    fun saveSpeedDials(speedDials: List<SpeedDialItem>, sync: Boolean = false) {
         val p = prefs ?: return
-        saveSpeedDialsInternal(p, speedDials)
+        saveSpeedDialsInternal(p, speedDials, sync)
     }
 
-    fun saveNormalTabs(tabs: List<BrowserTab>, activeTabId: String?) {
+    fun saveNormalTabs(tabs: List<BrowserTab>, activeTabId: String?, sync: Boolean = false) {
         val p = prefs ?: return
         val arr = JSONArray()
         tabs.filterNot { it.isIncognito }.forEach { tab ->
@@ -220,11 +220,15 @@ object BrowserPreferencesStore {
             if (!activeTabId.isNullOrBlank()) {
                 putString(KEY_ACTIVE_NORMAL_TAB_ID, activeTabId)
             }
-            apply()
+            if (sync) commit() else apply()
         }
     }
 
-    private fun saveSpeedDialsInternal(p: SharedPreferences, speedDials: List<SpeedDialItem>) {
+    private fun saveSpeedDialsInternal(
+        p: SharedPreferences,
+        speedDials: List<SpeedDialItem>,
+        sync: Boolean = false
+    ) {
         val arr = JSONArray()
         speedDials.forEach { item ->
             arr.put(
@@ -239,10 +243,10 @@ object BrowserPreferencesStore {
                     }
             )
         }
-        p.edit()
+        val editor = p.edit()
             .putBoolean(KEY_SPEED_DIALS_SEEDED, true)
             .putString(KEY_SPEED_DIALS_JSON, arr.toString())
-            .apply()
+        if (sync) editor.commit() else editor.apply()
     }
 
     private fun loadSpeedDials(p: SharedPreferences): List<SpeedDialItem>? {
