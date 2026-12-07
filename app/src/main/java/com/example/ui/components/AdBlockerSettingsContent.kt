@@ -115,7 +115,9 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 1. Ad Blocker (Balanced / Normal / Extreme modes)
+    val effectiveMode = if (blockerState.useAllFilterLists) AdBlockerMode.EXTREME else blockerState.adBlockerMode
+
+    // 1. Ad Blocker & Global Tier Mode (Normal / High / Extreme)
     item {
         AdBlockerModuleCard(
             enabled = blockerState.adBlockerEnabled,
@@ -138,11 +140,11 @@ fun LazyListScope.adBlockerSettingsItems(
     item {
         BlockerCategoryCard(
             title = "2. Tracker Blocker",
-            subtitle = "Blocks analytics, telemetry & cross-site behavioral tracking scripts",
+            subtitle = "${effectiveMode.label} tier • Blocks analytics, telemetry & tracking scripts",
             icon = Icons.Filled.VisibilityOff,
             enabled = blockerState.trackerBlockerEnabled,
             rulesCount = blockerState.trackerRulesCount,
-            sources = BlockerFilterCatalog.TRACKER_SOURCES,
+            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, effectiveMode),
             sourceStatuses = blockerState.sourceStatuses,
             toggleTestTag = "blocker_toggle_tracker",
             onToggle = onToggleTrackerBlocker,
@@ -155,15 +157,15 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 3. Malware & Security Blocker
+    // 3. Privacy Protection
     item {
         BlockerCategoryCard(
-            title = "3. Malware & Security",
-            subtitle = "Blocks malicious hosts, phishing domains & cryptojacking scripts",
+            title = "3. Privacy Protection",
+            subtitle = "${effectiveMode.label} tier • URL tracking removal, adware hosts & malware protection",
             icon = Icons.Filled.Security,
             enabled = blockerState.malwareBlockerEnabled,
             rulesCount = blockerState.malwareRulesCount,
-            sources = BlockerFilterCatalog.MALWARE_SOURCES,
+            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, effectiveMode),
             sourceStatuses = blockerState.sourceStatuses,
             toggleTestTag = "blocker_toggle_malware",
             onToggle = onToggleMalwareBlocker,
@@ -176,15 +178,15 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 4. Pop-ups Blocker
+    // 4. Pop-ups & Annoyances
     item {
         BlockerCategoryCard(
-            title = "4. Pop-ups Blocker",
-            subtitle = "Suppresses deceptive pop-ups, tab-unders & forced ad redirects",
+            title = "4. Pop-ups & Annoyances",
+            subtitle = "${effectiveMode.label} tier • Suppresses pop-ups, overlays & clutter",
             icon = Icons.AutoMirrored.Filled.OpenInNew,
             enabled = blockerState.popupBlockerEnabled,
             rulesCount = blockerState.popupRulesCount,
-            sources = BlockerFilterCatalog.POPUP_SOURCES,
+            sources = BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, effectiveMode),
             sourceStatuses = blockerState.sourceStatuses,
             toggleTestTag = "blocker_toggle_popup",
             onToggle = onTogglePopupBlocker,
@@ -427,6 +429,51 @@ private fun ShieldOverviewCard(
                 )
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF10B981).copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("blocker_youtube_always_on_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.blocker_youtube_always_on_title),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                        Text(
+                            text = "${stringResource(R.string.blocker_youtube_always_on_desc)} • ${blockerState.blockedYouTubeAdsCount} blocked",
+                            fontSize = 11.sp,
+                            color = secondaryTextColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF10B981).copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.blocker_youtube_always_on_badge),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF10B981),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(
@@ -547,13 +594,8 @@ private fun AdBlockerModuleCard(
 ) {
     var modeMenuExpanded by remember { mutableStateOf(false) }
     val activeSources = remember(mode, useAllFilterLists) {
-        if (useAllFilterLists) {
-            (BlockerFilterCatalog.AD_NORMAL_SOURCES +
-                BlockerFilterCatalog.AD_BALANCED_SOURCES +
-                BlockerFilterCatalog.AD_EXTREME_SOURCES).distinctBy { it.url }
-        } else {
-            BlockerFilterCatalog.sourcesForAdMode(mode)
-        }
+        val effectiveMode = if (useAllFilterLists) AdBlockerMode.EXTREME else mode
+        BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.ADS, effectiveMode)
     }
 
     Card(
@@ -625,9 +667,9 @@ private fun AdBlockerModuleCard(
             HorizontalDivider(color = cardBorderColor)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Mode Selection Dropdown Menu (Normal vs Extreme)
+            // Mode Selection Dropdown Menu (Normal / High / Extreme cumulative tiers)
             Text(
-                text = "Blocking Strength Menu",
+                text = "Filter Protection Tier (All 4 Categories)",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = secondaryTextColor
@@ -889,12 +931,34 @@ private fun FilterSourcesList(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = src.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryTextColor
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = src.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryTextColor,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            src.adMode?.let { tier ->
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = accentTint.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = tier.label.uppercase(),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accentTint,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = src.url,
                             fontSize = 10.sp,

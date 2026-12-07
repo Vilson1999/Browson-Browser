@@ -29,6 +29,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
 import com.example.R
 import com.example.ui.theme.LocalAppTheme
 
@@ -47,16 +51,23 @@ fun TopAddressBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
     val barShape = RoundedCornerShape(25.dp)
+    val focusRequester = remember { FocusRequester() }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp),
+            .height(50.dp)
+            .clip(barShape)
+            .clickable {
+                runCatching { focusRequester.requestFocus() }
+                onFocusChange(true)
+            },
         color = appTheme.searchBarBg,
         shape = barShape,
         border = BorderStroke(1.dp, appTheme.searchBarBorder),
@@ -83,6 +94,8 @@ fun TopAddressBar(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { onFocusChange(it.isFocused) }
                     .testTag("address_bar_input"),
                 singleLine = true,
                 textStyle = TextStyle(color = appTheme.onSurface, fontSize = 15.sp),

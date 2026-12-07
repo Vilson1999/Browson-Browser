@@ -1,0 +1,133 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.example.model.BrowserToolCatalog
+import com.example.ui.BrowserUiState
+import com.example.ui.SettingsMenuPage
+import com.example.ui.SettingsScreen
+import com.example.ui.ThemeMode
+import com.example.ui.components.MenuBottomSheet
+import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class MenuLongPressAndUiCleanupTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `tool catalog maps configurable tools to related settings pages and leaves action-only tools null`() {
+        assertEquals(SettingsMenuPage.ADS_BLOCKER, BrowserToolCatalog.settingsPageForTool("ad_block"))
+        assertEquals(SettingsMenuPage.PRIVACY_SECURITY, BrowserToolCatalog.settingsPageForTool("privacy_dashboard"))
+        assertEquals(SettingsMenuPage.PRIVACY_SECURITY, BrowserToolCatalog.settingsPageForTool("cookie"))
+        assertEquals(SettingsMenuPage.PRIVACY_SECURITY, BrowserToolCatalog.settingsPageForTool("incognito"))
+        assertEquals(SettingsMenuPage.DOWNLOAD_MANAGER, BrowserToolCatalog.settingsPageForTool("downloads"))
+        assertEquals(SettingsMenuPage.WEBPAGE_ZOOM, BrowserToolCatalog.settingsPageForTool("zoom"))
+        assertEquals(SettingsMenuPage.APPEARANCE, BrowserToolCatalog.settingsPageForTool("dark_mode"))
+        assertEquals(SettingsMenuPage.BROWSER_CONTROLS, BrowserToolCatalog.settingsPageForTool("desktop"))
+        assertEquals(SettingsMenuPage.HOME_SCREEN, BrowserToolCatalog.settingsPageForTool("home"))
+
+        assertNull(BrowserToolCatalog.settingsPageForTool("share"))
+        assertNull(BrowserToolCatalog.settingsPageForTool("history"))
+        assertNull(BrowserToolCatalog.settingsPageForTool("bookmarks"))
+        assertNull(BrowserToolCatalog.settingsPageForTool("find"))
+    }
+
+    @Test
+    fun `long pressing applicable tool in MenuBottomSheet triggers settings callback while action-only tool does not`() {
+        val longPressedTools = mutableListOf<String>()
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                MenuBottomSheet(
+                    themeMode = ThemeMode.LIGHT,
+                    onThemeModeChange = {},
+                    onAddSpeedDial = {},
+                    onOpenSettings = {},
+                    onOpenBookmarks = {},
+                    onToolSelected = {},
+                    onToolLongPress = { longPressedTools.add(it) },
+                    activeToolIds = listOf("downloads", "desktop", "share"),
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_desktop").assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tool_downloads").assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tool_share").assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("desktop", "downloads"), longPressedTools)
+    }
+
+    @Test
+    fun `appearance settings no longer displays wallpaper option`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = BrowserUiState(),
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_menu_appearance").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_appearance").assertIsDisplayed()
+        composeRule.onNodeWithText("Home Wallpaper").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_home_wallpaper").assertDoesNotExist()
+    }
+}

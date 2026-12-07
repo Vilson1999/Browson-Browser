@@ -20,8 +20,6 @@ object BrowserPreferencesStore {
     private const val KEY_DEFAULT_SEARCH_ENGINE = "default_search_engine"
     private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "search_suggestions_enabled"
     private const val KEY_UI_GRADIENT_ID = "ui_gradient_id"
-    private const val KEY_WALLPAPER_MODE = "wallpaper_mode"
-    private const val KEY_WALLPAPER_STYLE = "wallpaper_style"
     private const val KEY_CUSTOM_PRIMARY_HEX = "custom_primary_hex"
     private const val KEY_CUSTOM_ICON_BG_HEX = "custom_icon_bg_hex"
     private const val KEY_IS_DUAL_COLOR_ACTIVE = "is_dual_color_active"
@@ -29,6 +27,9 @@ object BrowserPreferencesStore {
     private const val KEY_SHOW_BOOKMARKS = "show_bookmarks_on_home"
     private const val KEY_SHOW_RECENT = "show_recent_on_home"
     private const val KEY_HIDE_BARS_ON_SCROLL = "hide_bars_on_scroll"
+    private const val KEY_HIDE_ADDRESS_BAR_ON_SCROLL = "hide_address_bar_on_scroll"
+    private const val KEY_HIDE_TOOLBAR_ON_SCROLL = "hide_toolbar_on_scroll"
+    private const val KEY_RECENT_SEARCHES = "recent_searches_json"
     private const val KEY_DESKTOP_MODE = "desktop_mode"
     private const val KEY_JAVASCRIPT_ENABLED = "javascript_enabled"
     private const val KEY_BLOCK_THIRD_PARTY_COOKIES = "block_third_party_cookies"
@@ -108,6 +109,11 @@ object BrowserPreferencesStore {
             current.customIconBgHex
         }
 
+        val legacyHideBars = p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, true)
+        val hideAddressBar = p.getBoolean(KEY_HIDE_ADDRESS_BAR_ON_SCROLL, legacyHideBars)
+        val hideToolbar = p.getBoolean(KEY_HIDE_TOOLBAR_ON_SCROLL, legacyHideBars)
+        val recentSearches = loadPlainStringList(p, KEY_RECENT_SEARCHES) ?: current.recentSearches
+
         return current.copy(
             themeMode = themeMode,
             materialDesignUi = p.getBoolean(KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
@@ -116,17 +122,17 @@ object BrowserPreferencesStore {
             defaultSearchEngine = p.getString(KEY_DEFAULT_SEARCH_ENGINE, current.defaultSearchEngine)
                 ?.takeIf { it.isNotBlank() } ?: current.defaultSearchEngine,
             searchSuggestionsEnabled = p.getBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
+            recentSearches = recentSearches,
             uiGradientId = p.getString(KEY_UI_GRADIENT_ID, current.uiGradientId),
-            wallpaperMode = p.getString(KEY_WALLPAPER_MODE, current.wallpaperMode) ?: current.wallpaperMode,
-            wallpaperStyle = p.getString(KEY_WALLPAPER_STYLE, current.wallpaperStyle) ?: current.wallpaperStyle,
             customPrimaryHex = customPrimary,
             customIconBgHex = customIconBg,
             isDualColorActive = p.getBoolean(KEY_IS_DUAL_COLOR_ACTIVE, current.isDualColorActive),
             showSpeedDialsOnHome = p.getBoolean(KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
             showBookmarksOnHome = p.getBoolean(KEY_SHOW_BOOKMARKS, current.showBookmarksOnHome),
             showRecentOnHome = p.getBoolean(KEY_SHOW_RECENT, current.showRecentOnHome),
-            hideBarsOnScroll = p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, current.hideBarsOnScroll),
-            areWebBarsVisible = if (!p.getBoolean(KEY_HIDE_BARS_ON_SCROLL, current.hideBarsOnScroll)) true else current.areWebBarsVisible,
+            hideAddressBarOnScroll = hideAddressBar,
+            hideToolbarOnScroll = hideToolbar,
+            areWebBarsVisible = if (!hideAddressBar && !hideToolbar) true else current.areWebBarsVisible,
             desktopMode = p.getBoolean(KEY_DESKTOP_MODE, current.desktopMode),
             javaScriptEnabled = p.getBoolean(KEY_JAVASCRIPT_ENABLED, current.javaScriptEnabled),
             blockThirdPartyCookies = p.getBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, current.blockThirdPartyCookies),
@@ -163,15 +169,15 @@ object BrowserPreferencesStore {
             putString(KEY_DEFAULT_SEARCH_ENGINE, state.defaultSearchEngine)
             putBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, state.searchSuggestionsEnabled)
             if (state.uiGradientId == null) remove(KEY_UI_GRADIENT_ID) else putString(KEY_UI_GRADIENT_ID, state.uiGradientId)
-            putString(KEY_WALLPAPER_MODE, state.wallpaperMode)
-            putString(KEY_WALLPAPER_STYLE, state.wallpaperStyle)
             if (state.customPrimaryHex == null) remove(KEY_CUSTOM_PRIMARY_HEX) else putLong(KEY_CUSTOM_PRIMARY_HEX, state.customPrimaryHex)
             if (state.customIconBgHex == null) remove(KEY_CUSTOM_ICON_BG_HEX) else putLong(KEY_CUSTOM_ICON_BG_HEX, state.customIconBgHex)
             putBoolean(KEY_IS_DUAL_COLOR_ACTIVE, state.isDualColorActive)
             putBoolean(KEY_SHOW_SPEED_DIALS, state.showSpeedDialsOnHome)
             putBoolean(KEY_SHOW_BOOKMARKS, state.showBookmarksOnHome)
             putBoolean(KEY_SHOW_RECENT, state.showRecentOnHome)
-            putBoolean(KEY_HIDE_BARS_ON_SCROLL, state.hideBarsOnScroll)
+            putBoolean(KEY_HIDE_ADDRESS_BAR_ON_SCROLL, state.hideAddressBarOnScroll)
+            putBoolean(KEY_HIDE_TOOLBAR_ON_SCROLL, state.hideToolbarOnScroll)
+            putString(KEY_RECENT_SEARCHES, encodeStringList(state.recentSearches))
             putBoolean(KEY_DESKTOP_MODE, state.desktopMode)
             putBoolean(KEY_JAVASCRIPT_ENABLED, state.javaScriptEnabled)
             putBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, state.blockThirdPartyCookies)
@@ -308,6 +314,19 @@ object BrowserPreferencesStore {
                     if (v.isNotEmpty() && BrowserToolCatalog.ALL_TOOLS.any { it.id == v }) {
                         add(v)
                     }
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun loadPlainStringList(p: SharedPreferences, key: String): List<String>? {
+        val raw = p.getString(key, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
                 }
             }
         }.getOrNull()

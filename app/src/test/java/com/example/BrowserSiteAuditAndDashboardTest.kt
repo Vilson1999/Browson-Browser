@@ -127,8 +127,8 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- BALANCED MODE (EasyList + uBlock) ---
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.BALANCED)
+        // --- HIGH MODE (Normal + High across all 4 categories) ---
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
 
         // YouTube 1st-party midroll / ptracking / player ad_break / api/stats/ads endpoints blocked
         assertEquals(
@@ -433,7 +433,8 @@ class BrowserSiteAuditAndDashboardTest {
                     onToggleSpeedDialsOnHome = {},
                     onToggleBookmarksOnHome = {},
                     onToggleRecentOnHome = {},
-                    onToggleHideBarsOnScroll = {},
+                    onToggleHideAddressBarOnScroll = {},
+                    onToggleHideToolbarOnScroll = {},
                     onRemoveTool = {},
                     onAddTool = {},
                     onMoveTool = { _, _ -> },
@@ -447,7 +448,6 @@ class BrowserSiteAuditAndDashboardTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},

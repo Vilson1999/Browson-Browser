@@ -123,7 +123,6 @@ import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
 import com.example.ui.theme.UiGradientPresets
-import com.example.ui.theme.WallpaperStylePresets
 import com.example.webview.SystemWebViewEngine
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -157,7 +156,8 @@ fun SettingsScreen(
     onToggleSpeedDialsOnHome: (Boolean) -> Unit,
     onToggleBookmarksOnHome: (Boolean) -> Unit,
     onToggleRecentOnHome: (Boolean) -> Unit,
-    onToggleHideBarsOnScroll: (Boolean) -> Unit = {},
+    onToggleHideAddressBarOnScroll: (Boolean) -> Unit = {},
+    onToggleHideToolbarOnScroll: (Boolean) -> Unit = {},
     onRemoveTool: (String) -> Unit,
     onAddTool: (String) -> Unit,
     onMoveTool: (Int, Int) -> Unit,
@@ -171,7 +171,6 @@ fun SettingsScreen(
     onClearCompletedDownloads: () -> Unit,
     onClearAllDownloads: () -> Unit,
     onSelectUiGradient: (String?) -> Unit,
-    onSelectWallpaper: (String, String) -> Unit,
     onSelectNormalColor: (Long) -> Unit,
     onSelectDualColor: (Long, Long) -> Unit,
     onResetColor: () -> Unit,
@@ -333,15 +332,30 @@ fun SettingsScreen(
                                 }
                             }
                             item {
-                                SettingsOptionGroupCard("Address Bar & Toolbar") {
+                                SettingsOptionGroupCard("Hide Address Bar on Scroll") {
                                     SettingToggleRow(
-                                        title = "Hide Address Bar & Toolbar",
-                                        checked = uiState.hideBarsOnScroll,
-                                        onCheckedChange = onToggleHideBarsOnScroll,
-                                        modifier = Modifier.testTag("toggle_hide_bars_on_scroll")
+                                        title = "Hide Address Bar",
+                                        checked = uiState.hideAddressBarOnScroll,
+                                        onCheckedChange = onToggleHideAddressBarOnScroll,
+                                        modifier = Modifier.testTag("toggle_hide_address_bar_on_scroll")
                                     )
                                     Text(
-                                        text = "Hide top address bar and bottom toolbar when scrolling down on websites",
+                                        text = "Hide top address bar when scrolling down on websites",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Hide Toolbar on Scroll") {
+                                    SettingToggleRow(
+                                        title = "Hide Toolbar",
+                                        checked = uiState.hideToolbarOnScroll,
+                                        onCheckedChange = onToggleHideToolbarOnScroll,
+                                        modifier = Modifier.testTag("toggle_hide_toolbar_on_scroll")
+                                    )
+                                    Text(
+                                        text = "Hide bottom navigation toolbar when scrolling down on websites",
                                         fontSize = 11.sp,
                                         color = appTheme.onSurfaceVariant
                                     )
@@ -434,41 +448,6 @@ fun SettingsScreen(
                                                         Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.size(26.dp)) {
                                                             Box(contentAlignment = Alignment.Center) {
                                                                 Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(16.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(preset.name, fontSize = 10.sp, color = appTheme.onSurface, maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            item {
-                                SettingsOptionGroupCard(stringResource(R.string.settings_home_wallpaper)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        WallpaperStylePresets.forEach { preset ->
-                                            val selected = uiState.wallpaperStyle == preset.id
-                                            val colors = if (uiState.wallpaperMode == "DARK" || (uiState.wallpaperMode == "SYSTEM" && isDark)) preset.darkColors else preset.lightColors
-                                            Column(
-                                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { onSelectWallpaper(uiState.wallpaperMode, preset.id) },
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(Brush.verticalGradient(colors))
-                                                        .border(if (selected) 2.dp else 1.dp, if (selected) appTheme.primary else appTheme.cardBorder, RoundedCornerShape(10.dp)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (selected) {
-                                                        Surface(shape = CircleShape, color = appTheme.primary, modifier = Modifier.size(20.dp)) {
-                                                            Box(contentAlignment = Alignment.Center) {
-                                                                Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(12.dp))
                                                             }
                                                         }
                                                     }
@@ -662,6 +641,21 @@ fun SettingsScreen(
                                     boxTag = "below_box_toolbar",
                                     emptyMessage = "All tools are currently added to your Toolbar."
                                 )
+                            }
+                            item {
+                                SettingsOptionGroupCard("Toolbar Scroll Behavior") {
+                                    SettingToggleRow(
+                                        title = "Hide Toolbar on Scroll",
+                                        checked = uiState.hideToolbarOnScroll,
+                                        onCheckedChange = onToggleHideToolbarOnScroll,
+                                        modifier = Modifier.testTag("toggle_toolbar_hide_on_scroll")
+                                    )
+                                    Text(
+                                        text = "Hide bottom toolbar when scrolling down on websites",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 

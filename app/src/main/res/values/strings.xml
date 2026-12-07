@@ -41,11 +41,9 @@
     <string name="settings_home_screen">Home Screen</string>
     <string name="settings_home_screen_desc">Speed dials, search engine &amp; shortcuts</string>
     <string name="settings_appearance">Appearance</string>
-    <string name="settings_appearance_desc">UI background, wallpaper, colours &amp; animations</string>
+    <string name="settings_appearance_desc">UI background, colours &amp; animations</string>
     <string name="settings_ui_background">UI Background</string>
     <string name="settings_ui_background_desc">Select from 10 gradient colors for the entire browser interface</string>
-    <string name="settings_home_wallpaper">Wallpaper</string>
-    <string name="settings_home_wallpaper_desc">Select home screen background wallpaper (Light, Dark, or System Default)</string>
     <string name="settings_app_colour">Colour</string>
     <string name="settings_app_colour_desc">Choose 10 normal colors or 10 dual-tone themes</string>
     <string name="settings_reduce_animations">Reduce Animations</string>
@@ -121,6 +119,9 @@
     <string name="blocker_upload_filter_list">Upload Filter List</string>
     <string name="blocker_uploaded_lists_empty">No custom filter lists uploaded yet</string>
     <string name="blocker_delete_list">Delete filter list</string>
+    <string name="blocker_youtube_always_on_title">YouTube Ad Blocker</string>
+    <string name="blocker_youtube_always_on_desc">Always active • Blocks only YouTube ads &amp; video ad slots</string>
+    <string name="blocker_youtube_always_on_badge">Always On</string>
     <string name="customize_nav_bar">Customize Toolbar</string>
     <string name="error_invalid_website">Please enter a valid website address</string>
     <string name="action_clear_input">Clear input</string>

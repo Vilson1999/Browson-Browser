@@ -38,14 +38,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +63,7 @@ import com.example.model.SpeedDialItem
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.HomeSectionHeader
+import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
@@ -91,11 +96,16 @@ fun HomeScreen(
     searchSuggestions: List<String> = emptyList(),
     searchSuggestionsEnabled: Boolean = true,
     onClearSuggestions: () -> Unit = {},
+    recentSearches: List<String> = emptyList(),
+    onRemoveRecentSearch: (String) -> Unit = {},
+    onClearRecentSearches: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
     val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
+    val focusManager = LocalFocusManager.current
+    var isAddressBarFocused by remember { mutableStateOf(false) }
 
     val pages = remember(showSpeedDials, showBookmarks, showRecent) {
         buildList {
@@ -107,8 +117,15 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val visibleSuggestions = if (searchSuggestionsEnabled && searchQuery.isNotBlank()) searchSuggestions else emptyList()
-    BackHandler(enabled = visibleSuggestions.isNotEmpty()) {
-        onClearSuggestions()
+    val showRecentSearchesList = isAddressBarFocused && searchQuery.isBlank() && recentSearches.isNotEmpty()
+    BackHandler(enabled = visibleSuggestions.isNotEmpty() || showRecentSearchesList) {
+        if (visibleSuggestions.isNotEmpty()) {
+            onClearSuggestions()
+        }
+        if (isAddressBarFocused) {
+            isAddressBarFocused = false
+            focusManager.clearFocus()
+        }
     }
 
     Column(modifier = modifier.fillMaxSize().then(homeBgModifier)) {
@@ -141,9 +158,12 @@ fun HomeScreen(
                         if (it.isBlank()) onClearSuggestions()
                     },
                     onSubmit = {
+                        isAddressBarFocused = false
+                        focusManager.clearFocus()
                         onClearSuggestions()
                         onSearchSubmit(it)
                     },
+                    onFocusChange = { focused -> isAddressBarFocused = focused },
                     modifier = Modifier.testTag("home_top_address_bar")
                 )
 
@@ -246,9 +266,31 @@ fun HomeScreen(
                         }
                     }
 
+                    RecentSearchesDropdown(
+                        visible = showRecentSearchesList,
+                        recentSearches = recentSearches,
+                        onSearchClick = { query ->
+                            isAddressBarFocused = false
+                            focusManager.clearFocus()
+                            onClearSuggestions()
+                            onSearchSubmit(query)
+                        },
+                        onInsertSearch = { query ->
+                            onSearchQueryChange(query)
+                        },
+                        onRemoveSearch = onRemoveRecentSearch,
+                        onClearAll = onClearRecentSearches,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp)
+                            .zIndex(10f)
+                    )
+
                     SearchSuggestionsDropdown(
                         suggestions = visibleSuggestions,
                         onSuggestionClick = { suggestion ->
+                            isAddressBarFocused = false
+                            focusManager.clearFocus()
                             onClearSuggestions()
                             onSearchSubmit(suggestion)
                         },

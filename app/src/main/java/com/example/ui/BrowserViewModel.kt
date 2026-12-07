@@ -96,10 +96,9 @@ data class BrowserUiState(
     val defaultSearchEngine: String = "Google",
     val searchSuggestionsEnabled: Boolean = true,
     val searchSuggestions: List<String> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
     val isLoadingSuggestions: Boolean = false,
     val uiGradientId: String? = null,
-    val wallpaperMode: String = "SYSTEM",
-    val wallpaperStyle: String = "mesh_prism",
     val customPrimaryHex: Long? = null,
     val customIconBgHex: Long? = null,
     val isDualColorActive: Boolean = false,
@@ -131,7 +130,8 @@ data class BrowserUiState(
     val lastDnsLatencyMs: Long = 0L,
     val navigationTriggerId: Long = 0L,
     val webCommand: Pair<Long, String>? = null,
-    val hideBarsOnScroll: Boolean = true,
+    val hideAddressBarOnScroll: Boolean = true,
+    val hideToolbarOnScroll: Boolean = true,
     val areWebBarsVisible: Boolean = true,
     val tabPreviews: Map<String, Bitmap> = emptyMap(),
     val wifiOnlyDownloads: Boolean = false
@@ -319,6 +319,11 @@ class BrowserViewModel(
         if (trimmed.isEmpty()) return
         clearSearchSuggestions()
         val state = _uiState.value
+        if (!state.isIncognitoMode) {
+            val updatedRecent = (listOf(trimmed) + state.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) }).take(30)
+            _uiState.update { it.copy(recentSearches = updatedRecent) }
+            persistSettings()
+        }
         val targetUrl = SystemWebViewEngine.formatAddressOrSearch(
             input = trimmed,
             engineName = state.defaultSearchEngine,
@@ -326,6 +331,18 @@ class BrowserViewModel(
         )
         val initialTitle = if (SystemWebViewEngine.isValidWebsite(trimmed)) extractDomain(targetUrl) else trimmed
         navigateToUrl(targetUrl, initialTitle)
+    }
+
+    fun removeRecentSearch(query: String) {
+        _uiState.update { state ->
+            state.copy(recentSearches = state.recentSearches.filterNot { it.equals(query, ignoreCase = true) })
+        }
+        persistSettings()
+    }
+
+    fun clearRecentSearches() {
+        _uiState.update { it.copy(recentSearches = emptyList()) }
+        persistSettings()
     }
 
     fun navigateToUrl(url: String, title: String? = null) {
@@ -1343,11 +1360,6 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    fun setHomeWallpaper(mode: String, style: String = _uiState.value.wallpaperStyle) {
-        _uiState.update { it.copy(wallpaperMode = mode, wallpaperStyle = style) }
-        persistSettings()
-    }
-
     fun setSingleAppColor(colorHex: Long) {
         _uiState.update {
             it.copy(customPrimaryHex = colorHex, customIconBgHex = null, isDualColorActive = false)
@@ -1384,15 +1396,24 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    fun setHideBarsOnScroll(hide: Boolean) {
-        _uiState.update {
-            it.copy(hideBarsOnScroll = hide, areWebBarsVisible = if (!hide) true else it.areWebBarsVisible)
+    fun setHideAddressBarOnScroll(hide: Boolean) {
+        _uiState.update { state ->
+            val keepVisible = if (!hide && !state.hideToolbarOnScroll) true else state.areWebBarsVisible
+            state.copy(hideAddressBarOnScroll = hide, areWebBarsVisible = keepVisible)
+        }
+        persistSettings()
+    }
+
+    fun setHideToolbarOnScroll(hide: Boolean) {
+        _uiState.update { state ->
+            val keepVisible = if (!state.hideAddressBarOnScroll && !hide) true else state.areWebBarsVisible
+            state.copy(hideToolbarOnScroll = hide, areWebBarsVisible = keepVisible)
         }
         persistSettings()
     }
 
     fun setWebBarsVisible(visible: Boolean) = _uiState.update { state ->
-        val resolved = if (state.hideBarsOnScroll) visible else true
+        val resolved = if (state.hideAddressBarOnScroll || state.hideToolbarOnScroll) visible else true
         if (state.areWebBarsVisible == resolved) state else state.copy(areWebBarsVisible = resolved)
     }
 
@@ -1574,12 +1595,14 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 historyItems = emptyList(),
+                recentSearches = emptyList(),
                 adsBlockedCount = 0,
                 dnsBlockedCount = 0,
                 tabPreviews = emptyMap(),
                 clearCacheTrigger = it.clearCacheTrigger + 1
             )
         }
+        persistSettings()
         viewModelScope.launch(Dispatchers.IO) {
             historyRepository?.clearAll()
         }
@@ -1603,15 +1626,14 @@ class BrowserViewModel(
                 searchSuggestions = emptyList(),
                 isLoadingSuggestions = false,
                 uiGradientId = null,
-                wallpaperMode = "SYSTEM",
-                wallpaperStyle = "mesh_prism",
                 customPrimaryHex = null,
                 customIconBgHex = null,
                 isDualColorActive = false,
                 showSpeedDialsOnHome = true,
                 showBookmarksOnHome = true,
                 showRecentOnHome = true,
-                hideBarsOnScroll = true,
+                hideAddressBarOnScroll = true,
+                hideToolbarOnScroll = true,
                 areWebBarsVisible = true,
                 desktopMode = false,
                 javaScriptEnabled = true,

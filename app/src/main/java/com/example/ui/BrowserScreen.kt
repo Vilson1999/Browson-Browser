@@ -127,6 +127,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
+import com.example.blocker.YouTubeAdBlocker
 import com.example.dns.CustomDnsServer
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
@@ -182,7 +183,8 @@ fun BrowserScreen(
     findInPageRequested: Boolean = false,
     onFindInPageHandled: () -> Unit = {},
     clearCacheTrigger: Int = 0,
-    hideBarsOnScroll: Boolean = true,
+    hideAddressBarOnScroll: Boolean = true,
+    hideToolbarOnScroll: Boolean = true,
     areBarsVisible: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit = {},
     adsBlockedCount: Int = 0,
@@ -228,7 +230,8 @@ fun BrowserScreen(
     val latestDesktopMode by rememberUpdatedState(desktopMode)
     val latestWebZoomPercent by rememberUpdatedState(webZoomPercent)
     val latestPinchToZoom by rememberUpdatedState(pinchToZoomEnabled)
-    val latestHideBarsOnScroll by rememberUpdatedState(hideBarsOnScroll)
+    val latestHideAddressBarOnScroll by rememberUpdatedState(hideAddressBarOnScroll)
+    val latestHideToolbarOnScroll by rememberUpdatedState(hideToolbarOnScroll)
     val latestBarsVisible by rememberUpdatedState(areBarsVisible)
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -302,8 +305,8 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(hideBarsOnScroll) {
-        if (!hideBarsOnScroll) {
+    LaunchedEffect(hideAddressBarOnScroll, hideToolbarOnScroll) {
+        if (!hideAddressBarOnScroll && !hideToolbarOnScroll) {
             onBarsVisibilityChange(true)
         }
     }
@@ -500,7 +503,7 @@ fun BrowserScreen(
     val barBorder = appTheme.topBarBorder
     val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
 
-    val showTopAddressBar = !isFullscreen && (!hideBarsOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
+    val showTopAddressBar = !isFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
 
     Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
         if (!isFullscreen) {
@@ -904,7 +907,7 @@ fun BrowserScreen(
 
                         var accumulatedScrollDy = 0
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-                            if (!latestHideBarsOnScroll || latestIsEditingUrl || latestShowFindInPage || latestShowZoomBar) {
+                            if ((!latestHideAddressBarOnScroll && !latestHideToolbarOnScroll) || latestIsEditingUrl || latestShowFindInPage || latestShowZoomBar) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
@@ -1137,13 +1140,14 @@ fun BrowserScreen(
                                 hasPageCommitted = true
                                 val committedId = latestActiveTabId
                                 currentCommittedTabId.set(committedId)
+                                val targetUrl = url ?: pageUrlHolder.get()
+                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                }
                                 view?.evaluateJavascript(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                     null
                                 )
-                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
-                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
-                                }
                                 view?.postDelayed({
                                     captureCurrentPreview(committedId, view)
                                 }, 250L)
@@ -1156,13 +1160,14 @@ fun BrowserScreen(
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
                                 }
+                                val targetUrl = url ?: pageUrlHolder.get()
+                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                }
                                 view?.evaluateJavascript(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                     null
                                 )
-                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
-                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
-                                }
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1178,6 +1183,10 @@ fun BrowserScreen(
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
                                 }
                                 view?.title?.let { pageTitle = it }
+                                val targetUrl = url ?: pageUrlHolder.get()
+                                if (YouTubeAdBlocker.isYouTubeUrl(targetUrl)) {
+                                    view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                }
                                 if (latestAdBlock) {
                                     view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
                                 }
@@ -1191,9 +1200,6 @@ fun BrowserScreen(
                                     SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                     null
                                 )
-                                if (!latestDesktopMode && SystemWebViewEngine.isYouTubeHost(url)) {
-                                    view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
-                                }
                                 captureCurrentPreview(finishedId, view)
                                 view?.postDelayed({
                                     captureCurrentPreview(finishedId, view)
@@ -1455,6 +1461,27 @@ fun BrowserScreen(
                         }
                         Switch(checked = adBlockEnabled, onCheckedChange = onToggleAdBlock)
                     }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF10B981).copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_youtube_adblocker_always_on")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("YouTube Ad Blocker", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Blocks only YouTube ads (${blockerState.blockedYouTubeAdsCount} blocked)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("Always On", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
+                        }
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Tracker Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -1542,7 +1569,6 @@ private fun WebPageLoadingScreen(
     isIncognito: Boolean
 ) {
     val appTheme = LocalAppTheme.current
-    val domain = remember(url) { extractDomain(url).ifBlank { url } }
     val searchQuery = remember(url) {
         runCatching {
             val uri = Uri.parse(url)
@@ -1571,47 +1597,6 @@ private fun WebPageLoadingScreen(
             .testTag("webview_loading_overlay"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top loading context pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = appTheme.cardBg,
-                border = BorderStroke(1.dp, appTheme.cardBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isIncognito) Icons.Filled.Shield else Icons.Filled.Language,
-                        contentDescription = "Loading page",
-                        tint = appTheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = domain.ifBlank { "Loading page" },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appTheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 190.dp)
-                    )
-                }
-            }
-            Text(
-                text = if (progress > 0.05f) "${(progress * 100).toInt()}%" else "Loading...",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurfaceVariant
-            )
-        }
-
         if (isSearchSkeleton) {
             // Search results skeleton layout
             Row(

@@ -120,17 +120,3 @@ val DualColorPresets = listOf(
     DualColorPreset("indigo_periwinkle", "Indigo & Periwinkle", Color(0xFF312E81), 0xFF312E81, Color(0xFFC7D2FE), 0xFFC7D2FE),
     DualColorPreset("moss_lime", "Moss & Lime", Color(0xFF365314), 0xFF365314, Color(0xFFD9F99D), 0xFFD9F99D)
 )
-
-data class WallpaperStylePreset(
-    val id: String,
-    val name: String,
-    val lightColors: List<Color>,
-    val darkColors: List<Color>
-)
-
-val WallpaperStylePresets = listOf(
-    WallpaperStylePreset("mesh_prism", "Prism Glow", listOf(Color(0xFFE2E8F0), Color(0xFFD1D8E2), NinetyFivePercentWhite), listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF020617))),
-    WallpaperStylePreset("aurora_flow", "Aurora Flow", listOf(Color(0xFFCFE8E0), Color(0xFFCAD7E5), NinetyFivePercentWhite), listOf(Color(0xFF064E3B), Color(0xFF0F172A), Color(0xFF020617))),
-    WallpaperStylePreset("sunset_horizon", "Horizon Glow", listOf(Color(0xFFFFDFE2), Color(0xFFE2E4EC), NinetyFivePercentWhite), listOf(Color(0xFF4C0519), Color(0xFF18181B), Color(0xFF09090B))),
-    WallpaperStylePreset("cosmic_nebula", "Cosmic Nebula", listOf(Color(0xFFDFE6FD), Color(0xFFECE6FD), NinetyFivePercentWhite), listOf(Color(0xFF1E1B4B), Color(0xFF311042), Color(0xFF0F0F1A)))
-)

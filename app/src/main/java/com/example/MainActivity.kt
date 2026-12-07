@@ -31,6 +31,7 @@ import com.example.blocker.ContentBlockerEngine
 import com.example.dns.CustomDnsStore
 import com.example.network.SearchSettingsStore
 import com.example.model.BookmarkItem
+import com.example.model.BrowserToolCatalog
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserViewModel
@@ -180,8 +181,6 @@ class MainActivity : ComponentActivity() {
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 uiGradientId = uiState.uiGradientId,
-                wallpaperMode = uiState.wallpaperMode,
-                wallpaperStyle = uiState.wallpaperStyle,
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex,
                 useTopBarForStatusBar = isSecondaryScreenOpen
@@ -199,7 +198,8 @@ class MainActivity : ComponentActivity() {
                         onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },
                         onToggleBookmarksOnHome = { viewModel.setShowBookmarksOnHome(it) },
                         onToggleRecentOnHome = { viewModel.setShowRecentOnHome(it) },
-                        onToggleHideBarsOnScroll = { viewModel.setHideBarsOnScroll(it) },
+                        onToggleHideAddressBarOnScroll = { viewModel.setHideAddressBarOnScroll(it) },
+                        onToggleHideToolbarOnScroll = { viewModel.setHideToolbarOnScroll(it) },
                         onRemoveTool = { viewModel.removeToolFromMenu(it) },
                         onAddTool = { viewModel.addToolToMenu(it) },
                         onMoveTool = { from, to -> viewModel.moveToolInMenu(from, to) },
@@ -213,7 +213,6 @@ class MainActivity : ComponentActivity() {
                         onClearCompletedDownloads = { viewModel.clearCompletedDownloads() },
                         onClearAllDownloads = { viewModel.clearAllDownloads() },
                         onSelectUiGradient = { viewModel.setUiGradient(it) },
-                        onSelectWallpaper = { mode, style -> viewModel.setHomeWallpaper(mode, style) },
                         onSelectNormalColor = { viewModel.setSingleAppColor(it) },
                         onSelectDualColor = { dark, light -> viewModel.setDualAppColor(dark, light) },
                         onResetColor = { viewModel.resetAppColor() },
@@ -319,7 +318,7 @@ class MainActivity : ComponentActivity() {
                         val appTheme = LocalAppTheme.current
                         val showBottomToolbar = !uiState.isViewingWeb ||
                             uiState.showClosedTabPopup ||
-                            (!uiState.isFullscreen && (!uiState.hideBarsOnScroll || uiState.areWebBarsVisible))
+                            (!uiState.isFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
                         val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
                         val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
 
@@ -392,7 +391,8 @@ class MainActivity : ComponentActivity() {
                                             findInPageRequested = uiState.findInPageRequested,
                                             onFindInPageHandled = { viewModel.requestFindInPage(false) },
                                             clearCacheTrigger = uiState.clearCacheTrigger,
-                                            hideBarsOnScroll = uiState.hideBarsOnScroll,
+                                            hideAddressBarOnScroll = uiState.hideAddressBarOnScroll,
+                                            hideToolbarOnScroll = uiState.hideToolbarOnScroll,
                                             areBarsVisible = uiState.areWebBarsVisible,
                                             onBarsVisibilityChange = { viewModel.setWebBarsVisible(it) },
                                             adsBlockedCount = uiState.adsBlockedCount,
@@ -452,7 +452,10 @@ class MainActivity : ComponentActivity() {
                                             showRecent = uiState.showRecentOnHome,
                                             searchSuggestions = uiState.searchSuggestions,
                                             searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
-                                            onClearSuggestions = { viewModel.clearSearchSuggestions() }
+                                            onClearSuggestions = { viewModel.clearSearchSuggestions() },
+                                            recentSearches = uiState.recentSearches,
+                                            onRemoveRecentSearch = { viewModel.removeRecentSearch(it) },
+                                            onClearRecentSearches = { viewModel.clearRecentSearches() }
                                         )
                                     }
                                 }
@@ -515,6 +518,12 @@ class MainActivity : ComponentActivity() {
                                     onOpenSettings = { viewModel.openSettingsScreen() },
                                     onOpenBookmarks = { viewModel.openBookmarkScreen() },
                                     onToolSelected = ::handleToolAction,
+                                    onToolLongPress = { toolId ->
+                                        BrowserToolCatalog.settingsPageForTool(toolId)?.let { page ->
+                                            viewModel.closeMenuSheet()
+                                            viewModel.openSettingsScreen(page)
+                                        }
+                                    },
                                     activeToolIds = uiState.activeToolMenuIds,
                                     desktopMode = uiState.desktopMode,
                                     isIncognito = uiState.isIncognitoMode,

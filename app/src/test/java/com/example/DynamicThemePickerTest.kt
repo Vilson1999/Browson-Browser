@@ -53,7 +53,6 @@ class DynamicThemePickerTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},

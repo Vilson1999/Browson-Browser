@@ -17,50 +17,93 @@ import org.junit.Test
 class DnsAndAdBlockerUnitTest {
 
     @Test
-    fun `three ad blocker modes map to exact requested filter lists`() {
-        assertEquals(listOf(AdBlockerMode.BALANCED, AdBlockerMode.NORMAL, AdBlockerMode.EXTREME), AdBlockerMode.entries)
+    fun `three ad blocker modes map cumulatively across all four categories`() {
+        assertEquals(listOf(AdBlockerMode.NORMAL, AdBlockerMode.HIGH, AdBlockerMode.EXTREME), AdBlockerMode.entries)
 
         val normal = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL)
         assertEquals(listOf(BlockerFilterCatalog.URL_EASYLIST), normal.map { it.url })
 
-        val balanced = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.BALANCED)
+        val high = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH)
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_UBLOCK_FILTERS),
-            balanced.map { it.url }
+            listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_ADGUARD_EXTREME_2),
+            high.map { it.url }
         )
 
         val extreme = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME)
         assertEquals(
             listOf(
-                BlockerFilterCatalog.URL_UBLOCK_FILTERS,
                 BlockerFilterCatalog.URL_EASYLIST,
                 BlockerFilterCatalog.URL_ADGUARD_EXTREME_2,
                 BlockerFilterCatalog.URL_ADGUARD_MOBILE_11
             ),
             extreme.map { it.url }
         )
+
+        // Cumulative active sources across all 4 categories: 4 -> 8 -> 12
+        val activeNormal = BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true)
+        val activeHigh = BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true)
+        val activeExtreme = BlockerFilterCatalog.activeSources(true, AdBlockerMode.EXTREME, true, true, true)
+        assertEquals(4, activeNormal.size)
+        assertEquals(8, activeHigh.size)
+        assertEquals(12, activeExtreme.size)
+        assertTrue(activeHigh.containsAll(activeNormal))
+        assertTrue(activeExtreme.containsAll(activeHigh))
     }
 
     @Test
-    fun `baseline rules scale from normal to balanced to extreme`() {
-        val normalBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
-        val balancedBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.BALANCED)
-        val extremeBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.EXTREME)
+    fun `baseline rules scale cumulatively from normal to high to extreme across all categories`() {
+        BlockerCategory.entries.forEach { category ->
+            val normalBucket = BuiltInBaselineFilters.buildBaseline(category, AdBlockerMode.NORMAL)
+            val highBucket = BuiltInBaselineFilters.buildBaseline(category, AdBlockerMode.HIGH)
+            val extremeBucket = BuiltInBaselineFilters.buildBaseline(category, AdBlockerMode.EXTREME)
 
-        assertTrue(balancedBucket.totalRuleCount > normalBucket.totalRuleCount)
-        assertTrue(extremeBucket.totalRuleCount > balancedBucket.totalRuleCount)
+            assertTrue("Expected High > Normal for $category", highBucket.totalRuleCount > normalBucket.totalRuleCount)
+            assertTrue("Expected Extreme > High for $category", extremeBucket.totalRuleCount > highBucket.totalRuleCount)
+        }
 
-        // Normal blocks EasyList baseline ad host, leaves AdGuard-extreme network untouched
-        assertNotNull(normalBucket.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/ad.js", isThirdParty = true))
-        assertNull(normalBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        // ADS tier progression
+        val normalAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
+        val highAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.HIGH)
+        val extremeAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.EXTREME)
+        assertNotNull(normalAds.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/ad.js", isThirdParty = true))
+        assertNull(normalAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        assertNotNull(highAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        assertNull(highAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
+        assertNotNull(extremeAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        assertNotNull(extremeAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
 
-        // Balanced adds uBlock rules
-        assertNotNull(balancedBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
-        assertNull(balancedBucket.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
+        // TRACKERS tier progression
+        val normalTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL)
+        val highTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.HIGH)
+        val extremeTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.EXTREME)
+        assertNotNull(normalTrackers.matches("google-analytics.com", "https://www.google-analytics.com/analytics.js", isThirdParty = true))
+        assertNull(normalTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
+        assertNotNull(highTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
+        assertNull(highTrackers.matches("beacon.krxd.net", "https://beacon.krxd.net/optout_check", isThirdParty = true))
+        assertNotNull(extremeTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
+        assertNotNull(extremeTrackers.matches("beacon.krxd.net", "https://beacon.krxd.net/optout_check", isThirdParty = true))
 
-        // Extreme adds AdGuard aggressive rules on top of uBlock + EasyList
-        assertNotNull(extremeBucket.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
-        assertNotNull(extremeBucket.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
+        // PRIVACY PROTECTION (MALWARE) tier progression
+        val normalPrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL)
+        val highPrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.HIGH)
+        val extremePrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.EXTREME)
+        assertNotNull(normalPrivacy.matches("awstrack.me", "https://r.awstrack.me/L0/https://example.com", isThirdParty = true))
+        assertNull(normalPrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
+        assertNotNull(highPrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
+        assertNull(highPrivacy.matches("jsecoin.com", "https://load.jsecoin.com/load.js", isThirdParty = true))
+        assertNotNull(extremePrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
+        assertNotNull(extremePrivacy.matches("jsecoin.com", "https://load.jsecoin.com/load.js", isThirdParty = true))
+
+        // POPUPS tier progression
+        val normalPopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
+        val highPopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.HIGH)
+        val extremePopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.EXTREME)
+        assertNotNull(normalPopups.matches("popads.net", "https://popads.net/win", isThirdParty = true, isPopupContext = true))
+        assertNull(normalPopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
+        assertNotNull(highPopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
+        assertNull(highPopups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
+        assertNotNull(extremePopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
+        assertNotNull(extremePopups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
     }
 
     @Test

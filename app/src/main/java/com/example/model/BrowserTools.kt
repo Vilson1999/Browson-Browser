@@ -88,4 +88,15 @@ object BrowserToolCatalog {
         return ALL_TOOLS.firstOrNull { it.id == id }
             ?: BrowserTool(id, Icons.Filled.Search, id.replace("_", " ").replaceFirstChar { it.uppercase() })
     }
+
+    fun settingsPageForTool(id: String): com.example.ui.SettingsMenuPage? = when (id) {
+        "ad_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
+        "privacy_dashboard", "cookie", "incognito", "clear_data" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
+        "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER
+        "zoom", "reader" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM
+        "dark_mode", "night_light" -> com.example.ui.SettingsMenuPage.APPEARANCE
+        "desktop", "full_screen" -> com.example.ui.SettingsMenuPage.BROWSER_CONTROLS
+        "home" -> com.example.ui.SettingsMenuPage.HOME_SCREEN
+        else -> null
+    }
 }

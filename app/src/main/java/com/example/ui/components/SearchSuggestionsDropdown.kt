@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
@@ -26,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +120,134 @@ fun SearchSuggestionsDropdown(
                             color = appTheme.cardBorder.copy(alpha = 0.6f),
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RecentSearchesDropdown(
+    visible: Boolean,
+    recentSearches: List<String>,
+    onSearchClick: (String) -> Unit,
+    onInsertSearch: (String) -> Unit,
+    onRemoveSearch: (String) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+
+    AnimatedVisibility(
+        visible = visible && recentSearches.isNotEmpty(),
+        enter = fadeIn(tween(80)),
+        exit = fadeOut(tween(60)),
+        modifier = modifier
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("recent_searches_container"),
+            shape = RoundedCornerShape(16.dp),
+            color = appTheme.cardBg,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, appTheme.cardBorder)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Recent Searches (${recentSearches.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.testTag("recent_searches_clear_btn")
+                    ) {
+                        Text(
+                            text = "Clear All",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.primary
+                        )
+                    }
+                }
+                HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.6f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    recentSearches.forEachIndexed { index, query ->
+                        val isWebsite = SystemWebViewEngine.isValidWebsite(query)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onSearchClick(query) }
+                                .padding(start = 14.dp, end = 4.dp)
+                                .testTag("recent_search_item_$index"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isWebsite) Icons.Filled.Public else Icons.Filled.History,
+                                contentDescription = null,
+                                tint = if (isWebsite) appTheme.primary else appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = query,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onInsertSearch(query) },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("recent_search_insert_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NorthWest,
+                                    contentDescription = stringResource(R.string.action_insert_suggestion),
+                                    tint = appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveSearch(query) },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("recent_search_remove_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Remove recent search",
+                                    tint = appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        if (index < recentSearches.lastIndex) {
+                            HorizontalDivider(
+                                color = appTheme.cardBorder.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
                     }
                 }
             }

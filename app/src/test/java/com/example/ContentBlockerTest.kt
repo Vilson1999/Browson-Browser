@@ -44,19 +44,18 @@ class ContentBlockerTest {
             normalUrls
         )
 
-        val balancedUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.BALANCED).map { it.url }
+        val highUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
         assertEquals(
             listOf(
                 "https://easylist.to/easylist/easylist.txt",
-                "https://ublockorigin.github.io/uAssets/filters/filters.txt"
+                "https://filters.adtidy.org/extension/chromium/filters/2.txt"
             ),
-            balancedUrls
+            highUrls
         )
 
         val extremeUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
         assertEquals(
             listOf(
-                "https://ublockorigin.github.io/uAssets/filters/filters.txt",
                 "https://easylist.to/easylist/easylist.txt",
                 "https://filters.adtidy.org/extension/chromium/filters/2.txt",
                 "https://filters.adtidy.org/extension/ublock/filters/11.txt"
@@ -67,9 +66,9 @@ class ContentBlockerTest {
         val trackerUrls = BlockerFilterCatalog.TRACKER_SOURCES.map { it.url }
         assertEquals(
             listOf(
+                "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
                 "https://easylist.to/easylist/easyprivacy.txt",
-                "https://filters.adtidy.org/extension/ublock/filters/3.txt",
-                "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
+                "https://s3.amazonaws.com/lists.disconnect.me/simple_tracking.txt"
             ),
             trackerUrls
         )
@@ -77,10 +76,9 @@ class ContentBlockerTest {
         val malwareUrls = BlockerFilterCatalog.MALWARE_SOURCES.map { it.url }
         assertEquals(
             listOf(
-                "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt",
-                "https://ublockorigin.github.io/uAssets/filters/badware.txt",
-                "https://phishing.army/download/phishing_army_blocklist.txt",
-                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+                "https://filters.adtidy.org/extension/ublock/filters/17.txt",
+                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+                "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt"
             ),
             malwareUrls
         )
@@ -88,13 +86,24 @@ class ContentBlockerTest {
         val popupUrls = BlockerFilterCatalog.POPUP_SOURCES.map { it.url }
         assertEquals(
             listOf(
-                "https://filters.adtidy.org/extension/ublock/filters/14.txt",
-                "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt"
+                "https://easylist.to/easylist/fanboy-annoyance.txt",
+                "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
+                "https://ublockorigin.github.io/uAssets/filters/filters.txt"
             ),
             popupUrls
         )
 
-        // All-lists mode includes all 13 unique catalog sources together
+        // Cumulative mode checks across all 4 categories: Normal=4, High=8, Extreme=12
+        assertEquals(
+            4,
+            BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true).distinctBy { it.url }.size
+        )
+        assertEquals(
+            8,
+            BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true).distinctBy { it.url }.size
+        )
+
+        // All-lists mode / Extreme mode includes all 12 unique catalog sources together
         val allActive = BlockerFilterCatalog.activeSources(
             adBlockerEnabled = true,
             adBlockerMode = AdBlockerMode.NORMAL,
@@ -103,7 +112,7 @@ class ContentBlockerTest {
             popupEnabled = true,
             useAllFilterLists = true
         )
-        assertEquals(13, allActive.distinctBy { it.url }.size)
+        assertEquals(12, allActive.distinctBy { it.url }.size)
     }
 
     @Test
@@ -244,12 +253,12 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.TRACKERS, trackerHit?.category)
 
-        // 3. Malware navigation & direct main-frame load blocked
-        val malwareHit = ContentBlockerEngine.shouldBlockNavigation(
-            targetUrl = "https://coinhive.com/lib/miner.js",
+        // 3. Privacy & Security main-frame / link-tracker blocking in Normal mode
+        val linkTrackerHit = ContentBlockerEngine.shouldBlockNavigation(
+            targetUrl = "https://r.awstrack.me/L0/https://example.com",
             currentPageUrl = "https://news.example.com"
         )
-        assertEquals(BlockerCategory.MALWARE, malwareHit?.category)
+        assertEquals(BlockerCategory.MALWARE, linkTrackerHit?.category)
 
         val directPhishingHit = ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login")
         assertEquals(BlockerCategory.MALWARE, directPhishingHit?.category)
@@ -268,20 +277,42 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.POPUPS, popupHit?.category)
 
-        // 5. Balanced mode (EasyList + uBlock) & Extreme mode (uBlock + EasyList + AdGuard)
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.BALANCED)
-        val balancedHit = ContentBlockerEngine.shouldBlockResource(
-            requestUrl = "https://cdn.mgid.com/widget.js",
-            pageUrl = "https://news.example.com"
+        // 5. High mode (Normal + High across all 4 categories) & Extreme mode (Normal + High + Extreme across all 4 categories)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com")?.category
         )
-        assertEquals(BlockerCategory.ADS, balancedHit?.category)
+        assertEquals(
+            BlockerCategory.TRACKERS,
+            ContentBlockerEngine.shouldBlockResource("https://sb.scorecardresearch.com/beacon.js", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.MALWARE,
+            ContentBlockerEngine.shouldBlockNavigation("https://coinhive.com/lib/miner.js", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.POPUPS,
+            ContentBlockerEngine.shouldBlockNavigation("https://juicyads.com/go/1", "https://news.example.com")?.category
+        )
 
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
-        val extremeHit = ContentBlockerEngine.shouldBlockResource(
-            requestUrl = "https://www.effectivegatecpm.com/x9/invoke.js",
-            pageUrl = "https://news.example.com"
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com")?.category
         )
-        assertEquals(BlockerCategory.ADS, extremeHit?.category)
+        assertEquals(
+            BlockerCategory.TRACKERS,
+            ContentBlockerEngine.shouldBlockResource("https://beacon.krxd.net/optout_check", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.MALWARE,
+            ContentBlockerEngine.shouldBlockNavigation("https://load.jsecoin.com/load.js", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.POPUPS,
+            ContentBlockerEngine.shouldBlockNavigation("https://propellerpops.com/go/1", "https://news.example.com")?.category
+        )
 
         // 6. Disabling ad blocker stops ad blocking while keeping trackers active
         ContentBlockerEngine.setAdBlockerEnabled(false)

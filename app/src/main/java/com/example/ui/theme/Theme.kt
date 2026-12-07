@@ -49,8 +49,6 @@ data class AppThemeColors(
     val animationScale: Float = 0.75f,
     val uiGradientId: String? = null,
     val uiGradientColors: List<Color>? = null,
-    val wallpaperMode: String = "SYSTEM",
-    val wallpaperStyle: String = "mesh_prism",
     val customPrimaryColor: Color? = null,
     val customIconBgColor: Color? = null
 ) {
@@ -93,8 +91,6 @@ fun BrowsonTheme(
     reduceAnimations: Boolean = false,
     animationScale: Float = 0.75f,
     uiGradientId: String? = null,
-    wallpaperMode: String = "SYSTEM",
-    wallpaperStyle: String = "mesh_prism",
     customPrimaryHex: Long? = null,
     customIconBgHex: Long? = null,
     useTopBarForStatusBar: Boolean = false,
@@ -231,8 +227,6 @@ fun BrowsonTheme(
         animationScale = if (reduceAnimations) (animationScale * 0.5f).coerceAtLeast(0.1f) else animationScale,
         uiGradientId = uiGradientId,
         uiGradientColors = resolvedGradient,
-        wallpaperMode = wallpaperMode,
-        wallpaperStyle = wallpaperStyle,
         customPrimaryColor = customPrimary,
         customIconBgColor = customIconBg
     )

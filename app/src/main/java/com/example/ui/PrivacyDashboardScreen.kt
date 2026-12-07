@@ -357,7 +357,7 @@ fun PrivacyDashboardScreen(
                             }
 
                             Text(
-                                text = "Ad Blocker Mode",
+                                text = "Filter Tier (Ads, Trackers, Privacy, Popups)",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = appTheme.onSurfaceVariant

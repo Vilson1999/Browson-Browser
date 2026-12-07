@@ -39,7 +39,7 @@ class SkeletonZoomAndYouTubeTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `skeleton loading overlay displays domain and progress context when opening webpage`() {
+    fun `skeleton loading overlay hides domain pill and progress percent below addressbar`() {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK) {
                 BrowserScreen(
@@ -51,7 +51,9 @@ class SkeletonZoomAndYouTubeTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
-        composeRule.onNodeWithText("m.youtube.com").assertIsDisplayed()
+        composeRule.onNodeWithText("m.youtube.com").assertDoesNotExist()
+        composeRule.onNodeWithText("Loading...", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -119,7 +121,6 @@ class SkeletonZoomAndYouTubeTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},
@@ -180,7 +181,7 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("skeleton_search_layout").assertIsDisplayed()
-        composeRule.onNodeWithText("google.com").assertIsDisplayed()
+        composeRule.onNodeWithText("google.com").assertDoesNotExist()
     }
 
     @Test
@@ -219,9 +220,7 @@ class SkeletonZoomAndYouTubeTest {
         assertFalse(SystemWebViewEngine.isYouTubeHost("https://example.com"))
 
         val ytJs = SystemWebViewEngine.buildYouTubeLayoutFixJs()
-        assertTrue(ytJs.contains("100vw"))
-        assertTrue(ytJs.contains("object-fit: cover"))
-        assertTrue(ytJs.contains("118px"))
+        assertTrue(ytJs.isEmpty())
 
         val zoomJs = SystemWebViewEngine.buildWebZoomJs(130, forceEnablePinchZoom = true)
         assertTrue(zoomJs.contains("130%"))

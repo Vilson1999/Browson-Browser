@@ -85,9 +85,10 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `viewmodel manages scroll bar hiding and resets visibility on navigation and home`() {
+    fun `viewmodel manages separate scroll bar hiding flags and resets visibility cleanly`() {
         val viewModel = BrowserViewModel()
-        assertTrue(viewModel.uiState.value.hideBarsOnScroll)
+        assertTrue(viewModel.uiState.value.hideAddressBarOnScroll)
+        assertTrue(viewModel.uiState.value.hideToolbarOnScroll)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
         viewModel.navigateToUrl("https://example.com", "Example")
@@ -98,30 +99,38 @@ class HomeAndBrowserBarsTest {
         viewModel.navigateToUrl("https://kotlinlang.org", "Kotlin")
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
-        // Disabling hideBarsOnScroll restores hidden bars immediately
+        // Disabling both scroll-hide toggles restores hidden bars immediately and prevents hiding
         viewModel.setWebBarsVisible(false)
         assertFalse(viewModel.uiState.value.areWebBarsVisible)
-        viewModel.setHideBarsOnScroll(false)
-        assertFalse(viewModel.uiState.value.hideBarsOnScroll)
+        viewModel.setHideAddressBarOnScroll(false)
+        assertFalse(viewModel.uiState.value.areWebBarsVisible) // toolbar still allowed to hide
+        viewModel.setHideToolbarOnScroll(false)
+        assertFalse(viewModel.uiState.value.hideAddressBarOnScroll)
+        assertFalse(viewModel.uiState.value.hideToolbarOnScroll)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
-        // Attempting to hide while disabled keeps bars visible
+        // Attempting to hide while both disabled keeps bars visible
         viewModel.setWebBarsVisible(false)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
         // Reset restores defaults
         viewModel.resetAllSettings()
-        assertTrue(viewModel.uiState.value.hideBarsOnScroll)
+        assertTrue(viewModel.uiState.value.hideAddressBarOnScroll)
+        assertTrue(viewModel.uiState.value.hideToolbarOnScroll)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
     }
 
     @Test
-    fun `home screen settings includes hide address bar and toolbar toggle`() {
-        var toggledValue: Boolean? = null
+    fun `home screen settings includes separate hide address bar and hide toolbar toggles`() {
+        var toggledAddressBar: Boolean? = null
+        var toggledToolbar: Boolean? = null
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.SYSTEM) {
                 SettingsScreen(
-                    uiState = BrowserUiState(hideBarsOnScroll = true),
+                    uiState = BrowserUiState(
+                        hideAddressBarOnScroll = true,
+                        hideToolbarOnScroll = true
+                    ),
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},
@@ -131,7 +140,8 @@ class HomeAndBrowserBarsTest {
                     onToggleSpeedDialsOnHome = {},
                     onToggleBookmarksOnHome = {},
                     onToggleRecentOnHome = {},
-                    onToggleHideBarsOnScroll = { toggledValue = it },
+                    onToggleHideAddressBarOnScroll = { toggledAddressBar = it },
+                    onToggleHideToolbarOnScroll = { toggledToolbar = it },
                     onRemoveTool = {},
                     onAddTool = {},
                     onMoveTool = { _, _ -> },
@@ -145,7 +155,6 @@ class HomeAndBrowserBarsTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},
@@ -169,9 +178,13 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_menu_home_screen").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_home_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_hide_bars_on_scroll"))
-        composeRule.onNodeWithTag("toggle_hide_bars_on_scroll").assertIsDisplayed().performClick()
-        assertEquals(false, toggledValue)
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_hide_address_bar_on_scroll"))
+        composeRule.onNodeWithTag("toggle_hide_address_bar_on_scroll").assertIsDisplayed().performClick()
+        assertEquals(false, toggledAddressBar)
+
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_hide_toolbar_on_scroll"))
+        composeRule.onNodeWithTag("toggle_hide_toolbar_on_scroll").assertIsDisplayed().performClick()
+        assertEquals(false, toggledToolbar)
     }
 
     @Test
@@ -218,7 +231,6 @@ class HomeAndBrowserBarsTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},
@@ -245,8 +257,8 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_subpage_ads_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_normal"))
         composeRule.onNodeWithTag("ad_blocker_pill_normal").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_balanced"))
-        composeRule.onNodeWithTag("ad_blocker_pill_balanced").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_high"))
+        composeRule.onNodeWithTag("ad_blocker_pill_high").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("ad_blocker_pill_extreme"))
         composeRule.onNodeWithTag("ad_blocker_pill_extreme").assertIsDisplayed()
 

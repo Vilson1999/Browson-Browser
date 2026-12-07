@@ -305,7 +305,6 @@ class SearchSuggestionTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
-                    onSelectWallpaper = { _, _ -> },
                     onSelectNormalColor = {},
                     onSelectDualColor = { _, _ -> },
                     onResetColor = {},
@@ -332,5 +331,75 @@ class SearchSuggestionTest {
         composeRule.onNodeWithTag("toggle_search_suggestions").assertIsDisplayed()
         composeRule.onNodeWithTag("toggle_search_suggestions").performClick()
         assertFalse(suggestionsEnabled)
+    }
+
+    @Test
+    fun `clicking addressbar at home lists all recent searches and supports click remove and clear`() {
+        var submitted: String? = null
+        var removed: String? = null
+        var cleared = false
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    searchQuery = "",
+                    speedDials = emptyList(),
+                    bookmarks = emptyList(),
+                    onSearchQueryChange = {},
+                    onSearchSubmit = { submitted = it },
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = {},
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {},
+                    recentSearches = listOf("jetpack compose", "kotlin coroutines"),
+                    onRemoveRecentSearch = { removed = it },
+                    onClearRecentSearches = { cleared = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("address_bar_input").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recent_searches_container").assertIsDisplayed()
+        composeRule.onNodeWithText("jetpack compose").assertIsDisplayed()
+        composeRule.onNodeWithText("kotlin coroutines").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("recent_search_remove_1").performClick()
+        assertEquals("kotlin coroutines", removed)
+
+        composeRule.onNodeWithTag("recent_searches_clear_btn").performClick()
+        assertTrue(cleared)
+
+        composeRule.onNodeWithTag("recent_search_item_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals("jetpack compose", submitted)
+        composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
+    }
+
+    @Test
+    fun `viewmodel records deduplicated recent searches and skips incognito`() {
+        val vm = BrowserViewModel()
+        vm.submitSearch("android compose")
+        vm.submitSearch("kotlin flow")
+        vm.submitSearch("Android Compose")
+
+        assertEquals(listOf("Android Compose", "kotlin flow"), vm.uiState.value.recentSearches)
+
+        vm.setIncognitoMode(true)
+        vm.submitSearch("secret query")
+        assertEquals(listOf("Android Compose", "kotlin flow"), vm.uiState.value.recentSearches)
+
+        vm.removeRecentSearch("kotlin flow")
+        assertEquals(listOf("Android Compose"), vm.uiState.value.recentSearches)
+
+        vm.clearRecentSearches()
+        assertTrue(vm.uiState.value.recentSearches.isEmpty())
     }
 }

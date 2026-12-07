@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +55,7 @@ import com.example.model.BrowserToolCatalog
 import com.example.ui.ThemeMode
 import com.example.ui.theme.LocalAppTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MenuBottomSheet(
     themeMode: ThemeMode,
@@ -60,6 +64,7 @@ fun MenuBottomSheet(
     onOpenSettings: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onToolSelected: (String) -> Unit,
+    onToolLongPress: (String) -> Unit = {},
     activeToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
     desktopMode: Boolean = false,
     isIncognito: Boolean = false,
@@ -70,6 +75,7 @@ fun MenuBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val appTheme = LocalAppTheme.current
+    val haptic = LocalHapticFeedback.current
 
     val containerColor = appTheme.surface
     val tileBg = appTheme.surfaceVariant
@@ -169,6 +175,7 @@ fun MenuBottomSheet(
                                 "reader" -> readerModeActive
                                 else -> false
                             }
+                            val hasRelatedSettings = BrowserToolCatalog.settingsPageForTool(id) != null
                             ToolMenuPill(
                                 icon = tool.icon,
                                 label = tool.label,
@@ -178,7 +185,13 @@ fun MenuBottomSheet(
                                 textColor = appTheme.onSurface,
                                 iconTint = if (isActive) appTheme.primary else appTheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
-                                onClick = { onToolSelected(id) }
+                                onClick = { onToolSelected(id) },
+                                onLongClick = if (hasRelatedSettings) {
+                                    {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToolLongPress(id)
+                                    }
+                                } else null
                             )
                         }
                         repeat((3 - rowTools.size).coerceAtLeast(0)) { Spacer(modifier = Modifier.weight(1f)) }
@@ -259,6 +272,7 @@ fun MenuBottomSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolMenuPill(
     icon: ImageVector,
@@ -269,7 +283,8 @@ private fun ToolMenuPill(
     textColor: Color,
     iconTint: Color,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -278,7 +293,11 @@ private fun ToolMenuPill(
             .clip(shape)
             .background(backgroundColor)
             .border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = if (onLongClick != null) "Open related settings" else null
+            )
             .padding(horizontal = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
