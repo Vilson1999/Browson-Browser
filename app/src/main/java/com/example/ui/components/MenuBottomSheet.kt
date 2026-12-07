@@ -141,7 +141,6 @@ fun MenuBottomSheet(
                         backgroundColor = tileBg,
                         borderColor = tileBorder,
                         textColor = appTheme.onSurface,
-                        subTextColor = appTheme.onSurfaceVariant,
                         testTag = "menu_stat_ad_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -157,7 +156,6 @@ fun MenuBottomSheet(
                         backgroundColor = tileBg,
                         borderColor = tileBorder,
                         textColor = appTheme.onSurface,
-                        subTextColor = appTheme.onSurfaceVariant,
                         testTag = "menu_stat_tracker_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -173,7 +171,6 @@ fun MenuBottomSheet(
                         backgroundColor = tileBg,
                         borderColor = tileBorder,
                         textColor = appTheme.onSurface,
-                        subTextColor = appTheme.onSurfaceVariant,
                         testTag = "menu_stat_privacy_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -341,51 +338,37 @@ private fun HeaderBlockerStatChip(
     backgroundColor: Color,
     borderColor: Color,
     textColor: Color,
-    subTextColor: Color,
     testTag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    Column(
+    Row(
         modifier = modifier
             .height(40.dp)
             .clip(shape)
             .background(backgroundColor)
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .padding(horizontal = 6.dp)
             .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(11.dp)
-            )
-            Text(
-                text = formatCompactStat(count),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = "$label: $count",
+            tint = accentColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
-            color = subTextColor,
+            text = formatCompactStat(count),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
             maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
     }
 }

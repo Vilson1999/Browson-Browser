@@ -25,11 +25,11 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -97,6 +98,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -104,13 +106,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -120,6 +126,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -141,6 +148,8 @@ import com.example.webview.TabWebViewPool
 import com.example.webview.TabWebViewSession
 import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val READER_MODE_JS = """
     (function() {
@@ -532,11 +541,25 @@ fun BrowserScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val defaultTopHeaderPx = remember(density) { with(density) { 51.dp.toPx() }.toInt() }
+    var topHeaderHeightPx by remember { mutableIntStateOf(defaultTopHeaderPx) }
     val barBg = appTheme.topBarBg
     val barBorder = appTheme.topBarBorder
-    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
+    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
 
     val showTopAddressBar = !isFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
+    val topBarVisibility by animateFloatAsState(
+        targetValue = if (showTopAddressBar) 1f else 0f,
+        animationSpec = tween(durationMillis = barToggleDurationMs, easing = FastOutSlowInEasing),
+        label = "top_address_bar_visibility"
+    )
+    val topHeaderHeightDp = with(density) { topHeaderHeightPx.toDp() }
+    val webViewTopOffsetPx = when {
+        isFullscreen -> 0
+        !hideAddressBarOnScroll -> topHeaderHeightPx
+        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
+    }
 
     Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
         if (!isFullscreen) {
@@ -548,24 +571,42 @@ fun BrowserScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = showTopAddressBar,
-            enter = slideInVertically(tween(barToggleDurationMs)) { -it } + fadeIn(tween(barToggleDurationMs)),
-            exit = slideOutVertically(tween(barToggleDurationMs)) { -it } + fadeOut(tween(barToggleDurationMs))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clipToBounds()
+                .background(appTheme.background)
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("classic_top_address_bar"),
-                color = barBg,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (showTopAddressBar || topBarVisibility > 0.01f) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .zIndex(10f)
+                        .onSizeChanged { size ->
+                            if (showTopAddressBar && size.height > 0) {
+                                topHeaderHeightPx = size.height
+                            }
+                        }
+                        .graphicsLayer {
+                            translationY = -topHeaderHeightPx * (1f - topBarVisibility)
+                            alpha = topBarVisibility.coerceIn(0f, 1f)
+                        }
                 ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("classic_top_address_bar"),
+                        color = barBg,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                     val isHttps = currentDisplayUrl.startsWith("https://")
                     Box(
                         contentAlignment = Alignment.Center,
@@ -782,13 +823,9 @@ fun BrowserScreen(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        if (showTopAddressBar) {
-            HorizontalDivider(thickness = 1.dp, color = barBorder)
-        }
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = barBorder)
 
         AnimatedVisibility(
             visible = showFindInPage,
@@ -921,12 +958,35 @@ fun BrowserScreen(
                 HorizontalDivider(thickness = 1.dp, color = barBorder)
             }
         }
+                }
+            }
 
-        if (isLoading && progress < 1f) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp), color = appTheme.primary, trackColor = barBg)
-        }
+            if (isLoading && progress < 1f) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .align(Alignment.TopCenter)
+                        .offset { IntOffset(0, webViewTopOffsetPx) }
+                        .zIndex(5f),
+                    color = appTheme.primary,
+                    trackColor = barBg
+                )
+            }
 
-        Box(modifier = Modifier.fillMaxWidth().weight(1f).background(appTheme.background)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .let { base ->
+                        if (!isFullscreen && !hideAddressBarOnScroll) {
+                            base.padding(top = topHeaderHeightDp)
+                        } else {
+                            base.offset { IntOffset(0, webViewTopOffsetPx) }
+                        }
+                    }
+                    .background(appTheme.background)
+            ) {
             key(effectiveTabKey) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
@@ -946,27 +1006,53 @@ fun BrowserScreen(
                         }
 
                         var accumulatedScrollDy = 0
+                        var lastBarToggleTimeMs = 0L
+                        val hideThresholdPx = (48f * resources.displayMetrics.density).toInt().coerceAtLeast(72)
+                        val showThresholdPx = (36f * resources.displayMetrics.density).toInt().coerceAtLeast(56)
+                        val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
+                        val minScrollYToHidePx = (64f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+
                         setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
                             if ((!latestHideAddressBarOnScroll && !latestHideToolbarOnScroll) || latestIsEditingUrl || latestShowFindInPage || latestShowZoomBar) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
+                            val now = android.os.SystemClock.uptimeMillis()
                             val dy = scrollY - oldScrollY
-                            if (scrollY <= 12) {
+                            if (dy == 0) return@setOnScrollChangeListener
+
+                            if (scrollY <= topSnapThresholdPx) {
                                 accumulatedScrollDy = 0
-                                if (!latestBarsVisible) onBarsVisibilityChange(true)
+                                if (!latestBarsVisible && now - lastBarToggleTimeMs > 180L) {
+                                    lastBarToggleTimeMs = now
+                                    onBarsVisibilityChange(true)
+                                }
                                 return@setOnScrollChangeListener
                             }
+
+                            if (now - lastBarToggleTimeMs < 320L) {
+                                accumulatedScrollDy = 0
+                                return@setOnScrollChangeListener
+                            }
+
+                            if (abs(dy) <= 2) return@setOnScrollChangeListener
+
                             if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
                                 accumulatedScrollDy = 0
                             }
                             accumulatedScrollDy += dy
-                            if (accumulatedScrollDy > 36 && scrollY > 48) {
+                            if (accumulatedScrollDy > hideThresholdPx && scrollY > minScrollYToHidePx) {
                                 accumulatedScrollDy = 0
-                                if (latestBarsVisible) onBarsVisibilityChange(false)
-                            } else if (accumulatedScrollDy < -28) {
+                                if (latestBarsVisible) {
+                                    lastBarToggleTimeMs = now
+                                    onBarsVisibilityChange(false)
+                                }
+                            } else if (accumulatedScrollDy < -showThresholdPx) {
                                 accumulatedScrollDy = 0
-                                if (!latestBarsVisible) onBarsVisibilityChange(true)
+                                if (!latestBarsVisible) {
+                                    lastBarToggleTimeMs = now
+                                    onBarsVisibilityChange(true)
+                                }
                             }
                         }
 
@@ -1402,18 +1488,6 @@ fun BrowserScreen(
             )
             }
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = !hasPageCommitted && pageError == null && blockedSecurityTarget == null,
-                enter = fadeIn(tween(80)),
-                exit = fadeOut(tween(110)),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                WebPageLoadingScreen(
-                    url = currentDisplayUrl,
-                    progress = progress,
-                    isIncognito = isIncognitoMode
-                )
-            }
 
             blockedSecurityTarget?.let { (unsafeUrl, decision) ->
                 Surface(
@@ -1526,6 +1600,8 @@ fun BrowserScreen(
                 )
             }
 
+            }
+
             val visibleBrowserSuggestions = if (isEditingUrl && searchSuggestionsEnabled && editedUrlText.isNotBlank()) {
                 searchSuggestions
             } else {
@@ -1553,7 +1629,7 @@ fun BrowserScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(top = topHeaderHeightDp + 6.dp, start = 12.dp, end = 12.dp)
                     .zIndex(20f)
             )
         }
@@ -1688,248 +1764,5 @@ fun BrowserScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun WebPageLoadingScreen(
-    url: String,
-    progress: Float,
-    isIncognito: Boolean
-) {
-    val appTheme = LocalAppTheme.current
-    val searchQuery = remember(url) {
-        runCatching {
-            val uri = Uri.parse(url)
-            val host = uri.host?.lowercase().orEmpty()
-            val path = uri.path?.lowercase().orEmpty()
-            val isSearchUrl = path.contains("/search") ||
-                host.startsWith("duckduckgo.") ||
-                host.startsWith("search.") ||
-                uri.getQueryParameter("q") != null
-            if (isSearchUrl) {
-                (uri.getQueryParameter("q") ?: uri.getQueryParameter("p"))?.trim().orEmpty()
-            } else {
-                ""
-            }
-        }.getOrDefault("")
-    }
-    val isSearchSkeleton = searchQuery.isNotBlank()
-    val baseTint = appTheme.onSurface.copy(alpha = if (appTheme.isDark || appTheme.isAmoled) 0.08f else 0.06f)
-    val skeletonBrush = remember(baseTint) { SolidColor(baseTint) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(appTheme.background)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag("webview_loading_overlay"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        if (isSearchSkeleton) {
-            // Search results skeleton layout
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("skeleton_search_layout"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                repeat(4) { idx ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (idx == 0) appTheme.primary.copy(alpha = 0.16f) else baseTint)
-                    )
-                }
-            }
-
-            // Summary / instant answer skeleton card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(106.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(skeletonBrush)
-            )
-
-            // Search result cards skeleton
-            repeat(4) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(skeletonBrush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.46f)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(skeletonBrush)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.84f)
-                            .height(17.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(skeletonBrush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.96f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(skeletonBrush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.70f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(skeletonBrush)
-                    )
-                }
-            }
-        } else {
-            // Hero media skeleton
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(skeletonBrush)
-                    .testTag("skeleton_webpage_layout")
-            )
-
-            // Headline & metadata skeleton
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(20.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(skeletonBrush)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.64f)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(skeletonBrush)
-                )
-            }
-
-            // Channel / author & action chips skeleton row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(skeletonBrush)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.5f)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(skeletonBrush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.32f)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(skeletonBrush)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(74.dp)
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(skeletonBrush)
-                )
-            }
-
-            // Action pills row skeleton
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                repeat(4) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(skeletonBrush)
-                    )
-                }
-            }
-
-            // Feed / related item skeleton cards
-            repeat(3) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(118.dp)
-                            .height(68.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(skeletonBrush)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.95f)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(skeletonBrush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.72f)
-                                .height(13.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(skeletonBrush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.45f)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(skeletonBrush)
-                        )
-                    }
-                }
-            }
-        }
     }
 }

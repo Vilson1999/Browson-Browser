@@ -353,31 +353,21 @@ class BrowserSiteAuditAndDashboardTest {
         composeTestRule.waitForIdle()
         assertFalse(ContentBlockerEngine.state.value.trackerBlockerEnabled)
 
-        // Scroll to Filter Strength & DNS card and switch Ad Blocker Mode -> Extreme
+        // Scroll to Filter Strength card and switch Ad Blocker Mode -> Extreme
         composeTestRule.onNodeWithTag("privacy_dashboard_list")
             .performScrollToNode(hasTestTag("privacy_dns_card"))
         composeTestRule.onNodeWithTag("privacy_mode_extreme").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertEquals(AdBlockerMode.EXTREME, ContentBlockerEngine.state.value.adBlockerMode)
 
-        // Open Filter Lists & DNS Settings callbacks work
-        composeTestRule.onNodeWithTag("privacy_open_adblocker_settings_btn").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("privacy_open_dns_settings_btn").performScrollTo().performClick()
-        assertTrue(adBlockerSettingsOpened)
-        assertTrue(dnsSettingsOpened)
+        // Removed DNS/security submenu and live protection sections must not be rendered
+        composeTestRule.onNodeWithTag("privacy_open_adblocker_settings_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("privacy_open_dns_settings_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("privacy_live_events_section").assertDoesNotExist()
+        assertFalse(adBlockerSettingsOpened)
+        assertFalse(dnsSettingsOpened)
 
-        // Scroll to live events section, verify filter chips and recent event row rendered
-        composeTestRule.onNodeWithTag("privacy_dashboard_list")
-            .performScrollToNode(hasTestTag("privacy_live_events_section"))
-        composeTestRule.onNodeWithTag("privacy_event_filter_dns").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        val newestEventId = ContentBlockerEngine.state.value.recentBlockedEvents.first().id
-        composeTestRule.onNodeWithTag("privacy_dashboard_list")
-            .performScrollToNode(hasTestTag("privacy_event_row_$newestEventId"))
-        composeTestRule.onNodeWithTag("privacy_event_row_$newestEventId").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("privacy_event_filter_all").performScrollTo().performClick()
-
-        // Reset stats returns counter to 0 and shows empty state
+        // Reset stats returns counter to 0
         composeTestRule.onNodeWithTag("privacy_dashboard_reset_button").performClick()
         composeTestRule.waitForIdle()
         assertEquals(0, ContentBlockerEngine.state.value.totalBlockedCount)

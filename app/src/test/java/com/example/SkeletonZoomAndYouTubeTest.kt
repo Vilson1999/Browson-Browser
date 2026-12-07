@@ -44,7 +44,7 @@ class SkeletonZoomAndYouTubeTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `skeleton loading overlay hides domain pill and progress percent below addressbar`() {
+    fun `browser screen does not render any skeleton loading overlay on initial open`() {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK) {
                 BrowserScreen(
@@ -55,10 +55,9 @@ class SkeletonZoomAndYouTubeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
-        composeRule.onNodeWithText("m.youtube.com").assertDoesNotExist()
+        composeRule.onNodeWithTag("webview_loading_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("skeleton_webpage_layout").assertDoesNotExist()
         composeRule.onNodeWithText("Loading...", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -173,7 +172,7 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `skeleton loading renders search results layout when opening a search query`() {
+    fun `search query loads directly into webview without skeleton search overlay`() {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 BrowserScreen(
@@ -184,9 +183,9 @@ class SkeletonZoomAndYouTubeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
-        composeRule.onNodeWithTag("skeleton_search_layout").assertIsDisplayed()
-        composeRule.onNodeWithText("google.com").assertDoesNotExist()
+        composeRule.onNodeWithTag("webview_loading_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("skeleton_search_layout").assertDoesNotExist()
+        composeRule.onNodeWithTag("system_webview_engine").assertIsDisplayed()
     }
 
     @Test
@@ -218,7 +217,7 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `youtube script enforces sound, hides mute button, fixes related grid, and shrinks search thumbnails`() {
+    fun `youtube script enforces sound, hides mute button, keeps related layout intact, and renders search results as grid`() {
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://m.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://www.youtube.com/watch?v=123"))
         assertTrue(SystemWebViewEngine.isYouTubeHost("https://youtu.be/abc"))
@@ -235,15 +234,16 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(ytJs.contains("browson-yt-watch"))
         assertTrue(ytJs.contains("aspect-ratio: 16 / 9"))
         assertTrue(ytJs.contains("object-fit: contain"))
-        assertTrue(ytJs.contains("compact-media-item"))
-        assertTrue(ytJs.contains("video-thumbnail-container-compact"))
-        assertTrue(ytJs.contains("compact-media-item-metadata"))
         assertTrue(ytJs.contains("related-items"))
         assertTrue(ytJs.contains("ytp-unmute"))
         assertTrue(ytJs.contains("enforceYouTubeSound"))
         assertTrue(ytJs.contains("unMute"))
         assertTrue(ytJs.contains("browson-yt-results"))
-        assertTrue(ytJs.contains("width: 60% !important"))
+        assertTrue(ytJs.contains("display: grid !important"))
+        assertTrue(ytJs.contains("grid-template-columns: repeat(2, minmax(0, 1fr)) !important"))
+        assertTrue(ytJs.contains("flex-direction: column !important"))
+        assertFalse(ytJs.contains("width: 60% !important"))
+        assertFalse(ytJs.contains("html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-core-image"))
 
         val zoomJs = SystemWebViewEngine.buildWebZoomJs(130, forceEnablePinchZoom = true)
         assertTrue(zoomJs.contains("130%"))

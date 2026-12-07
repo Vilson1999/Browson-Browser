@@ -9,12 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -25,10 +24,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
@@ -209,11 +214,19 @@ class MainActivity : ComponentActivity() {
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appTheme = LocalAppTheme.current
+                    val density = LocalDensity.current
                     val showBottomToolbar = !uiState.isViewingWeb ||
                         uiState.showClosedTabPopup ||
                         (!uiState.isFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
-                    val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(40)
+                    val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
+                    val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
                     val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
+                    val bottomToolbarVisibility by animateFloatAsState(
+                        targetValue = if (showBottomToolbar) 1f else 0f,
+                        animationSpec = tween(durationMillis = barAnimMs, easing = FastOutSlowInEasing),
+                        label = "bottom_toolbar_visibility"
+                    )
+                    var bottomToolbarHeightPx by remember { mutableIntStateOf(0) }
 
                     Scaffold(
                         modifier = Modifier.fillMaxSize().let {
@@ -221,11 +234,7 @@ class MainActivity : ComponentActivity() {
                         },
                         containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background,
                         bottomBar = {
-                            AnimatedVisibility(
-                                visible = showBottomToolbar,
-                                enter = slideInVertically(tween(barAnimMs)) { it } + fadeIn(tween(barAnimMs)),
-                                exit = slideOutVertically(tween(barAnimMs)) { it } + fadeOut(tween(barAnimMs))
-                            ) {
+                            if (!useOverlayBottomToolbar && showBottomToolbar) {
                                 BottomToolbar(
                                     canGoBack = uiState.canGoBack,
                                     canGoForward = uiState.canGoForward,
@@ -354,6 +363,35 @@ class MainActivity : ComponentActivity() {
                                         onClearRecentSearches = { viewModel.clearRecentSearches() }
                                     )
                                 }
+                            }
+
+                            if (useOverlayBottomToolbar && (showBottomToolbar || bottomToolbarVisibility > 0.01f)) {
+                                BottomToolbar(
+                                    canGoBack = uiState.canGoBack,
+                                    canGoForward = uiState.canGoForward,
+                                    tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                    onBackClick = { viewModel.goBack() },
+                                    onForwardClick = { viewModel.goForward() },
+                                    onHomeClick = { viewModel.goHome() },
+                                    onTabsClick = { viewModel.toggleTabsSheet() },
+                                    onMenuClick = { viewModel.openMenuSheet() },
+                                    toolbarToolIds = uiState.activeToolbarToolIds,
+                                    onToolAction = ::handleToolAction,
+                                    showClosedTabPopup = uiState.showClosedTabPopup,
+                                    closedTabTitle = uiState.lastClosedTab?.title,
+                                    closedTabId = uiState.lastClosedTab?.id,
+                                    onUndoCloseTab = { viewModel.undoCloseTab() },
+                                    onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .onSizeChanged { bottomToolbarHeightPx = it.height }
+                                        .graphicsLayer {
+                                            val fallbackPx = 96.dp.toPx()
+                                            val h = if (bottomToolbarHeightPx > 0) bottomToolbarHeightPx.toFloat() else fallbackPx
+                                            translationY = h * (1f - bottomToolbarVisibility)
+                                            alpha = bottomToolbarVisibility.coerceIn(0f, 1f)
+                                        }
+                                )
                             }
 
                             if (uiState.showTabsSheet) {

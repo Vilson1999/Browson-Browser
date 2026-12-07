@@ -1,11 +1,20 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
@@ -13,6 +22,7 @@ import com.example.ui.HomeScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.theme.BrowsonTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -188,7 +198,7 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `browser screen shows themed loading overlay on initial open instead of black screen`() {
+    fun `browser screen displays webview directly without loading screen overlay`() {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 BrowserScreen(
@@ -200,7 +210,55 @@ class HomeAndBrowserBarsTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("webview_loading_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("webview_loading_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("system_webview_engine").assertIsDisplayed()
+    }
+
+    @Test
+    fun `hiding and showing address bar animates smoothly without resizing webview`() {
+        var barsVisible by mutableStateOf(true)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    BrowserScreen(
+                        url = "https://developer.android.com",
+                        hideAddressBarOnScroll = true,
+                        areBarsVisible = barsVisible,
+                        onNavigationUpdate = { _, _, _, _, _ -> },
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val initialHeight = initialWebViewBounds.bottom.value - initialWebViewBounds.top.value
+        composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
+
+        barsVisible = false
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        val hiddenWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val hiddenHeight = hiddenWebViewBounds.bottom.value - hiddenWebViewBounds.top.value
+        assertTrue(
+            "Expected WebView height to remain constant ($initialHeight vs $hiddenHeight)",
+            abs(initialHeight - hiddenHeight) < 1f
+        )
+        composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
+
+        barsVisible = true
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        val restoredWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val restoredHeight = restoredWebViewBounds.bottom.value - restoredWebViewBounds.top.value
+        assertTrue(
+            "Expected WebView height to stay constant after restore ($initialHeight vs $restoredHeight)",
+            abs(initialHeight - restoredHeight) < 1f
+        )
+        composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
     }
 
     @Test

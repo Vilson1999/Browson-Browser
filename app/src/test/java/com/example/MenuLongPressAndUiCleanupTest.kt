@@ -172,6 +172,9 @@ class MenuLongPressAndUiCleanupTest {
         composeRule.onNodeWithText("42").assertIsDisplayed()
         composeRule.onNodeWithText("17").assertIsDisplayed()
         composeRule.onNodeWithText("9").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Ads").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Tracker").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Privacy").assertCountEquals(1)
 
         composeRule.onNodeWithTag("tool_menu_bottom_bookmark").performClick()
         composeRule.onNodeWithTag("tool_menu_bottom_speed_dial").performClick()

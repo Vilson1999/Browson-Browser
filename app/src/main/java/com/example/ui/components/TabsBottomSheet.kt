@@ -613,6 +613,7 @@ private fun TabPosterView(
 
     val faviconUrl = faviconForUrl(tab.url)
     val cardShape = RoundedCornerShape(14.dp)
+    val verticalInset = cardHeight * 0.10f
 
     Box(
         modifier = modifier
@@ -643,8 +644,10 @@ private fun TabPosterView(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(top = verticalInset, bottom = verticalInset)
                 .clip(cardShape)
-                .clickable(onClick = onClick),
+                .clickable(onClick = onClick)
+                .testTag("tab_poster_card_${tab.id}"),
             color = appTheme.surfaceVariant,
             shape = cardShape,
             border = BorderStroke(
@@ -716,11 +719,11 @@ private fun HomeScreenPreview() {
             .fillMaxSize()
             .clip(RoundedCornerShape(10.dp))
             .background(appTheme.surface)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()

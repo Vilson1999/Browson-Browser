@@ -242,6 +242,29 @@ class DesktopAndTabPreviewTest {
             "Expected single poster centered near $panelCenterX, got $singleCenterX",
             abs(singleCenterX - panelCenterX) < 4f
         )
+
+        val cardBounds = composeTestRule.onNodeWithTag("tab_poster_card_t1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val topInset = cardBounds.top.value - singleBounds.top.value
+        val bottomInset = singleBounds.bottom.value - cardBounds.bottom.value
+        val cardHeightActual = cardBounds.bottom.value - cardBounds.top.value
+        val expectedPanelHeight = singleHeight + 80f
+        val actualPanelHeight = panelBounds.bottom.value - panelBounds.top.value
+        assertTrue(
+            "Expected 10% top inset (~${singleHeight * 0.10f}), got $topInset",
+            abs(topInset - singleHeight * 0.10f) < 2f
+        )
+        assertTrue(
+            "Expected 10% bottom inset (~${singleHeight * 0.10f}), got $bottomInset",
+            abs(bottomInset - singleHeight * 0.10f) < 2f
+        )
+        assertTrue(
+            "Expected poster card height ~80% of slot (${singleHeight * 0.80f}), got $cardHeightActual",
+            abs(cardHeightActual - singleHeight * 0.80f) < 2f
+        )
+        assertTrue(
+            "Expected panel background height unchanged (~$expectedPanelHeight), got $actualPanelHeight",
+            abs(actualPanelHeight - expectedPanelHeight) < 2f
+        )
     }
 
     @Test
