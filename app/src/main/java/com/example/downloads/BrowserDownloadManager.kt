@@ -28,6 +28,7 @@ import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +65,8 @@ class BrowserDownloadManager(
     private data class SpeedSample(val bytes: Long, val timestampMs: Long, val speedBytesPerSec: Long)
     private val speedTracker = ConcurrentHashMap<String, SpeedSample>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val jobLock = Any()
+    private val userTouchedIds = HashSet<String>()
 
     @Volatile
     var wifiOnlyDownloads: Boolean = false
@@ -77,8 +80,11 @@ class BrowserDownloadManager(
     }
 
     fun release() {
-        activeJobs.values.forEach { it.cancel() }
-        activeJobs.clear()
+        synchronized(jobLock) {
+            activeJobs.values.forEach { it.cancel() }
+            activeJobs.clear()
+            userTouchedIds.clear()
+        }
         speedTracker.clear()
         scope.cancel()
     }
@@ -87,6 +93,11 @@ class BrowserDownloadManager(
         scope.launch {
             val active = runCatching { repository.getActiveOnce() }.getOrDefault(emptyList())
             for (item in active) {
+                val alreadyManaged = synchronized(jobLock) {
+                    item.id in userTouchedIds || activeJobs.containsKey(item.id)
+                }
+                if (alreadyManaged) continue
+
                 if (item.url.startsWith("http://", ignoreCase = true) ||
                     item.url.startsWith("https://", ignoreCase = true)
                 ) {
@@ -98,9 +109,14 @@ class BrowserDownloadManager(
                         item = item.copy(systemDownloadId = -1L, status = DownloadStatus.QUEUED, isDownloading = true),
                         userAgent = "",
                         contentDisposition = null,
-                        referer = null
+                        referer = null,
+                        onlyIfNotUserTouched = true
                     )
                 } else {
+                    val stillUnmanaged = synchronized(jobLock) {
+                        item.id !in userTouchedIds && !activeJobs.containsKey(item.id)
+                    }
+                    if (!stillUnmanaged) continue
                     repository.updateProgress(
                         id = item.id,
                         downloadedBytes = item.downloadedBytes,
@@ -131,6 +147,10 @@ class BrowserDownloadManager(
         val ext = uniqueFileName.substringAfterLast('.', "").lowercase(Locale.US)
         val id = UUID.randomUUID().toString()
         val expectedBytes = contentLength.coerceAtLeast(0L)
+
+        synchronized(jobLock) {
+            userTouchedIds.add(id)
+        }
 
         if (trimmedUrl.startsWith("data:", ignoreCase = true)) {
             return handleDataUriDownload(id, uniqueFileName, trimmedUrl, resolvedMime, ext)
@@ -178,17 +198,29 @@ class BrowserDownloadManager(
         item: DownloadItem,
         userAgent: String,
         contentDisposition: String?,
-        referer: String?
+        referer: String?,
+        onlyIfNotUserTouched: Boolean = false
     ) {
-        activeJobs.remove(item.id)?.cancel()
-        val job = scope.launch {
-            try {
-                executeHttpDownload(item, userAgent, contentDisposition, referer)
-            } finally {
-                activeJobs.remove(item.id)
+        synchronized(jobLock) {
+            if (onlyIfNotUserTouched) {
+                if (item.id in userTouchedIds || activeJobs.containsKey(item.id)) return
+            } else {
+                userTouchedIds.add(item.id)
+                activeJobs.remove(item.id)?.cancel()
             }
+            lateinit var job: Job
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    executeHttpDownload(item, userAgent, contentDisposition, referer)
+                } finally {
+                    synchronized(jobLock) {
+                        activeJobs.remove(item.id, job)
+                    }
+                }
+            }
+            activeJobs[item.id] = job
+            job.start()
         }
-        activeJobs[item.id] = job
     }
 
     private suspend fun executeHttpDownload(
@@ -560,7 +592,10 @@ class BrowserDownloadManager(
 
     suspend fun pauseOrResume(item: DownloadItem) {
         if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED) {
-            activeJobs.remove(item.id)?.cancel()
+            synchronized(jobLock) {
+                userTouchedIds.add(item.id)
+                activeJobs.remove(item.id)?.cancel()
+            }
             if (item.systemDownloadId > 0L) {
                 val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                 runCatching { dm?.remove(item.systemDownloadId) }
@@ -588,7 +623,10 @@ class BrowserDownloadManager(
 
     suspend fun retryOrResume(item: DownloadItem) {
         if (item.isCompleted) return
-        activeJobs.remove(item.id)?.cancel()
+        synchronized(jobLock) {
+            userTouchedIds.add(item.id)
+            activeJobs.remove(item.id)?.cancel()
+        }
         speedTracker.remove(item.id)
 
         if (item.url.startsWith("data:", ignoreCase = true)) {
@@ -626,7 +664,10 @@ class BrowserDownloadManager(
     }
 
     suspend fun deleteDownload(item: DownloadItem) {
-        activeJobs.remove(item.id)?.cancel()
+        synchronized(jobLock) {
+            userTouchedIds.add(item.id)
+            activeJobs.remove(item.id)?.cancel()
+        }
         if (item.systemDownloadId > 0L) {
             val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             runCatching { dm?.remove(item.systemDownloadId) }
@@ -647,7 +688,10 @@ class BrowserDownloadManager(
         val all = repository.getAllOnce()
         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         all.forEach { item ->
-            activeJobs.remove(item.id)?.cancel()
+            synchronized(jobLock) {
+                userTouchedIds.add(item.id)
+                activeJobs.remove(item.id)?.cancel()
+            }
             if (item.systemDownloadId > 0L) {
                 runCatching { dm?.remove(item.systemDownloadId) }
             }
