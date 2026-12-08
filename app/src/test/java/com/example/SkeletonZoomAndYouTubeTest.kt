@@ -267,6 +267,9 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(ytJs.contains("display: grid !important"))
         assertTrue(ytJs.contains("grid-template-columns: repeat(2, minmax(0, 1fr)) !important"))
         assertTrue(ytJs.contains("flex-direction: column !important"))
+        assertTrue(ytJs.contains("width: 112px !important"))
+        assertTrue(ytJs.contains("browson-yt-browse"))
+        assertTrue(ytJs.contains("width: 96px !important"))
         assertFalse(ytJs.contains("width: 60% !important"))
         assertFalse(ytJs.contains("html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-core-image"))
 

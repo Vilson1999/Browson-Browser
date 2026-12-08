@@ -131,12 +131,29 @@ class YouTubeAdBlockerTest {
             assertNull("YouTubeAdBlocker must NOT flag legitimate URL: $safeUrl", YouTubeAdBlocker.shouldBlockRequest(safeUrl, ytPage))
         }
 
-        // Script stays scoped to YouTube hosts and strips ad payloads without resizing video elements
+        // Script stays scoped to YouTube hosts and strips ad payloads via fetch, XHR, JSON.parse & global guards
         assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("adPlacements"))
         assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("playerAds"))
         assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("adSlots"))
         assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("ytd-ad-slot-renderer"))
         assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("ytm-ad-slot-renderer"))
+        assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("XMLHttpRequest"))
+        assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("JSON.parse"))
+        assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("ytInitialPlayerResponse"))
+        assertTrue(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS.contains("webkit-media-controls-start-playback-button"))
+
+        assertNotNull(
+            YouTubeAdBlocker.shouldBlockRequest("https://imasdk.googleapis.com/js/sdkloader/ima3.js", ytPage)
+        )
+        assertNotNull(
+            YouTubeAdBlocker.shouldBlockRequest("https://rr1---sn-4g5e.googlevideo.com/videoplayback?expire=999&ad_cpn=xyz", ytPage)
+        )
+        assertTrue(
+            YouTubeAdBlocker.isEssentialNonAdYouTubeRequest("https://jnn-pa.googleapis.com/\$rpc/google.internal.waa.v1.Waa/Create", ytPage)
+        )
+        assertTrue(
+            YouTubeAdBlocker.isEssentialNonAdYouTubeRequest("https://rr1---sn-4g5e.googlevideo.com/videoplayback?expire=999&itag=18", ytPage)
+        )
     }
 
     @Test

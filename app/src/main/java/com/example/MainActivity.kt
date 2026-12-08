@@ -18,6 +18,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -244,6 +245,7 @@ class MainActivity : ComponentActivity() {
                             appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
                         },
                         containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background,
+                        contentWindowInsets = WindowInsets(0),
                         bottomBar = {
                             if (!useOverlayBottomToolbar && showBottomToolbar) {
                                 BottomToolbar(

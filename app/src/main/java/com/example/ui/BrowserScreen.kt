@@ -135,6 +135,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
@@ -155,6 +157,12 @@ import com.example.webview.WebViewRuntimeConfig
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val DEFAULT_VIDEO_POSTER_BITMAP: Bitmap by lazy {
+    Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(android.graphics.Color.BLACK)
+    }
+}
 
 private const val READER_MODE_JS = """
     (function() {
@@ -1038,6 +1046,21 @@ fun BrowserScreen(
                             session.lastDesktopMode = desktopMode
                         }
 
+                        runCatching {
+                            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                WebViewCompat.addDocumentStartJavaScript(
+                                    this,
+                                    YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS,
+                                    setOf("*")
+                                )
+                                WebViewCompat.addDocumentStartJavaScript(
+                                    this,
+                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(),
+                                    setOf("*")
+                                )
+                            }
+                        }
+
                         runCatching { removeJavascriptInterface("BrowsonBlobBridge") }
                         addJavascriptInterface(
                             object {
@@ -1398,6 +1421,14 @@ fun BrowserScreen(
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
                                     onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    if (YouTubeAdBlocker.isYouTubeUrl(it)) {
+                                        runCatching {
+                                            view?.evaluateJavascript(YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS, null)
+                                            if (!latestDesktopMode) {
+                                                view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -1561,6 +1592,8 @@ fun BrowserScreen(
                         }
 
                         webChromeClient = object : WebChromeClient() {
+                            override fun getDefaultVideoPoster(): Bitmap = DEFAULT_VIDEO_POSTER_BITMAP
+
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 val nextProg = newProgress / 100f
                                 session.progress = nextProg

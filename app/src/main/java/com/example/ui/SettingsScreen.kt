@@ -27,9 +27,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,7 +89,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +127,9 @@ import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
 import com.example.webview.SystemWebViewEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -216,6 +224,9 @@ fun SettingsScreen(
 
     val navAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(45)
 
+    val coroutineScope = rememberCoroutineScope()
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     AnimatedContent(
         targetState = currentSubPage,
         transitionSpec = {
@@ -236,6 +247,7 @@ fun SettingsScreen(
                 if (targetPage == null) "settings_screen" else "settings_subpage_${targetPage.name.lowercase()}"
             ),
             containerColor = appTheme.background,
+            contentWindowInsets = WindowInsets(0),
             topBar = {
                 LiteTopAppBar(
                     title = stringResource(targetPage?.titleResId ?: R.string.settings_title),
@@ -248,8 +260,8 @@ fun SettingsScreen(
             if (targetPage == null) {
                 // Major Settings Menu List only — all granular controls live inside their major menu sub-pages
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_list"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).testTag("settings_list"),
+                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item { SettingsMenuItemCard(stringResource(R.string.settings_home_screen), Icons.Filled.Home, { currentSubPage = SettingsMenuPage.HOME_SCREEN }, "settings_menu_home_screen", badgeBgColor) }
@@ -270,8 +282,8 @@ fun SettingsScreen(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_subpage_list"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).testTag("settings_subpage_list"),
+                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     when (targetPage) {
@@ -607,27 +619,14 @@ fun SettingsScreen(
                                     emptyMessage = "All tools are currently added to your Toolbar."
                                 )
                             }
-                            item {
-                                SettingsOptionGroupCard("Toolbar Scroll Behavior") {
-                                    SettingToggleRow(
-                                        title = "Hide Toolbar on Scroll",
-                                        checked = uiState.hideToolbarOnScroll,
-                                        onCheckedChange = onToggleHideToolbarOnScroll,
-                                        modifier = Modifier.testTag("toggle_toolbar_hide_on_scroll")
-                                    )
-                                    Text(
-                                        text = "Hide bottom toolbar when scrolling down on websites",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                }
-                            }
                         }
 
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
-                                val downloadDirPath = remember(context) {
-                                    BrowserDownloadManager.getDownloadsDirectory(context).absolutePath
+                                val downloadDirPath by produceState(initialValue = "Downloads/Browson", context) {
+                                    value = withContext(Dispatchers.IO) {
+                                        BrowserDownloadManager.getDownloadsDirectory(context).absolutePath
+                                    }
                                 }
                                 SettingsOptionGroupCard("Download Preferences") {
                                     SettingToggleRow(
@@ -719,21 +718,26 @@ fun SettingsScreen(
                                 secondaryTextColor = appTheme.onSurfaceVariant,
                                 onToggleUseAllFilterLists = { ContentBlockerEngine.setUseAllFilterLists(it) },
                                 onImportCustomFilterList = { uri, category ->
-                                    ContentBlockerEngine.importCustomFilterList(context, uri, category)
-                                        .onSuccess { added ->
-                                            Toast.makeText(
-                                                context,
-                                                "Imported ${added.name} (${added.ruleCount} rules)",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                    coroutineScope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            ContentBlockerEngine.importCustomFilterList(context, uri, category)
                                         }
-                                        .onFailure { err ->
-                                            Toast.makeText(
-                                                context,
-                                                err.message ?: "Failed to import filter list",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
+                                        result
+                                            .onSuccess { added ->
+                                                Toast.makeText(
+                                                    context,
+                                                    "Imported ${added.name}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            .onFailure { err ->
+                                                Toast.makeText(
+                                                    context,
+                                                    err.message ?: "Failed to import filter list",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                    }
                                 },
                                 onToggleCustomFilterList = { id, enabled ->
                                     ContentBlockerEngine.setCustomFilterListEnabled(id, enabled)
@@ -767,26 +771,6 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.PRIVACY_SECURITY -> {
-                            item {
-                                SettingsOptionGroupCard("Real-Time Privacy Metrics") {
-                                    Text(
-                                        text = "Blocked ${blockerState.totalBlockedCount + uiState.dnsBlockedCount} threats across ads, trackers, security & DNS",
-                                        fontSize = 12.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = onOpenPrivacyDashboard,
-                                        colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("security_open_privacy_dashboard_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Open Privacy Dashboard", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
                             item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
                                     SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)
@@ -846,34 +830,6 @@ fun SettingsScreen(
                                     SettingToggleRow("Desktop Site Mode", uiState.desktopMode, onToggleDesktopMode)
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Fullscreen Web View", uiState.isFullscreen, onCheckedChange = { onToggleFullscreen() })
-                                    HorizontalDivider(color = appTheme.cardBorder)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Text Scaling", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
-                                        Text("${uiState.textZoomPercent}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = appTheme.primary)
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        (70..150 step 5).toList().forEach { zoom ->
-                                            FilterChip(
-                                                selected = uiState.textZoomPercent == zoom,
-                                                onClick = { onTextZoomChange(zoom) },
-                                                label = { Text("$zoom%", fontSize = 11.sp) },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.2f),
-                                                    selectedLabelColor = appTheme.primary
-                                                ),
-                                                modifier = Modifier.testTag("settings_browser_text_zoom_chip_$zoom")
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }

@@ -424,4 +424,21 @@ class ContentBlockerTest {
             )
         )
     }
+
+    @Test
+    fun `toggling blocker settings with initialized context updates state immediately without blocking`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ContentBlockerEngine.init(context)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        ContentBlockerEngine.setTrackerBlockerEnabled(false)
+        ContentBlockerEngine.setPopupBlockerEnabled(false)
+
+        val state = ContentBlockerEngine.state.value
+        assertEquals(AdBlockerMode.HIGH, state.adBlockerMode)
+        assertEquals(false, state.trackerBlockerEnabled)
+        assertEquals(false, state.popupBlockerEnabled)
+        assertTrue(!state.syncStatusMessage.contains("rules"))
+
+        ContentBlockerEngine.resetToDefaults()
+    }
 }

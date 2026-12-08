@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -140,6 +143,7 @@ fun HistoryScreen(
     }
 
     val appTheme = LocalAppTheme.current
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Surface(modifier = modifier.fillMaxSize().testTag("history_screen"), color = appTheme.background, tonalElevation = 0.dp) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -310,7 +314,7 @@ fun HistoryScreen(
                 val grouped = remember(filteredItems) { filteredItems.groupBy { getHistoryTimeGroup(it.timestamp) } }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("history_list"),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 8.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     grouped.forEach { (timeGroup, itemsInGroup) ->

@@ -7,17 +7,17 @@ enum class AdBlockerMode(
 ) {
     NORMAL(
         label = "Normal",
-        subtitle = "Normal filters • 4 lists (Ads, Trackers, Privacy, Popups)",
+        subtitle = "Standard protection (Ads, Trackers, Privacy, Popups)",
         tierOrder = 0
     ),
     HIGH(
         label = "High",
-        subtitle = "High filters • 8 cumulative lists (Normal + High)",
+        subtitle = "Enhanced protection (Normal + High)",
         tierOrder = 1
     ),
     EXTREME(
         label = "Extreme",
-        subtitle = "Extreme filters • All 12 cumulative lists (Normal + High + Extreme)",
+        subtitle = "Maximum protection (Normal + High + Extreme)",
         tierOrder = 2
     )
 }
@@ -274,7 +274,7 @@ data class BlockerSettingsState(
     val blockedPopupsCount: Int = 0,
     val youTubeAdBlockerAlwaysOn: Boolean = YouTubeAdBlocker.ALWAYS_ENABLED,
     val lastSyncMillis: Long = 0L,
-    val syncStatusMessage: String = "Baseline rules active",
+    val syncStatusMessage: String = "Protection active",
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {
         FilterSourceStatus(source = it)
     },

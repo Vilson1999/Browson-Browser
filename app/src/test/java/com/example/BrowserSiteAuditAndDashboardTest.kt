@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -366,6 +367,8 @@ class BrowserSiteAuditAndDashboardTest {
         composeTestRule.onNodeWithTag("privacy_live_events_section").assertDoesNotExist()
         assertFalse(adBlockerSettingsOpened)
         assertFalse(dnsSettingsOpened)
+        // Filter/rule counts must not appear in Privacy Dashboard / Settings
+        composeTestRule.onNodeWithText("rules", substring = true, ignoreCase = true).assertDoesNotExist()
 
         // Reset stats returns counter to 0
         composeTestRule.onNodeWithTag("privacy_dashboard_reset_button").performClick()
@@ -460,6 +463,30 @@ class BrowserSiteAuditAndDashboardTest {
         }
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_menu_toolbar"))
+        composeTestRule.onNodeWithTag("settings_menu_toolbar").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("toggle_toolbar_hide_on_scroll").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_menu_security"))
+        composeTestRule.onNodeWithTag("settings_menu_security").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("security_open_privacy_dashboard_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_menu_accessibility"))
+        composeTestRule.onNodeWithTag("settings_menu_accessibility").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_browser_text_zoom_chip_70").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_menu_privacy_dashboard"))
         composeTestRule.onNodeWithTag("settings_menu_privacy_dashboard").assertIsDisplayed().performClick()

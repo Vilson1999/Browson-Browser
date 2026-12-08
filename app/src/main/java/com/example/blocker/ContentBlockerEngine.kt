@@ -8,6 +8,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,13 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+private data class CachedParsedFile(
+    val length: Long,
+    val lastModified: Long,
+    val bucket: ParsedFilterBucket
+)
 
 private data class ActiveBucketsSnapshot(
     val adsBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL),
@@ -71,6 +79,11 @@ object ContentBlockerEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     private val reloadLock = Any()
+    private val reloadTriggerLock = Any()
+    private val reloadPending = AtomicBoolean(false)
+
+    @Volatile
+    private var activeReloadJob: Job? = null
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
@@ -79,6 +92,7 @@ object ContentBlockerEngine {
 
     // Fallback in-memory storage when called in unit tests before init(context)
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
+    private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
 
     private val httpClient: OkHttpClient by lazy {
@@ -154,7 +168,7 @@ object ContentBlockerEngine {
     fun setAdBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_AD_ENABLED, enabled)?.apply()
         _state.update { it.copy(adBlockerEnabled = enabled) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -164,7 +178,7 @@ object ContentBlockerEngine {
         if (_state.value.adBlockerMode == mode) return
         prefs?.edit()?.putString(KEY_AD_MODE, mode.name)?.apply()
         _state.update { it.copy(adBlockerMode = mode) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && _state.value.adBlockerEnabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -173,7 +187,7 @@ object ContentBlockerEngine {
     fun setTrackerBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_TRACKER_ENABLED, enabled)?.apply()
         _state.update { it.copy(trackerBlockerEnabled = enabled) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -182,7 +196,7 @@ object ContentBlockerEngine {
     fun setMalwareBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_MALWARE_ENABLED, enabled)?.apply()
         _state.update { it.copy(malwareBlockerEnabled = enabled) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -191,7 +205,7 @@ object ContentBlockerEngine {
     fun setPopupBlockerEnabled(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_POPUP_ENABLED, enabled)?.apply()
         _state.update { it.copy(popupBlockerEnabled = enabled) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -208,7 +222,7 @@ object ContentBlockerEngine {
     fun setUseAllFilterLists(enabled: Boolean) {
         prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, enabled)?.apply()
         _state.update { it.copy(useAllFilterLists = enabled) }
-        reloadFromCache()
+        scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
@@ -289,7 +303,7 @@ object ContentBlockerEngine {
         val updatedList = (_state.value.customFilterLists + item)
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        reloadFromCache()
+        scheduleReload()
         return item
     }
 
@@ -299,18 +313,20 @@ object ContentBlockerEngine {
         }
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        reloadFromCache()
+        scheduleReload()
     }
 
     fun removeCustomFilterList(id: String) {
         inMemoryCustomContents.remove(id)
         customFiltersDir?.let { dir ->
-            File(dir, "$id.txt").delete()
+            val diskFile = File(dir, "$id.txt")
+            parsedFileCache.remove(diskFile.absolutePath)
+            diskFile.delete()
         }
         val updatedList = _state.value.customFilterLists.filterNot { it.id == id }
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        reloadFromCache()
+        scheduleReload()
     }
 
     fun syncFilterLists(forceRefresh: Boolean = true) {
@@ -442,7 +458,7 @@ object ContentBlockerEngine {
                 useAllFilterLists = false
             )
         }
-        reloadFromCache()
+        scheduleReload()
     }
 
     /**
@@ -601,6 +617,11 @@ object ContentBlockerEngine {
                 )
             }
             return ytDecision
+        }
+
+        // Never allow downloaded community filter lists to break core non-ad YouTube playback, artwork, or APIs
+        if (YouTubeAdBlocker.isEssentialNonAdYouTubeRequest(requestUrl, pageUrl)) {
+            return null
         }
 
         val current = _state.value
@@ -883,6 +904,49 @@ object ContentBlockerEngine {
         return active.any { !cacheFileForUrl(dir, it.url).exists() }
     }
 
+    private fun scheduleReload(preferSync: Boolean = filtersDir == null) {
+        if (preferSync) {
+            reloadFromCache()
+            return
+        }
+        synchronized(reloadTriggerLock) {
+            reloadPending.set(true)
+            val currentJob = activeReloadJob
+            if (currentJob == null || !currentJob.isActive) {
+                activeReloadJob = scope.launch {
+                    while (true) {
+                        if (!reloadPending.getAndSet(false)) {
+                            synchronized(reloadTriggerLock) {
+                                if (!reloadPending.get()) {
+                                    activeReloadJob = null
+                                    return@launch
+                                }
+                            }
+                        } else {
+                            reloadFromCache()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseDiskFileCached(file: File): ParsedFilterBucket? {
+        if (!file.exists()) return null
+        val len = file.length()
+        if (len <= 0L) return null
+        val mtime = file.lastModified()
+        val key = file.absolutePath
+        parsedFileCache[key]?.let { cached ->
+            if (cached.length == len && cached.lastModified == mtime) {
+                return cached.bucket
+            }
+        }
+        val parsed = FileReader(file).use { FilterListParser.parse(it) }
+        parsedFileCache[key] = CachedParsedFile(len, mtime, parsed)
+        return parsed
+    }
+
     private fun reloadFromCache() {
         synchronized(reloadLock) {
             reloadFromCacheLocked()
@@ -911,12 +975,12 @@ object ContentBlockerEngine {
                 popupEnabled = s.popupBlockerEnabled,
                 useAllFilterLists = s.useAllFilterLists
             )
-            // Parse unique cached files for active sources
+            // Parse unique cached files for active sources (reusing in-memory parsed bucket cache)
             activeSources.distinctBy { it.url to it.category }.forEach { source ->
                 val file = cacheFileForUrl(dir, source.url)
                 if (file.exists() && file.length() > 0L) {
                     try {
-                        val parsed = FileReader(file).use { FilterListParser.parse(it) }
+                        val parsed = parseDiskFileCached(file) ?: return@forEach
                         parsedCountsByUrl[source.url] = parsed.totalRuleCount
                         when (source.category) {
                             BlockerCategory.ADS -> adsBucket.mergeFrom(parsed)
@@ -946,7 +1010,7 @@ object ContentBlockerEngine {
                 val diskFile = customDir?.let { File(it, "${custom.id}.txt") }
                 when {
                     diskFile != null && diskFile.exists() && diskFile.length() > 0L ->
-                        FileReader(diskFile).use { FilterListParser.parse(it) }
+                        parseDiskFileCached(diskFile)
                     inMemoryCustomContents.containsKey(custom.id) ->
                         FilterListParser.parseText(inMemoryCustomContents[custom.id].orEmpty())
                     else -> null
@@ -999,10 +1063,8 @@ object ContentBlockerEngine {
         val cachedCount = updatedStatuses.count { it.isCached }
         val customEnabledCount = s.customFilterLists.count { it.enabled }
         val statusMsg = when {
-            cachedCount > 0 || customEnabledCount > 0 ->
-                "Shield active • $total rules loaded"
-            else ->
-                "Baseline rules active ($total rules)"
+            cachedCount > 0 || customEnabledCount > 0 -> "Shield active"
+            else -> "Protection active"
         }
 
         _state.update {
@@ -1044,7 +1106,7 @@ object ContentBlockerEngine {
             _state.update { state ->
                 state.copy(
                     isSyncing = true,
-                    syncStatusMessage = "Updating ${activeSources.size} filter lists...",
+                    syncStatusMessage = "Syncing protection lists...",
                     sourceStatuses = state.sourceStatuses.map { item ->
                         if (activeSources.any { it.url == item.source.url }) {
                             item.copy(isUpdating = true, errorMessage = null)
@@ -1069,8 +1131,9 @@ object ContentBlockerEngine {
                 val key = urlKey(source.url)
                 if (result.isSuccess) {
                     successCount++
+                    parsedFileCache.remove(targetFile.absolutePath)
                     val count = try {
-                        FileReader(targetFile).use { FilterListParser.parse(it).totalRuleCount }
+                        parseDiskFileCached(targetFile)?.totalRuleCount ?: 0
                     } catch (_: Exception) {
                         0
                     }
@@ -1105,9 +1168,9 @@ object ContentBlockerEngine {
 
             _state.update { state ->
                 val finalMessage = when {
-                    failCount == 0 -> "All $successCount filter lists synced (${state.totalRulesLoaded} rules)"
-                    successCount > 0 -> "Synced $successCount lists ($failCount offline/failed)"
-                    else -> "Offline — using ${state.totalRulesLoaded} cached/baseline rules"
+                    failCount == 0 -> "Filter lists synced"
+                    successCount > 0 -> "Filter lists partially synced"
+                    else -> "Offline — using local protection"
                 }
                 state.copy(
                     isSyncing = false,

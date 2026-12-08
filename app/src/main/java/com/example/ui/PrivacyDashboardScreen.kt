@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -122,6 +124,7 @@ fun PrivacyDashboardScreen(
             .fillMaxSize()
             .testTag("privacy_dashboard_screen"),
         containerColor = appTheme.background,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             LiteTopAppBar(
                 title = stringResource(R.string.privacy_dashboard_title),
@@ -168,11 +171,11 @@ fun PrivacyDashboardScreen(
             )
         }
     ) { innerPadding ->
+        val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding(),
+                .padding(top = innerPadding.calculateTopPadding()),
             contentAlignment = Alignment.TopCenter
         ) {
             val contentMaxWidth = if (maxWidth > 600.dp) 680.dp else maxWidth
@@ -182,7 +185,12 @@ fun PrivacyDashboardScreen(
                     .widthIn(max = contentMaxWidth)
                     .fillMaxSize()
                     .testTag("privacy_dashboard_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 14.dp,
+                    end = 16.dp,
+                    bottom = 14.dp + navBottomPadding
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Hero Shield & Donut Breakdown Card
@@ -213,7 +221,6 @@ fun PrivacyDashboardScreen(
                             CategoryMetricCard(
                                 title = "Ads Blocked",
                                 count = blockerState.blockedAdsCount,
-                                rulesCount = blockerState.adsRulesCount,
                                 enabled = blockerState.adBlockerEnabled,
                                 accentColor = ColorAd,
                                 icon = Icons.Filled.Block,
@@ -225,7 +232,6 @@ fun PrivacyDashboardScreen(
                             CategoryMetricCard(
                                 title = "Trackers",
                                 count = blockerState.blockedTrackersCount,
-                                rulesCount = blockerState.trackerRulesCount,
                                 enabled = blockerState.trackerBlockerEnabled,
                                 accentColor = ColorTracker,
                                 icon = Icons.Filled.VisibilityOff,
@@ -242,7 +248,6 @@ fun PrivacyDashboardScreen(
                             CategoryMetricCard(
                                 title = "Security Threats",
                                 count = blockerState.blockedMalwareCount,
-                                rulesCount = blockerState.malwareRulesCount,
                                 enabled = blockerState.malwareBlockerEnabled,
                                 accentColor = ColorMalware,
                                 icon = Icons.Filled.Security,
@@ -254,7 +259,6 @@ fun PrivacyDashboardScreen(
                             CategoryMetricCard(
                                 title = "Pop-ups",
                                 count = blockerState.blockedPopupsCount,
-                                rulesCount = blockerState.popupRulesCount,
                                 enabled = blockerState.popupBlockerEnabled,
                                 accentColor = ColorPopup,
                                 icon = Icons.AutoMirrored.Filled.OpenInNew,
@@ -284,30 +288,12 @@ fun PrivacyDashboardScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Filter Strength & DNS Security",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = appTheme.onSurface
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = ColorDns.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = "${blockerState.totalRulesLoaded} rules",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ColorDns,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "Filter Strength & DNS Security",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.onSurface
+                            )
 
                             Text(
                                 text = "Filter Tier (Ads, Trackers, Privacy, Popups)",
@@ -628,7 +614,6 @@ private fun DonutBreakdownChart(
 private fun CategoryMetricCard(
     title: String,
     count: Int,
-    rulesCount: Int,
     enabled: Boolean,
     accentColor: Color,
     icon: ImageVector,
@@ -704,7 +689,7 @@ private fun CategoryMetricCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (enabled) "$rulesCount rules active" else "Module paused",
+                    text = if (enabled) "Protection active" else "Module paused",
                     fontSize = 11.sp,
                     color = if (enabled) appTheme.onSurfaceVariant else ColorMalware
                 )
