@@ -195,7 +195,7 @@ class BenchmarkAndGpuSiteTest {
                 BrowserScreen(
                     url = benchUrl,
                     navigationTriggerId = 1L,
-                    dnsProvider = DnsProvider.ADGUARD,
+                    dnsProvider = DnsProvider.CLOUDFLARE,
                     adBlockEnabled = true,
                     forceDarkWeb = true,
                     hideAddressBarOnScroll = true,

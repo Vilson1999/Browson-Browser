@@ -208,7 +208,7 @@ class DnsAndAdBlockerUnitTest {
     fun `viewModel supports adding selecting switching and deleting manual custom dns`() {
         val viewModel = BrowserViewModel()
         assertNull(viewModel.uiState.value.activeCustomDnsId)
-        assertEquals(DnsProvider.ADGUARD, viewModel.uiState.value.dnsProvider)
+        assertEquals(DnsProvider.CLOUDFLARE, viewModel.uiState.value.dnsProvider)
 
         val added = viewModel.addCustomDns("My PiHole", "192.168.1.10").getOrThrow()
         assertEquals(1, viewModel.uiState.value.customDnsServers.size)
@@ -222,7 +222,7 @@ class DnsAndAdBlockerUnitTest {
         // Switch back to a built-in provider -> clears active custom DNS
         viewModel.setDnsProvider(DnsProvider.CLOUDFLARE)
         assertNull(viewModel.uiState.value.activeCustomDnsId)
-        assertEquals("Cloudflare (1.1.1.1)", viewModel.uiState.value.activeDnsLabel)
+        assertEquals("Cloudflare", viewModel.uiState.value.activeDnsLabel)
 
         // Select custom DNS again, then delete it
         viewModel.selectCustomDns(added.id)

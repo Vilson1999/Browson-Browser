@@ -119,7 +119,7 @@ data class BrowserUiState(
     val findInPageRequested: Boolean = false,
     val readerModeActive: Boolean = false,
     val clearCacheTrigger: Int = 0,
-    val dnsProvider: DnsProvider = DnsProvider.ADGUARD,
+    val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     val customDnsServers: List<CustomDnsServer> = emptyList(),
     val activeCustomDnsId: String? = null,
     val safeBrowsingEnabled: Boolean = true,
@@ -1732,7 +1732,7 @@ class BrowserViewModel(
 
     fun resetAllSettings() {
         WebViewDnsResolver.clearCache()
-        CustomDnsStore.saveProvider(DnsProvider.ADGUARD)
+        CustomDnsStore.saveProvider(DnsProvider.CLOUDFLARE)
         CustomDnsStore.saveActiveCustomId(null)
         SearchSettingsStore.setSuggestionsEnabled(true)
         suggestionJob?.cancel()
@@ -1762,7 +1762,7 @@ class BrowserViewModel(
                 javaScriptEnabled = true,
                 blockThirdPartyCookies = true,
                 adBlockEnabled = true,
-                dnsProvider = DnsProvider.ADGUARD,
+                dnsProvider = DnsProvider.CLOUDFLARE,
                 activeCustomDnsId = null,
                 safeBrowsingEnabled = true,
                 httpsOnlyMode = false,

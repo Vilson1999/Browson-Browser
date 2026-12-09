@@ -3,17 +3,22 @@ package com.example.webview
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Log
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -22,6 +27,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import androidx.core.content.FileProvider
+import kotlin.math.abs
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -146,8 +152,18 @@ class TabWebViewSession(
     var lastAppliedBgArgb: Int? = null,
     var lastAppliedConfig: Pair<WebViewRuntimeConfig, Boolean>? = null,
     var lastDesktopMode: Boolean? = null,
+    @Volatile var previewCapturedPageKey: String? = null,
+    @Volatile var previewLockedForCurrentPage: Boolean = false,
+    @Volatile var pendingBackForwardPreviewUpdate: Boolean = false,
+    @Volatile var previewCaptureGeneration: Long = 0L,
     @Volatile var isDestroyed: Boolean = false
-)
+) {
+    fun markBackForwardNavigationPending() {
+        pendingBackForwardPreviewUpdate = true
+        previewLockedForCurrentPage = false
+        previewCaptureGeneration++
+    }
+}
 
 class TabWebViewPool {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
@@ -257,7 +273,6 @@ object SystemWebViewEngine {
         TranslateLanguageOption("it", "Italian")
     )
 
-    @androidx.annotation.OptIn(markerClass = [WebViewCompat.ExperimentalAsyncStartUp::class])
     @androidx.annotation.OptIn(markerClass = [WebViewCompat.ExperimentalAsyncStartUp::class])
     fun warmUpSystemWebView(context: Context) {
         val appContext = context.applicationContext
@@ -651,13 +666,97 @@ object SystemWebViewEngine {
         }.getOrNull()
     }
 
+    fun normalizePreviewPageKey(rawUrl: String?): String {
+        val raw = rawUrl?.trim()?.substringBefore('#').orEmpty()
+        if (raw.isBlank() || raw.equals("about:blank", ignoreCase = true)) return ""
+        return runCatching {
+            val uri = Uri.parse(raw)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            if (scheme.isNotBlank() && host.isNotBlank()) {
+                val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                val path = uri.encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
+                val query = uri.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+                "$scheme://$host$portPart$path$query"
+            } else {
+                raw
+            }
+        }.getOrDefault(raw)
+    }
+
+    fun isBitmapVisuallyBlank(bitmap: Bitmap): Boolean {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return true
+        val w = bitmap.width
+        val h = bitmap.height
+        val stepX = (w / 12).coerceAtLeast(1)
+        val stepY = (h / 16).coerceAtLeast(1)
+        var refColor = 0
+        var hasRef = false
+        var nonUniformCount = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = bitmap.getPixel(x, y)
+                if (!hasRef) {
+                    refColor = px
+                    hasRef = true
+                } else if (px != refColor) {
+                    val dr = abs(android.graphics.Color.red(px) - android.graphics.Color.red(refColor))
+                    val dg = abs(android.graphics.Color.green(px) - android.graphics.Color.green(refColor))
+                    val db = abs(android.graphics.Color.blue(px) - android.graphics.Color.blue(refColor))
+                    if (dr + dg + db > 18) {
+                        nonUniformCount++
+                        if (nonUniformCount >= 3) return false
+                    }
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return true
+    }
+
+    private fun compressToRgb565Preview(source: Bitmap, jpegQuality: Int): Bitmap? {
+        if (source.isRecycled) return null
+        return runCatching {
+            if (jpegQuality in 1..99) {
+                val baos = ByteArrayOutputStream()
+                if (source.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)) {
+                    val bytes = baos.toByteArray()
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    if (decoded != null && !decoded.isRecycled) {
+                        return@runCatching decoded
+                    }
+                }
+            }
+            if (source.config == Bitmap.Config.RGB_565) {
+                source.copy(Bitmap.Config.RGB_565, false)
+            } else {
+                source.copy(Bitmap.Config.RGB_565, false)
+            }
+        }.getOrNull()
+    }
+
+    private tailrec fun findHostActivity(context: Context?): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> findHostActivity(context.baseContext)
+        else -> null
+    }
+
+    @JvmOverloads
     fun captureTabPreviewBitmap(
         webView: WebView,
         maxWidthPx: Int = 200,
         jpegQuality: Int = 40,
-        backgroundColor: Int = android.graphics.Color.WHITE
+        backgroundColor: Int = android.graphics.Color.WHITE,
+        requireAtTop: Boolean = true
     ): Bitmap? {
         if (webView.width <= 0 || webView.height <= 0) return null
+        if (requireAtTop && webView.scrollY > 4) return null
         return runCatching {
             val targetWidth = minOf(webView.width, maxWidthPx).coerceAtLeast(1)
             val scale = targetWidth.toFloat() / webView.width.toFloat()
@@ -668,22 +767,114 @@ object SystemWebViewEngine {
             canvas.scale(scale, scale)
             webView.draw(canvas)
 
-            if (jpegQuality in 1..99) {
-                val baos = ByteArrayOutputStream()
-                if (rawBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)) {
-                    val bytes = baos.toByteArray()
-                    val opts = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.RGB_565
-                    }
-                    val compressed = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    if (compressed != null && !compressed.isRecycled) {
-                        if (compressed !== rawBitmap) rawBitmap.recycle()
-                        return@runCatching compressed
-                    }
+            val compressed = compressToRgb565Preview(rawBitmap, jpegQuality)
+            if (compressed != null && !compressed.isRecycled) {
+                rawBitmap.recycle()
+                compressed
+            } else {
+                rawBitmap.takeIf { !it.isRecycled }
+            }
+        }.getOrNull()
+    }
+
+    fun captureTopTabPreviewBitmap(
+        webView: WebView,
+        maxWidthPx: Int = 200,
+        jpegQuality: Int = 40,
+        backgroundColor: Int = android.graphics.Color.WHITE,
+        allowPixelCopy: Boolean = true,
+        shouldCancel: () -> Boolean = { false },
+        onCaptured: (Bitmap?) -> Unit
+    ) {
+        if (shouldCancel() || webView.width <= 0 || webView.height <= 0 || webView.scrollY > 4) {
+            onCaptured(null)
+            return
+        }
+
+        val fallbackDraw = {
+            if (shouldCancel() || webView.scrollY > 4) {
+                onCaptured(null)
+            } else {
+                val drawn = captureTabPreviewBitmap(
+                    webView = webView,
+                    maxWidthPx = maxWidthPx,
+                    jpegQuality = jpegQuality,
+                    backgroundColor = backgroundColor,
+                    requireAtTop = true
+                )
+                val valid = drawn?.takeIf { !isBitmapVisuallyBlank(it) }
+                if (valid == null && drawn != null && !drawn.isRecycled) {
+                    drawn.recycle()
+                }
+                onCaptured(valid)
+            }
+        }
+
+        val hostWindow = if (allowPixelCopy &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            webView.isAttachedToWindow &&
+            webView.windowVisibility == View.VISIBLE
+        ) {
+            findHostActivity(webView.context)?.window
+        } else {
+            null
+        }
+
+        if (hostWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val location = IntArray(2)
+            webView.getLocationInWindow(location)
+            val decor = hostWindow.decorView
+            val left = location[0].coerceIn(0, decor.width)
+            val top = location[1].coerceIn(0, decor.height)
+            val right = (location[0] + webView.width).coerceIn(left, decor.width)
+            val bottom = (location[1] + webView.height).coerceIn(top, decor.height)
+            if (right - left > 4 && bottom - top > 4) {
+                val targetWidth = minOf(webView.width, maxWidthPx).coerceAtLeast(1)
+                val targetHeight = (webView.height * (targetWidth.toFloat() / webView.width.toFloat()))
+                    .toInt()
+                    .coerceAtLeast(1)
+                val copyBitmap = runCatching {
+                    Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+                if (copyBitmap != null) {
+                    val srcRect = Rect(left, top, right, bottom)
+                    val started = runCatching {
+                        PixelCopy.request(
+                            hostWindow,
+                            srcRect,
+                            copyBitmap,
+                            { copyResult ->
+                                if (shouldCancel() || webView.scrollY > 4) {
+                                    if (!copyBitmap.isRecycled) copyBitmap.recycle()
+                                    onCaptured(null)
+                                    return@request
+                                }
+                                if (copyResult == PixelCopy.SUCCESS) {
+                                    val compressed = compressToRgb565Preview(copyBitmap, jpegQuality)
+                                    if (!copyBitmap.isRecycled) copyBitmap.recycle()
+                                    if (compressed != null && !isBitmapVisuallyBlank(compressed)) {
+                                        onCaptured(compressed)
+                                        return@request
+                                    }
+                                    if (compressed != null && !compressed.isRecycled) {
+                                        compressed.recycle()
+                                    }
+                                } else if (!copyBitmap.isRecycled) {
+                                    copyBitmap.recycle()
+                                }
+                                fallbackDraw()
+                            },
+                            Handler(Looper.getMainLooper())
+                        )
+                        true
+                    }.getOrDefault(false)
+                    if (started) return
+                    if (!copyBitmap.isRecycled) copyBitmap.recycle()
                 }
             }
-            rawBitmap.takeIf { !it.isRecycled }
-        }.getOrNull()
+        }
+
+        fallbackDraw()
     }
 
     fun resolveDesktopUrlIfMobileSubdomain(currentUrl: String?): String? {

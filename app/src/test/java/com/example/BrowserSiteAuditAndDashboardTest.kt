@@ -190,7 +190,7 @@ class BrowserSiteAuditAndDashboardTest {
         ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login")
         ContentBlockerEngine.shouldBlockNavigation("https://popads.net/win", "https://vegamovies.rs/")
         ContentBlockerEngine.recordFallbackAdBlocked("wayfarerorthodox.com", "vegamovies.rs", "WebViewAdBlocker")
-        ContentBlockerEngine.recordDnsBlockedEvent("doubleclick.net", "m.youtube.com", DnsProvider.ADGUARD.label)
+        ContentBlockerEngine.recordDnsBlockedEvent("doubleclick.net", "m.youtube.com", DnsProvider.CLOUDFLARE.label)
         viewModel.incrementDnsBlocked()
 
         val state = ContentBlockerEngine.state.value
@@ -284,7 +284,7 @@ class BrowserSiteAuditAndDashboardTest {
         ContentBlockerEngine.shouldBlockResource("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "https://www.sarkariresult.com/")
         ContentBlockerEngine.shouldBlockResource("https://www.google-analytics.com/analytics.js", "https://www.sarkariresult.com/")
         viewModel.incrementDnsBlocked()
-        ContentBlockerEngine.recordDnsBlockedEvent("doubleclick.net", "m.youtube.com", "AdGuard DNS")
+        ContentBlockerEngine.recordDnsBlockedEvent("doubleclick.net", "m.youtube.com", DnsProvider.CLOUDFLARE.label)
         viewModel.recordResolvedDns("www.youtube.com", "142.250.183.46", 24L)
 
         composeTestRule.waitForIdle()

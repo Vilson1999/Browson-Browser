@@ -192,7 +192,7 @@ fun BrowserScreen(
     javaScriptEnabled: Boolean = true,
     blockThirdPartyCookies: Boolean = true,
     adBlockEnabled: Boolean = true,
-    dnsProvider: DnsProvider = DnsProvider.ADGUARD,
+    dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     customDnsServers: List<CustomDnsServer> = emptyList(),
     activeCustomDns: CustomDnsServer? = null,
     safeBrowsingEnabled: Boolean = true,
@@ -2162,40 +2162,22 @@ fun BrowserScreen(
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Dns, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                        val activeLabel = activeCustomDns?.name ?: dnsProvider.label
-                        Text("WebView DNS ($activeLabel)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("WebView DNS (${dnsProvider.label})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = "$osDnsStatus • DNS sinkholed: $dnsBlockedCount",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!lastResolvedHost.isNullOrBlank()) {
-                        Text(
-                            text = "Last DNS: $lastResolvedHost → ${lastResolvedIp ?: "Blocked"} (${lastDnsLatencyMs}ms)",
-                            fontSize = 11.sp,
-                            color = appTheme.primary
-                        )
-                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        customDnsServers.forEach { custom ->
-                            FilterChip(
-                                selected = activeCustomDns?.id == custom.id,
-                                onClick = {
-                                    onSelectCustomDns(custom.id)
-                                    webViewInstance?.reload()
-                                },
-                                label = { Text(custom.name, fontSize = 11.sp) }
-                            )
-                        }
                         DnsProvider.entries.forEach { provider ->
                             FilterChip(
-                                selected = activeCustomDns == null && dnsProvider == provider,
+                                selected = dnsProvider == provider,
                                 onClick = {
                                     onDnsProviderChange(provider)
                                     webViewInstance?.reload()
                                 },
-                                label = { Text(provider.label.substringBefore(" ("), fontSize = 11.sp) }
+                                label = { Text(provider.label, fontSize = 11.sp) }
                             )
                         }
                     }

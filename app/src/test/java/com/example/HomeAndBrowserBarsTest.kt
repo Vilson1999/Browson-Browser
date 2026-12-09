@@ -335,7 +335,11 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_menu_dns").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_add_custom_button"))
-        composeRule.onNodeWithTag("dns_add_custom_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_overview_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_provider_cloudflare").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_provider_adguard").assertDoesNotExist()
+        composeRule.onNodeWithTag("dns_test_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("dns_custom_section_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("dns_add_custom_button").assertDoesNotExist()
     }
 }

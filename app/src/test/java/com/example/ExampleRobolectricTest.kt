@@ -223,9 +223,9 @@ class ExampleRobolectricTest {
     assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.wikipedia.org/wiki/Kotlin", "www.wikipedia.org", "www.wikipedia.org"))
 
     // DNS & WebView navigation integration
-    assertEquals(com.example.network.DnsProvider.ADGUARD, viewModel.uiState.value.dnsProvider)
-    viewModel.setDnsProvider(com.example.network.DnsProvider.CLOUDFLARE)
     assertEquals(com.example.network.DnsProvider.CLOUDFLARE, viewModel.uiState.value.dnsProvider)
+    viewModel.setDnsProvider(com.example.network.DnsProvider.QUAD9)
+    assertEquals(com.example.network.DnsProvider.QUAD9, viewModel.uiState.value.dnsProvider)
     viewModel.setHttpsOnlyMode(true)
     assertEquals(true, viewModel.uiState.value.httpsOnlyMode)
 
@@ -271,14 +271,13 @@ class ExampleRobolectricTest {
     assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://profitableratecpm.com/tag.js", "profitableratecpm.com", "vegamovies.rs"))
     assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://cdn.monetag.com/tag.js", "cdn.monetag.com", "vegamovies.rs"))
 
-    // 4. DNS Resolver check across all 4 DoH providers + AdGuard sinkhole check
+    // 4. DNS Resolver check across DoH providers
     com.example.network.WebViewDnsResolver.clearCache()
-    val ytRes = com.example.network.WebViewDnsResolver.resolveHost("www.youtube.com", com.example.network.DnsProvider.ADGUARD)
-    val adSinkRes = com.example.network.WebViewDnsResolver.resolveHost("doubleclick.net", com.example.network.DnsProvider.ADGUARD)
+    val ytRes = com.example.network.WebViewDnsResolver.resolveHost("www.youtube.com", com.example.network.DnsProvider.CLOUDFLARE)
     val srRes = com.example.network.WebViewDnsResolver.resolveHost("www.sarkariresult.com", com.example.network.DnsProvider.CLOUDFLARE)
     val ggRes = com.example.network.WebViewDnsResolver.resolveHost("www.youtube.com", com.example.network.DnsProvider.GOOGLE)
     val q9Res = com.example.network.WebViewDnsResolver.resolveHost("example.com", com.example.network.DnsProvider.QUAD9)
-    println("DNS_CHECK yt=${ytRes.ips} viaDoh=${ytRes.viaDoh} | adSink=(blocked=${adSinkRes.isBlocked},ips=${adSinkRes.ips},viaDoh=${adSinkRes.viaDoh}) | sr=${srRes.ips} viaDoh=${srRes.viaDoh} | gg=${ggRes.ips} viaDoh=${ggRes.viaDoh} | q9=${q9Res.ips} viaDoh=${q9Res.viaDoh}")
+    println("DNS_CHECK yt=${ytRes.ips} viaDoh=${ytRes.viaDoh} | sr=${srRes.ips} viaDoh=${srRes.viaDoh} | gg=${ggRes.ips} viaDoh=${ggRes.viaDoh} | q9=${q9Res.ips} viaDoh=${q9Res.viaDoh}")
     assertEquals(false, ytRes.isBlocked)
     assertEquals(false, srRes.isBlocked)
     assertEquals(false, ggRes.isBlocked)

@@ -59,7 +59,7 @@
     <string name="settings_ads_blocker">Ads Blocker</string>
     <string name="settings_ads_blocker_desc">Block intrusive ads, popups &amp; tracking</string>
     <string name="settings_dns">DNS</string>
-    <string name="settings_dns_desc">Encrypted DoH, built-in providers &amp; custom DNS</string>
+    <string name="settings_dns_desc">Encrypted DoH &amp; built-in DNS providers</string>
     <string name="dns_custom_title">Custom DNS Servers</string>
     <string name="dns_add_custom">Add Custom DNS</string>
     <string name="dns_custom_empty">No custom DNS added yet. Tap Add to enter a DNS IP (e.g. 94.140.14.14) or DoH URL (e.g. https://dns.nextdns.io/id).</string>

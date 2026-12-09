@@ -23,10 +23,9 @@ enum class DnsProvider(
     val blocksAds: Boolean,
     val summary: String
 ) {
-    ADGUARD("adguard", "AdGuard DNS", "https://dns.adguard-dns.com/resolve", true, "DoH • Blocks ads & trackers"),
-    CLOUDFLARE("cloudflare", "Cloudflare (1.1.1.1)", "https://cloudflare-dns.com/dns-query", false, "DoH • Fast privacy DNS"),
-    GOOGLE("google", "Google (8.8.8.8)", "https://dns.google/resolve", false, "DoH • Encrypted Google DNS"),
-    QUAD9("quad9", "Quad9 (9.9.9.9)", "https://dns.quad9.net/dns-query", true, "DoH • Malware blocking"),
+    CLOUDFLARE("cloudflare", "Cloudflare", "https://cloudflare-dns.com/dns-query", false, "DoH • Fast privacy DNS"),
+    GOOGLE("google", "Google", "https://dns.google/resolve", false, "DoH • Encrypted Google DNS"),
+    QUAD9("quad9", "Quad9", "https://dns.quad9.net/dns-query", true, "DoH • Malware blocking"),
     SYSTEM("system", "System DNS", null, false, "Uses Android OS / Private DNS")
 }
 
@@ -202,7 +201,7 @@ object WebViewDnsResolver {
     private const val CACHE_TTL_MS = 5 * 60_000L
     private const val NEGATIVE_TTL_MS = 30_000L
     private const val DOH_BACKOFF_MS = 45_000L
-    private val DOH_HOSTS = setOf("dns.adguard-dns.com", "cloudflare-dns.com", "dns.google", "dns.quad9.net")
+    private val DOH_HOSTS = setOf("cloudflare-dns.com", "dns.google", "dns.quad9.net")
     private val cache = ConcurrentHashMap<String, DnsLookupResult>()
     private val endpointBackoffUntil = ConcurrentHashMap<String, Long>()
     private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()

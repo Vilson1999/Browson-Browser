@@ -186,9 +186,9 @@ object CustomDnsStore {
     fun isInitialized(): Boolean = prefs != null
 
     fun loadProvider(): DnsProvider {
-        val p = prefs ?: return DnsProvider.ADGUARD
-        val raw = p.getString(KEY_PROVIDER, DnsProvider.ADGUARD.name) ?: return DnsProvider.ADGUARD
-        return runCatching { DnsProvider.valueOf(raw) }.getOrDefault(DnsProvider.ADGUARD)
+        val p = prefs ?: return DnsProvider.CLOUDFLARE
+        val raw = p.getString(KEY_PROVIDER, DnsProvider.CLOUDFLARE.name) ?: return DnsProvider.CLOUDFLARE
+        return runCatching { DnsProvider.valueOf(raw) }.getOrDefault(DnsProvider.CLOUDFLARE)
     }
 
     fun saveProvider(provider: DnsProvider) {
