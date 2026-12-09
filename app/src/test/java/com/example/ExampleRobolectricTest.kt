@@ -248,15 +248,11 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `verify youtube sarkari result and vegamovies adblocker and dns resolution`() {
-    // 1. YouTube: allow video/thumbnails/CDN, block first-party & third-party ad/tracking calls
-    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://m.youtube.com/watch?v=dQw4w9WgXcQ", "m.youtube.com", "m.youtube.com"))
-    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "i.ytimg.com", "m.youtube.com"))
-    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback", "rr1---sn-4g5e6nsz.googlevideo.com", "m.youtube.com"))
-    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.youtube.com/api/stats/ads?adformat=1", "www.youtube.com", "www.youtube.com"))
-    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.youtube.com/pagead/viewthroughconversion/", "www.youtube.com", "www.youtube.com"))
-    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://m.youtube.com/get_midroll_info?v=123", "m.youtube.com", "m.youtube.com"))
-    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://googleads.g.doubleclick.net/pagead/id", "googleads.g.doubleclick.net", "m.youtube.com"))
+  fun `verify sarkari result and vegamovies adblocker and dns resolution`() {
+    // 1. Standard ad/tracking host blocking & clean content preservation
+    assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://example.com/watch?v=123", "example.com", "example.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://example.com/pagead/viewthroughconversion/", "example.com", "example.com"))
+    assertEquals(true, com.example.network.WebViewAdBlocker.isBlockedRequest("https://googleads.g.doubleclick.net/pagead/id", "googleads.g.doubleclick.net", "example.com"))
 
     // 2. Sarkari Result: allow main site, block AdSense/FundingChoices/Taboola/MGID
     assertEquals(false, com.example.network.WebViewAdBlocker.isBlockedRequest("https://www.sarkariresult.com/", "www.sarkariresult.com", "www.sarkariresult.com"))

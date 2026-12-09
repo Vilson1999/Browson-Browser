@@ -119,9 +119,6 @@
     <string name="blocker_upload_filter_list">Upload Filter List</string>
     <string name="blocker_uploaded_lists_empty">No custom filter lists uploaded yet</string>
     <string name="blocker_delete_list">Delete filter list</string>
-    <string name="blocker_youtube_always_on_title">YouTube Ad Blocker</string>
-    <string name="blocker_youtube_always_on_desc">Always active • Blocks only YouTube ads &amp; video ad slots</string>
-    <string name="blocker_youtube_always_on_badge">Always On</string>
     <string name="customize_nav_bar">Customize Toolbar</string>
     <string name="error_invalid_website">Please enter a valid website address</string>
     <string name="action_clear_input">Clear input</string>

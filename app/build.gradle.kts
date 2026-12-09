@@ -13,9 +13,9 @@ android {
     minSdk = 28
     targetSdk = 36
     val resolvedVersionCode = (providers.gradleProperty("appVersionCode").orNull
-      ?: System.getenv("APP_VERSION_CODE"))?.toIntOrNull()?.coerceAtLeast(2) ?: 2
+      ?: providers.environmentVariable("APP_VERSION_CODE").orNull)?.toIntOrNull()?.coerceAtLeast(2) ?: 2
     val resolvedVersionName = (providers.gradleProperty("appVersionName").orNull
-      ?: System.getenv("APP_VERSION_NAME"))?.takeIf { it.isNotBlank() } ?: "1.1.0"
+      ?: providers.environmentVariable("APP_VERSION_NAME").orNull)?.takeIf { it.isNotBlank() } ?: "1.1.0"
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 

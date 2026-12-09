@@ -267,36 +267,13 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `youtube script enforces sound, hides mute button, keeps related layout intact, and renders search results as grid`() {
-        assertTrue(SystemWebViewEngine.isYouTubeHost("https://m.youtube.com/watch?v=123"))
-        assertTrue(SystemWebViewEngine.isYouTubeHost("https://www.youtube.com/watch?v=123"))
-        assertTrue(SystemWebViewEngine.isYouTubeHost("https://youtu.be/abc"))
-        assertFalse(SystemWebViewEngine.isYouTubeHost("https://example.com"))
-
+    fun `mobile user agent sanitization and web zoom js work cleanly`() {
         val cleanUa = SystemWebViewEngine.sanitizeMobileUserAgent(
             "Mozilla/5.0 (Linux; Android 16; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
         )
         assertFalse(cleanUa.contains("; wv"))
         assertFalse(cleanUa.contains("Version/4.0"))
         assertTrue(cleanUa.contains("Chrome/131.0.0.0 Mobile Safari/537.36"))
-
-        val ytJs = SystemWebViewEngine.buildYouTubeLayoutFixJs()
-        assertTrue(ytJs.contains("browson-yt-watch"))
-        assertTrue(ytJs.contains("aspect-ratio: 16 / 9"))
-        assertTrue(ytJs.contains("object-fit: contain"))
-        assertTrue(ytJs.contains("related-items"))
-        assertTrue(ytJs.contains("ytp-unmute"))
-        assertTrue(ytJs.contains("enforceYouTubeSound"))
-        assertTrue(ytJs.contains("unMute"))
-        assertTrue(ytJs.contains("browson-yt-results"))
-        assertTrue(ytJs.contains("display: grid !important"))
-        assertTrue(ytJs.contains("grid-template-columns: repeat(2, minmax(0, 1fr)) !important"))
-        assertTrue(ytJs.contains("flex-direction: column !important"))
-        assertTrue(ytJs.contains("width: 112px !important"))
-        assertTrue(ytJs.contains("browson-yt-browse"))
-        assertTrue(ytJs.contains("width: 96px !important"))
-        assertFalse(ytJs.contains("width: 60% !important"))
-        assertFalse(ytJs.contains("html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-core-image"))
 
         val zoomJs = SystemWebViewEngine.buildWebZoomJs(130, forceEnablePinchZoom = true)
         assertTrue(zoomJs.contains("130%"))

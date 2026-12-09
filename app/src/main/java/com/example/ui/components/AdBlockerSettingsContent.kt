@@ -280,51 +280,6 @@ private fun ShieldOverviewCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF10B981).copy(alpha = 0.11f),
-                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("blocker_youtube_always_on_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.blocker_youtube_always_on_title),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = "${stringResource(R.string.blocker_youtube_always_on_desc)} • ${blockerState.blockedYouTubeAdsCount} blocked",
-                            fontSize = 11.sp,
-                            color = secondaryTextColor
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.blocker_youtube_always_on_badge),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF10B981),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
             if (blockerState.totalBlockedCount > 0) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(

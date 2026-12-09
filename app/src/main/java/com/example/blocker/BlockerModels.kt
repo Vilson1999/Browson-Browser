@@ -294,11 +294,9 @@ data class BlockerSettingsState(
     val malwareRulesCount: Int = 0,
     val popupRulesCount: Int = 0,
     val blockedAdsCount: Int = 0,
-    val blockedYouTubeAdsCount: Int = 0,
     val blockedTrackersCount: Int = 0,
     val blockedMalwareCount: Int = 0,
     val blockedPopupsCount: Int = 0,
-    val youTubeAdBlockerAlwaysOn: Boolean = YouTubeAdBlocker.ALWAYS_ENABLED,
     val lastSyncMillis: Long = 0L,
     val syncStatusMessage: String = "Protection active",
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {

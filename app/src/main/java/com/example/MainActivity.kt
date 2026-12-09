@@ -347,6 +347,8 @@ class MainActivity : ComponentActivity() {
                                         isScreenActive = !isSecondaryScreenOpen,
                                         capturePreviewSignal = uiState.showTabsSheet,
                                         onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) },
+                                        onTabPreviewCapturedForPage = { tabId, pageUrl, bmp -> viewModel.updateTabPreview(tabId, bmp, pageUrl) },
+                                        onRestoreCachedTabPreview = { tabId, pageUrl -> viewModel.restoreTabPreviewIfCached(tabId, pageUrl) },
                                         searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
                                         searchSuggestions = uiState.searchSuggestions,
                                         onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },

@@ -35,11 +35,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Set up Latest JDK 25 LTS (Temurin)
+      - name: Set up JDK 21 LTS (Temurin)
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: "21"
 
       - name: Set up Latest Gradle (9.9.2)
         uses: gradle/actions/setup-gradle@v6
@@ -202,9 +202,9 @@ jobs:
 
           rm -rf release-apks
           mkdir -p release-apks
-          cp "$ARMV7_APK" "release-apks/Browson-${TAG}-armeabi-v7a-release.apk"
-          cp "$ARMV8_APK" "release-apks/Browson-${TAG}-arm64-v8a-release.apk"
-          cp "$UNIVERSAL_APK" "release-apks/Browson-${TAG}-universal-release.apk"
+          cp "$ARMV7_APK" "release-apks/Browson-${VERSION_NAME}-Arm.apk"
+          cp "$ARMV8_APK" "release-apks/Browson-${VERSION_NAME}-Arm64.apk"
+          cp "$UNIVERSAL_APK" "release-apks/Browson-${VERSION_NAME}-universal.apk"
           (cd release-apks && sha256sum ./*.apk > checksums.txt)
 
           ls -lh release-apks/

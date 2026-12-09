@@ -17,7 +17,6 @@ import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerResourceType
 import com.example.blocker.ContentBlockerEngine
-import com.example.blocker.YouTubeAdBlocker
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.ui.BrowserScreen
@@ -122,41 +121,35 @@ class FiveSiteBlockerAndYouTubeAuditTest {
 
     private fun buildFiveWebsiteProfiles(): List<SiteProfile> = listOf(
         SiteProfile(
-            name = "YouTube",
-            pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+            name = "BBCNews",
+            pageUrl = "https://www.bbc.com/news/technology",
             safeAssets = listOf(
-                xhrReq("https://rr3---sn-4g5ednsd.googlevideo.com/videoplayback?expire=999999&itag=248&mime=video/webm"),
-                xhrReq("https://rr3---sn-4g5ednsd.googlevideo.com/videoplayback?expire=999999&itag=251&mime=audio/webm"),
-                imgReq("https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg"),
-                scriptReq("https://www.youtube.com/s/player/abc123/player_ias.vflset/en_US/base.js"),
-                xhrReq("https://m.youtube.com/youtubei/v1/player?prettyPrint=false"),
-                xhrReq("https://m.youtube.com/youtubei/v1/next?prettyPrint=false"),
-                xhrReq("https://m.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en"),
-                xhrReq("https://jnn-pa.googleapis.com/${'$'}rpc/google.internal.waa.v1.Waa/Create")
+                SimRequest("https://www.bbc.com/styles/main.css", mapOf("Sec-Fetch-Dest" to "style")),
+                scriptReq("https://www.bbc.com/assets/app.js"),
+                imgReq("https://ichef.bbci.co.uk/news/976/cpsprodpb/hero.jpg")
             ),
             adRequests = listOf(
-                scriptReq("https://ads.youtube.com/api/v1/ads.js"),
-                xhrReq("https://www.youtube.com/api/stats/ads?ns=yt&adformat=1"),
-                xhrReq("https://m.youtube.com/get_midroll_info?ei=xyz"),
-                xhrReq("https://www.youtube.com/youtubei/v1/player/ad_break"),
+                scriptReq("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"),
                 xhrReq("https://googleads.g.doubleclick.net/pagead/id"),
                 scriptReq("https://static.doubleclick.net/instream/ad_status.js"),
-                xhrReq("https://rr1---sn-4g5e6n.googlevideo.com/videoplayback?expire=999&ctier=L&oad=1")
+                scriptReq("https://cdn.taboola.com/libtrc/bbc/loader.js"),
+                scriptReq("https://widgets.outbrain.com/outbrain.js")
             ),
             trackerRequests = listOf(
                 scriptReq("https://www.google-analytics.com/analytics.js"),
-                xhrReq("https://www.youtube.com/ptracking?video_id=dQw4w9WgXcQ"),
-                imgReq("https://www.youtube.com/ad_data_204?v=1")
+                scriptReq("https://sb.scorecardresearch.com/beacon.js"),
+                scriptReq("https://static.chartbeat.com/js/chartbeat.js")
             ),
             popupVectors = listOf(
-                navPopup("https://www.googleadservices.com/pagead/aclk?sa=L&ai=123")
+                navPopup("https://www.googleadservices.com/pagead/aclk?sa=L&ai=123"),
+                scriptReq("https://c1.popads.net/pop.js")
             ),
             privacyBreakerRequests = listOf(
-                navPopup("https://l.facebook.com/l.php?u=https://m.youtube.com/watch?v=dQw4w9WgXcQ"),
-                scriptReq("https://fundingchoicesmessages.google.com/i/pub-yt")
+                navPopup("https://l.facebook.com/l.php?u=https://www.bbc.com/news"),
+                scriptReq("https://fundingchoicesmessages.google.com/i/pub-bbc")
             ),
-            trackedOutboundUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share&fbclid=IwAR999",
-            expectedCleanOutboundUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
+            trackedOutboundUrl = "https://www.bbc.com/news/article?utm_source=share&fbclid=IwAR999",
+            expectedCleanOutboundUrl = "https://www.bbc.com/news/article"
         ),
         SiteProfile(
             name = "SarkariResult",
@@ -323,9 +316,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
             if (intercepted != null) safeFalsePositives++
             val pageHost = Uri.parse(site.pageUrl).host?.lowercase()
             val reqHost = Uri.parse(safe.url).host?.lowercase()
-            if (!YouTubeAdBlocker.isEssentialNonAdYouTubeRequest(safe.url, site.pageUrl) &&
-                WebViewAdBlocker.isBlockedRequest(safe.url, reqHost, pageHost)
-            ) {
+            if (WebViewAdBlocker.isBlockedRequest(safe.url, reqHost, pageHost)) {
                 safeFalsePositives++
             }
         }
@@ -336,8 +327,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
                 if (navBlock) return true
                 val pageHost = Uri.parse(site.pageUrl).host?.lowercase()
                 val reqHost = Uri.parse(req.url).host?.lowercase()
-                return !YouTubeAdBlocker.isEssentialNonAdYouTubeRequest(req.url, site.pageUrl) &&
-                    WebViewAdBlocker.isBlockedRequest(req.url, reqHost, pageHost)
+                return WebViewAdBlocker.isBlockedRequest(req.url, reqHost, pageHost)
             }
             val resp = ContentBlockerEngine.shouldInterceptWebResource(
                 fakeRequest(req.url, isMainFrame = false, headers = req.headers),
@@ -351,9 +341,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
             }
             val pageHost = Uri.parse(site.pageUrl).host?.lowercase()
             val reqHost = Uri.parse(req.url).host?.lowercase()
-            if (!YouTubeAdBlocker.isEssentialNonAdYouTubeRequest(req.url, site.pageUrl) &&
-                WebViewAdBlocker.isBlockedRequest(req.url, reqHost, pageHost)
-            ) {
+            if (WebViewAdBlocker.isBlockedRequest(req.url, reqHost, pageHost)) {
                 val inferred = ContentBlockerEngine.inferResourceType(req.url, req.headers)
                 val fallbackResp = WebViewAdBlocker.blockedResponse(req.url, inferred)
                 assertEquals(200, fallbackResp.statusCode)
@@ -431,7 +419,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
     }
 
     @Test
-    fun `youtube player ui video playback popup guard and fullscreen chrome hiding work cleanly`() {
+    fun `webview playback popup guard and fullscreen chrome hiding work cleanly`() {
         var rootView: View? = null
         var fullscreenStateChanges = mutableListOf<Boolean>()
         var openedNewTabUrls = mutableListOf<String>()
@@ -443,7 +431,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
             rootView = androidx.compose.ui.platform.LocalView.current
             BrowsonTheme(themeMode = ThemeMode.DARK) {
                 BrowserScreen(
-                    url = "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+                    url = "https://example.com/watch",
                     navigationTriggerId = 1L,
                     dnsProvider = DnsProvider.SYSTEM,
                     adBlockEnabled = true,
@@ -461,18 +449,18 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
         val webView = findWebView(rootView)
-        assertNotNull("Real WebView must be mounted for YouTube playback", webView)
+        assertNotNull("Real WebView must be mounted", webView)
         webView!!
 
-        // 1. Verify WebView playback settings for YouTube
+        // 1. Verify WebView playback settings
         assertTrue(webView.settings.javaScriptEnabled)
         assertTrue(webView.settings.domStorageEnabled)
-        assertFalse("YouTube autoplay/skip recovery requires mediaPlaybackRequiresUserGesture=false", webView.settings.mediaPlaybackRequiresUserGesture)
+        assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
         assertTrue(webView.settings.useWideViewPort)
         assertTrue(webView.settings.loadWithOverviewMode)
         assertEquals(WebSettings.LayoutAlgorithm.NORMAL, webView.settings.layoutAlgorithm)
         assertEquals(View.LAYER_TYPE_NONE, webView.layerType)
-        assertFalse("UA must strip WebView ; wv token for full YouTube player UI", webView.settings.userAgentString.contains("; wv"))
+        assertFalse("UA must strip WebView ; wv token", webView.settings.userAgentString.contains("; wv"))
 
         val shadowWebView = Shadows.shadowOf(webView)
         val client = shadowWebView.webViewClient
@@ -480,43 +468,20 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         assertNotNull(client)
         assertNotNull(chromeClient)
 
-        // 2. Verify live WebViewClient YouTube ad interception vs playback stream preservation
-        val watchPage = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
-        assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://rr2---sn-4g5edns7.googlevideo.com/videoplayback?itag=18&mime=video/mp4", headers = mapOf("Referer" to watchPage))))
-        assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", headers = mapOf("Sec-Fetch-Dest" to "image", "Referer" to watchPage))))
-        assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://m.youtube.com/youtubei/v1/player?prettyPrint=false", headers = mapOf("Sec-Fetch-Dest" to "empty", "Referer" to watchPage))))
-        assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://m.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en", headers = mapOf("Sec-Fetch-Dest" to "empty", "Referer" to watchPage))))
+        // 2. Verify live WebViewClient ad interception vs first-party asset preservation
+        val pageUrl = "https://example.com/watch"
+        assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://example.com/assets/video.mp4", headers = mapOf("Referer" to pageUrl))))
+        val adDoubleClick = client.shouldInterceptRequest(webView, fakeRequest("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1", headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to pageUrl)))
+        assertNotNull(adDoubleClick)
+        assertEquals(200, adDoubleClick!!.statusCode)
 
-        val ytAdBreakResp = client.shouldInterceptRequest(webView, fakeRequest("https://m.youtube.com/youtubei/v1/player/ad_break", headers = mapOf("Sec-Fetch-Dest" to "empty", "Referer" to watchPage)))
-        assertNotNull(ytAdBreakResp)
-        assertEquals(200, ytAdBreakResp!!.statusCode)
-        assertEquals("application/json", ytAdBreakResp.mimeType)
-
-        val ytVideoAdStream = client.shouldInterceptRequest(webView, fakeRequest("https://rr1---sn-4g5e6n.googlevideo.com/videoplayback?expire=999&oad=1", headers = mapOf("Referer" to watchPage)))
-        assertNotNull(ytVideoAdStream)
-        assertEquals(200, ytVideoAdStream!!.statusCode)
-
-        val ytAdDoubleClick = client.shouldInterceptRequest(webView, fakeRequest("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1", headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to watchPage)))
-        assertNotNull(ytAdDoubleClick)
-        assertEquals(200, ytAdDoubleClick!!.statusCode)
-
-        // 3. Verify YouTubeAdBlocker JS + SystemWebViewEngine Layout JS compatibility fixes
-        val ytAdJs = YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS
-        assertTrue(ytAdJs.contains("mpMutedDuringAd"))
-        assertTrue(ytAdJs.contains("try { delete node[adKey]; } catch (e) {}"))
-        assertTrue(ytAdJs.contains("ytm-in-feed-ad-layout-renderer"))
-
-        val ytLayoutJs = SystemWebViewEngine.buildYouTubeLayoutFixJs()
-        assertTrue("Shorts must not receive home-grid browse class", ytLayoutJs.contains("browson-yt-shorts"))
-        assertTrue("Sound recovery must wait until ad is not showing", ytLayoutJs.contains("!isAdShowing"))
-
-        // 4. Verify non-gesture popup blocking inside WebChromeClient.onCreateWindow
+        // 3. Verify non-gesture popup blocking inside WebChromeClient.onCreateWindow
         val beforePopups = ContentBlockerEngine.state.value.blockedPopupsCount
         val created = chromeClient.onCreateWindow(webView, false, false, Message())
         assertFalse("Unprompted window.open popup must be blocked", created)
         assertEquals(beforePopups + 1, ContentBlockerEngine.state.value.blockedPopupsCount)
 
-        // 5. Verify YouTube HTML5 fullscreen video hides top address bar and notifies MainActivity chrome
+        // 4. Verify HTML5 fullscreen video hides top address bar and notifies chrome
         val fsContainer = FrameLayout(context)
         var callbackHidden = false
         val fakeCallback = WebChromeClient.CustomViewCallback { callbackHidden = true }

@@ -167,6 +167,7 @@ class BrowserViewModel(
     private var historyRepository: HistoryRepository? = null
     private var downloadRepository: DownloadRepository? = null
     private var downloadManager: BrowserDownloadManager? = null
+    private val tabUrlPreviewCache = linkedMapOf<String, LinkedHashMap<String, Bitmap>>()
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -1246,7 +1247,9 @@ class BrowserViewModel(
             }
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
             val closedIds = updatedClosedHistory.map { it.tab.id }.toSet()
-            val prunedPreviews = state.tabPreviews.filterKeys { it in openIds || it in closedIds }
+            val keepIds = openIds + closedIds
+            tabUrlPreviewCache.keys.retainAll(keepIds)
+            val prunedPreviews = state.tabPreviews.filterKeys { it in keepIds }
 
             if (state.isIncognitoMode) {
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
@@ -1368,6 +1371,7 @@ class BrowserViewModel(
     fun clearClosedTabsHistory() {
         _uiState.update { state ->
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
+            tabUrlPreviewCache.keys.retainAll(openIds)
             state.copy(
                 closedTabsHistory = emptyList(),
                 lastClosedTab = null,
@@ -1381,8 +1385,33 @@ class BrowserViewModel(
         state.copy(showClosedTabPopup = false)
     }
 
-    fun updateTabPreview(tabId: String, preview: Bitmap) {
+    fun getCachedTabPreview(tabId: String, pageUrl: String?): Bitmap? {
+        if (tabId.isBlank()) return null
+        val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
+        if (key.isBlank()) return null
+        return tabUrlPreviewCache[tabId]?.get(key)?.takeIf { !it.isRecycled }
+    }
+
+    fun restoreTabPreviewIfCached(tabId: String, pageUrl: String?): Boolean {
+        val cached = getCachedTabPreview(tabId, pageUrl) ?: return false
+        _uiState.update { state ->
+            state.copy(tabPreviews = state.tabPreviews + (tabId to cached))
+        }
+        return true
+    }
+
+    fun updateTabPreview(tabId: String, preview: Bitmap, pageUrl: String? = null) {
         if (tabId.isBlank() || preview.isRecycled) return
+        val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
+        if (key.isNotBlank()) {
+            val perTab = tabUrlPreviewCache.getOrPut(tabId) { LinkedHashMap() }
+            perTab.remove(key)
+            perTab[key] = preview
+            while (perTab.size > 15) {
+                val oldestKey = perTab.keys.firstOrNull() ?: break
+                perTab.remove(oldestKey)
+            }
+        }
         _uiState.update { state ->
             state.copy(tabPreviews = state.tabPreviews + (tabId to preview))
         }
@@ -1684,6 +1713,7 @@ class BrowserViewModel(
     fun clearBrowsingData() {
         WebViewDnsResolver.clearCache()
         com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
+        tabUrlPreviewCache.clear()
         _uiState.update {
             it.copy(
                 historyItems = emptyList(),

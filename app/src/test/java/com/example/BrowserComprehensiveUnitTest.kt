@@ -2,7 +2,6 @@ package com.example
 
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
-import com.example.blocker.YouTubeAdBlocker
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
@@ -115,76 +114,23 @@ class BrowserComprehensiveUnitTest {
     }
 
     @Test
-    fun `youtube layout script prevents thumbnail blur hides ambient cinematics and keeps dark subscribe contrast`() {
-        val ytJs = SystemWebViewEngine.buildYouTubeLayoutFixJs()
-
-        // Must remove ambient blur layers above player & disable filter on video & thumbs
-        assertTrue(ytJs.contains("ytm-cinematic-container-renderer"))
-        assertTrue(ytJs.contains("#cinematics"))
-        assertTrue(ytJs.contains(".watch-ambient-bg"))
-        assertTrue(ytJs.contains("filter: none !important;"))
-        assertTrue(ytJs.contains("z-index: 4 !important;"))
-
-        // Must bound related-items thumbnails tightly without uncontained `related-items img`
-        assertTrue(ytJs.contains("width: 112px !important;"))
-        assertTrue(ytJs.contains("height: 63px !important;"))
-        assertTrue(ytJs.contains("ytm-compact-playlist-renderer"))
-        assertTrue(ytJs.contains("ytm-compact-radio-renderer"))
-        assertFalse(ytJs.contains("html.browson-yt-watch ytm-item-section-renderer[section-identifier=\"related-items\"] img,"))
-
-        // Must fix dark-mode Subscribe button contrast
-        assertTrue(ytJs.contains("browson-yt-dark"))
-        assertTrue(ytJs.contains("detectDarkTheme"))
-        assertTrue(ytJs.contains("ytm-subscribe-button-renderer button"))
-        assertTrue(ytJs.contains("color-scheme: dark !important;"))
-
-        // Ad-blocker script must sanitize ytplayer raw_player_response & Response.prototype.json & restore video visibility
-        val adJs = YouTubeAdBlocker.YOUTUBE_ADBLOCK_JS
-        assertTrue(adJs.contains("raw_player_response"))
-        assertTrue(adJs.contains("Response.prototype.json"))
-        assertTrue(adJs.contains("mp.skipAd"))
-        assertTrue(adJs.contains("video.style.opacity = '1'"))
-
-        // Force-dark fallback JS must skip YouTube and counter-invert media elements
+    fun `force dark fallback and general ad blocking protect content while blocking third party ads`() {
         val darkJs = SystemWebViewEngine.buildForceDarkFallbackJs(true)
-        assertTrue(darkJs.contains("youtube.com"))
+        assertTrue(darkJs.contains("browserbench.org"))
         assertTrue(darkJs.contains("img, video, picture, canvas"))
-    }
 
-    @Test
-    fun `youtube video streaming playback stays unblocked while ad requests and redirects are blocked`() {
-        val watchPage = "https://m.youtube.com/watch?v=9bZkp7q19f0"
-
-        val allowedPlayback = listOf(
-            "https://rr3---sn-4g5ednsd.googlevideo.com/videoplayback?expire=999999&itag=248&mime=video/webm",
-            "https://rr3---sn-4g5ednsd.googlevideo.com/videoplayback?expire=999999&itag=251&mime=audio/webm",
-            "https://i.ytimg.com/vi/9bZkp7q19f0/maxresdefault.jpg",
-            "https://www.youtube.com/s/player/abcdef12/player_ias.vflset/en_US/base.js",
-            "https://m.youtube.com/youtubei/v1/player?prettyPrint=false",
-            "https://m.youtube.com/youtubei/v1/next?prettyPrint=false",
-            "https://m.youtube.com/api/timedtext?v=9bZkp7q19f0&lang=en"
+        val articlePage = "https://news.example.com/article"
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://news.example.com/app.js", articlePage))
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/", articlePage)?.category
         )
-        allowedPlayback.forEach { url ->
-            assertNull("Expected streaming URL allowed: $url", YouTubeAdBlocker.shouldBlockRequest(url, watchPage))
-            assertNull("Expected ContentBlockerEngine allow: $url", ContentBlockerEngine.shouldBlockResource(url, watchPage))
-        }
-
-        val blockedAds = listOf(
-            "https://www.youtube.com/api/stats/ads?ns=yt&el=detailpage",
-            "https://m.youtube.com/get_midroll_info?ei=xyz",
-            "https://www.youtube.com/youtubei/v1/player/ad_break",
-            "https://www.youtube.com/ptracking?video_id=9bZkp7q19f0",
-            "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/",
-            "https://rr1---sn-4g5e6n.googlevideo.com/videoplayback?expire=999&ctier=L&oad=1",
-            "https://static.doubleclick.net/instream/ad_status.js"
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://static.doubleclick.net/instream/ad_status.js", articlePage)?.category
         )
-        blockedAds.forEach { adUrl ->
-            assertEquals(BlockerCategory.ADS, ContentBlockerEngine.shouldBlockResource(adUrl, watchPage)?.category)
-        }
-
-        assertNotNull(YouTubeAdBlocker.shouldBlockNavigation("https://www.googleadservices.com/pagead/aclk?sa=L", watchPage))
-        assertNull(YouTubeAdBlocker.shouldBlockNavigation("https://github.com/android", watchPage))
-        assertTrue(YouTubeAdBlocker.isEssentialNonAdYouTubeRequest("https://rr1---sn-4g5e.googlevideo.com/videoplayback?itag=18", watchPage))
+        assertNotNull(ContentBlockerEngine.shouldBlockNavigation("https://www.googleadservices.com/pagead/aclk?sa=L", articlePage))
+        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://github.com/android", articlePage))
     }
 
     @Test

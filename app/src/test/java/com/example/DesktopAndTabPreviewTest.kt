@@ -450,4 +450,73 @@ class DesktopAndTabPreviewTest {
         assertTrue(id1 in ids)
         assertTrue(id3 in ids)
     }
+
+    @Test
+    fun `blank bitmap detector rejects uniform solid frames and accepts rendered content`() {
+        val solidWhite = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.WHITE)
+        }
+        val solidDark = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.BLACK)
+        }
+        assertTrue(SystemWebViewEngine.isBitmapVisuallyBlank(solidWhite))
+        assertTrue(SystemWebViewEngine.isBitmapVisuallyBlank(solidDark))
+
+        val rendered = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            val c = android.graphics.Canvas(this)
+            val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLUE }
+            c.drawRect(20f, 30f, 180f, 120f, paint)
+        }
+        assertFalse(SystemWebViewEngine.isBitmapVisuallyBlank(rendered))
+    }
+
+    @Test
+    fun `captureTabPreviewBitmap returns null when webview is scrolled past top`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+        webView.layout(0, 0, 400, 700)
+        webView.scrollTo(0, 120)
+
+        val result = SystemWebViewEngine.captureTabPreviewBitmap(
+            webView = webView,
+            maxWidthPx = 200,
+            requireAtTop = true
+        )
+        assertNull(result)
+    }
+
+    @Test
+    fun `viewmodel caches top page previews per url and restores them cleanly on back or forward`() {
+        val viewModel = BrowserViewModel()
+        val tabId = viewModel.uiState.value.activeTabId
+        val bmpA = Bitmap.createBitmap(120, 200, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        val bmpB = Bitmap.createBitmap(120, 200, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.GREEN)
+        }
+
+        // Visit Page A and store its top preview
+        viewModel.updateTabPreview(tabId, bmpA, "https://site-a.com/home#top")
+        assertEquals(bmpA, viewModel.uiState.value.tabPreviews[tabId])
+
+        // Visit Page B and store its top preview
+        viewModel.updateTabPreview(tabId, bmpB, "https://site-b.com/article")
+        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+
+        // Navigate back to Page A (with different #hash fragment): cached top preview must restore
+        val restoredA = viewModel.restoreTabPreviewIfCached(tabId, "https://site-a.com/home#footer")
+        assertTrue(restoredA)
+        assertEquals(bmpA, viewModel.uiState.value.tabPreviews[tabId])
+
+        // Navigate forward to Page B: cached top preview must restore
+        val restoredB = viewModel.restoreTabPreviewIfCached(tabId, "https://site-b.com/article")
+        assertTrue(restoredB)
+        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+
+        // Uncached page returns false and preserves existing preview
+        assertFalse(viewModel.restoreTabPreviewIfCached(tabId, "https://site-c.com"))
+        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+    }
 }

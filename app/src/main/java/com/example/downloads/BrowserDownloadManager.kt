@@ -721,7 +721,7 @@ class BrowserDownloadManager(
         }
     }
 
-    @SuppressLint("MissingPermission")
+    @SuppressLint("MissingPermission", "NotificationPermission")
     fun postProgressNotification(item: DownloadItem) {
         if (!canPostNotifications(appContext)) return
         ensureNotificationChannels(appContext)
@@ -760,7 +760,7 @@ class BrowserDownloadManager(
         }
     }
 
-    @SuppressLint("MissingPermission")
+    @SuppressLint("MissingPermission", "NotificationPermission")
     fun postCompletionNotification(item: DownloadItem) {
         if (!canPostNotifications(appContext)) return
         ensureNotificationChannels(appContext)

@@ -829,7 +829,6 @@ object BuiltInBaselineFilters {
                         "smaato.net"
                     )
                     normalAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
-                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
 
                     listOf(
                         "/pagead/js/adsbygoogle.js",
@@ -899,14 +898,9 @@ object BuiltInBaselineFilters {
                         "acscdn.com"
                     )
                     highAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
                     bucket.addUrlSubstring("/pagead/")
                     bucket.addUrlSubstring("/ads/prebid")
                     bucket.addUrlSubstring("/adserver/")
-                    bucket.addUrlSubstring("/api/stats/ads")
-                    bucket.addUrlSubstring("/get_midroll_info")
-                    bucket.addUrlSubstring("/ptracking")
-                    bucket.addUrlSubstring("/youtubei/v1/player/ad_break")
                 }
 
                 AdBlockerMode.EXTREME -> {
@@ -998,17 +992,11 @@ object BuiltInBaselineFilters {
                         "admaven.com"
                     )
                     extremeAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
-                    bucket.addUrlSubstring("/ad_data_204")
                     bucket.addUrlSubstring("/popunder")
                     bucket.addUrlSubstring("/pagead/")
                     bucket.addUrlSubstring("/ads/prebid")
                     bucket.addUrlSubstring("/adserver/")
                     bucket.addUrlSubstring("/banner_ads/")
-                    bucket.addUrlSubstring("/api/stats/ads")
-                    bucket.addUrlSubstring("/get_midroll_info")
-                    bucket.addUrlSubstring("/ptracking")
-                    bucket.addUrlSubstring("/youtubei/v1/player/ad_break")
                 }
             }
 

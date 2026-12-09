@@ -336,7 +336,6 @@ object ContentBlockerEngine {
         _state.update {
             it.copy(
                 blockedAdsCount = 0,
-                blockedYouTubeAdsCount = 0,
                 blockedTrackersCount = 0,
                 blockedMalwareCount = 0,
                 blockedPopupsCount = 0,
@@ -607,24 +606,6 @@ object ContentBlockerEngine {
         val reqHost = FilterListParser.extractHost(requestUrl)
         if (reqHost.isBlank()) return null
         val pageHost = FilterListParser.extractHost(pageUrl)
-
-        // 0. Always-on dedicated YouTube Ad Blocker (blocks only YouTube ads even if general blockers are OFF)
-        YouTubeAdBlocker.shouldBlockRequest(requestUrl, pageUrl, resourceType)?.let { ytDecision ->
-            val event = buildEvent(reqHost, pageHost, "Ad", BlockerCategory.ADS, ytDecision.matchedRule)
-            _state.update {
-                it.copy(
-                    blockedAdsCount = it.blockedAdsCount + 1,
-                    blockedYouTubeAdsCount = it.blockedYouTubeAdsCount + 1,
-                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
-                )
-            }
-            return ytDecision
-        }
-
-        // Never allow downloaded community filter lists to break core non-ad YouTube playback, artwork, or APIs
-        if (YouTubeAdBlocker.isEssentialNonAdYouTubeRequest(requestUrl, pageUrl)) {
-            return null
-        }
 
         val current = _state.value
         if (!current.anyBlockerEnabled) return null
@@ -949,19 +930,6 @@ object ContentBlockerEngine {
         val reqHost = FilterListParser.extractHost(targetUrl)
         if (reqHost.isBlank()) return null
         val pageHost = FilterListParser.extractHost(currentPageUrl)
-
-        // 0. Always-on YouTube ad navigation blocker
-        YouTubeAdBlocker.shouldBlockNavigation(targetUrl, currentPageUrl)?.let { ytDecision ->
-            val event = buildEvent(reqHost, pageHost, "Ad", BlockerCategory.ADS, ytDecision.matchedRule)
-            _state.update {
-                it.copy(
-                    blockedAdsCount = it.blockedAdsCount + 1,
-                    blockedYouTubeAdsCount = it.blockedYouTubeAdsCount + 1,
-                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
-                )
-            }
-            return ytDecision
-        }
 
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
         val snap = snapshot

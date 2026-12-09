@@ -43,9 +43,9 @@ data class DnsLookupResult(
 
 object WebViewAdBlocker {
     private val AD_HOSTS = hashSetOf(
-        // Google / YouTube / AdSense
+        // Google / AdSense
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "googletagservices.com", "adservice.google.com", "ads.google.com", "ads.youtube.com",
+        "googletagservices.com", "adservice.google.com", "ads.google.com",
         "fundingchoicesmessages.google.com", "adtrafficquality.google",
         // Programmatic & Native Ad Networks (Sarkari Result / News / Blogs)
         "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "pubmatic.com",
@@ -72,7 +72,7 @@ object WebViewAdBlocker {
     )
 
     private val FIRST_PARTY_AD_PATHS = listOf(
-        "/pagead/", "/api/stats/ads", "/get_midroll_info", "/ptracking", "/ad_data_204"
+        "/pagead/"
     )
 
     private val THIRD_PARTY_AD_PATHS = listOf(
@@ -84,7 +84,7 @@ object WebViewAdBlocker {
             if (!document.getElementById('browson-adblock-css')) {
                 var s = document.createElement('style');
                 s.id = 'browson-adblock-css';
-                s.textContent = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"],ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,#player-ads,.ytp-ad-overlay-container{display:none!important;height:0!important;min-height:0!important;}';
+                s.textContent = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"]{display:none!important;height:0!important;min-height:0!important;}';
                 (document.head || document.documentElement).appendChild(s);
             }
         })();

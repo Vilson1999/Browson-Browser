@@ -51,35 +51,16 @@ class BrowserSiteAuditAndDashboardTest {
     }
 
     @Test
-    fun `youtube vegamovies and sarkariresult blocking works across all ad blocker modes and shields`() {
+    fun `vegamovies and sarkariresult blocking works across all ad blocker modes and shields`() {
         // --- NORMAL MODE (EasyList + Trackers + Malware + Popups) ---
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
 
-        // YouTube: watch page & video CDN allowed, 1st-party ads.youtube.com & doubleclick blocked
-        assertNull(
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback",
-                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
-            )
-        )
-        assertNull(
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
-                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
-            )
-        )
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://ads.youtube.com/api/v1/ads.js",
-                pageUrl = "https://www.youtube.com/watch?v=abc"
-            )?.category
-        )
+        // Third-party ad networks blocked on websites
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource(
                 requestUrl = "https://googleads.g.doubleclick.net/pagead/id",
-                pageUrl = "https://m.youtube.com/watch?v=abc"
+                pageUrl = "https://news.example.com/article"
             )?.category
         )
 
@@ -131,36 +112,6 @@ class BrowserSiteAuditAndDashboardTest {
         // --- HIGH MODE (Normal + High across all 4 categories) ---
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
 
-        // YouTube 1st-party midroll / ptracking / player ad_break / api/stats/ads endpoints blocked
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://www.youtube.com/api/stats/ads?adformat=1",
-                pageUrl = "https://www.youtube.com/watch?v=123"
-            )?.category
-        )
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://m.youtube.com/get_midroll_info?v=123",
-                pageUrl = "https://m.youtube.com/watch?v=123"
-            )?.category
-        )
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://www.youtube.com/ptracking?video_id=123",
-                pageUrl = "https://www.youtube.com/watch?v=123"
-            )?.category
-        )
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://www.youtube.com/youtubei/v1/player/ad_break",
-                pageUrl = "https://www.youtube.com/watch?v=123"
-            )?.category
-        )
-
         // SarkariResult uBlock ad networks (MGID, FundingChoices)
         assertEquals(
             BlockerCategory.ADS,
@@ -180,14 +131,7 @@ class BrowserSiteAuditAndDashboardTest {
         // --- EXTREME MODE (uBlock + EasyList + AdGuard) ---
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
 
-        // YouTube ad_data_204 & Vegamovies AdGuard extreme streaming networks
-        assertEquals(
-            BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource(
-                requestUrl = "https://www.youtube.com/ad_data_204?v=1",
-                pageUrl = "https://www.youtube.com/watch?v=1"
-            )?.category
-        )
+        // Vegamovies AdGuard extreme streaming networks
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource(
@@ -230,8 +174,8 @@ class BrowserSiteAuditAndDashboardTest {
             ContentBlockerEngine.shouldBlockMainFrameSecurity("https://phishing.example.invalid/login")?.category
         )
 
-        // Fallback WebViewAdBlocker stays aligned for YouTube, SarkariResult & Vegamovies
-        assertTrue(WebViewAdBlocker.isBlockedRequest("https://ads.youtube.com/pagead.js", "ads.youtube.com", "www.youtube.com"))
+        // Fallback WebViewAdBlocker stays aligned for Google Ads, SarkariResult & Vegamovies
+        assertTrue(WebViewAdBlocker.isBlockedRequest("https://doubleclick.net/pagead.js", "doubleclick.net", "news.example.com"))
         assertTrue(WebViewAdBlocker.isBlockedRequest("https://www.effectivegatecpm.com/x.js", "www.effectivegatecpm.com", "vegamovies.rs"))
         assertTrue(WebViewAdBlocker.isBlockedRequest("https://jsc.mgid.com/a.js", "jsc.mgid.com", "www.sarkariresult.com"))
     }
