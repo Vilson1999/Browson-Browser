@@ -1261,7 +1261,15 @@ fun BrowserScreen(
                                         return true
                                     }
                                     if (latestHttpsOnly && scheme == "http") {
-                                        view?.loadUrl(reqUrl.replaceFirst("http://", "https://"))
+                                        val upgraded = ContentBlockerEngine.stripTrackingQueryParams(
+                                            reqUrl.replaceFirst("http://", "https://")
+                                        )
+                                        view?.loadUrl(upgraded)
+                                        return true
+                                    }
+                                    val cleanedUrl = ContentBlockerEngine.stripTrackingQueryParams(reqUrl)
+                                    if (cleanedUrl != reqUrl) {
+                                        view?.loadUrl(cleanedUrl)
                                         return true
                                     }
                                     return false
@@ -1451,6 +1459,9 @@ fun BrowserScreen(
                                             view?.evaluateJavascript(SystemWebViewEngine.buildYouTubeLayoutFixJs(), null)
                                         }
                                     }
+                                    ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
+                                        view?.evaluateJavascript(cosmeticJs, null)
+                                    }
                                     view?.evaluateJavascript(
                                         SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                         null
@@ -1524,6 +1535,9 @@ fun BrowserScreen(
                                     }
                                     if (latestAdBlock) {
                                         view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
+                                    }
+                                    ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
+                                        view?.evaluateJavascript(cosmeticJs, null)
                                     }
                                     if (latestForceDark) {
                                         view?.evaluateJavascript("document.documentElement.style.filter='invert(0.92) hue-rotate(180deg)';", null)

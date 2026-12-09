@@ -331,7 +331,7 @@ fun PrivacyDashboardScreen(
                             }
 
                             Text(
-                                text = "Active list stack: ${blockerState.adBlockerMode.subtitle}",
+                                text = "Mode profile: ${blockerState.adBlockerMode.subtitle}",
                                 fontSize = 11.sp,
                                 color = appTheme.onSurfaceVariant
                             )

@@ -27,19 +27,29 @@ class ParsedFilterBucket {
     val popupSubstrings: ArrayList<String> = ArrayList()
     val substringRules: ArrayList<SubstringRule> = ArrayList()
     val domainTypeMasks: HashMap<String, Int> = HashMap()
+    val cosmeticGenericSelectors: ArrayList<String> = ArrayList()
+    val cosmeticDomainSelectors: HashMap<String, ArrayList<String>> = HashMap()
+    val trackingQueryParams: HashSet<String> = HashSet()
 
     private val seenUrlSubstrings: HashSet<String> = HashSet()
     private val seenPopupSubstrings: HashSet<String> = HashSet()
     private val seenExceptionSubstrings: HashSet<String> = HashSet()
     private val seenRuleKeys: HashSet<String> = HashSet()
+    private val seenGenericCosmetics: HashSet<String> = HashSet()
 
     var totalRuleCount: Int = 0
         private set
 
     fun mergeFrom(other: ParsedFilterBucket) {
-        allPartyDomains.addAll(other.allPartyDomains)
-        thirdPartyDomains.addAll(other.thirdPartyDomains)
-        popupDomains.addAll(other.popupDomains)
+        other.allPartyDomains.forEach { d ->
+            if (allPartyDomains.size < MAX_DOMAIN_RULES) allPartyDomains.add(d)
+        }
+        other.thirdPartyDomains.forEach { d ->
+            if (thirdPartyDomains.size < MAX_DOMAIN_RULES) thirdPartyDomains.add(d)
+        }
+        other.popupDomains.forEach { d ->
+            if (popupDomains.size < MAX_DOMAIN_RULES) popupDomains.add(d)
+        }
         exceptionDomains.addAll(other.exceptionDomains)
 
         other.domainTypeMasks.forEach { (domain, mask) ->
@@ -74,6 +84,33 @@ class ParsedFilterBucket {
             }
         }
 
+        other.cosmeticGenericSelectors.forEach { sel ->
+            if (cosmeticGenericSelectors.size < MAX_COSMETIC_GENERIC && seenGenericCosmetics.add(sel)) {
+                cosmeticGenericSelectors.add(sel)
+            }
+        }
+
+        other.cosmeticDomainSelectors.forEach { (domain, selectors) ->
+            val list = cosmeticDomainSelectors[domain] ?: if (cosmeticDomainSelectors.size < MAX_COSMETIC_DOMAINS) {
+                ArrayList<String>(4).also { cosmeticDomainSelectors[domain] = it }
+            } else {
+                null
+            }
+            if (list != null) {
+                selectors.forEach { sel ->
+                    if (list.size < MAX_SELECTORS_PER_DOMAIN && sel !in list) {
+                        list.add(sel)
+                    }
+                }
+            }
+        }
+
+        other.trackingQueryParams.forEach { param ->
+            if (trackingQueryParams.size < MAX_TRACKING_PARAMS) {
+                trackingQueryParams.add(param)
+            }
+        }
+
         totalRuleCount += other.totalRuleCount
     }
 
@@ -84,12 +121,10 @@ class ParsedFilterBucket {
         typeMask: Int = BlockerResourceType.MASK_ALL
     ) {
         val clean = normalizeDomain(domain) ?: return
-        if (isPopup) {
-            popupDomains.add(clean)
-        } else if (thirdPartyOnly) {
-            thirdPartyDomains.add(clean)
-        } else {
-            allPartyDomains.add(clean)
+        val added = when {
+            isPopup -> popupDomains.size < MAX_DOMAIN_RULES && popupDomains.add(clean)
+            thirdPartyOnly -> thirdPartyDomains.size < MAX_DOMAIN_RULES && thirdPartyDomains.add(clean)
+            else -> allPartyDomains.size < MAX_DOMAIN_RULES && allPartyDomains.add(clean)
         }
         if (typeMask != BlockerResourceType.MASK_ALL) {
             val existing = domainTypeMasks[clean]
@@ -97,13 +132,14 @@ class ParsedFilterBucket {
         } else {
             domainTypeMasks.remove(clean)
         }
-        totalRuleCount++
+        if (added) totalRuleCount++
     }
 
     fun addExceptionDomain(domain: String) {
         val clean = normalizeDomain(domain) ?: return
-        exceptionDomains.add(clean)
-        totalRuleCount++
+        if (exceptionDomains.add(clean)) {
+            totalRuleCount++
+        }
     }
 
     fun addExceptionSubstring(pattern: String) {
@@ -150,6 +186,70 @@ class ParsedFilterBucket {
                 totalRuleCount++
             }
         }
+    }
+
+    fun addCosmeticSelector(selector: String, domains: List<String> = emptyList()) {
+        val clean = selector.trim()
+        if (!isSafeCssSelector(clean)) return
+        if (domains.isEmpty()) {
+            if (cosmeticGenericSelectors.size < MAX_COSMETIC_GENERIC && seenGenericCosmetics.add(clean)) {
+                cosmeticGenericSelectors.add(clean)
+                totalRuleCount++
+            }
+            return
+        }
+        var anyAdded = false
+        domains.forEach { rawDomain ->
+            if (rawDomain.startsWith("~")) return@forEach
+            val cleanDomain = normalizeDomain(rawDomain) ?: return@forEach
+            val list = cosmeticDomainSelectors[cleanDomain] ?: if (cosmeticDomainSelectors.size < MAX_COSMETIC_DOMAINS) {
+                ArrayList<String>(4).also { cosmeticDomainSelectors[cleanDomain] = it }
+            } else {
+                null
+            }
+            if (list != null && list.size < MAX_SELECTORS_PER_DOMAIN && clean !in list) {
+                list.add(clean)
+                anyAdded = true
+            }
+        }
+        if (anyAdded) totalRuleCount++
+    }
+
+    fun addTrackingQueryParam(rawParam: String) {
+        val clean = rawParam.trim()
+        if (clean.isEmpty() || clean.length > 40) return
+        if (clean.startsWith("/") || clean.startsWith("~")) return
+        if (!SAFE_QUERY_PARAM_REGEX.matches(clean)) return
+        val lower = clean.lowercase(Locale.US)
+        if (lower in PROTECTED_QUERY_PARAMS) return
+        if (trackingQueryParams.size < MAX_TRACKING_PARAMS && trackingQueryParams.add(clean)) {
+            totalRuleCount++
+        }
+    }
+
+    fun cosmeticSelectorsForHost(pageHost: String, limit: Int = 180): List<String> {
+        if (cosmeticGenericSelectors.isEmpty() && cosmeticDomainSelectors.isEmpty()) return emptyList()
+        val result = ArrayList<String>(limit.coerceAtMost(240))
+        val seen = HashSet<String>()
+        if (pageHost.isNotBlank() && cosmeticDomainSelectors.isNotEmpty()) {
+            var current = pageHost.lowercase(Locale.US).removePrefix("www.")
+            while (current.isNotEmpty()) {
+                cosmeticDomainSelectors[current]?.forEach { sel ->
+                    if (result.size < limit && seen.add(sel)) {
+                        result.add(sel)
+                    }
+                }
+                val dotIdx = current.indexOf('.')
+                if (dotIdx < 0 || dotIdx >= current.length - 1) break
+                current = current.substring(dotIdx + 1)
+            }
+        }
+        for (i in 0 until cosmeticGenericSelectors.size) {
+            if (result.size >= limit) break
+            val sel = cosmeticGenericSelectors[i]
+            if (seen.add(sel)) result.add(sel)
+        }
+        return result
     }
 
     fun matches(
@@ -249,7 +349,37 @@ class ParsedFilterBucket {
     }
 
     companion object {
-        private const val MAX_SUBSTRING_RULES = 4000
+        private const val MAX_DOMAIN_RULES = 85_000
+        private const val MAX_SUBSTRING_RULES = 2_500
+        private const val MAX_COSMETIC_GENERIC = 350
+        private const val MAX_COSMETIC_DOMAINS = 600
+        private const val MAX_SELECTORS_PER_DOMAIN = 12
+        private const val MAX_TRACKING_PARAMS = 200
+        private val SAFE_QUERY_PARAM_REGEX = Regex("^[A-Za-z0-9_.-]+$")
+        private val PROTECTED_QUERY_PARAMS = setOf(
+            "v", "t", "list", "index", "q", "query", "search_query", "p", "page", "id",
+            "s", "sort", "tab", "lang", "hl", "gl", "code", "token", "state"
+        )
+
+        private fun isSafeCssSelector(selector: String): Boolean {
+            if (selector.length < 3 || selector.length > 160) return false
+            if (selector.startsWith("+js(") || selector.startsWith("script:")) return false
+            val lower = selector.lowercase(Locale.US)
+            if (lower.contains(":has(") || lower.contains(":has-text(") ||
+                lower.contains(":matches-") || lower.contains(":xpath(") ||
+                lower.contains(":upward(") || lower.contains(":remove(") ||
+                lower.contains(":-abp-") || lower.contains(":style(") ||
+                lower.contains(":nth-ancestor(") || lower.contains(":watch-attr") ||
+                lower.contains("{") || lower.contains("}") ||
+                lower.contains(";") || lower.contains("<") || lower.contains(">")
+            ) {
+                return false
+            }
+            return selector.firstOrNull()?.let { ch ->
+                ch == '.' || ch == '#' || ch == '[' || ch.isLetter()
+            } == true
+        }
+
         private val PUBLIC_SECOND_LEVEL_DOMAINS = setOf(
             "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "org.in", "net.in", "gov.in",
             "nic.in", "ac.in", "edu.in", "com.au", "net.au", "org.au", "gov.au",
@@ -325,15 +455,30 @@ object FilterListParser {
         // Skip Adblock comments and headers
         if (trimmed.startsWith("!") || trimmed.startsWith("[")) return
 
-        // Skip cosmetic / element hiding / scriptlet rules
-        if (trimmed.contains("##") || trimmed.contains("#@#") ||
-            trimmed.contains("#?#") || trimmed.contains("#$#") ||
-            trimmed.contains("#@$#")
+        // Skip WebView-incompatible procedural, scriptlet, and exception cosmetic rules
+        if (trimmed.contains("#@#") || trimmed.contains("#?#") ||
+            trimmed.contains("#$#") || trimmed.contains("#@$#")
         ) {
             return
         }
 
-        // Hosts-file format (e.g., StevenBlack hosts: "0.0.0.0 bad.domain", "127.0.0.1 bad.domain", "::1 bad.domain")
+        // Parse standard CSS element-hiding cosmetic rules (e.g., ##.cookie-banner or site.com##.ad-overlay)
+        val cosmeticIdx = trimmed.indexOf("##")
+        if (cosmeticIdx >= 0) {
+            val domainsPart = trimmed.substring(0, cosmeticIdx).trim()
+            val selectorPart = trimmed.substring(cosmeticIdx + 2).trim()
+            if (selectorPart.isNotEmpty() && !selectorPart.startsWith("+js(")) {
+                val domains = if (domainsPart.isEmpty()) {
+                    emptyList()
+                } else {
+                    domainsPart.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                }
+                bucket.addCosmeticSelector(selectorPart, domains)
+            }
+            return
+        }
+
+        // Hosts-file format (e.g., Peter Lowe / Disconnect / Hosts: "0.0.0.0 bad.domain", "127.0.0.1 bad.domain", "::1 bad.domain")
         if (trimmed.startsWith("0.0.0.0 ") || trimmed.startsWith("127.0.0.1 ") ||
             trimmed.startsWith("0.0.0.0\t") || trimmed.startsWith("127.0.0.1\t") ||
             trimmed.startsWith("::1 ") || trimmed.startsWith("::1\t")
@@ -393,9 +538,24 @@ object FilterListParser {
         val patternPart = (if (dollarIdx >= 0) trimmed.substring(0, dollarIdx) else trimmed)
             .substringBefore('#')
             .trim()
-        val optionsPart = if (dollarIdx >= 0) trimmed.substring(dollarIdx + 1).lowercase(Locale.US) else ""
+        val rawOptionsPart = if (dollarIdx >= 0) trimmed.substring(dollarIdx + 1) else ""
+        val optionsPart = rawOptionsPart.lowercase(Locale.US)
 
-        // Ignore unsupported modifiers or pure cosmetic/csp rules
+        // Extract literal $removeparam=<name> tracking query params for WebView URL Cleaning (AdGuard URL Tracking filters/17.txt)
+        if (optionsPart.contains("removeparam=")) {
+            if (patternPart.isEmpty() || patternPart == "*" || patternPart == "||*" || patternPart == "|http") {
+                rawOptionsPart.split(',').forEach { rawOpt ->
+                    val opt = rawOpt.trim()
+                    if (opt.startsWith("removeparam=", ignoreCase = true)) {
+                        val paramName = opt.substringAfter("=")
+                        bucket.addTrackingQueryParam(paramName)
+                    }
+                }
+            }
+            return
+        }
+
+        // Ignore modifiers unsupported by Android WebView
         if (optionsPart.contains("badfilter") || optionsPart.contains("removeparam") || optionsPart.contains("csp=")) return
 
         var isThirdParty = false
@@ -422,6 +582,7 @@ object FilterListParser {
                         opt.startsWith("method=") || opt.startsWith("denyallow=") ||
                         opt.startsWith("permissions=") ||
                         opt == "empty" || opt == "mp4" ||
+                        opt == "ping" || opt == "websocket" ||
                         opt == "inline-script" || opt == "inline-font" -> {
                         hasUnsupportedModifier = true
                     }
@@ -613,79 +774,104 @@ object BuiltInBaselineFilters {
 
     fun buildBaseline(category: BlockerCategory, adMode: AdBlockerMode = AdBlockerMode.NORMAL): ParsedFilterBucket {
         val bucket = ParsedFilterBucket()
-        val isHighOrAbove = adMode.tierOrder >= AdBlockerMode.HIGH.tierOrder
-        val isExtreme = adMode.tierOrder >= AdBlockerMode.EXTREME.tierOrder
 
         when (category) {
-            BlockerCategory.ADS -> {
-                // NORMAL: EasyList core baseline
-                val normalAdDomains = listOf(
-                    "doubleclick.net",
-                    "googlesyndication.com",
-                    "googleadservices.com",
-                    "googletagservices.com",
-                    "adservice.google.com",
-                    "ads.google.com",
-                    "pagead2.googlesyndication.com",
-                    "tpc.googlesyndication.com",
-                    "ads.yahoo.com",
-                    "adnxs.com",
-                    "adsrvr.org",
-                    "advertising.com",
-                    "pubmatic.com",
-                    "rubiconproject.com",
-                    "openx.net",
-                    "indexww.com",
-                    "criteo.com",
-                    "criteo.net",
-                    "outbrain.com",
-                    "taboola.com",
-                    "amazon-adsystem.com",
-                    "media.net",
-                    "mopub.com",
-                    "unityads.unity3d.com",
-                    "applovin.com",
-                    "admob.com",
-                    "ads-twitter.com",
-                    "ads.linkedin.com",
-                    "ads.tiktok.com",
-                    "adcolony.com",
-                    "adform.net",
-                    "adroll.com",
-                    "moatads.com",
-                    "serving-sys.com",
-                    "2mdn.net",
-                    "bidvertiser.com",
-                    "buysellads.com",
-                    "carbonads.com",
-                    "chartboost.com",
-                    "inmobi.com",
-                    "vungle.com",
-                    "tapjoy.com",
-                    "zemanta.com",
-                    "kargo.com",
-                    "33across.com",
-                    "mediamath.com",
-                    "smaato.net"
-                )
-                normalAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
-                bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
-
-                val normalAdPaths = listOf(
-                    "/pagead/js/adsbygoogle.js",
-                    "/pagead/show_ads.js",
-                    "/adserver/",
-                    "/banner_ads/"
-                )
-                normalAdPaths.forEach {
-                    bucket.addStructuredSubstringRule(
-                        SubstringRule(pattern = it, thirdPartyOnly = true)
+            BlockerCategory.ADS -> when (adMode) {
+                AdBlockerMode.NORMAL -> {
+                    // Normal (Lite): Peter Lowe's Ad & Tracking List + AdGuard Mobile Ads ONLY
+                    val normalAdDomains = listOf(
+                        "doubleclick.net",
+                        "googlesyndication.com",
+                        "googleadservices.com",
+                        "googletagservices.com",
+                        "adservice.google.com",
+                        "ads.google.com",
+                        "pagead2.googlesyndication.com",
+                        "tpc.googlesyndication.com",
+                        "ads.yahoo.com",
+                        "adnxs.com",
+                        "adsrvr.org",
+                        "advertising.com",
+                        "pubmatic.com",
+                        "rubiconproject.com",
+                        "openx.net",
+                        "indexww.com",
+                        "criteo.com",
+                        "criteo.net",
+                        "outbrain.com",
+                        "taboola.com",
+                        "amazon-adsystem.com",
+                        "media.net",
+                        "mopub.com",
+                        "unityads.unity3d.com",
+                        "applovin.com",
+                        "admob.com",
+                        "ads-twitter.com",
+                        "ads.linkedin.com",
+                        "ads.tiktok.com",
+                        "adcolony.com",
+                        "adform.net",
+                        "adroll.com",
+                        "moatads.com",
+                        "serving-sys.com",
+                        "2mdn.net",
+                        "bidvertiser.com",
+                        "buysellads.com",
+                        "carbonads.com",
+                        "chartboost.com",
+                        "inmobi.com",
+                        "vungle.com",
+                        "tapjoy.com",
+                        "zemanta.com",
+                        "kargo.com",
+                        "33across.com",
+                        "mediamath.com",
+                        "smaato.net"
                     )
+                    normalAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
+
+                    listOf(
+                        "/pagead/js/adsbygoogle.js",
+                        "/pagead/show_ads.js",
+                        "/adserver/",
+                        "/banner_ads/"
+                    ).forEach {
+                        bucket.addStructuredSubstringRule(
+                            SubstringRule(pattern = it, thirdPartyOnly = true)
+                        )
+                    }
                 }
 
-                // HIGH (cumulative: Normal + High): AdGuard Base Filter baseline
-                if (isHighOrAbove) {
+                AdBlockerMode.HIGH -> {
+                    // High (Balanced): EasyList + AdGuard Mobile Ads ONLY
                     val highAdDomains = listOf(
+                        "doubleclick.net",
+                        "googlesyndication.com",
+                        "googleadservices.com",
+                        "googletagservices.com",
+                        "adservice.google.com",
+                        "ads.google.com",
+                        "pagead2.googlesyndication.com",
+                        "tpc.googlesyndication.com",
+                        "adnxs.com",
+                        "adsrvr.org",
+                        "pubmatic.com",
+                        "rubiconproject.com",
+                        "openx.net",
+                        "criteo.com",
+                        "outbrain.com",
+                        "taboola.com",
+                        "amazon-adsystem.com",
+                        "media.net",
+                        "adform.net",
+                        "moatads.com",
+                        "2mdn.net",
+                        "unityads.unity3d.com",
+                        "applovin.com",
+                        "admob.com",
+                        "inmobi.com",
+                        "vungle.com",
                         "mgid.com",
                         "revcontent.com",
                         "zergnet.com",
@@ -702,6 +888,7 @@ object BuiltInBaselineFilters {
                         "acscdn.com"
                     )
                     highAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
                     bucket.addUrlSubstring("/pagead/")
                     bucket.addUrlSubstring("/ads/prebid")
                     bucket.addUrlSubstring("/api/stats/ads")
@@ -710,9 +897,35 @@ object BuiltInBaselineFilters {
                     bucket.addUrlSubstring("/youtubei/v1/player/ad_break")
                 }
 
-                // EXTREME (cumulative: Normal + High + Extreme): AdGuard Mobile Ads baseline
-                if (isExtreme) {
+                AdBlockerMode.EXTREME -> {
+                    // Extreme (Heavy-Lite): AdGuard Base (filters/2.txt) + AdGuard Mobile Ads ONLY
                     val extremeAdDomains = listOf(
+                        "doubleclick.net",
+                        "googlesyndication.com",
+                        "googleadservices.com",
+                        "googletagservices.com",
+                        "adservice.google.com",
+                        "ads.google.com",
+                        "pagead2.googlesyndication.com",
+                        "tpc.googlesyndication.com",
+                        "adnxs.com",
+                        "adsrvr.org",
+                        "pubmatic.com",
+                        "rubiconproject.com",
+                        "openx.net",
+                        "criteo.com",
+                        "outbrain.com",
+                        "taboola.com",
+                        "amazon-adsystem.com",
+                        "media.net",
+                        "adform.net",
+                        "moatads.com",
+                        "2mdn.net",
+                        "unityads.unity3d.com",
+                        "applovin.com",
+                        "admob.com",
+                        "inmobi.com",
+                        "vungle.com",
                         "indexexchange.com",
                         "spotxchange.com",
                         "teads.tv",
@@ -740,42 +953,53 @@ object BuiltInBaselineFilters {
                         "admaven.com"
                     )
                     extremeAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
                     bucket.addUrlSubstring("/ad_data_204")
                     bucket.addUrlSubstring("/popunder")
                 }
             }
 
-            BlockerCategory.TRACKERS -> {
-                // NORMAL: Peter Lowe's Ad & Tracking Server List baseline
-                val normalTrackerDomains = listOf(
-                    "google-analytics.com",
-                    "googletagmanager.com",
-                    "connect.facebook.net",
-                    "pixel.facebook.com",
-                    "analytics.twitter.com",
-                    "analytics.tiktok.com",
-                    "bat.bing.com",
-                    "snap.licdn.com",
-                    "sc-static.net",
-                    "chartbeat.com",
-                    "histats.com",
-                    "whos.amung.us",
-                    "flurry.com"
-                )
-                normalTrackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
-                listOf("/gtag/js", "/analytics.js").forEach {
-                    bucket.addStructuredSubstringRule(
-                        SubstringRule(
-                            pattern = it,
-                            thirdPartyOnly = true,
-                            typeMask = BlockerResourceType.SCRIPT.mask or BlockerResourceType.XHR.mask
-                        )
+            BlockerCategory.TRACKERS -> when (adMode) {
+                AdBlockerMode.NORMAL -> {
+                    // Normal (Lite): Covered by Peter Lowe's Ad & Tracking Server List ONLY
+                    val normalTrackerDomains = listOf(
+                        "google-analytics.com",
+                        "googletagmanager.com",
+                        "connect.facebook.net",
+                        "pixel.facebook.com",
+                        "analytics.twitter.com",
+                        "analytics.tiktok.com",
+                        "bat.bing.com",
+                        "snap.licdn.com",
+                        "sc-static.net",
+                        "chartbeat.com",
+                        "histats.com",
+                        "whos.amung.us",
+                        "flurry.com"
                     )
+                    normalTrackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                    listOf("/gtag/js", "/analytics.js").forEach {
+                        bucket.addStructuredSubstringRule(
+                            SubstringRule(
+                                pattern = it,
+                                thirdPartyOnly = true,
+                                typeMask = BlockerResourceType.SCRIPT.mask or BlockerResourceType.XHR.mask
+                            )
+                        )
+                    }
                 }
 
-                // HIGH (cumulative: Normal + High): EasyPrivacy baseline
-                if (isHighOrAbove) {
-                    val highTrackerDomains = listOf(
+                AdBlockerMode.HIGH, AdBlockerMode.EXTREME -> {
+                    // High & Extreme: EasyPrivacy ONLY (no Peter Lowe-only or Disconnect.me overlap)
+                    val easyPrivacyDomains = listOf(
+                        "google-analytics.com",
+                        "googletagmanager.com",
+                        "connect.facebook.net",
+                        "pixel.facebook.com",
+                        "analytics.twitter.com",
+                        "analytics.tiktok.com",
+                        "bat.bing.com",
+                        "snap.licdn.com",
                         "scorecardresearch.com",
                         "quantserve.com",
                         "hotjar.com",
@@ -792,23 +1016,7 @@ object BuiltInBaselineFilters {
                         "fullstory.com",
                         "mouseflow.com",
                         "luckyorange.com",
-                        "crazyegg.com"
-                    )
-                    highTrackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
-                    listOf("/fbevents.js", "/uwt.js").forEach {
-                        bucket.addStructuredSubstringRule(
-                            SubstringRule(
-                                pattern = it,
-                                thirdPartyOnly = true,
-                                typeMask = BlockerResourceType.SCRIPT.mask or BlockerResourceType.XHR.mask
-                            )
-                        )
-                    }
-                }
-
-                // EXTREME (cumulative: Normal + High + Extreme): Disconnect.me Privacy List baseline
-                if (isExtreme) {
-                    val extremeTrackerDomains = listOf(
+                        "crazyegg.com",
                         "krxd.net",
                         "bluekai.com",
                         "adsymptotic.com",
@@ -826,27 +1034,61 @@ object BuiltInBaselineFilters {
                         "doubleverify.com",
                         "adsafeprotected.com"
                     )
-                    extremeTrackerDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                    easyPrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                    listOf("/gtag/js", "/analytics.js", "/fbevents.js", "/uwt.js").forEach {
+                        bucket.addStructuredSubstringRule(
+                            SubstringRule(
+                                pattern = it,
+                                thirdPartyOnly = true,
+                                typeMask = BlockerResourceType.SCRIPT.mask or BlockerResourceType.XHR.mask
+                            )
+                        )
+                    }
                 }
             }
 
-            BlockerCategory.MALWARE -> {
-                // NORMAL: AdGuard URL Tracking Protection + critical security baseline
-                val normalPrivacyDomains = listOf(
-                    "malware-check.disconnect.me",
-                    "phishing.example.invalid",
-                    "testmalware.example.invalid",
-                    "awstrack.me",
-                    "l.facebook.com",
-                    "lm.facebook.com"
-                )
-                normalPrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                bucket.addUrlSubstring("utm_source=")
-                bucket.addUrlSubstring("fbclid=")
+            BlockerCategory.MALWARE -> when (adMode) {
+                AdBlockerMode.NORMAL -> {
+                    // Normal (Lite): Disconnect.me Privacy ONLY
+                    val normalPrivacyDomains = listOf(
+                        "malware-check.disconnect.me",
+                        "phishing.example.invalid",
+                        "testmalware.example.invalid",
+                        "awstrack.me",
+                        "l.facebook.com",
+                        "lm.facebook.com"
+                    )
+                    normalPrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                }
 
-                // HIGH (cumulative: Normal + High): Steven Black's Unified Hosts baseline
-                if (isHighOrAbove) {
-                    val highPrivacyDomains = listOf(
+                AdBlockerMode.HIGH -> {
+                    // High (Balanced): AdGuard URL Tracking (filters/17.txt) ONLY
+                    val highUrlTrackingDomains = listOf(
+                        "awstrack.me",
+                        "l.facebook.com",
+                        "lm.facebook.com",
+                        "click.linksynergy.com",
+                        "go.redirectingat.com",
+                        "phishing.example.invalid",
+                        "testmalware.example.invalid"
+                    )
+                    highUrlTrackingDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    listOf(
+                        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid"
+                    ).forEach { bucket.addTrackingQueryParam(it) }
+                }
+
+                AdBlockerMode.EXTREME -> {
+                    // Extreme (Heavy-Lite): AdGuard URL Tracking (filters/17.txt) + AdGuard Malware (filters/4.txt) ONLY
+                    val extremePrivacyAndMalwareDomains = listOf(
+                        "awstrack.me",
+                        "l.facebook.com",
+                        "lm.facebook.com",
+                        "click.linksynergy.com",
+                        "go.redirectingat.com",
+                        "phishing.example.invalid",
+                        "testmalware.example.invalid",
                         "coinhive.com",
                         "coin-hive.com",
                         "authedmine.com",
@@ -854,14 +1096,7 @@ object BuiltInBaselineFilters {
                         "cryptoloot.pro",
                         "browsermine.com",
                         "ppoi.org",
-                        "statdynamic.com"
-                    )
-                    highPrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                }
-
-                // EXTREME (cumulative: Normal + High + Extreme): Malware Domain Blocklist baseline
-                if (isExtreme) {
-                    val extremePrivacyDomains = listOf(
+                        "statdynamic.com",
                         "jsecoin.com",
                         "minero.cc",
                         "webminepool.com",
@@ -873,30 +1108,39 @@ object BuiltInBaselineFilters {
                         "moneroocean.stream",
                         "coinnebula.com"
                     )
-                    extremePrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    extremePrivacyAndMalwareDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
+                    listOf(
+                        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid"
+                    ).forEach { bucket.addTrackingQueryParam(it) }
                     bucket.addUrlSubstring("/coinhive.min.js")
                     bucket.addUrlSubstring("/cryptonight.wasm")
                 }
             }
 
-            BlockerCategory.POPUPS -> {
-                // NORMAL: Fanboy's Annoyance baseline
-                val normalPopupDomains = listOf(
-                    "popads.net",
-                    "popcash.net",
-                    "propellerads.com",
-                    "adcash.com",
-                    "adsterra.com",
-                    "exoclick.com"
-                )
-                normalPopupDomains.forEach {
-                    bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
-                    bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
+            BlockerCategory.POPUPS -> when (adMode) {
+                AdBlockerMode.NORMAL -> {
+                    // Normal (Lite): Relies on WebView popup blocker + minimal popup redirect domains (no cosmetic CSS)
+                    val normalPopupDomains = listOf(
+                        "popads.net",
+                        "popcash.net",
+                        "propellerads.com",
+                        "adcash.com",
+                        "adsterra.com",
+                        "exoclick.com"
+                    )
+                    normalPopupDomains.forEach {
+                        bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
+                        bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
+                    }
                 }
 
-                // HIGH (cumulative: Normal + High): uBlock Annoyances baseline
-                if (isHighOrAbove) {
+                AdBlockerMode.HIGH -> {
+                    // High (Balanced): uBlock Annoyances (CSS-injected) ONLY
                     val highPopupDomains = listOf(
+                        "popads.net",
+                        "propellerads.com",
+                        "adsterra.com",
                         "juicyads.com",
                         "clickadu.com",
                         "hilltopads.net",
@@ -908,11 +1152,22 @@ object BuiltInBaselineFilters {
                         bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
                         bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
                     }
+                    listOf(
+                        ".cookie-banner",
+                        "#cookie-banner",
+                        ".cookie-consent",
+                        "#onetrust-consent-sdk",
+                        ".fc-consent-root",
+                        ".qc-cmp2-container"
+                    ).forEach { bucket.addCosmeticSelector(it) }
                 }
 
-                // EXTREME (cumulative: Normal + High + Extreme): uBlock Origin Main Filter List baseline
-                if (isExtreme) {
+                AdBlockerMode.EXTREME -> {
+                    // Extreme (Heavy-Lite): Fanboy's Annoyance List ONLY
                     val extremePopupDomains = listOf(
+                        "popads.net",
+                        "propellerads.com",
+                        "adsterra.com",
                         "propellerpops.com",
                         "popunderjs.com",
                         "onclickalgo.com",
@@ -924,6 +1179,14 @@ object BuiltInBaselineFilters {
                         bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
                         bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
                     }
+                    listOf(
+                        ".newsletter-popup",
+                        ".app-install-banner",
+                        ".smartbanner",
+                        ".sticky-bottom-ad",
+                        ".cookie-notice",
+                        "#gdpr-banner"
+                    ).forEach { bucket.addCosmeticSelector(it) }
                 }
             }
         }

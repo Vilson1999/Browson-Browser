@@ -39,9 +39,9 @@ private data class CachedParsedFile(
 
 private data class ActiveBucketsSnapshot(
     val adsBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL),
-    val trackerBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS),
-    val malwareBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE),
-    val popupBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS)
+    val trackerBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL),
+    val malwareBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL),
+    val popupBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
 )
 
 object ContentBlockerEngine {
@@ -154,7 +154,7 @@ object ContentBlockerEngine {
                 malwareBlockerEnabled = p.getBoolean(KEY_MALWARE_ENABLED, true),
                 popupBlockerEnabled = p.getBoolean(KEY_POPUP_ENABLED, true),
                 autoUpdateFilters = p.getBoolean(KEY_AUTO_UPDATE, true),
-                useAllFilterLists = p.getBoolean(KEY_USE_ALL_FILTERS, false),
+                useAllFilterLists = false,
                 lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L),
                 customFilterLists = savedCustomLists
             )
@@ -219,13 +219,10 @@ object ContentBlockerEngine {
         }
     }
 
-    fun setUseAllFilterLists(enabled: Boolean) {
-        prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, enabled)?.apply()
-        _state.update { it.copy(useAllFilterLists = enabled) }
+    fun setUseAllFilterLists(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, false)?.apply()
+        _state.update { it.copy(useAllFilterLists = false) }
         scheduleReload()
-        if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
-            scope.launch { syncMissingActiveSources() }
-        }
     }
 
     fun importCustomFilterList(
@@ -774,6 +771,119 @@ object ContentBlockerEngine {
         )
     }
 
+    /**
+     * Strips tracking query parameters (e.g. from AdGuard URL Tracking filters/17.txt)
+     * on HTTP/HTTPS navigations when Privacy Protection is active, preserving playback & auth flows.
+     */
+    fun stripTrackingQueryParams(url: String): String {
+        if (url.isBlank() || !_state.value.malwareBlockerEnabled) return url
+        val qIdx = url.indexOf('?')
+        if (qIdx < 0) return url
+        val lower = url.lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return url
+
+        val paramsToStrip = snapshot.malwareBucket.trackingQueryParams
+        if (paramsToStrip.isEmpty()) return url
+
+        val host = FilterListParser.extractHost(url)
+        if (host == "accounts.google.com" || host.startsWith("auth.") || host.startsWith("login.") || host.contains("oauth")) {
+            return url
+        }
+
+        val base = url.substring(0, qIdx)
+        val afterQ = url.substring(qIdx + 1)
+        val hashIdx = afterQ.indexOf('#')
+        val query = if (hashIdx >= 0) afterQ.substring(0, hashIdx) else afterQ
+        val fragment = if (hashIdx >= 0) afterQ.substring(hashIdx) else ""
+        if (query.isEmpty()) return url
+
+        val parts = query.split('&')
+        val kept = ArrayList<String>(parts.size)
+        val strippedNames = ArrayList<String>(2)
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            val eqIdx = part.indexOf('=')
+            val key = (if (eqIdx >= 0) part.substring(0, eqIdx) else part)
+            val keyLower = key.lowercase(Locale.US)
+            if (key in paramsToStrip || keyLower in paramsToStrip) {
+                strippedNames.add(keyLower)
+            } else {
+                kept.add(part)
+            }
+        }
+        if (strippedNames.isEmpty()) return url
+
+        val event = buildEvent(
+            host = host.ifBlank { "url-tracking" },
+            pageHost = host,
+            categoryLabel = "Privacy",
+            category = BlockerCategory.MALWARE,
+            matchedRule = "removeparam=${strippedNames.first()}"
+        )
+        _state.update {
+            it.copy(
+                blockedMalwareCount = it.blockedMalwareCount + 1,
+                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+            )
+        }
+
+        return buildString(url.length) {
+            append(base)
+            if (kept.isNotEmpty()) {
+                append('?')
+                append(kept.joinToString("&"))
+            }
+            append(fragment)
+        }
+    }
+
+    /**
+     * Builds a compact CSS-injection script for Android WebView using parsed element-hiding selectors
+     * from uBlock Annoyances (High mode), Fanboy's Annoyance List (Extreme mode), and active ad lists.
+     */
+    fun buildCosmeticFilterJs(pageUrl: String): String? {
+        val current = _state.value
+        if (!current.popupBlockerEnabled && !current.adBlockerEnabled) return null
+        val pageHost = FilterListParser.extractHost(pageUrl)
+        val snap = snapshot
+
+        val selectors = ArrayList<String>(200)
+        val seen = HashSet<String>()
+
+        if (current.popupBlockerEnabled) {
+            snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = 140).forEach { sel ->
+                if (selectors.size < 200 && seen.add(sel)) {
+                    selectors.add(sel)
+                }
+            }
+        }
+        if (current.adBlockerEnabled) {
+            snap.adsBucket.cosmeticSelectorsForHost(pageHost, limit = 80).forEach { sel ->
+                if (selectors.size < 200 && seen.add(sel)) {
+                    selectors.add(sel)
+                }
+            }
+        }
+        if (selectors.isEmpty()) return null
+
+        val cssText = selectors.joinToString(",") + "{display:none!important;height:0!important;min-height:0!important;}"
+        val quotedCss = JSONObject.quote(cssText)
+        return """
+            (function() {
+                var css = $quotedCss;
+                var style = document.getElementById('browson-cosmetic-css');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'browson-cosmetic-css';
+                    (document.head || document.documentElement).appendChild(style);
+                }
+                if (style.textContent !== css) {
+                    style.textContent = css;
+                }
+            })();
+        """.trimIndent()
+    }
+
     fun buildDnsBlockedHtmlResponse(host: String, providerLabel: String): WebResourceResponse {
         val safeHost = host.replace("<", "").replace(">", "")
         val safeProvider = providerLabel.replace("<", "").replace(">", "")
@@ -904,11 +1014,24 @@ object ContentBlockerEngine {
         return active.any { !cacheFileForUrl(dir, it.url).exists() }
     }
 
+    private fun applyBaselineSnapshotSync() {
+        synchronized(reloadLock) {
+            val effectiveMode = _state.value.adBlockerMode
+            snapshot = ActiveBucketsSnapshot(
+                adsBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, effectiveMode),
+                trackerBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, effectiveMode),
+                malwareBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, effectiveMode),
+                popupBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, effectiveMode)
+            )
+        }
+    }
+
     private fun scheduleReload(preferSync: Boolean = filtersDir == null) {
         if (preferSync) {
             reloadFromCache()
             return
         }
+        applyBaselineSnapshotSync()
         synchronized(reloadTriggerLock) {
             reloadPending.set(true)
             val currentJob = activeReloadJob
@@ -958,7 +1081,7 @@ object ContentBlockerEngine {
         val dir = filtersDir
         val p = prefs
 
-        val effectiveMode = if (s.useAllFilterLists) AdBlockerMode.EXTREME else s.adBlockerMode
+        val effectiveMode = s.adBlockerMode
         val adsBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, effectiveMode)
         val trackerBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, effectiveMode)
         val malwareBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, effectiveMode)

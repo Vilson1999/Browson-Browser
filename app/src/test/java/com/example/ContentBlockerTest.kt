@@ -38,81 +38,72 @@ class ContentBlockerTest {
 
     @Test
     fun `verify exact filter list URLs match requirements`() {
-        val normalUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL).map { it.url }
+        // Normal (Lite): Peter Lowe + AdGuard Mobile Ads + Disconnect.me Privacy (no duplicate Peter Lowe; Popups use WebView)
         assertEquals(
-            listOf("https://easylist.to/easylist/easylist.txt"),
-            normalUrls
+            listOf(BlockerFilterCatalog.URL_PETER_LOWE, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL).map { it.url }
+        )
+        assertEquals(
+            emptyList<String>(),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.NORMAL).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_DISCONNECT_TRACKING),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.NORMAL).map { it.url }
         )
 
-        val highUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
+        // High (Balanced): EasyList + AdGuard Mobile Ads + uBlock Annoyances + EasyPrivacy + AdGuard URL Tracking
         assertEquals(
-            listOf(
-                "https://easylist.to/easylist/easylist.txt",
-                "https://filters.adtidy.org/extension/chromium/filters/2.txt"
-            ),
-            highUrls
+            listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_UBLOCK_ANNOYANCES),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.HIGH).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_EASYPRIVACY),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.HIGH).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.HIGH).map { it.url }
         )
 
-        val extremeUrls = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
+        // Extreme (Heavy-Lite): AdGuard Base + AdGuard Mobile Ads + Fanboy's Annoyance + EasyPrivacy + URL Tracking + AdGuard Malware
         assertEquals(
-            listOf(
-                "https://easylist.to/easylist/easylist.txt",
-                "https://filters.adtidy.org/extension/chromium/filters/2.txt",
-                "https://filters.adtidy.org/extension/ublock/filters/11.txt"
-            ),
-            extremeUrls
+            listOf(BlockerFilterCatalog.URL_ADGUARD_EXTREME_2, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_FANBOY_ANNOYANCE),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.EXTREME).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_EASYPRIVACY),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.EXTREME).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17, BlockerFilterCatalog.URL_ADGUARD_MALWARE_4),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.EXTREME).map { it.url }
         )
 
-        val trackerUrls = BlockerFilterCatalog.TRACKER_SOURCES.map { it.url }
-        assertEquals(
-            listOf(
-                "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
-                "https://easylist.to/easylist/easyprivacy.txt",
-                "https://s3.amazonaws.com/lists.disconnect.me/simple_tracking.txt"
-            ),
-            trackerUrls
-        )
+        // Non-duplicative active source counts per mode: Normal=3, High=5, Extreme=6
+        val normalActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true)
+        assertEquals(3, normalActive.size)
+        assertEquals(normalActive.size, normalActive.distinctBy { it.url }.size)
 
-        val malwareUrls = BlockerFilterCatalog.MALWARE_SOURCES.map { it.url }
-        assertEquals(
-            listOf(
-                "https://filters.adtidy.org/extension/ublock/filters/17.txt",
-                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-                "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt"
-            ),
-            malwareUrls
-        )
+        val highActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true)
+        assertEquals(5, highActive.size)
+        assertEquals(highActive.size, highActive.distinctBy { it.url }.size)
 
-        val popupUrls = BlockerFilterCatalog.POPUP_SOURCES.map { it.url }
-        assertEquals(
-            listOf(
-                "https://easylist.to/easylist/fanboy-annoyance.txt",
-                "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
-                "https://ublockorigin.github.io/uAssets/filters/filters.txt"
-            ),
-            popupUrls
-        )
+        val extremeActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.EXTREME, true, true, true)
+        assertEquals(6, extremeActive.size)
+        assertEquals(extremeActive.size, extremeActive.distinctBy { it.url }.size)
 
-        // Cumulative mode checks across all 4 categories: Normal=4, High=8, Extreme=12
-        assertEquals(
-            4,
-            BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true).distinctBy { it.url }.size
-        )
-        assertEquals(
-            8,
-            BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true).distinctBy { it.url }.size
-        )
-
-        // All-lists mode / Extreme mode includes all 12 unique catalog sources together
-        val allActive = BlockerFilterCatalog.activeSources(
-            adBlockerEnabled = true,
-            adBlockerMode = AdBlockerMode.NORMAL,
-            trackerEnabled = true,
-            malwareEnabled = true,
-            popupEnabled = true,
-            useAllFilterLists = true
-        )
-        assertEquals(12, allActive.distinctBy { it.url }.size)
+        // Desktop-only heavy/redundant lists removed for Android WebView
+        val allUrls = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { it.url }
+        assertTrue(allUrls.none { it.contains("StevenBlack") || it.endsWith("/filters/filters.txt") })
     }
 
     @Test
@@ -277,30 +268,36 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.POPUPS, popupHit?.category)
 
-        // 5. High mode (Normal + High across all 4 categories) & Extreme mode (Normal + High + Extreme across all 4 categories)
+        // 5. High mode uses ONLY High mode lists; Extreme mode uses ONLY Extreme mode lists (no cross-mode overlap)
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com")?.category
         )
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://ads.mopub.com/ad.js", "https://news.example.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.TRACKERS,
             ContentBlockerEngine.shouldBlockResource("https://sb.scorecardresearch.com/beacon.js", "https://news.example.com")?.category
         )
         assertEquals(
             BlockerCategory.MALWARE,
-            ContentBlockerEngine.shouldBlockNavigation("https://coinhive.com/lib/miner.js", "https://news.example.com")?.category
+            ContentBlockerEngine.shouldBlockNavigation("https://click.linksynergy.com/fs-bin/click", "https://news.example.com")?.category
         )
+        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://coinhive.com/lib/miner.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.POPUPS,
             ContentBlockerEngine.shouldBlockNavigation("https://juicyads.com/go/1", "https://news.example.com")?.category
         )
+        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://propellerpops.com/go/1", "https://news.example.com"))
 
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com")?.category
         )
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://ads.mopub.com/ad.js", "https://news.example.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.TRACKERS,
             ContentBlockerEngine.shouldBlockResource("https://beacon.krxd.net/optout_check", "https://news.example.com")?.category
@@ -313,6 +310,7 @@ class ContentBlockerTest {
             BlockerCategory.POPUPS,
             ContentBlockerEngine.shouldBlockNavigation("https://propellerpops.com/go/1", "https://news.example.com")?.category
         )
+        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://juicyads.com/go/1", "https://news.example.com"))
 
         // 6. Disabling ad blocker stops ad blocking while keeping trackers active
         ContentBlockerEngine.setAdBlockerEnabled(false)
@@ -438,6 +436,60 @@ class ContentBlockerTest {
         assertEquals(false, state.trackerBlockerEnabled)
         assertEquals(false, state.popupBlockerEnabled)
         assertTrue(!state.syncStatusMessage.contains("rules"))
+
+        ContentBlockerEngine.resetToDefaults()
+    }
+
+    @Test
+    fun `webview parser supports css cosmetic rules, removeparam stripping, and drops scriptlets`() {
+        val rules = """
+            ! Annoyance CSS rules
+            ##.cookie-banner
+            example.org##.popup-modal
+            ! Unsupported desktop scriptlets & extended selectors must be ignored
+            example.org##+js(set-constant.js, foo, false)
+            example.org##div:has(.promo)
+            example.org#$#.ad { display: none; }
+            ! AdGuard URL Tracking removeparam rules
+            *${'$'}removeparam=utm_source
+            *${'$'}removeparam=fbclid
+            *${'$'}removeparam=/^_ga_.*/
+        """.trimIndent()
+
+        val parsed = FilterListParser.parseText(rules)
+        val selectorsForExample = parsed.cosmeticSelectorsForHost("news.example.org")
+        assertTrue(selectorsForExample.contains(".cookie-banner"))
+        assertTrue(selectorsForExample.contains(".popup-modal"))
+        assertTrue(selectorsForExample.none { it.contains("+js") || it.contains(":has(") })
+
+        assertTrue(parsed.trackingQueryParams.contains("utm_source"))
+        assertTrue(parsed.trackingQueryParams.contains("fbclid"))
+        assertTrue(parsed.trackingQueryParams.none { it.startsWith("/") })
+
+        ContentBlockerEngine.resetToDefaults()
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        assertNull(ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/"))
+        assertEquals(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share",
+            ContentBlockerEngine.stripTrackingQueryParams("https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share")
+        )
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        val highCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
+        assertNotNull(highCosmeticJs)
+        assertTrue(highCosmeticJs!!.contains("#onetrust-consent-sdk"))
+        assertTrue(!highCosmeticJs.contains(".newsletter-popup"))
+
+        val cleaned = ContentBlockerEngine.stripTrackingQueryParams(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share&fbclid=12345"
+        )
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", cleaned)
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        val extremeCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
+        assertNotNull(extremeCosmeticJs)
+        assertTrue(extremeCosmeticJs!!.contains(".newsletter-popup"))
+        assertTrue(!extremeCosmeticJs.contains("#onetrust-consent-sdk"))
 
         ContentBlockerEngine.resetToDefaults()
     }
