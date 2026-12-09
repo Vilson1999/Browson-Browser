@@ -867,6 +867,7 @@ object ContentBlockerEngine {
      */
     fun buildCosmeticFilterJs(pageUrl: String): String? {
         val current = _state.value
+        if (current.adBlockerMode == AdBlockerMode.NORMAL) return null
         if (!current.popupBlockerEnabled && !current.adBlockerEnabled) return null
         val pageHost = FilterListParser.extractHost(pageUrl)
         if (pageHost == "browserbench.org" || pageHost.endsWith(".browserbench.org") ||

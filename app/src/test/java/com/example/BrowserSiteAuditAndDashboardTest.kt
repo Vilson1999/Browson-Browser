@@ -354,12 +354,9 @@ class BrowserSiteAuditAndDashboardTest {
         composeTestRule.waitForIdle()
         assertFalse(ContentBlockerEngine.state.value.trackerBlockerEnabled)
 
-        // Scroll to Filter Strength card and switch Ad Blocker Mode -> Extreme
-        composeTestRule.onNodeWithTag("privacy_dashboard_list")
-            .performScrollToNode(hasTestTag("privacy_dns_card"))
-        composeTestRule.onNodeWithTag("privacy_mode_extreme").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(AdBlockerMode.EXTREME, ContentBlockerEngine.state.value.adBlockerMode)
+        // Ad Blocker Mode menu moved to Ad Blocker settings row 2
+        composeTestRule.onNodeWithTag("privacy_dns_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("privacy_mode_extreme").assertDoesNotExist()
 
         // Removed DNS/security submenu and live protection sections must not be rendered
         composeTestRule.onNodeWithTag("privacy_open_adblocker_settings_btn").assertDoesNotExist()

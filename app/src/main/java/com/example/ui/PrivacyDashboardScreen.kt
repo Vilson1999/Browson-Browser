@@ -38,8 +38,6 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
@@ -84,7 +82,7 @@ fun PrivacyDashboardScreen(
     uiState: BrowserUiState,
     blockerState: BlockerSettingsState,
     onToggleAdBlocker: (Boolean) -> Unit,
-    onSelectAdBlockerMode: (AdBlockerMode) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectAdBlockerMode: (AdBlockerMode) -> Unit,
     onToggleTrackerBlocker: (Boolean) -> Unit,
     onToggleMalwareBlocker: (Boolean) -> Unit,
     onTogglePopupBlocker: (Boolean) -> Unit,
@@ -266,74 +264,6 @@ fun PrivacyDashboardScreen(
                                 switchTag = "privacy_switch_popups",
                                 onToggle = onTogglePopupBlocker,
                                 modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // 3. Filter Strength & DNS Security Telemetry Card
-                item {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("privacy_dns_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        border = BorderStroke(1.dp, appTheme.cardBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Filter Strength & DNS Security",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.onSurface
-                            )
-
-                            Text(
-                                text = "Filter Tier (Ads, Trackers, Privacy, Popups)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.onSurfaceVariant
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AdBlockerMode.entries.forEach { mode ->
-                                    val selected = blockerState.adBlockerMode == mode
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { onSelectAdBlockerMode(mode) },
-                                        label = {
-                                            Text(
-                                                text = mode.label,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
-                                            selectedLabelColor = appTheme.primary
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("privacy_mode_${mode.name.lowercase()}")
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Mode profile: ${blockerState.adBlockerMode.subtitle}",
-                                fontSize = 11.sp,
-                                color = appTheme.onSurfaceVariant
                             )
                         }
                     }

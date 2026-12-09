@@ -114,7 +114,7 @@ class AppUpgradeAndBlockerUiTest {
     }
 
     @Test
-    fun `ad blocker settings show only core toggles and omit filter list text and mode dropdown`() {
+    fun `ad blocker settings place mode menu in second row under ad blocker and omit filter list counts`() {
         ContentBlockerEngine.resetToDefaults()
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
 
@@ -168,9 +168,27 @@ class AppUpgradeAndBlockerUiTest {
         composeRule.onNodeWithTag("settings_menu_ads_blocker").performClick()
         composeRule.waitForIdle()
 
-        // 4 core options exist
+        // Core cards + Ad Blocker 2nd row mode menu exist
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_ads"))
         composeRule.onNodeWithText("Ad Blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocker_ad_mode_row").assertIsDisplayed()
+        composeRule.onNodeWithText("Ad Blocker Mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Dropdown menu lists Normal, High, Extreme and switches mode
+        composeRule.onNodeWithTag("ad_blocker_mode_option_normal").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_high").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_extreme").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(AdBlockerMode.EXTREME, ContentBlockerEngine.state.value.adBlockerMode)
+
+        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_high").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AdBlockerMode.HIGH, ContentBlockerEngine.state.value.adBlockerMode)
+
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_popup"))
         composeRule.onNodeWithText("Pop-up Blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_privacy"))
@@ -178,15 +196,14 @@ class AppUpgradeAndBlockerUiTest {
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_tracker"))
         composeRule.onNodeWithText("Tracker Blocker").assertIsDisplayed()
 
-        // Mode dropdown, mode pills, and filter list text/cards are completely removed
-        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("ad_blocker_pill_normal").assertDoesNotExist()
-        composeRule.onNodeWithTag("ad_blocker_pill_high").assertDoesNotExist()
-        composeRule.onNodeWithTag("ad_blocker_pill_extreme").assertDoesNotExist()
+        // Filter list text/cards remain removed
         composeRule.onNodeWithTag("blocker_sync_now_button").assertDoesNotExist()
         composeRule.onNodeWithTag("blocker_toggle_use_all_lists").assertDoesNotExist()
         composeRule.onNodeWithTag("blocker_uploaded_lists_card").assertDoesNotExist()
         composeRule.onNodeWithText("Update Filter Lists").assertDoesNotExist()
         composeRule.onNodeWithText("EasyList", substring = true).assertDoesNotExist()
+
+        ContentBlockerEngine.resetToDefaults()
+        ContentBlockerEngine.resetBlockedCounters()
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
 import com.example.ui.BrowserScreen
@@ -109,8 +111,9 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `settings webpage zoom menu adjusts zoom and pinch to zoom`() {
+    fun `settings webpage zoom menu adjusts zoom via slider without numbers and toggles pinch zoom`() {
         var currentZoom by mutableIntStateOf(100)
+        var currentTextZoom by mutableIntStateOf(100)
         var pinchEnabled = true
 
         composeRule.setContent {
@@ -118,6 +121,7 @@ class SkeletonZoomAndYouTubeTest {
                 SettingsScreen(
                     uiState = BrowserUiState(
                         webZoomPercent = currentZoom,
+                        textZoomPercent = currentTextZoom,
                         pinchToZoomEnabled = pinchEnabled
                     ),
                     onBack = {},
@@ -153,7 +157,7 @@ class SkeletonZoomAndYouTubeTest {
                     onToggleSafeBrowsing = {},
                     onToggleHttpsOnly = {},
                     onToggleForceDarkWeb = {},
-                    onTextZoomChange = {},
+                    onTextZoomChange = { currentTextZoom = it },
                     onWebZoomChange = { currentZoom = it },
                     onTogglePinchToZoom = { pinchEnabled = it },
                     onToggleFullscreen = {},
@@ -169,26 +173,38 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_webpage_zoom").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_zoom_in_btn").performClick()
-        assertEquals(105, currentZoom)
+        // Numeric zoom badges, +/- buttons, and percentage chips must not exist
+        composeRule.onNodeWithTag("settings_web_zoom_value").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_value").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_zoom_in_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_zoom_out_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_in_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_out_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_zoom_chip_70").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_zoom_chip_150").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_chip_70").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_chip_150").assertDoesNotExist()
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
 
-        composeRule.onNodeWithTag("settings_zoom_out_btn").performClick()
-        assertEquals(100, currentZoom)
-
-        composeRule.onNodeWithTag("settings_zoom_chip_70").performScrollTo().performClick()
-        assertEquals(70, currentZoom)
-
-        composeRule.onNodeWithTag("settings_zoom_chip_150").performScrollTo().performClick()
-        assertEquals(150, currentZoom)
+        // Webpage zoom slider adjusts zoom cleanly
+        composeRule.onNodeWithTag("settings_zoom_slider")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(135f) }
+        composeRule.waitForIdle()
+        assertEquals(135, currentZoom)
 
         composeRule.onNodeWithTag("settings_zoom_reset_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(100, currentZoom)
 
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_chip_70"))
-        composeRule.onNodeWithTag("settings_text_zoom_chip_70").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_chip_150"))
-        composeRule.onNodeWithTag("settings_text_zoom_chip_150").assertIsDisplayed()
+        // Text-only scaling slider adjusts text zoom cleanly without numbers
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_slider"))
+        composeRule.onNodeWithTag("settings_text_zoom_slider")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
+        composeRule.waitForIdle()
+        assertEquals(120, currentTextZoom)
+        composeRule.onNodeWithText("120%", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_pinch_to_zoom"))
         composeRule.onNodeWithTag("toggle_pinch_to_zoom").performScrollTo().performClick()
@@ -214,7 +230,7 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `browser zoom bar opens from menu and updates zoom percentage`() {
+    fun `browser zoom bar opens from menu and updates zoom using slider without numbers`() {
         var zoom by mutableIntStateOf(100)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -231,13 +247,22 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("browser_more_options_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("100%", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("menu_option_zoom").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("browser_zoom_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("browser_zoom_in_btn").performClick()
-        assertEquals(105, zoom)
-        composeRule.onNodeWithTag("browser_zoom_out_btn").performClick()
+        composeRule.onNodeWithTag("browser_zoom_in_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("browser_zoom_out_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("browser_zoom_slider")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(130f) }
+        composeRule.waitForIdle()
+        assertEquals(130, zoom)
+        composeRule.onNodeWithText("130%", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("browser_zoom_reset_btn").performClick()
+        composeRule.waitForIdle()
         assertEquals(100, zoom)
     }
 

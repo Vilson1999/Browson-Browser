@@ -92,6 +92,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -845,7 +847,7 @@ fun BrowserScreen(
                                 modifier = Modifier.testTag("menu_option_find_in_page")
                             )
                             DropdownMenuItem(
-                                text = { Text("Zoom ($webZoomPercent%)", fontSize = 14.sp) },
+                                text = { Text("Page Zoom", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ZoomIn, contentDescription = "Webpage Zoom", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
                                 onClick = { showMenu = false; showZoomBar = !showZoomBar },
                                 modifier = Modifier.testTag("menu_option_zoom")
@@ -936,68 +938,50 @@ fun BrowserScreen(
                         .height(52.dp)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                        Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                    Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                    Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                    Slider(
+                        value = webZoomPercent.coerceIn(70, 150).toFloat(),
+                        onValueChange = { raw ->
+                            onWebZoomChange(raw.roundToInt().coerceIn(70, 150))
+                        },
+                        valueRange = 70f..150f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("browser_zoom_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = appTheme.primary,
+                            activeTrackColor = appTheme.primary,
+                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f)
+                        )
+                    )
+                    IconButton(
+                        onClick = { onWebZoomChange(100) },
+                        modifier = Modifier.size(48.dp).testTag("browser_zoom_reset_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RestartAlt,
+                            contentDescription = "Reset Page Zoom",
+                            tint = if (webZoomPercent != 100) appTheme.primary else appTheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { onWebZoomChange((webZoomPercent - 5).coerceAtLeast(70)) },
-                            enabled = webZoomPercent > 70,
-                            modifier = Modifier.size(48.dp).testTag("browser_zoom_out_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ZoomOut,
-                                contentDescription = "Zoom Out",
-                                tint = if (webZoomPercent > 70) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = appTheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onWebZoomChange(100) }
-                                .testTag("browser_zoom_reset_btn")
-                        ) {
-                            Text(
-                                text = "$webZoomPercent%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { onWebZoomChange((webZoomPercent + 5).coerceAtMost(150)) },
-                            enabled = webZoomPercent < 150,
-                            modifier = Modifier.size(48.dp).testTag("browser_zoom_in_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ZoomIn,
-                                contentDescription = "Zoom In",
-                                tint = if (webZoomPercent < 150) appTheme.onSurface else appTheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                showZoomBar = false
-                                onOpenZoomSettings()
-                            },
-                            modifier = Modifier.size(40.dp).testTag("browser_zoom_settings_btn")
-                        ) {
-                            Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { showZoomBar = false },
-                            modifier = Modifier.size(40.dp).testTag("browser_zoom_close_btn")
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        }
+                    IconButton(
+                        onClick = {
+                            showZoomBar = false
+                            onOpenZoomSettings()
+                        },
+                        modifier = Modifier.size(48.dp).testTag("browser_zoom_settings_btn")
+                    ) {
+                        Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { showZoomBar = false },
+                        modifier = Modifier.size(48.dp).testTag("browser_zoom_close_btn")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = barBorder)
