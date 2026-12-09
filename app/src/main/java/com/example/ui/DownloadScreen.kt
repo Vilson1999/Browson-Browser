@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.DropdownMenu
@@ -371,13 +375,21 @@ private fun DownloadItemCard(
     val isActive = item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED || item.isDownloading
     var showItemMenu by remember { mutableStateOf(false) }
     val progress = if (item.totalBytes > 0) (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-    val (fileIcon, iconTint) = when (item.extension.lowercase()) {
-        "video", "mp4", "mkv", "webm", "avi", "mov" -> Icons.Filled.VideoFile to Color(0xFFE53935)
-        "audio", "mp3", "wav", "flac", "aac", "ogg" -> Icons.Filled.AudioFile to Color(0xFF8E24AA)
-        "pdf" -> Icons.Filled.PictureAsPdf to Color(0xFFD32F2F)
-        "apk" -> Icons.Filled.Android to Color(0xFF2E7D32)
-        "zip", "rar", "tar", "gz", "7z" -> Icons.Filled.FolderZip to Color(0xFFF57C00)
-        "txt", "xml", "json", "html", "doc", "docx" -> Icons.Filled.Description to Color(0xFF1976D2)
+    val resolvedExt = item.extension.lowercase().ifBlank { BrowserDownloadManager.extractDownloadExtension(item.fileName) }
+    val (fileIcon, iconTint) = when {
+        resolvedExt in DownloadCategory.IMAGES.extensions -> Icons.Filled.Image to Color(0xFF00897B)
+        resolvedExt in DownloadCategory.VIDEO.extensions -> Icons.Filled.VideoFile to Color(0xFFE53935)
+        resolvedExt in DownloadCategory.AUDIO.extensions -> Icons.Filled.AudioFile to Color(0xFF8E24AA)
+        resolvedExt in DownloadCategory.PDF.extensions -> Icons.Filled.PictureAsPdf to Color(0xFFD32F2F)
+        resolvedExt in DownloadCategory.APK.extensions -> Icons.Filled.Android to Color(0xFF2E7D32)
+        resolvedExt in DownloadCategory.ZIP.extensions ||
+            resolvedExt in DownloadCategory.RAR.extensions ||
+            resolvedExt in DownloadCategory.TAR.extensions -> Icons.Filled.FolderZip to Color(0xFFF57C00)
+        resolvedExt in DownloadCategory.PROGRAMS.extensions -> Icons.Filled.Terminal to Color(0xFF546E7A)
+        resolvedExt in DownloadCategory.FONTS.extensions -> Icons.Filled.FontDownload to Color(0xFF5E35B1)
+        resolvedExt in DownloadCategory.XML.extensions -> Icons.Filled.Code to Color(0xFF0288D1)
+        resolvedExt in DownloadCategory.DOCS.extensions ||
+            resolvedExt in DownloadCategory.TXT.extensions -> Icons.Filled.Description to Color(0xFF1976D2)
         else -> Icons.AutoMirrored.Filled.InsertDriveFile to appTheme.primary
     }
 
@@ -530,13 +542,16 @@ private fun DownloadItemCard(
     }
 }
 
-private fun matchesCategory(item: DownloadItem, category: DownloadCategory): Boolean {
+internal fun matchesCategory(item: DownloadItem, category: DownloadCategory): Boolean {
     val ext = item.extension.lowercase()
-    val fileExt = item.fileName.substringAfterLast(".", "").lowercase()
+    val fileExt = BrowserDownloadManager.extractDownloadExtension(item.fileName)
     return when (category) {
         DownloadCategory.ALL -> true
         DownloadCategory.OTHER -> {
-            val allStd = DownloadCategory.values().flatMap { it.extensions }
+            val allStd = DownloadCategory.values()
+                .filter { it != DownloadCategory.ALL && it != DownloadCategory.OTHER }
+                .flatMap { it.extensions }
+                .toSet()
             ext !in allStd && fileExt !in allStd
         }
         else -> ext in category.extensions || fileExt in category.extensions

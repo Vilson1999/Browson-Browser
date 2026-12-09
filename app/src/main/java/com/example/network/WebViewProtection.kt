@@ -114,21 +114,87 @@ object WebViewAdBlocker {
         return false
     }
 
-    fun blockedResponse(url: String): WebResourceResponse {
-        val cleanUrl = url.substringBefore('?').lowercase()
-        val (mime, body) = when {
-            cleanUrl.endsWith(".js") -> "application/javascript" to "/* blocked */"
-            cleanUrl.endsWith(".css") -> "text/css" to ""
-            else -> "text/plain" to ""
+    private val TRANSPARENT_GIF_BYTES = byteArrayOf(
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00,
+        0x01, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x21, 0xF9.toByte(), 0x04, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44,
+        0x01, 0x00, 0x3B
+    )
+    private val BLOCKED_HEADERS = mapOf(
+        "Access-Control-Allow-Origin" to "*",
+        "Cache-Control" to "no-store"
+    )
+
+    @JvmOverloads
+    fun blockedResponse(
+        url: String,
+        resourceType: com.example.blocker.BlockerResourceType? = null
+    ): WebResourceResponse {
+        val cleanUrl = url.substringBefore('?').substringBefore('#').lowercase()
+        val effectiveType = resourceType ?: when {
+            cleanUrl.endsWith(".js") || cleanUrl.endsWith(".mjs") -> com.example.blocker.BlockerResourceType.SCRIPT
+            cleanUrl.endsWith(".css") -> com.example.blocker.BlockerResourceType.STYLESHEET
+            cleanUrl.endsWith(".png") || cleanUrl.endsWith(".jpg") || cleanUrl.endsWith(".jpeg") ||
+                cleanUrl.endsWith(".gif") || cleanUrl.endsWith(".webp") || cleanUrl.endsWith(".svg") ||
+                cleanUrl.endsWith(".ico") -> com.example.blocker.BlockerResourceType.IMAGE
+            cleanUrl.endsWith(".json") || cleanUrl.contains("/collect") || cleanUrl.contains("/beacon") ->
+                com.example.blocker.BlockerResourceType.XHR
+            cleanUrl.endsWith(".html") || cleanUrl.endsWith(".htm") ->
+                com.example.blocker.BlockerResourceType.SUBDOCUMENT
+            else -> com.example.blocker.BlockerResourceType.OTHER
         }
-        return WebResourceResponse(
-            mime,
-            "utf-8",
-            204,
-            "No Content",
-            mapOf("Access-Control-Allow-Origin" to "*"),
-            ByteArrayInputStream(body.toByteArray())
-        )
+        return when (effectiveType) {
+            com.example.blocker.BlockerResourceType.SCRIPT -> WebResourceResponse(
+                "application/javascript",
+                "utf-8",
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream(ByteArray(0))
+            )
+            com.example.blocker.BlockerResourceType.STYLESHEET -> WebResourceResponse(
+                "text/css",
+                "utf-8",
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream(ByteArray(0))
+            )
+            com.example.blocker.BlockerResourceType.IMAGE -> WebResourceResponse(
+                "image/gif",
+                null,
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream(TRANSPARENT_GIF_BYTES)
+            )
+            com.example.blocker.BlockerResourceType.XHR -> WebResourceResponse(
+                "application/json",
+                "utf-8",
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream("{}".toByteArray())
+            )
+            com.example.blocker.BlockerResourceType.SUBDOCUMENT -> WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream("<html></html>".toByteArray())
+            )
+            com.example.blocker.BlockerResourceType.OTHER -> WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                200,
+                "OK",
+                BLOCKED_HEADERS,
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
     }
 }
 

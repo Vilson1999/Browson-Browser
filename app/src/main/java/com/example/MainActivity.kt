@@ -26,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -221,9 +222,13 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appTheme = LocalAppTheme.current
                     val density = LocalDensity.current
+                    var isVideoFullscreen by remember { mutableStateOf(false) }
+                    LaunchedEffect(uiState.isViewingWeb) {
+                        if (!uiState.isViewingWeb) isVideoFullscreen = false
+                    }
                     val showBottomToolbar = !uiState.isViewingWeb ||
                         uiState.showClosedTabPopup ||
-                        (!uiState.isFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
+                        (!uiState.isFullscreen && !isVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
                     val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
@@ -348,7 +353,8 @@ class MainActivity : ComponentActivity() {
                                         onClearSuggestions = { viewModel.clearSearchSuggestions() },
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
-                                        onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) }
+                                        onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
+                                        onVideoFullscreenChange = { isVideoFullscreen = it }
                                     )
                                 } else {
                                     HomeScreen(

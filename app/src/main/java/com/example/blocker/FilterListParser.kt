@@ -860,6 +860,7 @@ object BuiltInBaselineFilters {
                         "rubiconproject.com",
                         "openx.net",
                         "criteo.com",
+                        "criteo.net",
                         "outbrain.com",
                         "taboola.com",
                         "amazon-adsystem.com",
@@ -881,6 +882,16 @@ object BuiltInBaselineFilters {
                         "yieldmo.com",
                         "sharethrough.com",
                         "triplelift.com",
+                        "teads.tv",
+                        "indexww.com",
+                        "spotxchange.com",
+                        "advertising.com",
+                        "adroll.com",
+                        "33across.com",
+                        "ads.yahoo.com",
+                        "ads-twitter.com",
+                        "ads.linkedin.com",
+                        "ads.tiktok.com",
                         "fundingchoicesmessages.google.com",
                         "adtrafficquality.google",
                         "bidgear.com",
@@ -891,6 +902,7 @@ object BuiltInBaselineFilters {
                     bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
                     bucket.addUrlSubstring("/pagead/")
                     bucket.addUrlSubstring("/ads/prebid")
+                    bucket.addUrlSubstring("/adserver/")
                     bucket.addUrlSubstring("/api/stats/ads")
                     bucket.addUrlSubstring("/get_midroll_info")
                     bucket.addUrlSubstring("/ptracking")
@@ -914,6 +926,7 @@ object BuiltInBaselineFilters {
                         "rubiconproject.com",
                         "openx.net",
                         "criteo.com",
+                        "criteo.net",
                         "outbrain.com",
                         "taboola.com",
                         "amazon-adsystem.com",
@@ -927,9 +940,41 @@ object BuiltInBaselineFilters {
                         "inmobi.com",
                         "vungle.com",
                         "indexexchange.com",
+                        "indexww.com",
                         "spotxchange.com",
                         "teads.tv",
                         "3lift.com",
+                        "triplelift.com",
+                        "sharethrough.com",
+                        "smartadserver.com",
+                        "casalemedia.com",
+                        "bidswitch.net",
+                        "yieldmo.com",
+                        "advertising.com",
+                        "adroll.com",
+                        "33across.com",
+                        "kargo.com",
+                        "mediamath.com",
+                        "zemanta.com",
+                        "smaato.net",
+                        "chartboost.com",
+                        "tapjoy.com",
+                        "adcolony.com",
+                        "carbonads.com",
+                        "buysellads.com",
+                        "bidvertiser.com",
+                        "serving-sys.com",
+                        "ads.yahoo.com",
+                        "ads-twitter.com",
+                        "ads.linkedin.com",
+                        "ads.tiktok.com",
+                        "revcontent.com",
+                        "zergnet.com",
+                        "fundingchoicesmessages.google.com",
+                        "adtrafficquality.google",
+                        "bidgear.com",
+                        "a-ads.com",
+                        "acscdn.com",
                         "lijit.com",
                         "contextweb.com",
                         "undertone.com",
@@ -956,6 +1001,14 @@ object BuiltInBaselineFilters {
                     bucket.addDomainRule("ads.youtube.com", thirdPartyOnly = false)
                     bucket.addUrlSubstring("/ad_data_204")
                     bucket.addUrlSubstring("/popunder")
+                    bucket.addUrlSubstring("/pagead/")
+                    bucket.addUrlSubstring("/ads/prebid")
+                    bucket.addUrlSubstring("/adserver/")
+                    bucket.addUrlSubstring("/banner_ads/")
+                    bucket.addUrlSubstring("/api/stats/ads")
+                    bucket.addUrlSubstring("/get_midroll_info")
+                    bucket.addUrlSubstring("/ptracking")
+                    bucket.addUrlSubstring("/youtubei/v1/player/ad_break")
                 }
             }
 
@@ -1000,6 +1053,11 @@ object BuiltInBaselineFilters {
                         "analytics.tiktok.com",
                         "bat.bing.com",
                         "snap.licdn.com",
+                        "px.ads.linkedin.com",
+                        "tr.snapchat.com",
+                        "sc-static.net",
+                        "ct.pinterest.com",
+                        "chartbeat.com",
                         "scorecardresearch.com",
                         "quantserve.com",
                         "hotjar.com",
@@ -1032,7 +1090,27 @@ object BuiltInBaselineFilters {
                         "branch.io",
                         "adjust.com",
                         "doubleverify.com",
-                        "adsafeprotected.com"
+                        "adsafeprotected.com",
+                        "permutive.com",
+                        "fpjs.io",
+                        "openfpcdn.io",
+                        "fingerprintjs.com",
+                        "bounceexchange.com",
+                        "tapad.com",
+                        "crwdcntrl.net",
+                        "lotame.com",
+                        "agkn.com",
+                        "heapanalytics.com",
+                        "pendo.io",
+                        "kissmetrics.com",
+                        "woopra.com",
+                        "statcounter.com",
+                        "clicky.com",
+                        "piwik.pro",
+                        "yadro.ru",
+                        "s-onetag.com",
+                        "id5-sync.com",
+                        "liveintent.com"
                     )
                     easyPrivacyDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
                     listOf("/gtag/js", "/analytics.js", "/fbevents.js", "/uwt.js").forEach {
@@ -1069,13 +1147,27 @@ object BuiltInBaselineFilters {
                         "lm.facebook.com",
                         "click.linksynergy.com",
                         "go.redirectingat.com",
+                        "go.skimresources.com",
+                        "ad.doubleclick.net",
+                        "clickserve.dartsearch.net",
+                        "prf.hn",
+                        "anrdoezrs.net",
+                        "dpbolvw.net",
+                        "jdoqocy.com",
+                        "tkqlhce.com",
+                        "emjcd.com",
+                        "evyy.net",
+                        "ojrq.net",
+                        "track.adform.net",
                         "phishing.example.invalid",
                         "testmalware.example.invalid"
                     )
                     highUrlTrackingDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
                     listOf(
                         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid"
+                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid",
+                        "igshid", "igsh", "_hsenc", "_hsmi", "mkt_tok", "wickedid", "s_cid",
+                        "rb_clickid", "vero_id"
                     ).forEach { bucket.addTrackingQueryParam(it) }
                 }
 
@@ -1087,6 +1179,29 @@ object BuiltInBaselineFilters {
                         "lm.facebook.com",
                         "click.linksynergy.com",
                         "go.redirectingat.com",
+                        "go.skimresources.com",
+                        "ad.doubleclick.net",
+                        "clickserve.dartsearch.net",
+                        "prf.hn",
+                        "anrdoezrs.net",
+                        "dpbolvw.net",
+                        "jdoqocy.com",
+                        "tkqlhce.com",
+                        "emjcd.com",
+                        "evyy.net",
+                        "ojrq.net",
+                        "track.adform.net",
+                        "adf.ly",
+                        "bc.vc",
+                        "sh.st",
+                        "linkshrink.net",
+                        "clk.sh",
+                        "ouo.io",
+                        "adbooth.com",
+                        "popunder.bid",
+                        "trafficforce.com",
+                        "wigetmedia.com",
+                        "cryptonight.me",
                         "phishing.example.invalid",
                         "testmalware.example.invalid",
                         "coinhive.com",
@@ -1111,10 +1226,13 @@ object BuiltInBaselineFilters {
                     extremePrivacyAndMalwareDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
                     listOf(
                         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid"
+                        "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid",
+                        "igshid", "igsh", "_hsenc", "_hsmi", "mkt_tok", "wickedid", "s_cid",
+                        "rb_clickid", "vero_id"
                     ).forEach { bucket.addTrackingQueryParam(it) }
                     bucket.addUrlSubstring("/coinhive.min.js")
                     bucket.addUrlSubstring("/cryptonight.wasm")
+                    bucket.addUrlSubstring("/miner.min.js")
                 }
             }
 
@@ -1139,14 +1257,19 @@ object BuiltInBaselineFilters {
                     // High (Balanced): uBlock Annoyances (CSS-injected) ONLY
                     val highPopupDomains = listOf(
                         "popads.net",
+                        "popcash.net",
                         "propellerads.com",
+                        "adcash.com",
                         "adsterra.com",
+                        "exoclick.com",
                         "juicyads.com",
                         "clickadu.com",
                         "hilltopads.net",
                         "trafficjunky.net",
                         "pushengage.com",
-                        "onclkds.com"
+                        "onclkds.com",
+                        "onesignal.com",
+                        "cdn.onesignal.com"
                     )
                     highPopupDomains.forEach {
                         bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
@@ -1156,9 +1279,14 @@ object BuiltInBaselineFilters {
                         ".cookie-banner",
                         "#cookie-banner",
                         ".cookie-consent",
+                        "#cookieConsent",
+                        ".consent-banner",
+                        "[class*='cookie-banner']",
                         "#onetrust-consent-sdk",
                         ".fc-consent-root",
-                        ".qc-cmp2-container"
+                        ".qc-cmp2-container",
+                        ".truste_overlay",
+                        ".evidon-banner"
                     ).forEach { bucket.addCosmeticSelector(it) }
                 }
 
@@ -1166,14 +1294,27 @@ object BuiltInBaselineFilters {
                     // Extreme (Heavy-Lite): Fanboy's Annoyance List ONLY
                     val extremePopupDomains = listOf(
                         "popads.net",
+                        "popcash.net",
                         "propellerads.com",
+                        "adcash.com",
                         "adsterra.com",
+                        "exoclick.com",
                         "propellerpops.com",
                         "popunderjs.com",
                         "onclickalgo.com",
                         "in-page-push.com",
                         "pushame.com",
-                        "notifpush.com"
+                        "notifpush.com",
+                        "clickadu.com",
+                        "hilltopads.net",
+                        "trafficjunky.net",
+                        "pushengage.com",
+                        "onclkds.com",
+                        "onesignal.com",
+                        "cdn.onesignal.com",
+                        "adsco.re",
+                        "popunder.net",
+                        "popmyads.com"
                     )
                     extremePopupDomains.forEach {
                         bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
@@ -1185,7 +1326,13 @@ object BuiltInBaselineFilters {
                         ".smartbanner",
                         ".sticky-bottom-ad",
                         ".cookie-notice",
-                        "#gdpr-banner"
+                        "#gdpr-banner",
+                        ".push-notification-banner",
+                        ".adblock-modal",
+                        ".fc-ab-root",
+                        ".tp-modal",
+                        ".tp-backdrop",
+                        "div[class*='interstitial']"
                     ).forEach { bucket.addCosmeticSelector(it) }
                 }
             }

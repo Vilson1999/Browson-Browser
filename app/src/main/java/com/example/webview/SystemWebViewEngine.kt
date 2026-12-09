@@ -181,9 +181,20 @@ class TabWebViewPool {
         sessions.forEach { (id, session) ->
             if (session.isDestroyed) return@forEach
             if (id == activeTabId) {
-                runCatching { session.webView.onResume() }
+                runCatching {
+                    session.webView.onResume()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    }
+                }
             } else {
-                runCatching { session.webView.onPause() }
+                runCatching {
+                    session.webView.keepScreenOn = false
+                    session.webView.onPause()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                    }
+                }
             }
         }
     }
@@ -328,8 +339,11 @@ object SystemWebViewEngine {
         settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         runCatching { webView.setInitialScale(0) }
 
-        // Keep WebView default LAYER_TYPE_NONE so hardware-accelerated <video> surfaces compose without blank/black frames
+        // Keep WebView default LAYER_TYPE_NONE so hardware-accelerated <video> and WebGL/WebGPU surfaces compose cleanly
         webView.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
+        }
         webView.isVerticalScrollBarEnabled = true
         webView.isHorizontalScrollBarEnabled = true
 
@@ -933,6 +947,19 @@ object SystemWebViewEngine {
             host.endsWith(".youtu.be")
     }
 
+    fun isPureBenchmarkHost(url: String?): Boolean {
+        val raw = url?.trim() ?: return false
+        if (raw.isBlank()) return false
+        val host = runCatching { Uri.parse(raw).host?.lowercase() }.getOrNull() ?: return false
+        return host == "browserbench.org" ||
+            host.endsWith(".browserbench.org") ||
+            host == "gpuscore.com" ||
+            host.endsWith(".gpuscore.com")
+    }
+
+    fun isBenchmarkOrMediaHost(url: String?): Boolean =
+        isPureBenchmarkHost(url) || isYouTubeHost(url)
+
     fun buildWebZoomJs(zoomPercent: Int, forceEnablePinchZoom: Boolean = true): String {
         val clampedZoom = zoomPercent.coerceIn(70, 150)
         val zoomValue = if (clampedZoom == 100) "" else "$clampedZoom%"
@@ -999,6 +1026,18 @@ object SystemWebViewEngine {
                     '  -webkit-text-size-adjust: 100% !important;',
                     '  text-size-adjust: 100% !important;',
                     '}',
+                    'html[dark], html[dark] body, ytm-app[dark], html.browson-yt-dark, html.browson-yt-dark body {',
+                    '  color-scheme: dark !important;',
+                    '}',
+                    'html.browson-yt-watch ytm-cinematic-container-renderer,',
+                    'html.browson-yt-watch #cinematics,',
+                    'html.browson-yt-watch .ytm-cinematic-container,',
+                    'html.browson-yt-watch .watch-ambient-bg {',
+                    '  display: none !important;',
+                    '  opacity: 0 !important;',
+                    '  visibility: hidden !important;',
+                    '  pointer-events: none !important;',
+                    '}',
                     'html.browson-yt-watch:not(:fullscreen) #player-container-id,',
                     'html.browson-yt-watch:not(:fullscreen) .player-container,',
                     'html.browson-yt-watch:not(:fullscreen) #player,',
@@ -1014,6 +1053,8 @@ object SystemWebViewEngine {
                     '  padding-left: 0 !important;',
                     '  padding-right: 0 !important;',
                     '  box-sizing: border-box !important;',
+                    '  z-index: 4 !important;',
+                    '  background: #000 !important;',
                     '}',
                     'html.browson-yt-watch:not(:fullscreen) #player.player-size,',
                     'html.browson-yt-watch:not(:fullscreen) .player-size {',
@@ -1050,6 +1091,22 @@ object SystemWebViewEngine {
                     '  opacity: 1 !important;',
                     '  visibility: visible !important;',
                     '  object-fit: contain !important;',
+                    '  filter: none !important;',
+                    '  -webkit-filter: none !important;',
+                    '  backdrop-filter: none !important;',
+                    '}',
+                    'html.browson-yt-watch.browson-yt-dark ytm-subscribe-button-renderer button,',
+                    'html.browson-yt-watch[dark] ytm-subscribe-button-renderer button,',
+                    'html.browson-yt-watch ytm-app[dark] ytm-subscribe-button-renderer button {',
+                    '  background-color: #f1f1f1 !important;',
+                    '  color: #0f0f0f !important;',
+                    '  border-color: transparent !important;',
+                    '}',
+                    'html.browson-yt-watch.browson-yt-dark ytm-subscribe-button-renderer button.yt-spec-button-shape-next--tonal,',
+                    'html.browson-yt-watch[dark] ytm-subscribe-button-renderer button.yt-spec-button-shape-next--tonal,',
+                    'html.browson-yt-watch ytm-app[dark] ytm-subscribe-button-renderer button.yt-spec-button-shape-next--tonal {',
+                    '  background-color: rgba(255, 255, 255, 0.16) !important;',
+                    '  color: #ffffff !important;',
                     '}',
                     'html.browson-yt-watch ytm-single-column-watch-next-results-renderer,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer,',
@@ -1060,11 +1117,17 @@ object SystemWebViewEngine {
                     '  overflow-x: hidden !important;',
                     '}',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-compact-video-renderer,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-compact-playlist-renderer,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-compact-radio-renderer,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-video-with-context-renderer,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-rich-item-renderer,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-lockup-view-model,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] yt-lockup-view-model,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-video-renderer,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-playlist-renderer,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-radio-renderer,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-video-with-context-renderer,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-rich-item-renderer,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-lockup-view-model,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer yt-lockup-view-model {',
                     '  display: block !important;',
@@ -1074,6 +1137,7 @@ object SystemWebViewEngine {
                     '  padding: 6px 12px !important;',
                     '  margin: 0 !important;',
                     '  box-sizing: border-box !important;',
+                    '  overflow: hidden !important;',
                     '}',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-media-item,',
@@ -1099,43 +1163,46 @@ object SystemWebViewEngine {
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .compact-media-item-image,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .yt-lockup-view-model__content-image,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] yt-thumbnail-view-model,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer a.media-item-thumbnail-container,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .compact-media-item-image,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model__content-image,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer yt-thumbnail-view-model {',
-                    '  display: block !important;',
-                    '  position: relative !important;',
-                    '  width: 112px !important;',
-                    '  min-width: 100px !important;',
-                    '  max-width: 30vw !important;',
-                    '  flex: 0 0 112px !important;',
-                    '  aspect-ratio: 16 / 9 !important;',
-                    '  height: auto !important;',
-                    '  border-radius: 8px !important;',
-                    '  overflow: hidden !important;',
-                    '  padding: 0 !important;',
-                    '  margin: 0 !important;',
-                    '}',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-container-large,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-container-compact,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-thumbnail-cover,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .ytThumbnailViewModelHost,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .ytThumbnailViewModelImage,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .ytThumbnailViewModelAspectRatio16By9,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer a.media-item-thumbnail-container,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .compact-media-item-image,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model__content-image,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer yt-thumbnail-view-model,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-large,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-compact,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-thumbnail-cover,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytThumbnailViewModelHost,',
-                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytThumbnailViewModelImage {',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytThumbnailViewModelImage,',
+                    'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytThumbnailViewModelAspectRatio16By9 {',
                     '  display: block !important;',
                     '  position: relative !important;',
-                    '  width: 100% !important;',
-                    '  height: 100% !important;',
+                    '  width: 112px !important;',
+                    '  min-width: 112px !important;',
+                    '  max-width: 112px !important;',
+                    '  height: 63px !important;',
+                    '  min-height: 63px !important;',
+                    '  max-height: 63px !important;',
+                    '  flex: 0 0 112px !important;',
                     '  aspect-ratio: 16 / 9 !important;',
                     '  border-radius: 8px !important;',
                     '  overflow: hidden !important;',
+                    '  padding: 0 !important;',
+                    '  margin: 0 !important;',
                     '}',
-                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] a.media-item-thumbnail-container img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .media-item-thumbnail-container img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .compact-media-item-image img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .yt-lockup-view-model__content-image img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] yt-thumbnail-view-model img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-container-large img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .video-thumbnail-container-compact img,',
+                    'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] ytm-thumbnail-cover img,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer img.video-thumbnail-img,',
                     'html.browson-yt-watch ytm-watch-next-secondary-results-renderer yt-thumbnail-view-model img {',
                     '  position: absolute !important;',
@@ -1146,6 +1213,8 @@ object SystemWebViewEngine {
                     '  max-height: 100% !important;',
                     '  object-fit: cover !important;',
                     '  display: block !important;',
+                    '  filter: none !important;',
+                    '  -webkit-filter: none !important;',
                     '}',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .details,',
                     'html.browson-yt-watch ytm-item-section-renderer[section-identifier="related-items"] .compact-media-item-metadata,',
@@ -1312,6 +1381,8 @@ object SystemWebViewEngine {
                     '  max-height: 100% !important;',
                     '  object-fit: cover !important;',
                     '  display: block !important;',
+                    '  filter: none !important;',
+                    '  -webkit-filter: none !important;',
                     '}',
                     'html.browson-yt-results ytm-search ytm-item-section-renderer > lazy-list > ytm-video-with-context-renderer .details,',
                     'html.browson-yt-results ytm-search ytm-item-section-renderer > lazy-list > ytm-compact-video-renderer .compact-media-item-metadata,',
@@ -1428,7 +1499,10 @@ object SystemWebViewEngine {
                     'html.browson-yt-browse ytm-browse .yt-lockup-view-model__content-image,',
                     'html.browson-yt-browse ytm-browse .video-thumbnail-container-large,',
                     'html.browson-yt-browse ytm-browse ytm-thumbnail-cover,',
-                    'html.browson-yt-browse ytm-browse yt-thumbnail-view-model {',
+                    'html.browson-yt-browse ytm-browse yt-thumbnail-view-model,',
+                    'html.browson-yt-browse ytm-browse .ytThumbnailViewModelHost,',
+                    'html.browson-yt-browse ytm-browse .ytThumbnailViewModelImage,',
+                    'html.browson-yt-browse ytm-browse .ytThumbnailViewModelAspectRatio16By9 {',
                     '  display: block !important;',
                     '  position: relative !important;',
                     '  width: 100% !important;',
@@ -1449,6 +1523,8 @@ object SystemWebViewEngine {
                     '  height: 100% !important;',
                     '  object-fit: cover !important;',
                     '  display: block !important;',
+                    '  filter: none !important;',
+                    '  -webkit-filter: none !important;',
                     '}',
                     'html.browson-yt-browse ytm-rich-item-renderer .media-item-headline,',
                     'html.browson-yt-browse ytm-browse .media-item-headline,',
@@ -1511,6 +1587,23 @@ object SystemWebViewEngine {
                 }
                 ensureCss();
 
+                function detectDarkTheme() {
+                    try {
+                        var root = document.documentElement;
+                        if (!root) return false;
+                        if (root.hasAttribute('dark')) return true;
+                        var ytmApp = document.querySelector('ytm-app');
+                        if (ytmApp && ytmApp.hasAttribute('dark')) return true;
+                        var bg = window.getComputedStyle(document.body || root).backgroundColor || '';
+                        var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+                        if (m) {
+                            var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+                            return lum < 0.35;
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
                 function enforceYouTubeSound() {
                     try {
                         var unmuteBtns = document.querySelectorAll('button.ytp-unmute, .ytp-unmute, .ytp-mobile-unmute-button');
@@ -1525,7 +1618,8 @@ object SystemWebViewEngine {
                             }
                         }
                         var mp = document.getElementById('movie_player');
-                        if (mp && typeof mp.isMuted === 'function' && mp.isMuted() && typeof mp.unMute === 'function') {
+                        var isAdShowing = mp && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting'));
+                        if (!isAdShowing && mp && typeof mp.isMuted === 'function' && mp.isMuted() && typeof mp.unMute === 'function') {
                             mp.unMute();
                         }
                         var videos = document.querySelectorAll('video');
@@ -1533,7 +1627,7 @@ object SystemWebViewEngine {
                             var v = videos[j];
                             if (!v.hasAttribute('playsinline')) v.setAttribute('playsinline', '');
                             if (!v.hasAttribute('webkit-playsinline')) v.setAttribute('webkit-playsinline', '');
-                            if (!v.dataset.browsonSoundInit) {
+                            if (!v.dataset.browsonSoundInit && !isAdShowing) {
                                 v.dataset.browsonSoundInit = '1';
                                 if (v.muted) v.muted = false;
                                 if (v.volume < 0.99) v.volume = 1.0;
@@ -1548,12 +1642,15 @@ object SystemWebViewEngine {
                     var pathname = (window.location && window.location.pathname || '');
                     var isWatch = pathname.indexOf('/watch') === 0;
                     var isResults = pathname.indexOf('/results') === 0;
-                    var isBrowse = !isWatch && !isResults;
+                    var isShorts = pathname.indexOf('/shorts') === 0;
+                    var isBrowse = !isWatch && !isResults && !isShorts;
                     var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
                     if (document.documentElement) {
                         document.documentElement.classList.toggle('browson-yt-watch', isWatch && !isFs);
                         document.documentElement.classList.toggle('browson-yt-results', isResults && !isFs);
+                        document.documentElement.classList.toggle('browson-yt-shorts', isShorts && !isFs);
                         document.documentElement.classList.toggle('browson-yt-browse', isBrowse && !isFs);
+                        document.documentElement.classList.toggle('browson-yt-dark', detectDarkTheme());
                     }
                     enforceYouTubeSound();
                 }
@@ -1688,4 +1785,67 @@ object SystemWebViewEngine {
             pageUrl = pageUrl
         )
     }
+
+    fun supportsNativeForceDark(): Boolean = runCatching {
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) ||
+            WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)
+    }.getOrDefault(false)
+
+    fun buildForceDarkFallbackJs(enabled: Boolean): String {
+        if (!enabled) {
+            return """
+                (function() {
+                    try {
+                        var s = document.getElementById('browson-force-dark-style');
+                        if (s) s.remove();
+                        if (document.documentElement) document.documentElement.style.filter = '';
+                    } catch (e) {}
+                })();
+            """.trimIndent()
+        }
+        return """
+            (function() {
+                try {
+                    var host = (location && location.hostname ? location.hostname : '').toLowerCase();
+                    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' ||
+                        host === 'browserbench.org' || host.endsWith('.browserbench.org') ||
+                        host === 'gpuscore.com' || host.endsWith('.gpuscore.com')) {
+                        var existing = document.getElementById('browson-force-dark-style');
+                        if (existing) existing.remove();
+                        if (document.documentElement) document.documentElement.style.filter = '';
+                        return;
+                    }
+                    var targetBgEl = document.body || document.documentElement;
+                    var bodyBg = targetBgEl ? (window.getComputedStyle(targetBgEl).backgroundColor || '') : '';
+                    if (!bodyBg || bodyBg === 'transparent' || /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(bodyBg)) {
+                        bodyBg = document.documentElement ? (window.getComputedStyle(document.documentElement).backgroundColor || '') : '';
+                    }
+                    var m = bodyBg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/);
+                    var alreadyDark = false;
+                    if (m) {
+                        var alpha = m[4] !== undefined ? Number(m[4]) : 1;
+                        var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+                        alreadyDark = alpha > 0.15 && lum < 0.35;
+                    }
+                    var scheme = document.documentElement && window.getComputedStyle(document.documentElement).colorScheme;
+                    if (alreadyDark || (scheme && scheme.indexOf('dark') !== -1 && alreadyDark)) {
+                        var s0 = document.getElementById('browson-force-dark-style');
+                        if (s0) s0.remove();
+                        if (document.documentElement) document.documentElement.style.filter = '';
+                        return;
+                    }
+                    var st = document.getElementById('browson-force-dark-style');
+                    if (!st) {
+                        st = document.createElement('style');
+                        st.id = 'browson-force-dark-style';
+                        (document.head || document.documentElement).appendChild(st);
+                    }
+                    st.textContent = 'html { filter: invert(0.92) hue-rotate(180deg) !important; background: #121212 !important; } ' +
+                        'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }';
+                } catch (e) {}
+            })();
+        """.trimIndent()
+    }
 }
+

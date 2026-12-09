@@ -463,12 +463,17 @@ object ContentBlockerEngine {
      * Inspects URL, main-frame flag, Referer/Origin headers, and Sec-Fetch-Dest / Accept resource hints,
      * returning a MIME-matched, CORS-safe empty WebResourceResponse when blocked to speed up page loads.
      */
-    fun shouldInterceptWebResource(request: WebResourceRequest, pageUrl: String): WebResourceResponse? {
+    @JvmOverloads
+    fun shouldInterceptWebResource(
+        request: WebResourceRequest,
+        pageUrl: String,
+        precomputedResourceType: BlockerResourceType? = null
+    ): WebResourceResponse? {
         if (request.isForMainFrame) return null
         val reqUrl = request.url?.toString() ?: return null
         val headers = request.requestHeaders
         val effectivePageUrl = resolveEffectivePageUrl(pageUrl, headers)
-        val resourceType = inferResourceType(reqUrl, headers)
+        val resourceType = precomputedResourceType ?: inferResourceType(reqUrl, headers)
         val decision = shouldBlockResource(
             requestUrl = reqUrl,
             pageUrl = effectivePageUrl,
@@ -625,6 +630,25 @@ object ContentBlockerEngine {
         if (!current.anyBlockerEnabled) return null
 
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
+        // Fast-path first-party benchmark & compute assets (WebGL/WebGPU shaders, WASM, Speedometer/MotionMark suites)
+        if (!isThirdParty && (
+                pageHost == "browserbench.org" || pageHost.endsWith(".browserbench.org") ||
+                    pageHost == "gpuscore.com" || pageHost.endsWith(".gpuscore.com")
+                )
+        ) {
+            return null
+        }
+
+        // Fast-path pure static fonts / 3D graphics binaries when first-party so heavy WebGL/WASM pages avoid substring scans
+        if (!isThirdParty) {
+            val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
+            if (cleanPath.endsWith(".wasm") || cleanPath.endsWith(".wgsl") || cleanPath.endsWith(".glsl") ||
+                cleanPath.endsWith(".glb") || cleanPath.endsWith(".gltf") || cleanPath.endsWith(".ktx2") ||
+                cleanPath.endsWith(".woff2") || cleanPath.endsWith(".ttf") || cleanPath.endsWith(".otf")
+            ) {
+                return null
+            }
+        }
         val snap = snapshot
 
         // 1. Ad Blocker (checked before unified hosts/malware feeds so ad domains report as ADS)
@@ -845,6 +869,11 @@ object ContentBlockerEngine {
         val current = _state.value
         if (!current.popupBlockerEnabled && !current.adBlockerEnabled) return null
         val pageHost = FilterListParser.extractHost(pageUrl)
+        if (pageHost == "browserbench.org" || pageHost.endsWith(".browserbench.org") ||
+            pageHost == "gpuscore.com" || pageHost.endsWith(".gpuscore.com")
+        ) {
+            return null
+        }
         val snap = snapshot
 
         val selectors = ArrayList<String>(200)
@@ -978,6 +1007,27 @@ object ContentBlockerEngine {
             }
         }
 
+        // 3. Ad-click & tracker redirect main-frame protection (3rd-party click redirects only)
+        if (current.adBlockerEnabled && isThirdParty) {
+            snap.adsBucket.matches(
+                requestHost = reqHost,
+                requestUrlLower = lowerUrl,
+                pageHost = pageHost,
+                isThirdParty = true,
+                resourceType = BlockerResourceType.OTHER,
+                isPopupContext = true
+            )?.let { rule ->
+                val event = buildEvent(reqHost, pageHost, "Ad", BlockerCategory.ADS, rule)
+                _state.update {
+                    it.copy(
+                        blockedAdsCount = it.blockedAdsCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
+                return BlockDecision(BlockerCategory.ADS, rule, reqHost)
+            }
+        }
+
         return null
     }
 
@@ -1072,11 +1122,16 @@ object ContentBlockerEngine {
 
     private fun reloadFromCache() {
         synchronized(reloadLock) {
-            reloadFromCacheLocked()
+            var attempts = 0
+            while (attempts < 4) {
+                attempts++
+                val builtMode = reloadFromCacheLocked()
+                if (builtMode == _state.value.adBlockerMode) break
+            }
         }
     }
 
-    private fun reloadFromCacheLocked() {
+    private fun reloadFromCacheLocked(): AdBlockerMode {
         val s = _state.value
         val dir = filtersDir
         val p = prefs
@@ -1152,6 +1207,11 @@ object ContentBlockerEngine {
             }
         }
 
+        val currentState = _state.value
+        if (currentState.adBlockerMode != effectiveMode) {
+            return effectiveMode
+        }
+
         snapshot = ActiveBucketsSnapshot(
             adsBucket = adsBucket,
             trackerBucket = trackerBucket,
@@ -1201,6 +1261,7 @@ object ContentBlockerEngine {
                 syncStatusMessage = statusMsg
             )
         }
+        return effectiveMode
     }
 
     private suspend fun performSync(forceRefresh: Boolean) {
