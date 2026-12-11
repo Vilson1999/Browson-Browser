@@ -23,3 +23,9 @@
 # Keep R8 fast while retaining class/method shrinking and resource shrinking
 -dontoptimize
 
+# Preserve @JavascriptInterface methods (Blob download bridge & Login capture bridge) in Release builds
+-keepattributes JavascriptInterface,*Annotation*
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+

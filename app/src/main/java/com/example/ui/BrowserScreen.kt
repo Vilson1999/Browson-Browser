@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -155,6 +156,7 @@ import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SiteThemeColorExtractor
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
 import com.example.webview.TabWebViewSession
@@ -258,7 +260,9 @@ fun BrowserScreen(
     saveLoginDetailsEnabled: Boolean = true,
     keepWebsitesLoggedIn: Boolean = true,
     savedLoginsForSite: (String) -> List<SavedLoginEntry> = { emptyList() },
-    onLoginCredentialsSubmitted: (url: String, username: String, password: String) -> Unit = { _, _, _ -> }
+    onLoginCredentialsSubmitted: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
+    siteThemeColorBarEnabled: Boolean = true,
+    onSiteThemeColorChange: (Int?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -303,6 +307,13 @@ fun BrowserScreen(
     var wasReaderApplied by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var domVideoFullscreen by remember(effectiveTabKey) { mutableStateOf(false) }
+    var extractedDomSiteColorArgb by remember(effectiveTabKey) {
+        mutableStateOf(
+            pool.get(effectiveTabKey)?.siteThemeColorArgb
+                ?: SiteThemeColorExtractor.resolveBrandColorForHost(url)
+        )
+    }
     val pageHostHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(runCatching { Uri.parse(url).host }.getOrNull()) }
     val pageUrlHolder = remember { java.util.concurrent.atomic.AtomicReference(url) }
     val lastReportedHost = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
@@ -326,6 +337,7 @@ fun BrowserScreen(
     val latestKeepWebsitesLoggedIn by rememberUpdatedState(keepWebsitesLoggedIn)
     val latestSavedLoginsForSite by rememberUpdatedState(savedLoginsForSite)
     val latestOnLoginCredentialsSubmitted by rememberUpdatedState(onLoginCredentialsSubmitted)
+    val latestOnSiteThemeColorChange by rememberUpdatedState(onSiteThemeColorChange)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
@@ -355,7 +367,24 @@ fun BrowserScreen(
     )
     val shouldBlockPopups = adBlockEnabled || blockerState.popupBlockerEnabled
     val latestShouldBlockPopups by rememberUpdatedState(shouldBlockPopups)
-    val effectiveFullscreen = isFullscreen || customFullscreenView != null
+    val isVideoFullscreenActive = customFullscreenView != null || domVideoFullscreen
+    val effectiveFullscreen = isFullscreen || isVideoFullscreenActive
+    val activeSiteColorArgb = if (siteThemeColorBarEnabled && !isVideoFullscreenActive) {
+        SiteThemeColorExtractor.resolveEffectiveBarColor(
+            url = currentDisplayUrl,
+            extractedDomColorArgb = extractedDomSiteColorArgb
+        )
+    } else {
+        null
+    }
+
+    LaunchedEffect(isVideoFullscreenActive) {
+        latestOnVideoFullscreenChange(isVideoFullscreenActive)
+    }
+
+    LaunchedEffect(activeSiteColorArgb, isScreenActive) {
+        latestOnSiteThemeColorChange(if (isScreenActive) activeSiteColorArgb else null)
+    }
 
     fun captureTopPreviewForPage(
         targetTabId: String,
@@ -436,6 +465,8 @@ fun BrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             isWebViewDestroyed = true
+            latestOnVideoFullscreenChange(false)
+            latestOnSiteThemeColorChange(null)
             if (ownedPool != null) {
                 ownedPool.destroyAll()
             } else {
@@ -476,9 +507,12 @@ fun BrowserScreen(
             progress = 0f
             isLoading = true
             hasPageCommitted = false
+            domVideoFullscreen = false
             lastCommittedUrlHolder.set(null)
             currentDisplayUrl = targetUrl
             pageUrlHolder.set(targetUrl)
+            val immediateBrandColor = SiteThemeColorExtractor.resolveBrandColorForHost(targetUrl)
+            extractedDomSiteColorArgb = immediateBrandColor
             session?.apply {
                 loadedUrl = targetUrl
                 currentDisplayUrl = targetUrl
@@ -486,6 +520,7 @@ fun BrowserScreen(
                 hasPageCommitted = false
                 pageError = null
                 progress = 0f
+                siteThemeColorArgb = immediateBrandColor
                 previewCapturedPageKey = null
                 previewLockedForCurrentPage = false
                 pendingBackForwardPreviewUpdate = false
@@ -628,10 +663,16 @@ fun BrowserScreen(
 
     BackHandler(enabled = isScreenActive) {
         when {
-            customFullscreenView != null -> {
-                customViewCallback?.onCustomViewHidden()
-                customFullscreenView = null
-                customViewCallback = null
+            isVideoFullscreenActive -> {
+                if (customFullscreenView != null) {
+                    customViewCallback?.onCustomViewHidden()
+                    customFullscreenView = null
+                    customViewCallback = null
+                }
+                domVideoFullscreen = false
+                runCatching {
+                    webViewInstance?.evaluateJavascript(SystemWebViewEngine.buildExitFullscreenJs(), null)
+                }
                 latestOnVideoFullscreenChange(false)
             }
             isEditingUrl -> {
@@ -656,8 +697,34 @@ fun BrowserScreen(
     val density = LocalDensity.current
     val defaultTopHeaderPx = remember(density) { with(density) { 51.dp.toPx() }.toInt() }
     var topHeaderHeightPx by remember { mutableIntStateOf(defaultTopHeaderPx) }
-    val barBg = appTheme.topBarBg
-    val barBorder = appTheme.topBarBorder
+    val barAnimDurationMs = if (appTheme.animationScale <= 0f) 0 else (200 * appTheme.animationScale).toInt().coerceAtLeast(80)
+    val barBg by animateColorAsState(
+        targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
+        animationSpec = tween(durationMillis = barAnimDurationMs),
+        label = "address_bar_bg_color"
+    )
+    val hasSiteBarColor = activeSiteColorArgb != null
+    val isLightSiteBar = activeSiteColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
+    val barPrimaryContentColor = when {
+        !hasSiteBarColor -> appTheme.onSurface
+        isLightSiteBar -> Color(0xFF111827)
+        else -> Color.White
+    }
+    val barSecondaryContentColor = when {
+        !hasSiteBarColor -> appTheme.onSurfaceVariant
+        isLightSiteBar -> Color(0xFF374151)
+        else -> Color.White.copy(alpha = 0.88f)
+    }
+    val barAccentColor = when {
+        !hasSiteBarColor -> appTheme.primary
+        isLightSiteBar -> Color(0xFF111827)
+        else -> Color.White
+    }
+    val barBorder = when {
+        !hasSiteBarColor -> appTheme.topBarBorder
+        isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.18f)
+    }
     val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
 
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
@@ -673,21 +740,23 @@ fun BrowserScreen(
         else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
     }
 
-    Column(modifier = modifier.fillMaxSize().background(appTheme.background)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(barBg)
-                .testTag("browser_status_bar_spacer")
-        )
+    Column(modifier = modifier.fillMaxSize().background(if (isVideoFullscreenActive) Color.Black else appTheme.background)) {
+        if (!isVideoFullscreenActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(barBg)
+                    .testTag("browser_status_bar_spacer")
+            )
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds()
-                .background(appTheme.background)
+                .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
         ) {
             if (showTopAddressBar || topBarVisibility > 0.01f) {
                 Column(
@@ -725,12 +794,11 @@ fun BrowserScreen(
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isHttps && (adBlockEnabled || dnsProvider.blocksAds)) {
-                                    Color(0xFF10B981).copy(alpha = 0.14f)
-                                } else if (isHttps) {
-                                    appTheme.primary.copy(alpha = 0.12f)
-                                } else {
-                                    Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                when {
+                                    hasSiteBarColor -> barPrimaryContentColor.copy(alpha = if (isLightSiteBar) 0.10f else 0.20f)
+                                    isHttps && (adBlockEnabled || dnsProvider.blocksAds) -> Color(0xFF10B981).copy(alpha = 0.14f)
+                                    isHttps -> appTheme.primary.copy(alpha = 0.12f)
+                                    else -> Color(0xFFF59E0B).copy(alpha = 0.16f)
                                 }
                             )
                             .clickable { showProtectionDialog = true }
@@ -739,7 +807,12 @@ fun BrowserScreen(
                         Icon(
                             imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
                             contentDescription = "Site Security, AdBlocker & DNS",
-                            tint = if (isHttps) Color(0xFF10B981) else Color(0xFFD97706),
+                            tint = when {
+                                hasSiteBarColor && isHttps -> barPrimaryContentColor
+                                hasSiteBarColor -> if (isLightSiteBar) Color(0xFFB45309) else Color(0xFFFDE68A)
+                                isHttps -> Color(0xFF10B981)
+                                else -> Color(0xFFD97706)
+                            },
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -773,8 +846,8 @@ fun BrowserScreen(
                                     .focusRequester(addressFocusRequester)
                                     .testTag("browser_address_input"),
                                 singleLine = true,
-                                textStyle = TextStyle(color = appTheme.onSurface, fontSize = 14.sp),
-                                cursorBrush = SolidColor(appTheme.primary),
+                                textStyle = TextStyle(color = barPrimaryContentColor, fontSize = 14.sp),
+                                cursorBrush = SolidColor(barAccentColor),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(
                                     onGo = { submitAddressInput(editedUrlText) },
@@ -793,7 +866,7 @@ fun BrowserScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Clear URL",
-                                        tint = appTheme.onSurfaceVariant,
+                                        tint = barSecondaryContentColor,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -804,7 +877,7 @@ fun BrowserScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                         contentDescription = "Go to URL",
-                                        tint = appTheme.primary,
+                                        tint = barAccentColor,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -823,7 +896,7 @@ fun BrowserScreen(
                                 Text(
                                     text = currentDisplayUrl,
                                     fontSize = 14.sp,
-                                    color = appTheme.onSurface,
+                                    color = barPrimaryContentColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -846,7 +919,7 @@ fun BrowserScreen(
                             Icon(
                                 imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
                                 contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
-                                tint = appTheme.onSurfaceVariant,
+                                tint = barSecondaryContentColor,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -856,7 +929,7 @@ fun BrowserScreen(
                             onClick = { showMenu = true },
                             modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
                         ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = barSecondaryContentColor, modifier = Modifier.size(20.dp))
                         }
 
                         DropdownMenu(
@@ -864,17 +937,6 @@ fun BrowserScreen(
                             onDismissRequest = { showMenu = false },
                             modifier = Modifier.testTag("browser_options_dropdown")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Protection & DNS", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; showProtectionDialog = true }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Privacy Dashboard", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; onOpenPrivacyDashboard() },
-                                modifier = Modifier.testTag("menu_option_privacy_dashboard")
-                            )
                             DropdownMenuItem(
                                 text = { Text("Share", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
@@ -951,7 +1013,7 @@ fun BrowserScreen(
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.FindInPage, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.FindInPage, contentDescription = null, tint = barAccentColor, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     BasicTextField(
                         value = findQuery,
@@ -961,24 +1023,24 @@ fun BrowserScreen(
                         },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        textStyle = TextStyle(color = appTheme.onSurface, fontSize = 13.sp),
-                        cursorBrush = SolidColor(appTheme.primary),
+                        textStyle = TextStyle(color = barPrimaryContentColor, fontSize = 13.sp),
+                        cursorBrush = SolidColor(barAccentColor),
                         decorationBox = { innerTextField ->
-                            if (findQuery.isEmpty()) Text("Find in page...", fontSize = 13.sp, color = appTheme.onSurfaceVariant)
+                            if (findQuery.isEmpty()) Text("Find in page...", fontSize = 13.sp, color = barSecondaryContentColor)
                             innerTextField()
                         }
                     )
                     IconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(36.dp)) {
-                        Text("▲", fontSize = 12.sp, color = appTheme.onSurface)
+                        Text("▲", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
                     IconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(36.dp)) {
-                        Text("▼", fontSize = 12.sp, color = appTheme.onSurface)
+                        Text("▼", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
                     IconButton(
                         onClick = { showFindInPage = false; findQuery = ""; webViewInstance?.clearMatches() },
                         modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = barSecondaryContentColor, modifier = Modifier.size(16.dp))
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = barBorder)
@@ -1004,8 +1066,8 @@ fun BrowserScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                    Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
+                    Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = barAccentColor, modifier = Modifier.size(18.dp))
+                    Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = barPrimaryContentColor)
                     Slider(
                         value = webZoomPercent.coerceIn(70, 150).toFloat(),
                         onValueChange = { raw ->
@@ -1016,9 +1078,9 @@ fun BrowserScreen(
                             .weight(1f)
                             .testTag("browser_zoom_slider"),
                         colors = SliderDefaults.colors(
-                            thumbColor = appTheme.primary,
-                            activeTrackColor = appTheme.primary,
-                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f)
+                            thumbColor = barAccentColor,
+                            activeTrackColor = barAccentColor,
+                            inactiveTrackColor = barAccentColor.copy(alpha = 0.25f)
                         )
                     )
                     IconButton(
@@ -1028,7 +1090,7 @@ fun BrowserScreen(
                         Icon(
                             imageVector = Icons.Filled.RestartAlt,
                             contentDescription = "Reset Page Zoom",
-                            tint = if (webZoomPercent != 100) appTheme.primary else appTheme.onSurfaceVariant,
+                            tint = if (webZoomPercent != 100) barAccentColor else barSecondaryContentColor,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1039,13 +1101,13 @@ fun BrowserScreen(
                         },
                         modifier = Modifier.size(48.dp).testTag("browser_zoom_settings_btn")
                     ) {
-                        Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = barSecondaryContentColor, modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = { showZoomBar = false },
                         modifier = Modifier.size(48.dp).testTag("browser_zoom_close_btn")
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = barSecondaryContentColor, modifier = Modifier.size(18.dp))
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = barBorder)
@@ -1063,7 +1125,7 @@ fun BrowserScreen(
                         .align(Alignment.TopCenter)
                         .offset { IntOffset(0, webViewTopOffsetPx) }
                         .zIndex(5f),
-                    color = appTheme.primary,
+                    color = barAccentColor,
                     trackColor = barBg
                 )
             }
@@ -1073,13 +1135,17 @@ fun BrowserScreen(
                 !hideAddressBarOnScroll -> topHeaderHeightDp
                 else -> with(density) { webViewTopOffsetPx.coerceAtLeast(0).toDp() }
             }
-            val bottomPaddingDp = with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
+            val bottomPaddingDp = if (isVideoFullscreenActive) {
+                0.dp
+            } else {
+                with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = topPaddingDp, bottom = bottomPaddingDp)
-                    .background(appTheme.background)
+                    .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
             ) {
             key(effectiveTabKey, webViewRecreateKey) {
             AndroidView(
@@ -1136,6 +1202,23 @@ fun BrowserScreen(
                                 }
                             },
                             "BrowsonLoginBridge"
+                        )
+
+                        runCatching { removeJavascriptInterface("BrowsonFsBridge") }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onFullscreenChanged(inFullscreen: Boolean) {
+                                    post {
+                                        if (!session.isDestroyed && !isWebViewDestroyed &&
+                                            latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                        ) {
+                                            domVideoFullscreen = inFullscreen
+                                        }
+                                    }
+                                }
+                            },
+                            "BrowsonFsBridge"
                         )
 
                         var accumulatedScrollDy = 0
@@ -1493,6 +1576,28 @@ fun BrowserScreen(
                                 return super.shouldInterceptRequest(view, request)
                             }
 
+                            private fun extractAndApplySiteThemeColor(wv: WebView?, targetUrl: String?) {
+                                val brandColor = SiteThemeColorExtractor.resolveBrandColorForHost(targetUrl)
+                                if (brandColor != null) {
+                                    session.siteThemeColorArgb = brandColor
+                                    if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                        extractedDomSiteColorArgb = brandColor
+                                    }
+                                    return
+                                }
+                                if (wv == null || session.isDestroyed || isWebViewDestroyed) return
+                                runCatching {
+                                    wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractSiteColorJs()) { rawColor ->
+                                        if (session.isDestroyed || isWebViewDestroyed) return@evaluateJavascript
+                                        val parsed = SiteThemeColorExtractor.parseCssColorToArgb(rawColor)
+                                        session.siteThemeColorArgb = parsed
+                                        if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                            extractedDomSiteColorArgb = parsed
+                                        }
+                                    }
+                                }
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
                                 session.isLoading = true
@@ -1515,13 +1620,38 @@ fun BrowserScreen(
                                     session.progress = 0f
                                 }
                                 url?.let { session.currentDisplayUrl = it }
+                                val startedTargetUrl = url ?: session.currentDisplayUrl
+                                val startedHost = runCatching { Uri.parse(startedTargetUrl).host?.lowercase() }.getOrNull()
+                                val previousHost = pageHostHolder.get()?.lowercase()
+                                val immediateBrand = SiteThemeColorExtractor.resolveBrandColorForHost(startedTargetUrl)
+                                if (immediateBrand != null) {
+                                    session.siteThemeColorArgb = immediateBrand
+                                } else if (startedHost != null && startedHost != previousHost) {
+                                    session.siteThemeColorArgb = null
+                                }
+                                if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
+                                    YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { ytAdJs ->
+                                        runCatching { view?.evaluateJavascript(ytAdJs, null) }
+                                    }
+                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { ytLayoutJs ->
+                                        runCatching { view?.evaluateJavascript(ytLayoutJs, null) }
+                                    }
+                                } else {
+                                    runCatching {
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                                    }
+                                }
                                 if (!isCurrentTab) return
 
                                 isLoading = true
                                 pageError = null
                                 autofillSuggestions = emptyList()
                                 autofillBarDismissed = false
+                                domVideoFullscreen = false
                                 currentCommittedTabId.set(tabKeyForClient)
+                                if (immediateBrand != null || (startedHost != null && startedHost != previousHost)) {
+                                    extractedDomSiteColorArgb = immediateBrand
+                                }
                                 if (url != null && url != lastCommittedUrlHolder.get()) {
                                     hasPageCommitted = false
                                     progress = 0f
@@ -1599,11 +1729,13 @@ fun BrowserScreen(
                                     SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                         view?.evaluateJavascript(ytJs, null)
                                     }
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                     view?.evaluateJavascript(
                                         SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                         null
                                     )
                                 }
+                                extractAndApplySiteThemeColor(view, targetUrl)
                                 val commitPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
                                 if (session.pendingBackForwardPreviewUpdate &&
                                     commitPageKey.isNotBlank() &&
@@ -1693,6 +1825,7 @@ fun BrowserScreen(
                                         SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                             view?.evaluateJavascript(ytJs, null)
                                         }
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                         if (latestWebZoomPercent != 100 || !latestPinchToZoom) {
                                             view?.evaluateJavascript(
                                                 SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
@@ -1707,6 +1840,7 @@ fun BrowserScreen(
                                         autofillBarDismissed = false
                                         injectLoginScriptsAndDetectAutofill(view, targetUrl)
                                     }
+                                    extractAndApplySiteThemeColor(view, targetUrl)
                                 }
                             }
 
@@ -1749,6 +1883,7 @@ fun BrowserScreen(
                                     SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                         view?.evaluateJavascript(ytJs, null)
                                     }
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                     if (latestForceDark && !SystemWebViewEngine.supportsNativeForceDark()) {
                                         view?.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(true), null)
                                     } else {
@@ -1762,6 +1897,12 @@ fun BrowserScreen(
                                         null
                                     )
                                 }
+                                extractAndApplySiteThemeColor(view, targetUrl)
+                                view?.postDelayed({
+                                    if (!session.isDestroyed && !isWebViewDestroyed) {
+                                        extractAndApplySiteThemeColor(view, targetUrl)
+                                    }
+                                }, 350L)
                                 if (!isIncognitoMode && latestKeepWebsitesLoggedIn) {
                                     SystemWebViewEngine.flushCookies()
                                 }
@@ -1904,6 +2045,17 @@ fun BrowserScreen(
                                 if (newProgress == 100) {
                                     session.isLoading = false
                                     session.hasPageCommitted = true
+                                }
+                                if (newProgress in 10..95) {
+                                    val progressTargetUrl = view?.url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+                                    if (YouTubeAdBlocker.isYouTubePage(progressTargetUrl)) {
+                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(progressTargetUrl)?.let { ytAdJs ->
+                                            runCatching { view?.evaluateJavascript(ytAdJs, null) }
+                                        }
+                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(progressTargetUrl)?.let { ytLayoutJs ->
+                                            runCatching { view?.evaluateJavascript(ytLayoutJs, null) }
+                                        }
+                                    }
                                 }
                                 if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
                                     if (abs(nextProg - progress) >= 0.02f || newProgress == 100 || newProgress == 0) {
@@ -2051,7 +2203,7 @@ fun BrowserScreen(
                             override fun onHideCustomView() {
                                 customFullscreenView = null
                                 customViewCallback = null
-                                latestOnVideoFullscreenChange(false)
+                                latestOnVideoFullscreenChange(domVideoFullscreen)
                             }
                         }
 
@@ -2076,6 +2228,8 @@ fun BrowserScreen(
                             pageError = session.pageError
                             blockedSecurityTarget = null
                             wasReaderApplied = session.wasReaderApplied
+                            extractedDomSiteColorArgb = session.siteThemeColorArgb
+                                ?: SiteThemeColorExtractor.resolveBrandColorForHost(restoredUrl)
                             currentCommittedTabId.set(tabKeyForClient)
                             runCatching { onResume() }
                             post {
@@ -2223,7 +2377,7 @@ fun BrowserScreen(
 
             customFullscreenView?.let { fsView ->
                 AndroidView(
-                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    modifier = Modifier.fillMaxSize().zIndex(30f).background(Color.Black),
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
                             fitsSystemWindows = false
@@ -2308,7 +2462,11 @@ fun BrowserScreen(
     }
 
     if (showProtectionDialog) {
-        val osDnsStatus = remember(showProtectionDialog) { WebViewDnsResolver.inspectSystemPrivateDns(context) }
+        val activeDnsTitle = activeCustomDns?.name ?: dnsProvider.label
+        val dnsProtocolLabel = when {
+            activeCustomDns != null -> activeCustomDns.summary
+            else -> dnsProvider.summary
+        }
         AlertDialog(
             onDismissRequest = { showProtectionDialog = false },
             title = {
@@ -2361,17 +2519,17 @@ fun BrowserScreen(
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Dns, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                        Text("WebView DNS (${dnsProvider.label})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("WebView DNS ($activeDnsTitle)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        text = "$osDnsStatus • DNS sinkholed: $dnsBlockedCount",
+                        text = "$dnsProtocolLabel • DNS sinkholed: $dnsBlockedCount",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DnsProvider.entries.forEach { provider ->
+                        listOf(DnsProvider.CLOUDFLARE, DnsProvider.GOOGLE, DnsProvider.QUAD9).forEach { provider ->
                             FilterChip(
-                                selected = dnsProvider == provider,
+                                selected = activeCustomDns == null && dnsProvider == provider,
                                 onClick = {
                                     onDnsProviderChange(provider)
                                     webViewInstance?.reload()

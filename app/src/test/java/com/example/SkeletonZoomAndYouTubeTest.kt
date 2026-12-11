@@ -307,6 +307,12 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("ytGridLayoutContainer"))
         assertTrue(script.contains("reel-shelf-items"))
 
+        // Playlist / Mix panel stays cleanly below the playing video and never covers it
+        assertTrue(script.contains("syncBelowPlayerSpacing"))
+        assertTrue(script.contains("browson-yt-below-spacer"))
+        assertTrue(script.contains("ytm-playlist-panel-renderer"))
+        assertTrue(script.contains("z-index: 25 !important"))
+
         // Home, Search, and Related regular posters in single-card view
         assertTrue(script.contains("ytm-rich-item-renderer:not(.is-shorts):not(.browson-shorts-card)"))
         assertTrue(script.contains("ytm-video-with-context-renderer"))

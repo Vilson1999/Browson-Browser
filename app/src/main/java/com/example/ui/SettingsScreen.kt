@@ -192,6 +192,7 @@ fun SettingsScreen(
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleHttpsOnly: (Boolean) -> Unit,
     onToggleForceDarkWeb: (Boolean) -> Unit,
+    onToggleSiteThemeColorBar: (Boolean) -> Unit = {},
     onTextZoomChange: (Int) -> Unit,
     onWebZoomChange: (Int) -> Unit = {},
     onTogglePinchToZoom: (Boolean) -> Unit = {},
@@ -517,6 +518,19 @@ fun SettingsScreen(
 
                             item {
                                 SettingsOptionGroupCard("Web Display & Motion") {
+                                    SettingToggleRow(
+                                        title = "Website Color Address & Status Bar",
+                                        checked = uiState.siteThemeColorBarEnabled,
+                                        onCheckedChange = onToggleSiteThemeColorBar,
+                                        modifier = Modifier.testTag("toggle_site_theme_color_bar")
+                                    )
+                                    Text(
+                                        text = "Match the address bar and notification bar to each website's top header or logo color",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Force Dark Mode on Web Pages", uiState.forceDarkWeb, onToggleForceDarkWeb)
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow(

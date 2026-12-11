@@ -4,8 +4,10 @@ import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerFilterCatalog
 import com.example.blocker.BuiltInBaselineFilters
+import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
 import com.example.network.DnsProvider
+import com.example.network.WebViewDnsResolver
 import com.example.ui.BrowserViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +15,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.Executors
 
 class DnsAndAdBlockerUnitTest {
 
@@ -230,5 +237,69 @@ class DnsAndAdBlockerUnitTest {
         viewModel.removeCustomDns(added.id)
         assertNull(viewModel.uiState.value.activeCustomDnsId)
         assertEquals(1, viewModel.uiState.value.customDnsServers.size)
+    }
+
+    @Test
+    fun `custom udp dns checkDnsConnection and resolveHost verify live A-record and sinkhole blocking`() {
+        WebViewDnsResolver.clearCache()
+        DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { serverSocket ->
+            serverSocket.soTimeout = 3000
+            val port = serverSocket.localPort
+            val executor = Executors.newSingleThreadExecutor()
+            val future = executor.submit {
+                repeat(2) {
+                    val buf = ByteArray(512)
+                    val reqPacket = DatagramPacket(buf, buf.size)
+                    serverSocket.receive(reqPacket)
+                    val qLen = reqPacket.length
+                    // Parse QNAME to distinguish example.com vs ads.example.com
+                    val qName = String(buf, 12, (qLen - 16).coerceAtLeast(0), Charsets.US_ASCII)
+                    val returnIp = if (qName.contains("ads")) {
+                        byteArrayOf(0, 0, 0, 0)
+                    } else {
+                        byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34)
+                    }
+                    val out = ByteArrayOutputStream()
+                    // Copy transaction ID, set QR=1 (0x81 0x80), QDCOUNT=1, ANCOUNT=1
+                    out.write(buf, 0, 2)
+                    out.write(byteArrayOf(0x81.toByte(), 0x80.toByte(), 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00))
+                    // Question section copied verbatim
+                    out.write(buf, 12, qLen - 12)
+                    // Answer: compression pointer 0xC0 0x0C, TYPE=A, CLASS=IN, TTL=60, RDLENGTH=4, RDATA
+                    out.write(byteArrayOf(0xC0.toByte(), 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04))
+                    out.write(returnIp)
+                    val respBytes = out.toByteArray()
+                    serverSocket.send(DatagramPacket(respBytes, respBytes.size, reqPacket.address, reqPacket.port))
+                }
+            }
+
+            val customServer = CustomDnsServer(
+                id = "local_test_udp",
+                name = "Local UDP DNS",
+                address = "127.0.0.1:$port",
+                isDoh = false
+            )
+
+            val health = WebViewDnsResolver.checkDnsConnection(
+                provider = DnsProvider.CLOUDFLARE,
+                customDns = customServer,
+                testHost = "example.com"
+            )
+            assertTrue(health.isWorking)
+            assertEquals("Local UDP DNS", health.serverLabel)
+            assertEquals("Custom UDP DNS", health.protocol)
+            assertEquals(listOf("93.184.216.34"), health.resolvedIps)
+
+            val sinkholeLookup = WebViewDnsResolver.resolveHost(
+                host = "ads.example.com",
+                provider = DnsProvider.CLOUDFLARE,
+                customDns = customServer
+            )
+            assertTrue(sinkholeLookup.isBlocked)
+            assertTrue(sinkholeLookup.ips.isEmpty())
+
+            future.get()
+            executor.shutdownNow()
+        }
     }
 }

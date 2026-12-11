@@ -192,6 +192,12 @@ class MenuLongPressAndUiCleanupTest {
         assertTrue(kotlin.math.abs(trackerWidth - privacyWidth) < 2f)
         assertTrue(adsWidth + trackerWidth + privacyWidth > rowWidth * 0.8f)
 
+        val closeBtnBounds = composeRule.onNodeWithTag("tool_menu_close_button").getUnclippedBoundsInRoot()
+        val closeWidth = closeBtnBounds.right.value - closeBtnBounds.left.value
+        val closeHeight = closeBtnBounds.bottom.value - closeBtnBounds.top.value
+        assertTrue(kotlin.math.abs(closeWidth - 28f) < 1f)
+        assertTrue(kotlin.math.abs(closeHeight - 28f) < 1f)
+
         composeRule.onNodeWithTag("tool_menu_bottom_bookmark").performClick()
         composeRule.onNodeWithTag("tool_menu_bottom_speed_dial").performClick()
         composeRule.onNodeWithTag("tool_menu_close_button").performClick()

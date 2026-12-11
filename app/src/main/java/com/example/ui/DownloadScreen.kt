@@ -126,7 +126,24 @@ fun DownloadScreen(
                 it.isDownloading
         }
     }
-    val totalDownloadingSize = activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes) }
+    val queuedOrPausedCount = remember(downloadItems) {
+        downloadItems.count {
+            it.status == DownloadStatus.RUNNING ||
+                it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.PAUSED ||
+                it.isDownloading
+        }
+    }
+    val completedCount = remember(downloadItems) {
+        downloadItems.count { it.isCompleted }
+    }
+    val queueCountText = if (queuedOrPausedCount > 0) {
+        "$queuedOrPausedCount/${downloadItems.size}"
+    } else {
+        "$completedCount"
+    }
+    val totalActiveDownloaded = activeDownloads.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+    val totalDownloadingSize = activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes).coerceAtLeast(0L) }
     val totalSpeedBytes = activeDownloads.sumOf { it.speedBytesPerSec }
     val totalRemainingBytes = activeDownloads.sumOf { (it.totalBytes - it.downloadedBytes).coerceAtLeast(0L) }
     val remainingSeconds = if (totalSpeedBytes > 0) totalRemainingBytes / totalSpeedBytes else 0L
@@ -215,7 +232,8 @@ fun DownloadScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("downloads_summary_card"),
                 color = appTheme.cardBg,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, appTheme.cardBorder),
@@ -223,61 +241,108 @@ fun DownloadScreen(
                 shadowElevation = 0.dp
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(0.9f)) {
-                        Box(
-                            modifier = Modifier.size(28.dp).clip(CircleShape).background(
-                                if (activeDownloads.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.Download,
-                                contentDescription = null,
-                                tint = if (activeDownloads.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    // Column 1: Queue / downloaded count (no label)
+                    Box(
+                        modifier = Modifier
+                            .weight(0.65f)
+                            .testTag("download_summary_count"),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
                         Text(
-                            text = if (activeDownloads.isNotEmpty()) "${activeDownloads.size} active" else "Idle",
+                            text = queueCountText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (queuedOrPausedCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Column 2: Remaining time (icon + remaining time, replaces idle icon)
+                    Row(
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("download_summary_remaining_time"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = "Remaining time",
+                            tint = if (activeDownloads.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (activeDownloads.isNotEmpty() && remainingSeconds > 0) formatTime(remainingSeconds) else "--",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1.3f)) {
+                    // Column 3: Downloaded / total size (no "Total Downloading" label)
+                    Box(
+                        modifier = Modifier
+                            .weight(1.45f)
+                            .testTag("download_summary_size"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val sizeText = if (activeDownloads.isNotEmpty()) {
+                            "${BrowserDownloadManager.formatBytes(totalActiveDownloaded)}/${BrowserDownloadManager.formatBytes(totalDownloadingSize)}"
+                        } else {
+                            "0 B/0 B"
+                        }
                         Text(
-                            text = if (activeDownloads.isNotEmpty()) BrowserDownloadManager.formatBytes(totalDownloadingSize) else "0 MB",
-                            fontSize = 15.sp,
+                            text = sizeText,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(stringResource(R.string.download_total_size), fontSize = 10.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
 
-                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1.3f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Filled.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(13.dp))
-                            Text(
-                                text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) BrowserDownloadManager.formatSpeed(totalSpeedBytes) else "0 KB/s",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Filled.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(12.dp))
-                            Text(
-                                text = if (activeDownloads.isNotEmpty() && remainingSeconds > 0) formatTime(remainingSeconds) else "--",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    // Column 4: Downloading speed (right side: icon + speed only)
+                    Row(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .testTag("download_summary_speed"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Speed,
+                            contentDescription = "Download speed",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (activeDownloads.isNotEmpty() && totalSpeedBytes > 0) {
+                                BrowserDownloadManager.formatSpeed(totalSpeedBytes)
+                            } else {
+                                "0 KB/s"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

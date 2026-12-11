@@ -1,9 +1,15 @@
 package com.example
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -32,6 +38,7 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -232,6 +239,43 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            var isVideoFullscreen by remember { mutableStateOf(false) }
+            var activeSiteThemeColorArgb by remember { mutableStateOf<Int?>(null) }
+            LaunchedEffect(uiState.isViewingWeb) {
+                if (!uiState.isViewingWeb) {
+                    isVideoFullscreen = false
+                    activeSiteThemeColorArgb = null
+                }
+            }
+            val activeVideoFullscreen = isVideoFullscreen && uiState.isViewingWeb && !isSecondaryScreenOpen
+            DisposableEffect(activeVideoFullscreen) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (activeVideoFullscreen) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode =
+                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                onDispose {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+            val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen && uiState.siteThemeColorBarEnabled) {
+                activeSiteThemeColorArgb?.let { Color(it) }
+            } else {
+                null
+            }
+
             BrowsonTheme(
                 themeMode = uiState.themeMode,
                 amoledMode = uiState.amoledMode,
@@ -241,20 +285,17 @@ class MainActivity : ComponentActivity() {
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex,
-                useTopBarForStatusBar = isSecondaryScreenOpen
+                useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
+                statusBarColorOverride = statusBarSiteColor
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appTheme = LocalAppTheme.current
                     val density = LocalDensity.current
-                    var isVideoFullscreen by remember { mutableStateOf(false) }
-                    LaunchedEffect(uiState.isViewingWeb) {
-                        if (!uiState.isViewingWeb) isVideoFullscreen = false
-                    }
                     val showBottomToolbar = !uiState.isViewingWeb ||
                         uiState.showClosedTabPopup ||
                         uiState.showTabsSheet ||
                         uiState.showMenuSheet ||
-                        (!uiState.isFullscreen && !isVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
+                        (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
                     val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
@@ -408,7 +449,9 @@ class MainActivity : ComponentActivity() {
                                         savedLoginsForSite = { siteUrl -> viewModel.matchingSavedLoginsForUrl(siteUrl) },
                                         onLoginCredentialsSubmitted = { siteUrl, user, pass ->
                                             viewModel.onLoginCredentialsSubmitted(siteUrl, user, pass)
-                                        }
+                                        },
+                                        siteThemeColorBarEnabled = uiState.siteThemeColorBarEnabled,
+                                        onSiteThemeColorChange = { activeSiteThemeColorArgb = it }
                                     )
                                 } else {
                                     HomeScreen(
@@ -685,6 +728,7 @@ class MainActivity : ComponentActivity() {
                             onToggleSafeBrowsing = { viewModel.setSafeBrowsingEnabled(it) },
                             onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
                             onToggleForceDarkWeb = { viewModel.setForceDarkWeb(it) },
+                            onToggleSiteThemeColorBar = { viewModel.setSiteThemeColorBarEnabled(it) },
                             onTextZoomChange = { viewModel.setTextZoomPercent(it) },
                             onWebZoomChange = { viewModel.setWebZoomPercent(it) },
                             onTogglePinchToZoom = { viewModel.setPinchToZoomEnabled(it) },

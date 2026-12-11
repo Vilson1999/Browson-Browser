@@ -60,6 +60,7 @@ object BrowserPreferencesStore {
     private const val KEY_DOWNLOAD_LOCATION_LABEL = "download_location_label"
     private const val KEY_SAVE_LOGIN_DETAILS_ENABLED = "save_login_details_enabled"
     private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
+    private const val KEY_SITE_THEME_COLOR_BAR_ENABLED = "site_theme_color_bar_enabled"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -203,7 +204,8 @@ object BrowserPreferencesStore {
             downloadLocationLabel = safeString(p, KEY_DOWNLOAD_LOCATION_LABEL, current.downloadLocationLabel)
                 ?.takeIf { it.isNotBlank() } ?: current.downloadLocationLabel,
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
-            keepWebsitesLoggedIn = safeBoolean(p, KEY_KEEP_WEBSITES_LOGGED_IN, current.keepWebsitesLoggedIn)
+            keepWebsitesLoggedIn = safeBoolean(p, KEY_KEEP_WEBSITES_LOGGED_IN, current.keepWebsitesLoggedIn),
+            siteThemeColorBarEnabled = safeBoolean(p, KEY_SITE_THEME_COLOR_BAR_ENABLED, current.siteThemeColorBarEnabled)
         )
     }
 
@@ -289,6 +291,7 @@ object BrowserPreferencesStore {
             putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)
             putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
             putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, state.keepWebsitesLoggedIn)
+            putBoolean(KEY_SITE_THEME_COLOR_BAR_ENABLED, state.siteThemeColorBarEnabled)
             if (sync) commit() else apply()
         }
     }

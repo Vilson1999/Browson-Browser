@@ -188,7 +188,8 @@ object CustomDnsStore {
     fun loadProvider(): DnsProvider {
         val p = prefs ?: return DnsProvider.CLOUDFLARE
         val raw = p.getString(KEY_PROVIDER, DnsProvider.CLOUDFLARE.name) ?: return DnsProvider.CLOUDFLARE
-        return runCatching { DnsProvider.valueOf(raw) }.getOrDefault(DnsProvider.CLOUDFLARE)
+        val loaded = runCatching { DnsProvider.valueOf(raw) }.getOrDefault(DnsProvider.CLOUDFLARE)
+        return if (loaded == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else loaded
     }
 
     fun saveProvider(provider: DnsProvider) {

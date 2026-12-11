@@ -153,7 +153,8 @@ data class BrowserUiState(
     val keepWebsitesLoggedIn: Boolean = true,
     val savedLogins: List<SavedLoginEntry> = emptyList(),
     val neverSaveDomains: Set<String> = emptySet(),
-    val pendingSaveLoginPrompt: PendingSaveLoginPrompt? = null
+    val pendingSaveLoginPrompt: PendingSaveLoginPrompt? = null,
+    val siteThemeColorBarEnabled: Boolean = true
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -1929,6 +1930,11 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setSiteThemeColorBarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(siteThemeColorBarEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setTextZoomPercent(percent: Int) {
         _uiState.update { it.copy(textZoomPercent = percent.coerceIn(70, 150)) }
         persistSettings()
@@ -2328,7 +2334,8 @@ class BrowserViewModel(
                 downloadLocationLabel = "Downloads",
                 saveLoginDetailsEnabled = true,
                 keepWebsitesLoggedIn = true,
-                pendingSaveLoginPrompt = null
+                pendingSaveLoginPrompt = null,
+                siteThemeColorBarEnabled = true
             )
         }
         persistSettings()

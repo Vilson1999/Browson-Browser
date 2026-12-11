@@ -95,6 +95,7 @@ fun BrowsonTheme(
     customPrimaryHex: Long? = null,
     customIconBgHex: Long? = null,
     useTopBarForStatusBar: Boolean = false,
+    statusBarColorOverride: Color? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -274,7 +275,8 @@ fun BrowsonTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                val activeStatusColor = if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
+                val activeStatusColor = statusBarColorOverride
+                    ?: if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
                 @Suppress("DEPRECATION")
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 @Suppress("DEPRECATION")
@@ -284,8 +286,8 @@ fun BrowsonTheme(
                     window.isNavigationBarContrastEnforced = false
                 }
                 val insetsController = WindowCompat.getInsetsController(window, view)
-                insetsController.isAppearanceLightStatusBars = ColorUtils.calculateLuminance(activeStatusColor.toArgb()) > 0.5
-                insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(appThemeColors.toolbarBg.toArgb()) > 0.5
+                insetsController.isAppearanceLightStatusBars = ColorUtils.calculateLuminance(activeStatusColor.toArgb()) > 0.45
+                insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(appThemeColors.toolbarBg.toArgb()) > 0.45
             }
         }
     }

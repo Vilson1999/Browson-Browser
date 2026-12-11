@@ -85,8 +85,11 @@ class YouTubeAdBlockerTest {
             "https://www.googleadservices.com/pagead/aclk?sa=L",
             "https://m.youtube.com/pagead/interaction/?ai=1",
             "https://www.youtube.com/api/stats/ads?ns=yt",
+            "https://www.youtube.com/api/stats/atr?ns=yt",
             "https://www.youtube.com/ptracking?ptk=123",
-            "https://www.youtube.com/get_midroll_info?v=abc"
+            "https://www.youtube.com/get_midroll_info?v=abc",
+            "https://m.youtube.com/youtubei/v1/player/ad_break?key=AIzaTest",
+            "https://www.youtube.com/get_video_info?video_id=abc&adformat=1_2_1"
         )
         blockedUrls.forEach { adUrl ->
             val resp = YouTubeAdBlocker.shouldInterceptRequest(fakeRequest(adUrl), ytWatch)
@@ -129,8 +132,14 @@ class YouTubeAdBlockerTest {
 
         val ytJs = YouTubeAdBlocker.buildYouTubeAdBlockJs("https://m.youtube.com/")
         assertNotNull(ytJs)
-        assertTrue(ytJs!!.contains("adPlacements"))
-        assertTrue(ytJs.contains("ytp-ad-skip-button"))
+        val script = ytJs!!
+        assertTrue(script.contains("adPlacements"))
+        assertTrue(script.contains("ytp-ad-skip-button"))
+        assertTrue(script.contains("ytInitialPlayerResponse"))
+        assertTrue(script.contains("XMLHttpRequest"))
+        assertTrue(script.contains("JSON.parse"))
+        assertTrue(script.contains("#movie_player.ad-showing video"))
+        assertTrue(script.contains("playbackRate = 16"))
     }
 
     @Test

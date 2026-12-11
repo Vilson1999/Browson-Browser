@@ -181,7 +181,7 @@ fun MenuBottomSheet(
                 IconButton(
                     onClick = onCloseApp,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(closeAppColor.copy(alpha = 0.12f))
                         .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
@@ -191,7 +191,7 @@ fun MenuBottomSheet(
                         imageVector = Icons.Filled.PowerSettingsNew,
                         contentDescription = stringResource(R.string.tool_close_app),
                         tint = closeAppColor,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }

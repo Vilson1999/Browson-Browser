@@ -14,6 +14,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -338,11 +339,41 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
         composeRule.onNodeWithTag("dns_overview_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_test_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_health_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_provider_cloudflare"))
         composeRule.onNodeWithTag("dns_provider_cloudflare").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_provider_google"))
+        composeRule.onNodeWithTag("dns_provider_google").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_provider_quad9"))
+        composeRule.onNodeWithTag("dns_provider_quad9").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_provider_system").assertDoesNotExist()
         composeRule.onNodeWithTag("dns_provider_adguard").assertDoesNotExist()
-        composeRule.onNodeWithTag("dns_test_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("dns_custom_section_card").assertDoesNotExist()
-        composeRule.onNodeWithTag("dns_add_custom_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_custom_section_card"))
+        composeRule.onNodeWithTag("dns_custom_section_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_add_custom_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `browser overflow menu omits protection and dns and privacy dashboard options`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://example.com",
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("browser_more_options_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("browser_options_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithText("Protection & DNS").assertDoesNotExist()
+        composeRule.onNodeWithText("Privacy Dashboard").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_option_privacy_dashboard").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_option_share").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_option_zoom").assertIsDisplayed()
     }
 
     @Test
