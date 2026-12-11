@@ -141,7 +141,8 @@ class SavedLoginAndPersistenceTest {
         assertNull(vm1.uiState.value.pendingSaveLoginPrompt)
         assertEquals(1, vm1.uiState.value.savedLogins.size)
 
-        vm1.setKeepWebsitesLoggedIn(true)
+        vm1.setKeepWebsitesLoggedIn(false)
+        assertTrue("Stay Signed In must remain enforced ON", vm1.uiState.value.keepWebsitesLoggedIn)
         vm1.setSaveLoginDetailsEnabled(true)
         vm1.saveAllStateOnExit(sync = true)
 
@@ -149,6 +150,7 @@ class SavedLoginAndPersistenceTest {
         SavedLoginStore.clearInMemoryCacheForTest()
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
+        assertTrue(vm2.uiState.value.keepWebsitesLoggedIn)
         assertEquals(1, vm2.uiState.value.savedLogins.size)
         assertEquals("alice", vm2.uiState.value.savedLogins[0].username)
         assertEquals("Pass123!", vm2.uiState.value.savedLogins[0].password)
@@ -275,8 +277,11 @@ class SavedLoginAndPersistenceTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("toggle_keep_websites_logged_in").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_keep_websites_logged_in").assertDoesNotExist()
+        composeRule.onNodeWithText("Stay Signed In Across Restarts", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Sessions & Credential Saving").assertIsDisplayed()
         composeRule.onNodeWithTag("toggle_save_login_details").assertIsDisplayed()
+        composeRule.onNodeWithText("Offer to Save Login Details").assertIsDisplayed()
         composeRule.onNodeWithTag("saved_login_card_0").assertIsDisplayed()
         composeRule.onNodeWithText("facebook.com").assertIsDisplayed()
         composeRule.onNodeWithTag("delete_saved_login_0").performClick()

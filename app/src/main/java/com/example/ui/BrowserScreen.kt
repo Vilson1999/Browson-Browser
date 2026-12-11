@@ -527,6 +527,10 @@ fun BrowserScreen(
                 previewCaptureGeneration++
             }
             onBarsVisibilityChange(true)
+            SystemWebViewEngine.updateActivePageUrl(targetUrl)
+            if (YouTubeAdBlocker.isYouTubePage(targetUrl)) {
+                SystemWebViewEngine.warmUpYouTubeHosts()
+            }
             targetView?.loadUrl(targetUrl)
         }
     }
@@ -1157,6 +1161,8 @@ fun BrowserScreen(
                         (parent as? ViewGroup)?.removeView(this)
                         setBackgroundColor(webViewBgArgb)
                         SystemWebViewEngine.applySettings(this, runtimeConfig)
+                        SystemWebViewEngine.installServiceWorkerBlocker()
+                        SystemWebViewEngine.installYouTubeDocumentStartScript(this)
                         settings.setSupportMultipleWindows(shouldBlockPopups)
                         settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
                         session.lastAppliedConfig = runtimeConfig to shouldBlockPopups
@@ -1496,6 +1502,7 @@ fun BrowserScreen(
                                 }
 
                                 if (request.isForMainFrame) {
+                                    SystemWebViewEngine.updateActivePageUrl(reqUrl)
                                     ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)?.let { decision ->
                                         onAdBlocked()
                                         view?.post {
@@ -1509,7 +1516,7 @@ fun BrowserScreen(
 
                                 val inferredType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
 
-                                ContentBlockerEngine.shouldInterceptWebResource(request, pageUrl, inferredType)?.let { blocked ->
+                                ContentBlockerEngine.shouldInterceptWebResource(request, effectivePageUrl, inferredType)?.let { blocked ->
                                     onAdBlocked()
                                     return blocked
                                 }
@@ -1621,6 +1628,7 @@ fun BrowserScreen(
                                 }
                                 url?.let { session.currentDisplayUrl = it }
                                 val startedTargetUrl = url ?: session.currentDisplayUrl
+                                SystemWebViewEngine.updateActivePageUrl(startedTargetUrl)
                                 val startedHost = runCatching { Uri.parse(startedTargetUrl).host?.lowercase() }.getOrNull()
                                 val previousHost = pageHostHolder.get()?.lowercase()
                                 val immediateBrand = SiteThemeColorExtractor.resolveBrandColorForHost(startedTargetUrl)
@@ -1630,6 +1638,7 @@ fun BrowserScreen(
                                     session.siteThemeColorArgb = null
                                 }
                                 if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
+                                    SystemWebViewEngine.warmUpYouTubeHosts()
                                     YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { ytAdJs ->
                                         runCatching { view?.evaluateJavascript(ytAdJs, null) }
                                     }
@@ -1722,6 +1731,9 @@ fun BrowserScreen(
                                             view?.evaluateJavascript(ytAdJs, null)
                                         }
                                     } else {
+                                        if (latestAdBlock && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
+                                            view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
+                                        }
                                         ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
                                             view?.evaluateJavascript(cosmeticJs, null)
                                         }
@@ -1770,7 +1782,10 @@ fun BrowserScreen(
                                 val previousHistoryUrl = lastHistoryUrlHolder.getAndSet(targetUrl)
                                 val baseChanged = targetUrl.substringBefore('#') != previousHistoryUrl?.substringBefore('#')
 
-                                url?.let { session.currentDisplayUrl = it }
+                                url?.let {
+                                    session.currentDisplayUrl = it
+                                    SystemWebViewEngine.updateActivePageUrl(it)
+                                }
                                 view?.title?.let { session.pageTitle = it }
 
                                 if (isCurrentTab && url != null) {
@@ -2045,17 +2060,6 @@ fun BrowserScreen(
                                 if (newProgress == 100) {
                                     session.isLoading = false
                                     session.hasPageCommitted = true
-                                }
-                                if (newProgress in 10..95) {
-                                    val progressTargetUrl = view?.url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
-                                    if (YouTubeAdBlocker.isYouTubePage(progressTargetUrl)) {
-                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(progressTargetUrl)?.let { ytAdJs ->
-                                            runCatching { view?.evaluateJavascript(ytAdJs, null) }
-                                        }
-                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(progressTargetUrl)?.let { ytLayoutJs ->
-                                            runCatching { view?.evaluateJavascript(ytLayoutJs, null) }
-                                        }
-                                    }
                                 }
                                 if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
                                     if (abs(nextProg - progress) >= 0.02f || newProgress == 100 || newProgress == 0) {

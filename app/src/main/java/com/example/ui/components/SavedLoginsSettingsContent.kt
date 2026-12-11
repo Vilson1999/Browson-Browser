@@ -61,11 +61,11 @@ import com.example.model.SavedLoginEntry
 
 fun LazyListScope.savedLoginsSettingsItems(
     saveLoginDetailsEnabled: Boolean,
-    keepWebsitesLoggedIn: Boolean,
+    @Suppress("UNUSED_PARAMETER") keepWebsitesLoggedIn: Boolean = true,
     savedLogins: List<SavedLoginEntry>,
     neverSaveDomains: Set<String>,
     onToggleSaveLoginDetails: (Boolean) -> Unit,
-    onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
     onDeleteLogin: (String) -> Unit,
     onClearAllLogins: () -> Unit,
     onClearNeverSaveDomains: () -> Unit,
@@ -92,19 +92,6 @@ fun LazyListScope.savedLoginsSettingsItems(
                     color = primaryTextColor
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-
-                LoginToggleItemRow(
-                    title = "Stay Signed In Across Restarts",
-                    subtitle = "Keep cookies & sessions active for Gmail, Facebook, X and other websites when closing the app",
-                    checked = keepWebsitesLoggedIn,
-                    onCheckedChange = onToggleKeepWebsitesLoggedIn,
-                    primaryTextColor = primaryTextColor,
-                    secondaryTextColor = secondaryTextColor,
-                    accentTint = accentTint,
-                    modifier = Modifier.testTag("toggle_keep_websites_logged_in")
-                )
-
-                HorizontalDivider(color = cardBorderColor, modifier = Modifier.padding(vertical = 6.dp))
 
                 LoginToggleItemRow(
                     title = "Offer to Save Login Details",

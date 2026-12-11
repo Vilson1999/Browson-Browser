@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,6 +46,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -178,21 +178,32 @@ fun MenuBottomSheet(
                         }
                     )
                 }
-                IconButton(
-                    onClick = onCloseApp,
+                Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(closeAppColor.copy(alpha = 0.12f))
-                        .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
-                        .testTag("tool_menu_close_button")
+                        .clickable(role = Role.Button, onClick = onCloseApp)
+                        .testTag("tool_menu_close_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.PowerSettingsNew,
-                        contentDescription = stringResource(R.string.tool_close_app),
-                        tint = closeAppColor,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(19.6.dp)
+                            .clip(CircleShape)
+                            .background(closeAppColor.copy(alpha = 0.12f))
+                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
+                            .testTag("tool_menu_close_button_background"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PowerSettingsNew,
+                            contentDescription = stringResource(R.string.tool_close_app),
+                            tint = closeAppColor,
+                            modifier = Modifier
+                                .size(19.5.dp)
+                                .testTag("tool_menu_close_button_icon")
+                        )
+                    }
                 }
             }
             val visibleToolIds = activeToolIds.filterNot { it == "privacy_dashboard" }

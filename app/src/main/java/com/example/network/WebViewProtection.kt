@@ -89,11 +89,60 @@ object WebViewAdBlocker {
 
     const val COSMETIC_FILTER_JS = """
         (function() {
+            var AD_SEL = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"]';
             if (!document.getElementById('browson-adblock-css')) {
                 var s = document.createElement('style');
                 s.id = 'browson-adblock-css';
-                s.textContent = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"]{display:none!important;height:0!important;min-height:0!important;}';
+                s.textContent = AD_SEL +
+                    ',:has(> ins.adsbygoogle:only-child),:has(> [id^="div-gpt-ad"]:only-child),:has(> [id^="google_ads_iframe"]:only-child),:has(> [data-ad-slot]:only-child)' +
+                    '{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;}';
                 (document.head || document.documentElement).appendChild(s);
+            }
+            function collapseEmptyAdWrappers() {
+                try {
+                    var ads = document.querySelectorAll(AD_SEL);
+                    for (var i = 0; i < ads.length; i++) {
+                        var parent = ads[i].parentElement;
+                        for (var depth = 0; depth < 2 && parent; depth++) {
+                            var tag = parent.tagName;
+                            if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'ARTICLE' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') break;
+                            var idCls = ((parent.id || '') + ' ' + (parent.className || '')).toLowerCase();
+                            var looksLikeAdWrapper = /(^|[\s_-])(ad|ads|advert|advertisement|adbox|adunit|adslot|adwrap|adwrapper|adcontainer|gpt|dfp|sponsor|leaderboard)([\s_-]|$)/.test(idCls) ||
+                                parent.hasAttribute('data-ad') || parent.hasAttribute('data-ad-slot') || parent.hasAttribute('data-google-query-id');
+                            var rect = parent.getBoundingClientRect();
+                            if (rect.height <= 16) {
+                                parent = parent.parentElement;
+                                continue;
+                            }
+                            var text = (parent.innerText || '').trim().toLowerCase();
+                            var hasMedia = !!parent.querySelector('img:not([width="1"]):not([height="1"]), video, canvas, svg, input, textarea, select, button');
+                            var onlyAdText = text.length === 0 || text === 'ad' || text === 'ads' || text === 'advertisement' || text === 'sponsored';
+                            if (!hasMedia && onlyAdText && (looksLikeAdWrapper || parent.children.length <= 2)) {
+                                parent.style.setProperty('display', 'none', 'important');
+                                parent.style.setProperty('height', '0px', 'important');
+                                parent.style.setProperty('min-height', '0px', 'important');
+                                parent.style.setProperty('margin', '0px', 'important');
+                                parent.style.setProperty('padding', '0px', 'important');
+                                parent = parent.parentElement;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
+            collapseEmptyAdWrappers();
+            if (!window.__browsonAdWrapperObserved && window.MutationObserver && document.documentElement) {
+                window.__browsonAdWrapperObserved = true;
+                var adTimer = null;
+                var mo = new MutationObserver(function() {
+                    if (adTimer) return;
+                    adTimer = setTimeout(function() {
+                        adTimer = null;
+                        collapseEmptyAdWrappers();
+                    }, 150);
+                });
+                mo.observe(document.documentElement, { childList: true, subtree: true });
             }
         })();
     """

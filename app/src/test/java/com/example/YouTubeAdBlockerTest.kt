@@ -140,6 +140,11 @@ class YouTubeAdBlockerTest {
         assertTrue(script.contains("JSON.parse"))
         assertTrue(script.contains("#movie_player.ad-showing video"))
         assertTrue(script.contains("playbackRate = 16"))
+        assertTrue(script.contains("cleanedNodes"))
+        assertTrue(script.contains("SKIP_SUBTREE_KEYS"))
+        assertTrue(script.contains("attachPlayerObserver"))
+        assertFalse(script.contains("setInterval(handlePlayerAds"))
+        assertFalse(script.contains("'timeupdate'"))
     }
 
     @Test
@@ -268,5 +273,51 @@ class YouTubeAdBlockerTest {
         }
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithText("YouTube", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `document start script origins googlevideo ad params and referer resolution work cleanly`() {
+        val docStart = YouTubeAdBlocker.buildDocumentStartScript()
+        assertTrue(docStart.contains("/youtubei/v1/get_watch"))
+        assertTrue(docStart.contains("/youtubei/v1/reel/"))
+        assertTrue(docStart.contains("bootstrapPlayerResponse"))
+        assertTrue(docStart.contains("Response.prototype.json"))
+        assertTrue(docStart.contains("sendBeacon"))
+        assertTrue(docStart.contains("skipActiveShortsAdIfAny"))
+        assertTrue(docStart.contains("ensureAdStyleInjected"))
+        assertTrue(docStart.contains("cleanedNodes"))
+        assertTrue(docStart.contains("SKIP_SUBTREE_KEYS"))
+        assertTrue(docStart.contains("attachPlayerObserver"))
+        assertFalse(docStart.contains("setInterval(handlePlayerAds"))
+        assertFalse(docStart.contains("'timeupdate'"))
+
+        assertTrue(YouTubeAdBlocker.DOCUMENT_START_ORIGINS.contains("https://*.youtube.com"))
+        assertTrue(YouTubeAdBlocker.DOCUMENT_START_ORIGINS.contains("https://youtube.com"))
+
+        val ytWatch = "https://m.youtube.com/watch?v=abc123"
+        assertNotNull(
+            YouTubeAdBlocker.shouldInterceptRequest(
+                fakeRequest("https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1700000&adformat=1_2_1"),
+                ytWatch
+            )
+        )
+        assertNotNull(
+            YouTubeAdBlocker.shouldInterceptRequest(
+                fakeRequest("https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1700000&oad=1"),
+                ytWatch
+            )
+        )
+        assertNull(
+            YouTubeAdBlocker.shouldInterceptRequest(
+                fakeRequest("https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1700000&itag=18"),
+                ytWatch
+            )
+        )
+
+        val resolved = ContentBlockerEngine.resolveEffectivePageUrl(
+            "https://www.google.com/",
+            mapOf("Referer" to "https://m.youtube.com/watch?v=abc")
+        )
+        assertEquals("https://m.youtube.com/watch?v=abc", resolved)
     }
 }

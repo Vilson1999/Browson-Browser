@@ -485,13 +485,27 @@ object ContentBlockerEngine {
     }
 
     internal fun resolveEffectivePageUrl(pageUrl: String, headers: Map<String, String>?): String {
-        if (pageUrl.isNotBlank() && !pageUrl.equals("about:blank", ignoreCase = true)) {
+        val cleanPageUrl = pageUrl.trim()
+        if (cleanPageUrl.isBlank() || cleanPageUrl.equals("about:blank", ignoreCase = true)) {
+            if (!headers.isNullOrEmpty()) {
+                for ((key, value) in headers) {
+                    if ((key.equals("Referer", ignoreCase = true) || key.equals("Origin", ignoreCase = true)) &&
+                        value.isNotBlank()
+                    ) {
+                        return value
+                    }
+                }
+            }
             return pageUrl
         }
-        if (headers.isNullOrEmpty()) return pageUrl
-        for ((key, value) in headers) {
-            if (key.equals("Referer", ignoreCase = true) || key.equals("Origin", ignoreCase = true)) {
-                if (value.isNotBlank()) return value
+        if (!headers.isNullOrEmpty()) {
+            for ((key, value) in headers) {
+                if ((key.equals("Referer", ignoreCase = true) || key.equals("Origin", ignoreCase = true)) &&
+                    value.isNotBlank() &&
+                    YouTubeAdBlocker.isYouTubePage(value)
+                ) {
+                    return value
+                }
             }
         }
         return pageUrl
@@ -889,7 +903,7 @@ object ContentBlockerEngine {
         }
         if (selectors.isEmpty()) return null
 
-        val cssText = selectors.joinToString(",") + "{display:none!important;height:0!important;min-height:0!important;}"
+        val cssText = selectors.joinToString(",") + "{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}"
         val quotedCss = JSONObject.quote(cssText)
         return """
             (function() {

@@ -1976,12 +1976,10 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    fun setKeepWebsitesLoggedIn(enabled: Boolean) {
-        _uiState.update { it.copy(keepWebsitesLoggedIn = enabled) }
-        if (enabled) {
-            SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
-            SystemWebViewEngine.flushCookies()
-        }
+    fun setKeepWebsitesLoggedIn(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        _uiState.update { it.copy(keepWebsitesLoggedIn = true) }
+        SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
+        SystemWebViewEngine.flushCookies()
         persistSettings()
     }
 

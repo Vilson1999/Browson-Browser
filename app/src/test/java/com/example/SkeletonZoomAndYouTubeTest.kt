@@ -319,6 +319,23 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("ytm-media-item:not(.browson-shorts-card)"))
         assertTrue(script.contains(".YtmCompactMediaItemHost:not([data-has-subscribe-button=\"true\"])"))
         assertTrue(script.contains("ytLockupViewModelHost"))
+
+        // Non-watch routes (e.g. /results) must not keep watch player padding/height or top blank space
+        assertTrue(script.contains("html.browson-yt-watch .player-container"))
+        assertTrue(script.contains("html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts)"))
+        assertTrue(script.contains("docEl.classList.remove('browson-yt-watch')"))
+        assertTrue(script.contains("docEl.style.removeProperty('--browson-player-pb')"))
+        assertTrue(script.contains("yt-navigate-finish"))
+        assertTrue(script.contains("browson-yt-preconnect"))
+        assertTrue(script.contains("redirector.googlevideo.com"))
+        assertTrue(script.contains("video.preload = 'auto'"))
+        assertTrue(script.contains("lastFitKey"))
+        assertTrue(script.contains("__browsonYtSync"))
+
+        // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains(":has(> ins.adsbygoogle:only-child)"))
+        assertTrue(com.example.blocker.YouTubeAdBlocker.buildYouTubeAdBlockJs("https://m.youtube.com/results?search_query=music").orEmpty().contains("ytm-in-feed-ad-layout-renderer"))
     }
 
     @Test

@@ -204,7 +204,7 @@ object BrowserPreferencesStore {
             downloadLocationLabel = safeString(p, KEY_DOWNLOAD_LOCATION_LABEL, current.downloadLocationLabel)
                 ?.takeIf { it.isNotBlank() } ?: current.downloadLocationLabel,
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
-            keepWebsitesLoggedIn = safeBoolean(p, KEY_KEEP_WEBSITES_LOGGED_IN, current.keepWebsitesLoggedIn),
+            keepWebsitesLoggedIn = true,
             siteThemeColorBarEnabled = safeBoolean(p, KEY_SITE_THEME_COLOR_BAR_ENABLED, current.siteThemeColorBarEnabled)
         )
     }
@@ -290,7 +290,7 @@ object BrowserPreferencesStore {
             if (state.downloadTreeUri.isNullOrBlank()) remove(KEY_DOWNLOAD_TREE_URI) else putString(KEY_DOWNLOAD_TREE_URI, state.downloadTreeUri)
             putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)
             putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
-            putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, state.keepWebsitesLoggedIn)
+            putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, true)
             putBoolean(KEY_SITE_THEME_COLOR_BAR_ENABLED, state.siteThemeColorBarEnabled)
             if (sync) commit() else apply()
         }
