@@ -1,0 +1,293 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.center
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.BrowserPreferencesStore
+import com.example.model.BookmarkItem
+import com.example.model.HomeFolderSection
+import com.example.model.HomeGridEntry
+import com.example.model.HomeIconFolder
+import com.example.model.SpeedDialItem
+import com.example.model.buildHomeGridEntries
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.HomeScreen
+import com.example.ui.ThemeMode
+import com.example.ui.components.BottomToolbar
+import com.example.ui.components.HomeFolderPopupDialog
+import com.example.ui.components.toTileVisual
+import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class HomeFoldersAndPillTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `compact tab close undo pill renders only Tab closed and Undo narrower than toolbar`() {
+        var undoCalled = false
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    BottomToolbar(
+                        canGoBack = false,
+                        canGoForward = false,
+                        tabsCount = 2,
+                        onBackClick = {},
+                        onForwardClick = {},
+                        onHomeClick = {},
+                        onTabsClick = {},
+                        onMenuClick = {},
+                        showClosedTabPopup = true,
+                        closedTabTitle = "Very Long Website Title",
+                        closedTabId = "tab-x",
+                        onUndoCloseTab = { undoCalled = true },
+                        includeNavigationBarsPadding = false
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("toolbar_closed_tab_undo_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Tab closed").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Very Long Website Title", substring = true).fetchSemanticsNodes().size)
+
+        val pillBounds = composeRule.onNodeWithTag("toolbar_closed_tab_undo_pill").getUnclippedBoundsInRoot()
+        val toolbarBounds = composeRule.onNodeWithTag("bottom_toolbar").getUnclippedBoundsInRoot()
+        val pillWidth = (pillBounds.right - pillBounds.left).value
+        val toolbarWidth = (toolbarBounds.right - toolbarBounds.left).value
+        assertTrue(
+            "Expected small pill width ($pillWidth) < 240dp on 360dp toolbar ($toolbarWidth)",
+            pillWidth < toolbarWidth * 0.7f
+        )
+
+        composeRule.onNodeWithTag("toolbar_closed_tab_undo_btn").performClick()
+        assertTrue(undoCalled)
+    }
+
+    @Test
+    fun `viewmodel merges speed dials and bookmarks into folders, renames, ungroups, and persists across restart`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+        val dials = viewModel.uiState.value.speedDials
+        assertTrue(dials.size >= 3)
+        val sd1 = dials[0]
+        val sd2 = dials[1]
+        val sd3 = dials[2]
+
+        // Merge two speed dials into a new folder
+        val sdFolderId = viewModel.mergeSpeedDialsIntoFolder(sd2.id, sd1.id)
+        assertNotNull(sdFolderId)
+        assertEquals(1, viewModel.uiState.value.speedDialFolders.size)
+        assertEquals(listOf(sd1.id, sd2.id), viewModel.uiState.value.speedDialFolders.first().itemIds)
+
+        // Drop a 3rd speed dial onto the existing folder
+        val mergedIntoExisting = viewModel.mergeSpeedDialsIntoFolder(sd3.id, sdFolderId!!)
+        assertEquals(sdFolderId, mergedIntoExisting)
+        assertEquals(listOf(sd1.id, sd2.id, sd3.id), viewModel.uiState.value.speedDialFolders.first().itemIds)
+
+        // Rename speed dial folder
+        viewModel.renameHomeFolder(sdFolderId, HomeFolderSection.SPEED_DIAL, "Daily")
+        assertEquals("Daily", viewModel.uiState.value.speedDialFolders.first().name)
+
+        // Merge two home bookmarks into a folder
+        val bms = viewModel.uiState.value.bookmarks.filter { it.showOnHomeScreen }
+        assertTrue(bms.size >= 2)
+        val bmFolderId = viewModel.mergeHomeBookmarksIntoFolder(bms[1].id, bms[0].id)
+        assertNotNull(bmFolderId)
+        viewModel.renameHomeFolder(bmFolderId!!, HomeFolderSection.BOOKMARK, "Reading")
+
+        // Save all state on exit and restore fresh state
+        viewModel.saveAllStateOnExit(sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertEquals(1, restored.speedDialFolders.size)
+        assertEquals("Daily", restored.speedDialFolders.first().name)
+        assertEquals(listOf(sd1.id, sd2.id, sd3.id), restored.speedDialFolders.first().itemIds)
+        assertEquals(1, restored.homeBookmarkFolders.size)
+        assertEquals("Reading", restored.homeBookmarkFolders.first().name)
+        assertEquals(listOf(bms[0].id, bms[1].id), restored.homeBookmarkFolders.first().itemIds)
+
+        // Remove 1 item from 3-item folder -> leaves 2
+        viewModel.removeItemFromHomeFolder(sdFolderId, sd2.id, HomeFolderSection.SPEED_DIAL)
+        assertEquals(listOf(sd1.id, sd3.id), viewModel.uiState.value.speedDialFolders.first().itemIds)
+
+        // Removing another item leaving only 1 auto-dissolves folder back to grid
+        viewModel.removeItemFromHomeFolder(sdFolderId, sd3.id, HomeFolderSection.SPEED_DIAL)
+        assertTrue(viewModel.uiState.value.speedDialFolders.isEmpty())
+
+        // Ungrouping bookmark folder removes it cleanly
+        viewModel.ungroupHomeFolder(bmFolderId, HomeFolderSection.BOOKMARK)
+        assertTrue(viewModel.uiState.value.homeBookmarkFolders.isEmpty())
+    }
+
+    @Test
+    fun `buildHomeGridEntries places folder at anchor position and preserves remaining singles`() {
+        val items = listOf(
+            SpeedDialItem("1", "One", "https://one.test"),
+            SpeedDialItem("2", "Two", "https://two.test"),
+            SpeedDialItem("3", "Three", "https://three.test"),
+            SpeedDialItem("4", "Four", "https://four.test")
+        )
+        val folder = HomeIconFolder("f1", "Work", listOf("2", "4"), HomeFolderSection.SPEED_DIAL)
+        val entries = buildHomeGridEntries(items, listOf(folder)) { it.id }
+        assertEquals(3, entries.size)
+        assertTrue(entries[0] is HomeGridEntry.Single && (entries[0] as HomeGridEntry.Single).id == "1")
+        assertTrue(entries[1] is HomeGridEntry.Folder && (entries[1] as HomeGridEntry.Folder).items.map { it.id } == listOf("2", "4"))
+        assertTrue(entries[2] is HomeGridEntry.Single && (entries[2] as HomeGridEntry.Single).id == "3")
+    }
+
+    @Test
+    fun `folder popup renders rename at top and 4 icons per row`() {
+        val sampleDials = (1..5).map { idx ->
+            SpeedDialItem("sd-$idx", "Site$idx", "https://site$idx.example")
+        }
+        val folder = HomeIconFolder(
+            id = "folder-1",
+            name = "Tools",
+            itemIds = sampleDials.map { it.id },
+            section = HomeFolderSection.SPEED_DIAL
+        )
+        var renamedTo: String? = null
+        var openedUrl: String? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeFolderPopupDialog(
+                    folder = folder,
+                    items = sampleDials.map { it.toTileVisual() },
+                    onDismiss = {},
+                    onRenameFolder = { renamedTo = it },
+                    onItemClick = { clicked -> openedUrl = sampleDials.first { it.id == clicked.id }.url },
+                    onEditItem = {},
+                    onDeleteItem = {},
+                    onRemoveFromFolder = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_folder_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_folder_title_text").assertIsDisplayed()
+        composeRule.onNodeWithText("Tools").assertIsDisplayed()
+
+        // Row 0 contains first 4 items; Row 1 contains the 5th item (4-column rows)
+        val row0Bounds = composeRule.onNodeWithTag("home_folder_row_0").getUnclippedBoundsInRoot()
+        val row1Bounds = composeRule.onNodeWithTag("home_folder_row_1").getUnclippedBoundsInRoot()
+        val item4Bounds = composeRule.onNodeWithTag("folder_item_sd-4").getUnclippedBoundsInRoot()
+        val item5Bounds = composeRule.onNodeWithTag("folder_item_sd-5").getUnclippedBoundsInRoot()
+        assertTrue(item4Bounds.top.value >= row0Bounds.top.value - 2f && item4Bounds.bottom.value <= row0Bounds.bottom.value + 2f)
+        assertTrue(item5Bounds.top.value >= row1Bounds.top.value - 2f && item5Bounds.top.value > item4Bounds.bottom.value)
+
+        // Rename button at top opens inline rename input and saves new name
+        composeRule.onNodeWithTag("home_folder_rename_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_folder_rename_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_folder_rename_input").performTextReplacement("Dev Apps")
+        composeRule.onNodeWithTag("home_folder_rename_confirm").performClick()
+        assertEquals("Dev Apps", renamedTo)
+
+        // Clicking an icon inside popup invokes click handler
+        composeRule.onNodeWithTag("folder_item_sd-2").performClick()
+        assertEquals("https://site2.example", openedUrl)
+    }
+
+    @Test
+    fun `grabbing a home icon on long press and moving over another icon merges them into a folder`() {
+        val dials = listOf(
+            SpeedDialItem("sd-a", "Alpha", "https://alpha.example"),
+            SpeedDialItem("sd-b", "Beta", "https://beta.example")
+        )
+        var mergedPair: Pair<String, String>? = null
+        var longPressTimeoutMs = 500L
+
+        composeRule.setContent {
+            longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    HomeScreen(
+                        searchQuery = "",
+                        speedDials = dials,
+                        bookmarks = listOf(
+                            BookmarkItem("bm-1", "Docs", "https://docs.example")
+                        ),
+                        onSearchQueryChange = {},
+                        onSearchSubmit = {},
+                        onSpeedDialClick = {},
+                        onEditSpeedDial = {},
+                        onRemoveSpeedDial = {},
+                        onBookmarkClick = {},
+                        onEditBookmark = {},
+                        onDeleteBookmark = {},
+                        onRemoveBookmark = {},
+                        showSpeedDials = true,
+                        showBookmarks = false,
+                        showRecent = false,
+                        onMergeSpeedDialsToFolder = { sourceId, targetId ->
+                            mergedPair = sourceId to targetId
+                        }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val alphaNode = composeRule.onNodeWithTag("speed_dial_alpha")
+        val betaBounds = composeRule.onNodeWithTag("speed_dial_beta").getUnclippedBoundsInRoot()
+        val alphaBounds = alphaNode.getUnclippedBoundsInRoot()
+
+        val alphaCenterX = (alphaBounds.left + alphaBounds.right) / 2f
+        val alphaCenterY = (alphaBounds.top + alphaBounds.bottom) / 2f
+        val betaCenterX = (betaBounds.left + betaBounds.right) / 2f
+        val betaCenterY = (betaBounds.top + betaBounds.bottom) / 2f
+        val deltaX = with(composeRule.density) { (betaCenterX - alphaCenterX).toPx() }
+        val deltaY = with(composeRule.density) { (betaCenterY - alphaCenterY).toPx() }
+
+        alphaNode.performTouchInput {
+            down(center)
+            advanceEventTime(longPressTimeoutMs + 100L)
+            moveBy(Offset(deltaX / 2f, deltaY / 2f))
+            advanceEventTime(32L)
+            moveBy(Offset(deltaX / 2f, deltaY / 2f))
+            advanceEventTime(32L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("sd-a" to "sd-b", mergedPair)
+    }
+}

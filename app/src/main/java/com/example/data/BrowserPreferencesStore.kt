@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
+import com.example.model.HomeFolderSection
+import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.ui.BrowserUiState
 import com.example.ui.ThemeMode
@@ -48,9 +50,16 @@ object BrowserPreferencesStore {
     private const val KEY_AVAILABLE_TOOLBAR_TOOL_IDS = "available_toolbar_tool_ids"
     private const val KEY_SPEED_DIALS_JSON = "speed_dials_json"
     private const val KEY_SPEED_DIALS_SEEDED = "speed_dials_seeded"
+    private const val KEY_SPEED_DIAL_FOLDERS_JSON = "speed_dial_folders_json"
+    private const val KEY_HOME_BOOKMARK_FOLDERS_JSON = "home_bookmark_folders_json"
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
+    private const val KEY_DOWNLOAD_DIRECTORY_TYPE = "download_directory_type"
+    private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+    private const val KEY_DOWNLOAD_LOCATION_LABEL = "download_location_label"
+    private const val KEY_SAVE_LOGIN_DETAILS_ENABLED = "save_login_details_enabled"
+    private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -115,6 +124,10 @@ object BrowserPreferencesStore {
             saveSpeedDialsInternal(p, current.speedDials)
             current.speedDials
         }
+        val resolvedSpeedDialFolders = loadHomeFolders(p, KEY_SPEED_DIAL_FOLDERS_JSON, HomeFolderSection.SPEED_DIAL)
+            ?: current.speedDialFolders
+        val resolvedHomeBookmarkFolders = loadHomeFolders(p, KEY_HOME_BOOKMARK_FOLDERS_JSON, HomeFolderSection.BOOKMARK)
+            ?: current.homeBookmarkFolders
 
         val savedTabs = loadTabs(p)
         val resolvedTabs = if (!savedTabs.isNullOrEmpty()) savedTabs else current.tabs
@@ -175,13 +188,22 @@ object BrowserPreferencesStore {
             activeToolbarToolIds = activeToolbar,
             availableToolbarToolIds = availableToolbar,
             speedDials = resolvedSpeedDials,
+            speedDialFolders = resolvedSpeedDialFolders,
+            homeBookmarkFolders = resolvedHomeBookmarkFolders,
             tabs = resolvedTabs,
             activeTabId = resolvedActiveTabId,
             isViewingWeb = restoreViewingWeb,
             currentUrl = if (restoreViewingWeb) activeTab!!.url else "",
             searchInput = if (restoreViewingWeb) activeTab!!.url else "",
             webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home",
-            wifiOnlyDownloads = safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads)
+            wifiOnlyDownloads = safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads),
+            downloadDirectoryType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, current.downloadDirectoryType)
+                ?.takeIf { it.isNotBlank() } ?: current.downloadDirectoryType,
+            downloadTreeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, current.downloadTreeUri)?.takeIf { it.isNotBlank() },
+            downloadLocationLabel = safeString(p, KEY_DOWNLOAD_LOCATION_LABEL, current.downloadLocationLabel)
+                ?.takeIf { it.isNotBlank() } ?: current.downloadLocationLabel,
+            saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
+            keepWebsitesLoggedIn = safeBoolean(p, KEY_KEEP_WEBSITES_LOGGED_IN, current.keepWebsitesLoggedIn)
         )
     }
 
@@ -262,6 +284,11 @@ object BrowserPreferencesStore {
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
             putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
+            putString(KEY_DOWNLOAD_DIRECTORY_TYPE, state.downloadDirectoryType)
+            if (state.downloadTreeUri.isNullOrBlank()) remove(KEY_DOWNLOAD_TREE_URI) else putString(KEY_DOWNLOAD_TREE_URI, state.downloadTreeUri)
+            putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)
+            putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
+            putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, state.keepWebsitesLoggedIn)
             if (sync) commit() else apply()
         }
     }
@@ -269,6 +296,29 @@ object BrowserPreferencesStore {
     fun saveSpeedDials(speedDials: List<SpeedDialItem>, sync: Boolean = false) {
         val p = prefs ?: return
         saveSpeedDialsInternal(p, speedDials, sync)
+    }
+
+    fun saveSpeedDialFolders(folders: List<HomeIconFolder>, sync: Boolean = false) {
+        val p = prefs ?: return
+        saveHomeFoldersInternal(p, KEY_SPEED_DIAL_FOLDERS_JSON, folders, sync)
+    }
+
+    fun saveHomeBookmarkFolders(folders: List<HomeIconFolder>, sync: Boolean = false) {
+        val p = prefs ?: return
+        saveHomeFoldersInternal(p, KEY_HOME_BOOKMARK_FOLDERS_JSON, folders, sync)
+    }
+
+    fun saveHomeFolders(
+        speedDialFolders: List<HomeIconFolder>,
+        homeBookmarkFolders: List<HomeIconFolder>,
+        sync: Boolean = false
+    ) {
+        val p = prefs ?: return
+        p.edit().apply {
+            putString(KEY_SPEED_DIAL_FOLDERS_JSON, encodeHomeFolders(speedDialFolders))
+            putString(KEY_HOME_BOOKMARK_FOLDERS_JSON, encodeHomeFolders(homeBookmarkFolders))
+            if (sync) commit() else apply()
+        }
     }
 
     fun saveNormalTabs(tabs: List<BrowserTab>, activeTabId: String?, sync: Boolean = false) {
@@ -401,6 +451,59 @@ object BrowserPreferencesStore {
                     if (v.isNotEmpty()) add(v)
                 }
             }
+        }.getOrNull()
+    }
+
+    private fun saveHomeFoldersInternal(
+        p: SharedPreferences,
+        key: String,
+        folders: List<HomeIconFolder>,
+        sync: Boolean
+    ) {
+        val editor = p.edit().putString(key, encodeHomeFolders(folders))
+        if (sync) editor.commit() else editor.apply()
+    }
+
+    private fun encodeHomeFolders(folders: List<HomeIconFolder>): String {
+        val arr = JSONArray()
+        folders.forEach { folder ->
+            val idsArr = JSONArray()
+            folder.itemIds.distinct().forEach { idsArr.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", folder.id)
+                    .put("name", folder.name)
+                    .put("itemIds", idsArr)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun loadHomeFolders(
+        p: SharedPreferences,
+        key: String,
+        section: HomeFolderSection
+    ): List<HomeIconFolder>? {
+        val raw = p.getString(key, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim().ifBlank { "Folder" }
+                    val idsArr = obj.optJSONArray("itemIds") ?: continue
+                    val ids = buildList {
+                        for (j in 0 until idsArr.length()) {
+                            val itemId = idsArr.optString(j).trim()
+                            if (itemId.isNotEmpty()) add(itemId)
+                        }
+                    }.distinct()
+                    if (id.isNotBlank() && ids.size >= 2) {
+                        add(HomeIconFolder(id = id, name = name, itemIds = ids, section = section))
+                    }
+                }
+            }.distinctBy { it.id }
         }.getOrNull()
     }
 }

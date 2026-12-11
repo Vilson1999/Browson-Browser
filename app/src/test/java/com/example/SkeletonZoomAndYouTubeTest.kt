@@ -281,6 +281,41 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
+    fun `youtube layout script enforces uncapped edge-to-edge video, horizontal shorts row, and single card posters`() {
+        assertTrue(SystemWebViewEngine.isYouTubeUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertTrue(SystemWebViewEngine.isYouTubeUrl("https://www.youtube.com/results?search_query=music"))
+        assertTrue(SystemWebViewEngine.isYouTubeUrl("https://youtu.be/dQw4w9WgXcQ"))
+        assertFalse(SystemWebViewEngine.isYouTubeUrl("https://studio.youtube.com"))
+        assertFalse(SystemWebViewEngine.isYouTubeUrl("https://example.com"))
+        assertNull(SystemWebViewEngine.buildYouTubeLayoutFixJs("https://example.com"))
+
+        val ytJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/watch?v=dQw4w9WgXcQ")
+        assertNotNull(ytJs)
+        val script = ytJs!!
+
+        // Uncapped edge-to-edge dynamic video sizing (left/right or top/bottom touch via contain)
+        assertTrue(script.contains("max-height: none !important"))
+        assertTrue(script.contains("object-fit: contain !important"))
+        assertTrue(script.contains("--browson-player-h"))
+        assertTrue(script.contains("video.videoWidth"))
+        assertTrue(script.contains("fullWidthH <= maxWithHeader"))
+
+        // Shorts single-row left/right scrollable list
+        assertTrue(script.contains("browson-shorts-shelf"))
+        assertTrue(script.contains("flex-wrap: nowrap !important"))
+        assertTrue(script.contains("overflow-x: auto !important"))
+        assertTrue(script.contains("ytGridLayoutContainer"))
+        assertTrue(script.contains("reel-shelf-items"))
+
+        // Home, Search, and Related regular posters in single-card view
+        assertTrue(script.contains("ytm-rich-item-renderer:not(.is-shorts):not(.browson-shorts-card)"))
+        assertTrue(script.contains("ytm-video-with-context-renderer"))
+        assertTrue(script.contains("ytm-media-item:not(.browson-shorts-card)"))
+        assertTrue(script.contains(".YtmCompactMediaItemHost:not([data-has-subscribe-button=\"true\"])"))
+        assertTrue(script.contains("ytLockupViewModelHost"))
+    }
+
+    @Test
     fun `switching tabs or opening menus keeps tab navId unchanged and WebView pool alive`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         BrowserPreferencesStore.init(context)

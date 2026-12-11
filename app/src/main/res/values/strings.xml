@@ -146,4 +146,6 @@
     <string name="download_share_link">Share link</string>
     <string name="download_retry">Retry</string>
     <string name="bookmark_copy_link">Copy Link</string>
+    <string name="settings_saved_logins">Saved Logins &amp; Sessions</string>
+    <string name="settings_saved_logins_desc">Saved passwords, autofill &amp; persistent sign-in</string>
 </resources>

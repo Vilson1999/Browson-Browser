@@ -1,0 +1,478 @@
+package com.example.ui.components
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.SavedLoginEntry
+
+fun LazyListScope.savedLoginsSettingsItems(
+    saveLoginDetailsEnabled: Boolean,
+    keepWebsitesLoggedIn: Boolean,
+    savedLogins: List<SavedLoginEntry>,
+    neverSaveDomains: Set<String>,
+    onToggleSaveLoginDetails: (Boolean) -> Unit,
+    onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit,
+    onDeleteLogin: (String) -> Unit,
+    onClearAllLogins: () -> Unit,
+    onClearNeverSaveDomains: () -> Unit,
+    cardBgColor: Color,
+    cardBorderColor: Color,
+    badgeBgColor: Color,
+    accentTint: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color
+) {
+    item {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            border = BorderStroke(1.dp, cardBorderColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                Text(
+                    text = "Sessions & Credential Saving",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LoginToggleItemRow(
+                    title = "Stay Signed In Across Restarts",
+                    subtitle = "Keep cookies & sessions active for Gmail, Facebook, X and other websites when closing the app",
+                    checked = keepWebsitesLoggedIn,
+                    onCheckedChange = onToggleKeepWebsitesLoggedIn,
+                    primaryTextColor = primaryTextColor,
+                    secondaryTextColor = secondaryTextColor,
+                    accentTint = accentTint,
+                    modifier = Modifier.testTag("toggle_keep_websites_logged_in")
+                )
+
+                HorizontalDivider(color = cardBorderColor, modifier = Modifier.padding(vertical = 6.dp))
+
+                LoginToggleItemRow(
+                    title = "Offer to Save Login Details",
+                    subtitle = "Prompt to save encrypted usernames & passwords and autofill when signing in",
+                    checked = saveLoginDetailsEnabled,
+                    onCheckedChange = onToggleSaveLoginDetails,
+                    primaryTextColor = primaryTextColor,
+                    secondaryTextColor = secondaryTextColor,
+                    accentTint = accentTint,
+                    modifier = Modifier.testTag("toggle_save_login_details")
+                )
+            }
+        }
+    }
+
+    item {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Saved Logins (${savedLogins.size})",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = primaryTextColor
+            )
+            if (savedLogins.isNotEmpty()) {
+                Button(
+                    onClick = onClearAllLogins,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFE53935).copy(alpha = 0.12f),
+                        contentColor = Color(0xFFE53935)
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("clear_all_saved_logins_button")
+                ) {
+                    Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Clear All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
+    if (savedLogins.isEmpty()) {
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("saved_logins_empty_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBgColor),
+                border = BorderStroke(1.dp, cardBorderColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeBgColor,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = null,
+                                tint = accentTint,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "No saved login details yet",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryTextColor
+                    )
+                    Text(
+                        text = "Sign in on any website in normal browsing mode and tap Save when prompted.",
+                        fontSize = 12.sp,
+                        color = secondaryTextColor
+                    )
+                }
+            }
+        }
+    } else {
+        itemsIndexed(savedLogins, key = { _, item -> item.id }) { index, entry ->
+            SavedLoginCardItem(
+                entry = entry,
+                index = index,
+                onDelete = { onDeleteLogin(entry.id) },
+                cardBgColor = cardBgColor,
+                cardBorderColor = cardBorderColor,
+                badgeBgColor = badgeBgColor,
+                accentTint = accentTint,
+                primaryTextColor = primaryTextColor,
+                secondaryTextColor = secondaryTextColor
+            )
+        }
+    }
+
+    if (neverSaveDomains.isNotEmpty()) {
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("never_save_domains_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBgColor),
+                border = BorderStroke(1.dp, cardBorderColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Sites set to Never Save (${neverSaveDomains.size})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor
+                    )
+                    Text(
+                        text = neverSaveDomains.joinToString(", "),
+                        fontSize = 12.sp,
+                        color = secondaryTextColor
+                    )
+                    Button(
+                        onClick = onClearNeverSaveDomains,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentTint.copy(alpha = 0.14f),
+                            contentColor = accentTint
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("reset_never_save_sites_button")
+                    ) {
+                        Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Allow Prompts Again", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginToggleItemRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    accentTint: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryTextColor)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(subtitle, fontSize = 11.sp, color = secondaryTextColor, lineHeight = 15.sp)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accentTint
+            )
+        )
+    }
+}
+
+@Composable
+private fun SavedLoginCardItem(
+    entry: SavedLoginEntry,
+    index: Int,
+    onDelete: () -> Unit,
+    cardBgColor: Color,
+    cardBorderColor: Color,
+    badgeBgColor: Color,
+    accentTint: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color
+) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var showPassword by remember(entry.id) { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("saved_login_card_$index"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBgColor),
+        border = BorderStroke(1.dp, cardBorderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(badgeBgColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = accentTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.domain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = entry.username,
+                        fontSize = 12.sp,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("delete_saved_login_$index")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Delete saved login for ${entry.domain}",
+                        tint = Color(0xFFE53935),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = secondaryTextColor,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = entry.username,
+                    fontSize = 12.sp,
+                    color = primaryTextColor,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(entry.username))
+                        Toast.makeText(context, "Username copied", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("copy_login_username_$index")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "Copy username",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = secondaryTextColor,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (showPassword) entry.password else "••••••••••••",
+                    fontSize = 12.sp,
+                    color = primaryTextColor,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("saved_login_password_text_$index"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(
+                    onClick = { showPassword = !showPassword },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("reveal_saved_login_password_$index")
+                ) {
+                    Icon(
+                        imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = if (showPassword) "Hide password" else "Show password",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(entry.password))
+                        Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("copy_login_password_$index")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "Copy password",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+        }
+    }
+}

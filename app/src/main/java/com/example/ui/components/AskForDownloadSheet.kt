@@ -1,0 +1,512 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.DownloadCategory
+import com.example.model.DownloadFolderPreset
+import com.example.model.PendingDownloadRequest
+import com.example.ui.theme.LocalAppTheme
+
+@Composable
+fun AskForDownloadSheet(
+    request: PendingDownloadRequest,
+    selectedLocationLabel: String,
+    selectedDirectoryType: String,
+    isCustomTreeSelected: Boolean,
+    onSelectPresetLocation: (DownloadFolderPreset) -> Unit,
+    onChooseCustomFolder: () -> Unit,
+    onCancel: () -> Unit,
+    onDownload: (editedFileName: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    var editedFileName by remember(request.id) { mutableStateOf(request.fileName) }
+    var lastAutoName by remember(request.id) { mutableStateOf(request.fileName) }
+    var isEditingName by remember(request.id) { mutableStateOf(false) }
+    var showLocationMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(request.fileName) {
+        if (!isEditingName && editedFileName == lastAutoName) {
+            editedFileName = request.fileName
+            lastAutoName = request.fileName
+        }
+    }
+
+    BackHandler { onCancel() }
+
+    val displayFileName = editedFileName.trim().ifBlank { request.fileName }
+    val resolvedExt = BrowserDownloadManager.extractDownloadExtension(displayFileName)
+        .ifBlank {
+            BrowserDownloadManager.extensionForMimeType(request.mimeType).orEmpty()
+        }
+    val (fileIcon, fileTint) = resolveAskDownloadFileVisual(resolvedExt, appTheme.primary)
+    val fileSizeText = if (request.contentLength > 0L) {
+        BrowserDownloadManager.formatBytes(request.contentLength)
+    } else {
+        "Unknown size"
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCancel
+                )
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .testTag("ask_download_sheet"),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = appTheme.cardBg,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, appTheme.cardBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Drag handle accent
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(appTheme.onSurfaceVariant.copy(alpha = 0.28f))
+                )
+
+                // 1. Top row: File name with edit icon on the LEFT side
+                if (isEditingName) {
+                    OutlinedTextField(
+                        value = editedFileName,
+                        onValueChange = { editedFileName = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_download_filename_input"),
+                        label = { Text("File name") },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    editedFileName = editedFileName.trim().ifBlank { request.fileName }
+                                    isEditingName = false
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("ask_download_filename_done_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Save file name",
+                                    tint = Color(0xFF16A34A)
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                editedFileName = editedFileName.trim().ifBlank { request.fileName }
+                                isEditingName = false
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_download_filename_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { isEditingName = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ask_download_edit_name_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit file name",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = displayFileName,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appTheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { isEditingName = true }
+                                .testTag("ask_download_filename_text")
+                        )
+                    }
+                }
+
+                // 2. Below file name: File icon and file size together
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ask_download_file_info_row"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = appTheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, appTheme.cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(fileTint.copy(alpha = 0.16f))
+                                .testTag("ask_download_file_icon"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = fileIcon,
+                                contentDescription = resolvedExt.ifBlank { "File" },
+                                tint = fileTint,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = fileSizeText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.onSurface,
+                                modifier = Modifier.testTag("ask_download_file_size")
+                            )
+                            Text(
+                                text = if (resolvedExt.isNotBlank()) {
+                                    "${resolvedExt.uppercase()} file"
+                                } else {
+                                    "File download"
+                                },
+                                fontSize = 12.sp,
+                                color = appTheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // 3. Below file icon and size: Download location with choose selector
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ask_download_location_row"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = appTheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, appTheme.cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(appTheme.primary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = "Download location",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Download location",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = appTheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = selectedLocationLabel,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("ask_download_location_text")
+                            )
+                        }
+                        Box {
+                            TextButton(
+                                onClick = { showLocationMenu = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("ask_download_choose_location_btn")
+                            ) {
+                                Text(
+                                    text = "Choose",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Choose download location",
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showLocationMenu,
+                                onDismissRequest = { showLocationMenu = false }
+                            ) {
+                                DownloadFolderPreset.entries.forEach { preset ->
+                                    val isSelected = !isCustomTreeSelected && selectedDirectoryType == preset.directoryType
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = preset.label,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.FolderOpen,
+                                                contentDescription = null,
+                                                tint = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        trailingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = appTheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            showLocationMenu = false
+                                            onSelectPresetLocation(preset)
+                                        },
+                                        modifier = Modifier.testTag("ask_download_preset_${preset.name.lowercase()}")
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Choose custom folder...",
+                                            fontWeight = FontWeight.Medium,
+                                            color = appTheme.primary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.CreateNewFolder,
+                                            contentDescription = null,
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showLocationMenu = false
+                                        onChooseCustomFolder()
+                                    },
+                                    modifier = Modifier.testTag("ask_download_choose_custom_folder")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Bottom row: Red pill Cancel (left) and Green pill Download (right)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ask_download_cancel_btn")
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Button(
+                        onClick = { onDownload(displayFileName) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ask_download_confirm_btn")
+                    ) {
+                        Text(
+                            text = "Download",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun resolveAskDownloadFileVisual(extension: String, fallbackTint: Color): Pair<ImageVector, Color> {
+    val ext = extension.lowercase()
+    return when {
+        ext in DownloadCategory.IMAGES.extensions -> Icons.Filled.Image to Color(0xFF00897B)
+        ext in DownloadCategory.VIDEO.extensions -> Icons.Filled.VideoFile to Color(0xFFE53935)
+        ext in DownloadCategory.AUDIO.extensions -> Icons.Filled.AudioFile to Color(0xFF8E24AA)
+        ext in DownloadCategory.PDF.extensions -> Icons.Filled.PictureAsPdf to Color(0xFFD32F2F)
+        ext in DownloadCategory.APK.extensions -> Icons.Filled.Android to Color(0xFF2E7D32)
+        ext in DownloadCategory.ZIP.extensions ||
+            ext in DownloadCategory.RAR.extensions ||
+            ext in DownloadCategory.TAR.extensions -> Icons.Filled.FolderZip to Color(0xFFF57C00)
+        ext in DownloadCategory.PROGRAMS.extensions -> Icons.Filled.Terminal to Color(0xFF546E7A)
+        ext in DownloadCategory.FONTS.extensions -> Icons.Filled.FontDownload to Color(0xFF5E35B1)
+        ext in DownloadCategory.XML.extensions -> Icons.Filled.Code to Color(0xFF0288D1)
+        ext in DownloadCategory.DOCS.extensions ||
+            ext in DownloadCategory.TXT.extensions -> Icons.Filled.Description to Color(0xFF1976D2)
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile to fallbackTint
+    }
+}

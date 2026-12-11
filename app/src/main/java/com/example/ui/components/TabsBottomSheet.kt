@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -128,6 +129,10 @@ fun TabsBottomSheet(
     LaunchedEffect(activeTabId, isIncognitoMode, activeList.size) {
         val selectedIndex = activeList.indexOfFirst { it.id == activeTabId }
         if (selectedIndex >= 0) listState.scrollToItem(selectedIndex)
+    }
+
+    BackHandler {
+        if (showClosedTabsList) showClosedTabsList = false else onDismiss()
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {

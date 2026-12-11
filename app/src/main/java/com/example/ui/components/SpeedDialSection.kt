@@ -1,9 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.HomeGridEntry
+import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
+import com.example.model.buildHomeGridEntries
 import com.example.ui.theme.LocalAppTheme
 
 @Composable
@@ -49,7 +54,12 @@ fun SpeedDialSection(
     onItemClick: (SpeedDialItem) -> Unit,
     onEditClick: (SpeedDialItem) -> Unit,
     onRemoveClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    folders: List<HomeIconFolder> = emptyList(),
+    onMergeToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onOpenFolder: (HomeIconFolder) -> Unit = {},
+    onUngroupFolder: (String) -> Unit = {},
+    onDragActiveChange: (Boolean) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val iconBg = when {
@@ -58,65 +68,128 @@ fun SpeedDialSection(
         else -> Color(0xFFFEF3C7)
     }
     val iconTint = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val dragState = rememberHomeGridDragState()
+    val gridEntries = remember(items, folders) {
+        buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
+    }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        HomeSectionHeader(
-            icon = Icons.Filled.Speed,
-            iconBg = iconBg,
-            iconTint = iconTint,
-            title = stringResource(R.string.speed_dials_title),
-            count = items.size
-        )
-        Spacer(modifier = Modifier.height(10.dp))
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                dragState.containerRootOrigin = coords.positionInRoot()
+            }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HomeSectionHeader(
+                icon = Icons.Filled.Speed,
+                iconBg = iconBg,
+                iconTint = iconTint,
+                title = stringResource(R.string.speed_dials_title),
+                count = items.size
+            )
+            Spacer(modifier = Modifier.height(10.dp))
 
-        val columns = 5
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items.chunked(columns).forEach { rowItems ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    rowItems.forEach { item ->
-                        SquareRoundedSpeedDialItem(
-                            item = item,
-                            onClick = { onItemClick(item) },
-                            onEdit = { onEditClick(item) },
-                            onDelete = { onRemoveClick(item.id) },
-                            modifier = Modifier.weight(1f)
-                        )
+            val columns = 5
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                gridEntries.chunked(columns).forEach { rowEntries ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        rowEntries.forEach { entry ->
+                            when (entry) {
+                                is HomeGridEntry.Single -> {
+                                    val item = entry.item
+                                    SquareRoundedSpeedDialItem(
+                                        item = item,
+                                        dragState = dragState,
+                                        onClick = { onItemClick(item) },
+                                        onEdit = { onEditClick(item) },
+                                        onDelete = { onRemoveClick(item.id) },
+                                        onDropOnTarget = onMergeToFolder,
+                                        onDragActiveChange = onDragActiveChange,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                is HomeGridEntry.Folder -> {
+                                    HomeFolderTile(
+                                        folder = entry.folder,
+                                        items = remember(entry.items) { entry.items.map { it.toTileVisual() } },
+                                        isDropTarget = dragState.hoveredTargetId == entry.folder.id,
+                                        dragState = dragState,
+                                        onOpenFolder = { onOpenFolder(entry.folder) },
+                                        onUngroupFolder = { onUngroupFolder(entry.folder.id) },
+                                        tileTagPrefix = "speed_dial",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                        repeat(columns - rowEntries.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
-                    repeat(columns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
                 }
             }
         }
+
+        FloatingHomeDragOverlay(dragState = dragState)
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SquareRoundedSpeedDialItem(
     item: SpeedDialItem,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dragState: HomeGridDragState = rememberHomeGridDragState(),
+    onDropOnTarget: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onDragActiveChange: (Boolean) -> Unit = {}
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val itemColor = Color(item.colorHex)
     val tileShape = RoundedCornerShape(14.dp)
-    val tileBg = if (appTheme.isMaterialDesignUi) itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f) else appTheme.surfaceVariant
-    val tileBorder = if (appTheme.isMaterialDesignUi) itemColor.copy(alpha = 0.28f) else appTheme.cardBorder
+    val isBeingDragged = dragState.draggedItemId == item.id
+    val isDropTarget = dragState.hoveredTargetId == item.id
+    val tileBg = when {
+        isDropTarget -> appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
+        appTheme.isMaterialDesignUi -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
+        else -> appTheme.surfaceVariant
+    }
+    val tileBorder = when {
+        isDropTarget -> appTheme.primary
+        appTheme.isMaterialDesignUi -> itemColor.copy(alpha = 0.28f)
+        else -> appTheme.cardBorder
+    }
+    val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
 
     Column(
-        modifier = modifier.padding(horizontal = 2.dp),
+        modifier = modifier
+            .padding(horizontal = 2.dp)
+            .alpha(if (isBeingDragged) 0.25f else 1f),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
             Box(
                 modifier = Modifier
                     .size(50.dp)
+                    .registerHomeDropTarget(item.id, dragState)
+                    .graphicsLayer {
+                        val s = if (isDropTarget) 1.08f else 1f
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clip(tileShape)
                     .background(tileBg)
-                    .border(1.dp, tileBorder, tileShape)
-                    .combinedClickable(onClick = onClick, onLongClick = { showContextMenu = true })
+                    .border(tileBorderWidth, tileBorder, tileShape)
+                    .homeIconGrabDropGesture(
+                        itemId = item.id,
+                        visual = item.toTileVisual(),
+                        dragState = dragState,
+                        onTap = onClick,
+                        onStationaryLongPress = { showContextMenu = true },
+                        onDropOnTarget = onDropOnTarget,
+                        onDragActiveChange = onDragActiveChange
+                    )
                     .padding(8.dp)
                     .testTag("speed_dial_${item.title.lowercase()}"),
                 contentAlignment = Alignment.Center

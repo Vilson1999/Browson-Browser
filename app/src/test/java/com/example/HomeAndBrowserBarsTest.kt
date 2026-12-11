@@ -1,7 +1,9 @@
 package com.example
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -342,4 +344,102 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("dns_custom_section_card").assertDoesNotExist()
         composeRule.onNodeWithTag("dns_add_custom_button").assertDoesNotExist()
     }
+
+    @Test
+    fun `opening tab menu when toolbar was hidden on scroll restores bars visibility cleanly`() {
+        val viewModel = BrowserViewModel()
+        viewModel.setHideToolbarOnScroll(true)
+        viewModel.navigateToUrl("https://example.com", "Example")
+        viewModel.setWebBarsVisible(false)
+        assertFalse(viewModel.uiState.value.areWebBarsVisible)
+
+        // Toggling tab menu open forces bars visible so bottom toolbar is fixed and visible
+        viewModel.toggleTabsSheet()
+        assertTrue(viewModel.uiState.value.showTabsSheet)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        // Closing via toggle keeps bars visible; hiding again + openTabsSheet also restores them
+        viewModel.toggleTabsSheet()
+        assertFalse(viewModel.uiState.value.showTabsSheet)
+        viewModel.setWebBarsVisible(false)
+        assertFalse(viewModel.uiState.value.areWebBarsVisible)
+        viewModel.openTabsSheet()
+        assertTrue(viewModel.uiState.value.showTabsSheet)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+    }
+
+    @Test
+    fun `fullscreen webpage retains status bar spacer and bottom navigation bar padding`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    BrowserScreen(
+                        url = "https://example.com",
+                        isFullscreen = true,
+                        bottomOverlayHeightPx = 48,
+                        onNavigationUpdate = { _, _, _, _, _ -> },
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("browser_status_bar_spacer").assertExists()
+        composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
+        val webViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected fullscreen WebView bottom (${webViewBounds.bottom.value}) above bottom inset (< 640dp)",
+            webViewBounds.bottom.value < 639f
+        )
+    }
+
+    @Test
+    fun `tabs menu sits above fixed bottom toolbar without covering it`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    com.example.ui.components.TabsBottomSheet(
+                        tabs = listOf(
+                            com.example.model.BrowserTab("t1", "Example", "https://example.com", isHome = false)
+                        ),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = "t1",
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {},
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 49.dp)
+                    )
+                    com.example.ui.components.BottomToolbar(
+                        canGoBack = true,
+                        canGoForward = false,
+                        tabsCount = 1,
+                        onBackClick = {},
+                        onForwardClick = {},
+                        onHomeClick = {},
+                        onTabsClick = {},
+                        onMenuClick = {},
+                        includeNavigationBarsPadding = false,
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val panelBounds = composeRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        val toolbarBounds = composeRule.onNodeWithTag("bottom_toolbar").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected tabs_menu_panel bottom (${panelBounds.bottom.value}) <= bottom_toolbar top (${toolbarBounds.top.value})",
+            panelBounds.bottom.value <= toolbarBounds.top.value + 0.5f
+        )
+        composeRule.onNodeWithTag("toolbar_btn_tabs").assertIsDisplayed()
+    }
 }
+

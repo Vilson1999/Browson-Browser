@@ -416,7 +416,16 @@ class DesktopAndTabPreviewTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("toolbar_closed_tab_undo_pill").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Closed: Kotlin Docs").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tab closed").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Closed: Kotlin Docs").assertDoesNotExist()
+        val pillBounds = composeTestRule.onNodeWithTag("toolbar_closed_tab_undo_pill").getUnclippedBoundsInRoot()
+        val toolbarBounds = composeTestRule.onNodeWithTag("bottom_toolbar").getUnclippedBoundsInRoot()
+        val pillWidth = (pillBounds.right - pillBounds.left).value
+        val toolbarWidth = (toolbarBounds.right - toolbarBounds.left).value
+        assertTrue(
+            "Expected undo pill width ($pillWidth) smaller than toolbar width ($toolbarWidth)",
+            pillWidth < toolbarWidth * 0.85f
+        )
 
         // Before 3s elapses, pill must not auto-dismiss yet
         composeTestRule.mainClock.advanceTimeBy(2500L)

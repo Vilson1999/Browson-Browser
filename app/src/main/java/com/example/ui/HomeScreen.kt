@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -59,9 +60,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
+import com.example.model.HomeFolderSection
+import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.FaviconImage
+import com.example.ui.components.HomeFolderPopupDialog
 import com.example.ui.components.HomeSectionHeader
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
@@ -69,6 +73,7 @@ import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
+import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
 
@@ -99,6 +104,13 @@ fun HomeScreen(
     recentSearches: List<String> = emptyList(),
     onRemoveRecentSearch: (String) -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
+    speedDialFolders: List<HomeIconFolder> = emptyList(),
+    bookmarkFoldersOnHome: List<HomeIconFolder> = emptyList(),
+    onMergeSpeedDialsToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onMergeBookmarksToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onRenameHomeFolder: (folderId: String, section: HomeFolderSection, newName: String) -> Unit = { _, _, _ -> },
+    onRemoveFromHomeFolder: (folderId: String, itemId: String, section: HomeFolderSection) -> Unit = { _, _, _ -> },
+    onUngroupHomeFolder: (folderId: String, section: HomeFolderSection) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -106,6 +118,8 @@ fun HomeScreen(
     val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
     val focusManager = LocalFocusManager.current
     var isAddressBarFocused by remember { mutableStateOf(false) }
+    var isDraggingHomeIcon by remember { mutableStateOf(false) }
+    var openedFolderRef by remember { mutableStateOf<Pair<HomeFolderSection, String>?>(null) }
 
     val pages = remember(showSpeedDials, showBookmarks, showRecent) {
         buildList {
@@ -197,14 +211,14 @@ fun HomeScreen(
                                 HorizontalPager(
                                     state = pagerState,
                                     modifier = Modifier.fillMaxWidth().weight(1f),
-                                    userScrollEnabled = pages.size > 1,
+                                    userScrollEnabled = pages.size > 1 && !isDraggingHomeIcon,
                                     beyondViewportPageCount = 1
                                 ) { pageIdx ->
                                     val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
+                                            .verticalScroll(rememberScrollState(), enabled = !isDraggingHomeIcon)
                                     ) {
                                         val pageTag = when (pageType) {
                                             0 -> "speed_dial_container"
@@ -217,14 +231,32 @@ fun HomeScreen(
                                                     items = speedDials,
                                                     onItemClick = onSpeedDialClick,
                                                     onEditClick = onEditSpeedDial,
-                                                    onRemoveClick = onRemoveSpeedDial
+                                                    onRemoveClick = onRemoveSpeedDial,
+                                                    folders = speedDialFolders,
+                                                    onMergeToFolder = onMergeSpeedDialsToFolder,
+                                                    onOpenFolder = { folder ->
+                                                        openedFolderRef = HomeFolderSection.SPEED_DIAL to folder.id
+                                                    },
+                                                    onUngroupFolder = { folderId ->
+                                                        onUngroupHomeFolder(folderId, HomeFolderSection.SPEED_DIAL)
+                                                    },
+                                                    onDragActiveChange = { isDraggingHomeIcon = it }
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
                                                     onItemClick = onBookmarkClick,
                                                     onEditClick = onEditBookmark,
                                                     onDeleteClick = onDeleteBookmark,
-                                                    onRemoveClick = onRemoveBookmark
+                                                    onRemoveClick = onRemoveBookmark,
+                                                    folders = bookmarkFoldersOnHome,
+                                                    onMergeToFolder = onMergeBookmarksToFolder,
+                                                    onOpenFolder = { folder ->
+                                                        openedFolderRef = HomeFolderSection.BOOKMARK to folder.id
+                                                    },
+                                                    onUngroupFolder = { folderId ->
+                                                        onUngroupHomeFolder(folderId, HomeFolderSection.BOOKMARK)
+                                                    },
+                                                    onDragActiveChange = { isDraggingHomeIcon = it }
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
@@ -303,6 +335,62 @@ fun HomeScreen(
                             .zIndex(10f)
                     )
                 }
+            }
+        }
+    }
+
+    openedFolderRef?.let { (section, folderId) ->
+        val folder = when (section) {
+            HomeFolderSection.SPEED_DIAL -> speedDialFolders.firstOrNull { it.id == folderId }
+            HomeFolderSection.BOOKMARK -> bookmarkFoldersOnHome.firstOrNull { it.id == folderId }
+        }
+        if (folder != null) {
+            val visualItems = when (section) {
+                HomeFolderSection.SPEED_DIAL -> {
+                    val map = speedDials.associateBy { it.id }
+                    folder.itemIds.mapNotNull { map[it]?.toTileVisual() }
+                }
+                HomeFolderSection.BOOKMARK -> {
+                    val map = bookmarks.associateBy { it.id }
+                    folder.itemIds.mapNotNull { map[it]?.toTileVisual() }
+                }
+            }
+            if (visualItems.size >= 2) {
+                HomeFolderPopupDialog(
+                    folder = folder,
+                    items = visualItems,
+                    onDismiss = { openedFolderRef = null },
+                    onRenameFolder = { newName -> onRenameHomeFolder(folder.id, section, newName) },
+                    onItemClick = { visual ->
+                        when (section) {
+                            HomeFolderSection.SPEED_DIAL -> speedDials.firstOrNull { it.id == visual.id }?.let(onSpeedDialClick)
+                            HomeFolderSection.BOOKMARK -> bookmarks.firstOrNull { it.id == visual.id }?.let(onBookmarkClick)
+                        }
+                    },
+                    onEditItem = { visual ->
+                        when (section) {
+                            HomeFolderSection.SPEED_DIAL -> speedDials.firstOrNull { it.id == visual.id }?.let(onEditSpeedDial)
+                            HomeFolderSection.BOOKMARK -> bookmarks.firstOrNull { it.id == visual.id }?.let(onEditBookmark)
+                        }
+                    },
+                    onDeleteItem = { visual ->
+                        when (section) {
+                            HomeFolderSection.SPEED_DIAL -> onRemoveSpeedDial(visual.id)
+                            HomeFolderSection.BOOKMARK -> onDeleteBookmark(visual.id)
+                        }
+                    },
+                    onRemoveFromFolder = { visual ->
+                        onRemoveFromHomeFolder(folder.id, visual.id, section)
+                    }
+                )
+            } else {
+                LaunchedEffect(folderId, visualItems.size) {
+                    openedFolderRef = null
+                }
+            }
+        } else {
+            LaunchedEffect(folderId) {
+                openedFolderRef = null
             }
         }
     }

@@ -39,6 +39,61 @@ data class BookmarkItem(
         get() = posterUrl ?: "https://image.thum.io/get/width/400/crop/600/noanimate/${url.trim()}"
 }
 
+enum class HomeFolderSection {
+    SPEED_DIAL,
+    BOOKMARK
+}
+
+data class HomeIconFolder(
+    val id: String,
+    val name: String,
+    val itemIds: List<String>,
+    val section: HomeFolderSection
+)
+
+sealed class HomeGridEntry<out T> {
+    data class Single<T>(val item: T, val id: String) : HomeGridEntry<T>()
+    data class Folder<T>(val folder: HomeIconFolder, val items: List<T>) : HomeGridEntry<T>()
+}
+
+fun <T> buildHomeGridEntries(
+    items: List<T>,
+    folders: List<HomeIconFolder>,
+    idSelector: (T) -> String
+): List<HomeGridEntry<T>> {
+    if (items.isEmpty()) return emptyList()
+    val itemMap = items.associateBy(idSelector)
+    val itemToFolder = mutableMapOf<String, HomeIconFolder>()
+    val resolvedFolders = mutableMapOf<String, Pair<HomeIconFolder, List<T>>>()
+
+    folders.forEach { folder ->
+        val resolved = folder.itemIds.distinct().mapNotNull { id ->
+            if (id !in itemToFolder) itemMap[id]?.let { id to it } else null
+        }
+        if (resolved.size >= 2) {
+            val validIds = resolved.map { it.first }
+            val cleanedFolder = folder.copy(itemIds = validIds)
+            resolvedFolders[folder.id] = cleanedFolder to resolved.map { it.second }
+            validIds.forEach { itemToFolder[it] = cleanedFolder }
+        }
+    }
+
+    val emittedFolders = mutableSetOf<String>()
+    return buildList {
+        items.forEach { item ->
+            val id = idSelector(item)
+            val folder = itemToFolder[id]
+            if (folder == null) {
+                add(HomeGridEntry.Single(item, id))
+            } else if (emittedFolders.add(folder.id)) {
+                resolvedFolders[folder.id]?.let { (cleanedFolder, folderItems) ->
+                    add(HomeGridEntry.Folder(cleanedFolder, folderItems))
+                }
+            }
+        }
+    }
+}
+
 data class BrowserTab(
     val id: String,
     val title: String,
@@ -106,3 +161,39 @@ data class DownloadItem(
         get() = status == DownloadStatus.COMPLETED
 }
 
+enum class DownloadFolderPreset(val label: String, val directoryType: String) {
+    DOWNLOADS("Downloads", android.os.Environment.DIRECTORY_DOWNLOADS),
+    DOCUMENTS("Documents", android.os.Environment.DIRECTORY_DOCUMENTS),
+    PICTURES("Pictures", android.os.Environment.DIRECTORY_PICTURES),
+    MUSIC("Music", android.os.Environment.DIRECTORY_MUSIC),
+    MOVIES("Movies", android.os.Environment.DIRECTORY_MOVIES)
+}
+
+data class PendingDownloadRequest(
+    val id: String,
+    val url: String,
+    val fileName: String,
+    val userAgent: String = "",
+    val contentDisposition: String? = null,
+    val mimeType: String = "*/*",
+    val contentLength: Long = -1L,
+    val referer: String? = null
+)
+
+data class SavedLoginEntry(
+    val id: String,
+    val domain: String,
+    val originUrl: String,
+    val username: String,
+    val password: String,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class PendingSaveLoginPrompt(
+    val id: String,
+    val domain: String,
+    val originUrl: String,
+    val username: String,
+    val password: String,
+    val isUpdate: Boolean = false
+)

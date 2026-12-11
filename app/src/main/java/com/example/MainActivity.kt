@@ -5,8 +5,10 @@ import android.os.Bundle
 import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,8 +21,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
@@ -31,11 +40,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
@@ -56,10 +67,12 @@ import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
+import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.SaveLoginPromptOverlay
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
@@ -80,6 +93,7 @@ class MainActivity : ComponentActivity() {
         ContentBlockerEngine.init(applicationContext)
         CustomDnsStore.init(applicationContext)
         SearchSettingsStore.init(applicationContext)
+        SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
         viewModel.attachPersistence(applicationContext)
         viewModel.loadPersistedDnsSettings()
         viewModel.loadPersistedSearchSettings()
@@ -94,6 +108,16 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
+            }
+            val customFolderLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocumentTree()
+            ) { treeUri ->
+                if (treeUri != null) {
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    runCatching { contentResolver.takePersistableUriPermission(treeUri, flags) }
+                    val displayName = BrowserDownloadManager.resolveSafFolderName(this@MainActivity, treeUri.toString())
+                    viewModel.selectCustomDownloadTreeUri(treeUri.toString(), displayName)
+                }
             }
 
             fun handleToolAction(toolId: String) {
@@ -228,6 +252,8 @@ class MainActivity : ComponentActivity() {
                     }
                     val showBottomToolbar = !uiState.isViewingWeb ||
                         uiState.showClosedTabPopup ||
+                        uiState.showTabsSheet ||
+                        uiState.showMenuSheet ||
                         (!uiState.isFullscreen && !isVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
@@ -237,12 +263,25 @@ class MainActivity : ComponentActivity() {
                         animationSpec = tween(durationMillis = barAnimMs, easing = FastOutSlowInEasing),
                         label = "bottom_toolbar_visibility"
                     )
-                    val defaultBottomToolbarPx = remember(density) { with(density) { 58.dp.toPx() }.toInt() }
-                    var bottomToolbarHeightPx by remember { mutableIntStateOf(defaultBottomToolbarPx) }
-                    val bottomOverlayHeightPx = if (useOverlayBottomToolbar) {
-                        (bottomToolbarHeightPx * bottomToolbarVisibility).roundToInt()
+                    val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
+                    val effectiveBottomToolbarVisibility = if (pinToolbarImmediately && showBottomToolbar) {
+                        1f
+                    } else {
+                        bottomToolbarVisibility
+                    }
+                    val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+                    val defaultToolbarContentPx = remember(density) { with(density) { 49.dp.toPx() }.toInt() }
+                    var overlayToolbarContentHeightPx by remember { mutableIntStateOf(defaultToolbarContentPx) }
+                    val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
+                    val overlayToolbarVisiblePx = if (useOverlayBottomToolbar) {
+                        (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
                     } else {
                         0
+                    }
+                    val bottomOverlayHeightPx = if (hasScaffoldBottomBar) {
+                        0
+                    } else {
+                        navBarBottomPx + overlayToolbarVisiblePx
                     }
 
                     Scaffold(
@@ -252,7 +291,7 @@ class MainActivity : ComponentActivity() {
                         containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background,
                         contentWindowInsets = WindowInsets(0),
                         bottomBar = {
-                            if (!useOverlayBottomToolbar && showBottomToolbar) {
+                            if (hasScaffoldBottomBar) {
                                 BottomToolbar(
                                     canGoBack = uiState.canGoBack,
                                     canGoForward = uiState.canGoForward,
@@ -334,7 +373,14 @@ class MainActivity : ComponentActivity() {
                                         onSelectCustomDns = { viewModel.selectCustomDns(it) },
                                         onDownloadStarted = { name, dlUrl, bytes, ext -> viewModel.addDownloadItem(name, dlUrl, bytes, ext) },
                                         onEnqueueDownload = { dlUrl, ua, cd, mime, len ->
-                                            viewModel.enqueueWebDownload(dlUrl, ua, cd, mime, len)
+                                            viewModel.requestDownloadConfirmation(
+                                                url = dlUrl,
+                                                userAgent = ua,
+                                                contentDisposition = cd,
+                                                mimeType = mime,
+                                                contentLength = len,
+                                                referer = uiState.currentUrl
+                                            )
                                         },
                                         onClose = { viewModel.goHome() },
                                         onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
@@ -356,7 +402,13 @@ class MainActivity : ComponentActivity() {
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
-                                        onVideoFullscreenChange = { isVideoFullscreen = it }
+                                        onVideoFullscreenChange = { isVideoFullscreen = it },
+                                        saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
+                                        keepWebsitesLoggedIn = uiState.keepWebsitesLoggedIn,
+                                        savedLoginsForSite = { siteUrl -> viewModel.matchingSavedLoginsForUrl(siteUrl) },
+                                        onLoginCredentialsSubmitted = { siteUrl, user, pass ->
+                                            viewModel.onLoginCredentialsSubmitted(siteUrl, user, pass)
+                                        }
                                     )
                                 } else {
                                     HomeScreen(
@@ -383,41 +435,37 @@ class MainActivity : ComponentActivity() {
                                         onClearSuggestions = { viewModel.clearSearchSuggestions() },
                                         recentSearches = uiState.recentSearches,
                                         onRemoveRecentSearch = { viewModel.removeRecentSearch(it) },
-                                        onClearRecentSearches = { viewModel.clearRecentSearches() }
+                                        onClearRecentSearches = { viewModel.clearRecentSearches() },
+                                        speedDialFolders = uiState.speedDialFolders,
+                                        bookmarkFoldersOnHome = uiState.homeBookmarkFolders,
+                                        onMergeSpeedDialsToFolder = { sourceId, targetId ->
+                                            viewModel.mergeSpeedDialsIntoFolder(sourceId, targetId)
+                                        },
+                                        onMergeBookmarksToFolder = { sourceId, targetId ->
+                                            viewModel.mergeHomeBookmarksIntoFolder(sourceId, targetId)
+                                        },
+                                        onRenameHomeFolder = { folderId, section, newName ->
+                                            viewModel.renameHomeFolder(folderId, section, newName)
+                                        },
+                                        onRemoveFromHomeFolder = { folderId, itemId, section ->
+                                            viewModel.removeItemFromHomeFolder(folderId, itemId, section)
+                                        },
+                                        onUngroupHomeFolder = { folderId, section ->
+                                            viewModel.ungroupHomeFolder(folderId, section)
+                                        }
                                     )
                                 }
                             }
 
-                            if (useOverlayBottomToolbar && (showBottomToolbar || bottomToolbarVisibility > 0.01f)) {
-                                BottomToolbar(
-                                    canGoBack = uiState.canGoBack,
-                                    canGoForward = uiState.canGoForward,
-                                    tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
-                                    onBackClick = { viewModel.goBack() },
-                                    onForwardClick = { viewModel.goForward() },
-                                    onHomeClick = { viewModel.goHome() },
-                                    onTabsClick = { viewModel.toggleTabsSheet() },
-                                    onMenuClick = { viewModel.openMenuSheet() },
-                                    toolbarToolIds = uiState.activeToolbarToolIds,
-                                    onToolAction = ::handleToolAction,
-                                    showClosedTabPopup = uiState.showClosedTabPopup,
-                                    closedTabTitle = uiState.lastClosedTab?.title,
-                                    closedTabId = uiState.lastClosedTab?.id,
-                                    onUndoCloseTab = { viewModel.undoCloseTab() },
-                                    onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .onSizeChanged { bottomToolbarHeightPx = it.height }
-                                        .graphicsLayer {
-                                            val fallbackPx = 96.dp.toPx()
-                                            val h = if (bottomToolbarHeightPx > 0) bottomToolbarHeightPx.toFloat() else fallbackPx
-                                            translationY = h * (1f - bottomToolbarVisibility)
-                                            alpha = bottomToolbarVisibility.coerceIn(0f, 1f)
-                                        }
-                                )
-                            }
-
                             if (uiState.showTabsSheet) {
+                                val tabsBottomInsetDp = if (hasScaffoldBottomBar) {
+                                    0.dp
+                                } else {
+                                    with(density) {
+                                        val reservedToolbarPx = if (showBottomToolbar) overlayToolbarContentHeightPx else 0
+                                        (navBarBottomPx + reservedToolbarPx).toDp()
+                                    }
+                                }
                                 TabsBottomSheet(
                                     tabs = uiState.tabs,
                                     incognitoTabs = uiState.incognitoTabs,
@@ -436,7 +484,66 @@ class MainActivity : ComponentActivity() {
                                     closedTabs = uiState.closedTabsHistory,
                                     onReopenClosedTab = { viewModel.reopenClosedTab(it) },
                                     onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                        .padding(bottom = tabsBottomInsetDp)
+                                )
+                            }
+
+                            if (useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                                        .clipToBounds()
+                                        .zIndex(2f)
+                                ) {
+                                    BottomToolbar(
+                                        canGoBack = uiState.canGoBack,
+                                        canGoForward = uiState.canGoForward,
+                                        tabsCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size,
+                                        onBackClick = { viewModel.goBack() },
+                                        onForwardClick = { viewModel.goForward() },
+                                        onHomeClick = { viewModel.goHome() },
+                                        onTabsClick = { viewModel.toggleTabsSheet() },
+                                        onMenuClick = { viewModel.openMenuSheet() },
+                                        toolbarToolIds = uiState.activeToolbarToolIds,
+                                        onToolAction = ::handleToolAction,
+                                        showClosedTabPopup = uiState.showClosedTabPopup,
+                                        closedTabTitle = uiState.lastClosedTab?.title,
+                                        closedTabId = uiState.lastClosedTab?.id,
+                                        onUndoCloseTab = { viewModel.undoCloseTab() },
+                                        onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
+                                        includeNavigationBarsPadding = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onSizeChanged {
+                                                if (it.height > 0) overlayToolbarContentHeightPx = it.height
+                                            }
+                                            .graphicsLayer {
+                                                val fallbackPx = defaultToolbarContentPx.toFloat()
+                                                val h = if (overlayToolbarContentHeightPx > 0) {
+                                                    overlayToolbarContentHeightPx.toFloat()
+                                                } else {
+                                                    fallbackPx
+                                                }
+                                                translationY = h * (1f - effectiveBottomToolbarVisibility)
+                                                alpha = effectiveBottomToolbarVisibility.coerceIn(0f, 1f)
+                                            }
+                                    )
+                                }
+                            }
+
+                            if (!hasScaffoldBottomBar) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                                        .background(appTheme.toolbarBg)
+                                        .zIndex(3f)
                                 )
                             }
                         }
@@ -596,7 +703,12 @@ class MainActivity : ComponentActivity() {
                                 viewModel.openPrivacyDashboardScreen()
                             },
                             onResetPrivacyStats = { viewModel.resetPrivacyStats() },
-                            onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) }
+                            onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },
+                            onToggleSaveLoginDetails = { viewModel.setSaveLoginDetailsEnabled(it) },
+                            onToggleKeepWebsitesLoggedIn = { viewModel.setKeepWebsitesLoggedIn(it) },
+                            onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
+                            onClearAllSavedLogins = { viewModel.clearAllSavedLogins() },
+                            onClearNeverSaveDomains = { viewModel.clearNeverSaveDomains() }
                         )
 
                         uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -665,6 +777,50 @@ class MainActivity : ComponentActivity() {
                             onClose = { viewModel.closeBookmarkScreen() }
                         )
                     }
+
+                    uiState.pendingDownloadRequest?.let { pendingReq ->
+                        AskForDownloadSheet(
+                            request = pendingReq,
+                            selectedLocationLabel = uiState.downloadLocationLabel,
+                            selectedDirectoryType = uiState.downloadDirectoryType,
+                            isCustomTreeSelected = !uiState.downloadTreeUri.isNullOrBlank(),
+                            onSelectPresetLocation = { preset ->
+                                viewModel.selectDownloadPresetLocation(preset)
+                            },
+                            onChooseCustomFolder = {
+                                runCatching { customFolderLauncher.launch(null) }
+                            },
+                            onCancel = {
+                                viewModel.dismissPendingDownload()
+                            },
+                            onDownload = { editedName ->
+                                viewModel.confirmPendingDownload(editedName)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Downloading $editedName",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.zIndex(10f)
+                        )
+                    }
+
+                    uiState.pendingSaveLoginPrompt?.let { loginPrompt ->
+                        SaveLoginPromptOverlay(
+                            prompt = loginPrompt,
+                            onSave = { editedUser, editedPass ->
+                                viewModel.confirmSaveLoginPrompt(editedUser, editedPass)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (loginPrompt.isUpdate) "Login updated" else "Login saved",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onNotNow = { viewModel.dismissSaveLoginPrompt(neverForThisSite = false) },
+                            onNever = { viewModel.dismissSaveLoginPrompt(neverForThisSite = true) },
+                            modifier = Modifier.zIndex(12f)
+                        )
+                    }
                 }
             }
         }
@@ -680,16 +836,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        viewModel.saveAllStateOnExit()
+        viewModel.saveAllStateOnExit(sync = true)
+        SystemWebViewEngine.flushCookies()
     }
 
     override fun onStop() {
         super.onStop()
-        viewModel.saveAllStateOnExit()
+        viewModel.saveAllStateOnExit(sync = true)
+        SystemWebViewEngine.flushCookies()
     }
 
     override fun onDestroy() {
-        viewModel.saveAllStateOnExit()
+        viewModel.saveAllStateOnExit(sync = true)
+        SystemWebViewEngine.flushCookies()
         tabWebViewPool.destroyAll()
         super.onDestroy()
     }

@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -63,7 +64,9 @@ class BrowserDownloadManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private data class SpeedSample(val bytes: Long, val timestampMs: Long, val speedBytesPerSec: Long)
+    private data class DownloadDestination(val directoryType: String? = null, val treeUri: String? = null)
     private val speedTracker = ConcurrentHashMap<String, SpeedSample>()
+    private val destinationsById = ConcurrentHashMap<String, DownloadDestination>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val jobLock = Any()
     private val userTouchedIds = HashSet<String>()
@@ -132,28 +135,72 @@ class BrowserDownloadManager(
         }
     }
 
+    suspend fun probeContentLength(
+        url: String,
+        userAgent: String = "",
+        referer: String? = null
+    ): Pair<Long, String?> = withContext(Dispatchers.IO) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return@withContext -1L to null
+        }
+        runCatching {
+            val builder = Request.Builder()
+                .url(trimmed)
+                .head()
+                .header("User-Agent", userAgent.ifBlank { DEFAULT_MOBILE_UA })
+                .header("Accept", "*/*")
+            if (!referer.isNullOrBlank()) builder.header("Referer", referer)
+            val cookies = runCatching { CookieManager.getInstance().getCookie(trimmed) }.getOrNull()
+            if (!cookies.isNullOrBlank()) builder.header("Cookie", cookies)
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use -1L to null
+                val len = resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                val cd = resp.header("Content-Disposition")
+                len to cd
+            }
+        }.getOrDefault(-1L to null)
+    }
+
     suspend fun enqueueWebDownload(
         url: String,
         userAgent: String = "",
         contentDisposition: String? = null,
         mimeType: String? = null,
         contentLength: Long = -1L,
-        referer: String? = null
+        referer: String? = null,
+        overrideFileName: String? = null,
+        targetDirectoryType: String? = null,
+        targetTreeUri: String? = null
     ): DownloadItem {
         val trimmedUrl = url.trim()
         val resolvedMime = resolveMimeType(trimmedUrl, mimeType)
-        val rawFileName = guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
-        val uniqueFileName = deduplicateFileName(appContext, rawFileName)
+        val sanitizedOverride = overrideFileName?.trim()?.takeIf { it.isNotBlank() }?.let(::sanitizeDownloadFileName)
+        val rawFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
+            ?: guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
+        val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
+        val uniqueFileName = deduplicateFileName(appContext, rawFileName, resolvedDir)
         val ext = extractDownloadExtension(uniqueFileName)
         val id = UUID.randomUUID().toString()
         val expectedBytes = contentLength.coerceAtLeast(0L)
 
+        destinationsById[id] = DownloadDestination(targetDirectoryType, targetTreeUri)
         synchronized(jobLock) {
             userTouchedIds.add(id)
         }
 
         if (trimmedUrl.startsWith("data:", ignoreCase = true)) {
-            return handleDataUriDownload(id, uniqueFileName, trimmedUrl, resolvedMime, ext)
+            return handleDataUriDownload(
+                id = id,
+                fileName = uniqueFileName,
+                dataUrl = trimmedUrl,
+                mimeType = resolvedMime,
+                extension = ext,
+                targetDir = resolvedDir,
+                targetTreeUri = targetTreeUri
+            )
         }
 
         val initialItem = DownloadItem(
@@ -176,6 +223,7 @@ class BrowserDownloadManager(
         if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
             !trimmedUrl.startsWith("https://", ignoreCase = true)
         ) {
+            destinationsById.remove(id)
             val failed = initialItem.copy(
                 isDownloading = false,
                 status = DownloadStatus.FAILED,
@@ -230,7 +278,8 @@ class BrowserDownloadManager(
         referer: String?
     ) {
         var currentItem = initialItem
-        val downloadsDir = getDownloadsDirectory(appContext).apply { mkdirs() }
+        val destination = destinationsById[currentItem.id]
+        val downloadsDir = getDownloadsDirectoryForType(appContext, destination?.directoryType).apply { mkdirs() }
 
         while (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
             currentCoroutineContext().ensureActive()
@@ -394,21 +443,42 @@ class BrowserDownloadManager(
             }
 
             currentCoroutineContext().ensureActive()
-            val finalOutputFile = if (targetFile.exists() && targetFile != partFile) {
-                val safeName = deduplicateFileName(appContext, resolvedFileName)
-                File(downloadsDir, safeName).also { resolvedFileName = safeName }
+            val safTreeUri = destination?.treeUri?.takeIf { it.isNotBlank() }
+            var finalSize = partFile.length().coerceAtLeast(downloaded)
+            val localUri: String = if (safTreeUri != null) {
+                val createdUri = writeFileToSafTree(appContext, safTreeUri, resolvedFileName, finalMime, partFile)
+                if (createdUri != null) {
+                    partFile.delete()
+                    createdUri.toString()
+                } else {
+                    val safeName = if (targetFile.exists() && targetFile != partFile) deduplicateFileName(appContext, resolvedFileName, downloadsDir) else resolvedFileName
+                    resolvedFileName = safeName
+                    val fallbackFile = File(downloadsDir, safeName)
+                    if (!partFile.renameTo(fallbackFile)) {
+                        partFile.copyTo(fallbackFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    finalSize = fallbackFile.length().coerceAtLeast(downloaded)
+                    Uri.fromFile(fallbackFile).toString()
+                }
             } else {
-                targetFile
-            }
-            if (!partFile.renameTo(finalOutputFile)) {
-                partFile.copyTo(finalOutputFile, overwrite = true)
-                partFile.delete()
+                val finalOutputFile = if (targetFile.exists() && targetFile != partFile) {
+                    val safeName = deduplicateFileName(appContext, resolvedFileName, downloadsDir)
+                    File(downloadsDir, safeName).also { resolvedFileName = safeName }
+                } else {
+                    targetFile
+                }
+                if (!partFile.renameTo(finalOutputFile)) {
+                    partFile.copyTo(finalOutputFile, overwrite = true)
+                    partFile.delete()
+                }
+                finalSize = finalOutputFile.length().coerceAtLeast(downloaded)
+                Uri.fromFile(finalOutputFile).toString()
             }
 
+            destinationsById.remove(currentItem.id)
             speedTracker.remove(currentItem.id)
-            val finalSize = finalOutputFile.length().coerceAtLeast(downloaded)
             val finalTotal = maxOf(resolvedTotalBytes, finalSize)
-            val localUri = Uri.fromFile(finalOutputFile).toString()
 
             val completed = currentItem.copy(
                 fileName = resolvedFileName,
@@ -508,11 +578,12 @@ class BrowserDownloadManager(
         fileName: String,
         dataUrl: String,
         mimeType: String,
-        extension: String
+        extension: String,
+        targetDir: File = getDownloadsDirectory(appContext),
+        targetTreeUri: String? = null
     ): DownloadItem = withContext(Dispatchers.IO) {
-        val dir = getDownloadsDirectory(appContext)
-        dir.mkdirs()
-        val targetFile = File(dir, fileName)
+        targetDir.mkdirs()
+        val targetFile = File(targetDir, fileName)
         return@withContext runCatching {
             val commaIndex = dataUrl.indexOf(',')
             require(commaIndex > 0) { "Malformed data URI" }
@@ -523,8 +594,19 @@ class BrowserDownloadManager(
             } else {
                 URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
             }
-            targetFile.writeBytes(bytes)
-            val localUri = Uri.fromFile(targetFile).toString()
+            val localUri = if (!targetTreeUri.isNullOrBlank()) {
+                val created = writeBytesToSafTree(appContext, targetTreeUri, fileName, mimeType, bytes)
+                if (created != null) {
+                    created.toString()
+                } else {
+                    targetFile.writeBytes(bytes)
+                    Uri.fromFile(targetFile).toString()
+                }
+            } else {
+                targetFile.writeBytes(bytes)
+                Uri.fromFile(targetFile).toString()
+            }
+            destinationsById.remove(id)
             val completed = DownloadItem(
                 id = id,
                 fileName = fileName,
@@ -545,6 +627,7 @@ class BrowserDownloadManager(
             notifyUser("Downloaded $fileName")
             completed
         }.getOrElse { err ->
+            destinationsById.remove(id)
             val failed = DownloadItem(
                 id = id,
                 fileName = fileName,
@@ -705,13 +788,17 @@ class BrowserDownloadManager(
     }
 
     private fun deleteLocalFileIfOwned(item: DownloadItem) {
+        val dest = destinationsById.remove(item.id)
         runCatching {
-            val dir = getDownloadsDirectory(appContext)
+            val dir = getDownloadsDirectoryForType(appContext, dest?.directoryType)
             val uriString = item.localUri
             if (!uriString.isNullOrBlank()) {
                 val parsed = Uri.parse(uriString)
-                if (parsed.scheme == "file" && parsed.path != null) {
-                    File(parsed.path!!).delete()
+                when {
+                    parsed.scheme == "file" && parsed.path != null -> File(parsed.path!!).delete()
+                    parsed.scheme == "content" -> runCatching {
+                        DocumentsContract.deleteDocument(appContext.contentResolver, parsed)
+                    }
                 }
             }
             val fallback = File(dir, item.fileName)
@@ -860,8 +947,95 @@ class BrowserDownloadManager(
         fun completionNotificationId(id: String): Int = ((id.hashCode() xor 0x5A5A5A5A) and 0x7FFFFFFF)
 
         fun getDownloadsDirectory(context: Context): File =
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                ?: File(context.filesDir, "Download")
+            getDownloadsDirectoryForType(context, Environment.DIRECTORY_DOWNLOADS)
+
+        fun getDownloadsDirectoryForType(context: Context, directoryType: String?): File {
+            val dirType = directoryType?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
+            return context.getExternalFilesDir(dirType)
+                ?: File(context.filesDir, dirType)
+        }
+
+        fun resolveSafFolderName(context: Context, treeUriString: String): String {
+            return runCatching {
+                val treeUri = Uri.parse(treeUriString)
+                val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                context.contentResolver.query(
+                    docUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { return it }
+                    }
+                }
+                docId.substringAfter(':', docId).substringAfterLast('/').ifBlank { "Custom folder" }
+            }.getOrDefault("Custom folder")
+        }
+
+        fun decodeDataUriByteLength(dataUrl: String): Long {
+            val trimmed = dataUrl.trim()
+            if (!trimmed.startsWith("data:", ignoreCase = true)) return -1L
+            return runCatching {
+                val commaIdx = trimmed.indexOf(',')
+                if (commaIdx <= 0) return -1L
+                val meta = trimmed.substring(5, commaIdx)
+                val payload = trimmed.substring(commaIdx + 1)
+                if (meta.contains(";base64", ignoreCase = true)) {
+                    Base64.decode(payload, Base64.DEFAULT).size.toLong()
+                } else {
+                    URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8).size.toLong()
+                }
+            }.getOrDefault(-1L)
+        }
+
+        private fun writeFileToSafTree(
+            context: Context,
+            treeUriString: String,
+            fileName: String,
+            mimeType: String,
+            sourceFile: File
+        ): Uri? = runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val docUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                mimeType.ifBlank { "application/octet-stream" },
+                fileName
+            ) ?: return@runCatching null
+            context.contentResolver.openOutputStream(docUri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+                out.flush()
+            } ?: return@runCatching null
+            docUri
+        }.getOrNull()
+
+        private fun writeBytesToSafTree(
+            context: Context,
+            treeUriString: String,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray
+        ): Uri? = runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val docUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                mimeType.ifBlank { "application/octet-stream" },
+                fileName
+            ) ?: return@runCatching null
+            context.contentResolver.openOutputStream(docUri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return@runCatching null
+            docUri
+        }.getOrNull()
 
         fun canPostNotifications(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1306,8 +1480,11 @@ class BrowserDownloadManager(
             return fromMap ?: trimmed ?: "*/*"
         }
 
-        fun deduplicateFileName(context: Context, baseName: String): String {
-            val dir = getDownloadsDirectory(context)
+        fun deduplicateFileName(
+            context: Context,
+            baseName: String,
+            dir: File = getDownloadsDirectory(context)
+        ): String {
             var candidate = baseName
             if (!File(dir, candidate).exists() && !partFileFor(dir, candidate).exists()) return candidate
             val dotIdx = baseName.lastIndexOf('.')

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BrowserPreferencesStore
+import com.example.data.SavedLoginStore
 import com.example.data.bookmarks.BookmarkRepository
 import com.example.data.downloads.DownloadRepository
 import com.example.downloads.BrowserDownloadManager
@@ -18,9 +19,15 @@ import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
 import com.example.model.ClosedTabEntry
+import com.example.model.DownloadFolderPreset
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.HistoryItem
+import com.example.model.HomeFolderSection
+import com.example.model.HomeIconFolder
+import com.example.model.PendingDownloadRequest
+import com.example.model.PendingSaveLoginPrompt
+import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
 import com.example.network.DnsProvider
 import com.example.network.SearchSettingsStore
@@ -61,7 +68,9 @@ data class BrowserUiState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val speedDials: List<SpeedDialItem> = emptyList(),
+    val speedDialFolders: List<HomeIconFolder> = emptyList(),
     val bookmarks: List<BookmarkItem> = emptyList(),
+    val homeBookmarkFolders: List<HomeIconFolder> = emptyList(),
     val bookmarkFolders: List<BookmarkFolder> = DEFAULT_BOOKMARK_FOLDERS,
     val selectedBookmarkFolderId: String = "folder-all",
     val tabs: List<BrowserTab> = emptyList(),
@@ -108,7 +117,7 @@ data class BrowserUiState(
     val showRecentOnHome: Boolean = true,
     val desktopMode: Boolean = false,
     val javaScriptEnabled: Boolean = true,
-    val blockThirdPartyCookies: Boolean = true,
+    val blockThirdPartyCookies: Boolean = false,
     val adBlockEnabled: Boolean = true,
     val forceDarkWeb: Boolean = false,
     val textZoomPercent: Int = 100,
@@ -135,7 +144,16 @@ data class BrowserUiState(
     val hideToolbarOnScroll: Boolean = true,
     val areWebBarsVisible: Boolean = true,
     val tabPreviews: Map<String, Bitmap> = emptyMap(),
-    val wifiOnlyDownloads: Boolean = false
+    val wifiOnlyDownloads: Boolean = false,
+    val pendingDownloadRequest: PendingDownloadRequest? = null,
+    val downloadDirectoryType: String = "Download",
+    val downloadTreeUri: String? = null,
+    val downloadLocationLabel: String = "Downloads",
+    val saveLoginDetailsEnabled: Boolean = true,
+    val keepWebsitesLoggedIn: Boolean = true,
+    val savedLogins: List<SavedLoginEntry> = emptyList(),
+    val neverSaveDomains: Set<String> = emptySet(),
+    val pendingSaveLoginPrompt: PendingSaveLoginPrompt? = null
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -207,8 +225,15 @@ class BrowserViewModel(
         val appContext = context.applicationContext
         BrowserPreferencesStore.init(appContext)
         SearchSettingsStore.init(appContext)
+        SavedLoginStore.init(appContext)
+        SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
 
-        _uiState.update { BrowserPreferencesStore.applyToState(it) }
+        _uiState.update { state ->
+            BrowserPreferencesStore.applyToState(state).copy(
+                savedLogins = SavedLoginStore.getAllLogins(),
+                neverSaveDomains = SavedLoginStore.getNeverSaveDomains()
+            )
+        }
 
         val db = BrowsonDatabase.getInstance(appContext)
         val bmRepo = BookmarkRepository(db.bookmarkDao()).also { bookmarkRepository = it }
@@ -505,8 +530,16 @@ class BrowserViewModel(
     }
 
     fun removeSpeedDial(id: String) {
-        _uiState.update { it.copy(speedDials = it.speedDials.filterNot { d -> d.id == id }) }
+        _uiState.update { state ->
+            val remaining = state.speedDials.filterNot { d -> d.id == id }
+            val validIds = remaining.map { it.id }.toSet()
+            state.copy(
+                speedDials = remaining,
+                speedDialFolders = pruneFolders(state.speedDialFolders, validIds, setOf(id))
+            )
+        }
         BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+        BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
     }
 
     fun openEditSpeedDialDialog(item: SpeedDialItem) = _uiState.update { it.copy(editingSpeedDialItem = item) }
@@ -596,7 +629,15 @@ class BrowserViewModel(
     }
 
     fun removeBookmark(id: String) {
-        _uiState.update { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.id == id }) }
+        _uiState.update { state ->
+            val remaining = state.bookmarks.filterNot { b -> b.id == id }
+            val validHomeIds = remaining.filter { it.showOnHomeScreen }.map { it.id }.toSet()
+            state.copy(
+                bookmarks = remaining,
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id))
+            )
+        }
+        BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         viewModelScope.launch(Dispatchers.IO) {
             bookmarkRepository?.deleteBookmarkById(id)
         }
@@ -611,8 +652,13 @@ class BrowserViewModel(
             } else {
                 state.bookmarks.filterNot { it.id in ids }
             }
-            state.copy(bookmarks = remaining)
+            val validHomeIds = remaining.filter { it.showOnHomeScreen }.map { it.id }.toSet()
+            state.copy(
+                bookmarks = remaining,
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, ids.orEmpty())
+            )
         }
+        BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         viewModelScope.launch(Dispatchers.IO) {
             if (ids == null) {
                 if (currentFolderId == "folder-all") bookmarkRepository?.clearAllBookmarks()
@@ -743,11 +789,198 @@ class BrowserViewModel(
 
     fun removeBookmarkFromHomeScreen(id: String) {
         _uiState.update { state ->
-            state.copy(bookmarks = state.bookmarks.map { if (it.id == id) it.copy(showOnHomeScreen = false) else it })
+            val updated = state.bookmarks.map { if (it.id == id) it.copy(showOnHomeScreen = false) else it }
+            val validHomeIds = updated.filter { it.showOnHomeScreen }.map { it.id }.toSet()
+            state.copy(
+                bookmarks = updated,
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id))
+            )
         }
+        BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         viewModelScope.launch(Dispatchers.IO) {
             bookmarkRepository?.setShowOnHomeScreen(id, false)
         }
+    }
+
+    // Home Speed Dial & Bookmark Folder Management
+    fun mergeSpeedDialsIntoFolder(sourceId: String, targetId: String): String? {
+        var resultFolderId: String? = null
+        _uiState.update { state ->
+            val validIds = state.speedDials.map { it.id }.toSet()
+            val (updatedFolders, createdOrUpdatedId) = mergeIntoHomeFolders(
+                existingFolders = state.speedDialFolders,
+                validItemIds = validIds,
+                sourceId = sourceId,
+                targetId = targetId,
+                section = HomeFolderSection.SPEED_DIAL
+            )
+            resultFolderId = createdOrUpdatedId
+            if (createdOrUpdatedId == null) state else state.copy(speedDialFolders = updatedFolders)
+        }
+        if (resultFolderId != null) {
+            BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
+        }
+        return resultFolderId
+    }
+
+    fun mergeHomeBookmarksIntoFolder(sourceId: String, targetId: String): String? {
+        var resultFolderId: String? = null
+        _uiState.update { state ->
+            val validIds = state.bookmarks.filter { it.showOnHomeScreen }.map { it.id }.toSet()
+            val (updatedFolders, createdOrUpdatedId) = mergeIntoHomeFolders(
+                existingFolders = state.homeBookmarkFolders,
+                validItemIds = validIds,
+                sourceId = sourceId,
+                targetId = targetId,
+                section = HomeFolderSection.BOOKMARK
+            )
+            resultFolderId = createdOrUpdatedId
+            if (createdOrUpdatedId == null) state else state.copy(homeBookmarkFolders = updatedFolders)
+        }
+        if (resultFolderId != null) {
+            BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        }
+        return resultFolderId
+    }
+
+    fun renameHomeFolder(folderId: String, section: HomeFolderSection, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update { state ->
+            when (section) {
+                HomeFolderSection.SPEED_DIAL -> state.copy(
+                    speedDialFolders = state.speedDialFolders.map {
+                        if (it.id == folderId) it.copy(name = trimmed) else it
+                    }
+                )
+                HomeFolderSection.BOOKMARK -> state.copy(
+                    homeBookmarkFolders = state.homeBookmarkFolders.map {
+                        if (it.id == folderId) it.copy(name = trimmed) else it
+                    }
+                )
+            }
+        }
+        when (section) {
+            HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
+            HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        }
+    }
+
+    fun removeItemFromHomeFolder(folderId: String, itemId: String, section: HomeFolderSection) {
+        _uiState.update { state ->
+            val update: (List<HomeIconFolder>) -> List<HomeIconFolder> = { list ->
+                list.mapNotNull { folder ->
+                    if (folder.id != folderId) {
+                        folder
+                    } else {
+                        val remaining = folder.itemIds.filterNot { it == itemId }
+                        if (remaining.size >= 2) folder.copy(itemIds = remaining) else null
+                    }
+                }
+            }
+            when (section) {
+                HomeFolderSection.SPEED_DIAL -> state.copy(speedDialFolders = update(state.speedDialFolders))
+                HomeFolderSection.BOOKMARK -> state.copy(homeBookmarkFolders = update(state.homeBookmarkFolders))
+            }
+        }
+        when (section) {
+            HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
+            HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        }
+    }
+
+    fun ungroupHomeFolder(folderId: String, section: HomeFolderSection) {
+        _uiState.update { state ->
+            when (section) {
+                HomeFolderSection.SPEED_DIAL -> state.copy(
+                    speedDialFolders = state.speedDialFolders.filterNot { it.id == folderId }
+                )
+                HomeFolderSection.BOOKMARK -> state.copy(
+                    homeBookmarkFolders = state.homeBookmarkFolders.filterNot { it.id == folderId }
+                )
+            }
+        }
+        when (section) {
+            HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
+            HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        }
+    }
+
+    private fun pruneFolders(
+        folders: List<HomeIconFolder>,
+        validIds: Set<String>,
+        removedIds: Set<String>
+    ): List<HomeIconFolder> = folders.mapNotNull { folder ->
+        val filtered = folder.itemIds.filter { it in validIds && it !in removedIds }.distinct()
+        if (filtered.size >= 2) folder.copy(itemIds = filtered) else null
+    }
+
+    private fun mergeIntoHomeFolders(
+        existingFolders: List<HomeIconFolder>,
+        validItemIds: Set<String>,
+        sourceId: String,
+        targetId: String,
+        section: HomeFolderSection
+    ): Pair<List<HomeIconFolder>, String?> {
+        if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return existingFolders to null
+        if (sourceId !in validItemIds) return existingFolders to null
+
+        val targetIsFolder = existingFolders.any { it.id == targetId }
+        val targetOwningFolder = existingFolders.firstOrNull { targetId in it.itemIds }
+        if (!targetIsFolder && targetId !in validItemIds) return existingFolders to null
+        if (targetOwningFolder != null && sourceId in targetOwningFolder.itemIds) return existingFolders to null
+
+        // Remove sourceId from any prior folder before adding to destination
+        val stripped = existingFolders.mapNotNull { folder ->
+            val remaining = folder.itemIds.filterNot { it == sourceId }
+            if (remaining.size >= 2 || folder.id == targetId || folder.id == targetOwningFolder?.id) {
+                folder.copy(itemIds = remaining)
+            } else {
+                null
+            }
+        }
+
+        val destFolderId = when {
+            targetIsFolder -> targetId
+            targetOwningFolder != null -> targetOwningFolder.id
+            else -> null
+        }
+
+        if (destFolderId != null) {
+            val updated = stripped.mapNotNull { folder ->
+                val nextIds = if (folder.id == destFolderId) {
+                    (folder.itemIds + sourceId).filter { it in validItemIds }.distinct()
+                } else {
+                    folder.itemIds.filter { it in validItemIds }.distinct()
+                }
+                if (nextIds.size >= 2) folder.copy(itemIds = nextIds) else null
+            }
+            return if (updated.any { it.id == destFolderId && sourceId in it.itemIds }) {
+                updated to destFolderId
+            } else {
+                existingFolders to null
+            }
+        }
+
+        // Creating a brand-new folder from two single icons
+        val prefix = if (section == HomeFolderSection.SPEED_DIAL) "sd-folder" else "bm-folder"
+        val baseName = "Folder"
+        val existingNames = stripped.map { it.name }.toSet()
+        val folderName = if (baseName !in existingNames) {
+            baseName
+        } else {
+            var n = 2
+            while ("$baseName $n" in existingNames) n++
+            "$baseName $n"
+        }
+        val newFolder = HomeIconFolder(
+            id = "$prefix-${UUID.randomUUID().toString().take(8)}",
+            name = folderName,
+            itemIds = listOf(targetId, sourceId),
+            section = section
+        )
+        val cleaned = stripped.filter { it.itemIds.size >= 2 } + newFolder
+        return cleaned to newFolder.id
     }
 
     fun openEditBookmarkDialog(item: BookmarkItem) = _uiState.update { it.copy(editingBookmarkItem = item) }
@@ -790,7 +1023,9 @@ class BrowserViewModel(
     }
 
     // Sheet & screen navigation
-    fun openMenuSheet() = _uiState.update { it.copy(showMenuSheet = true, showTabsSheet = false) }
+    fun openMenuSheet() = _uiState.update {
+        it.copy(showMenuSheet = true, showTabsSheet = false, areWebBarsVisible = true)
+    }
     fun closeMenuSheet() = _uiState.update { it.copy(showMenuSheet = false) }
 
     fun openSettingsScreen(subPage: SettingsMenuPage? = null) = _uiState.update {
@@ -957,12 +1192,125 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun requestDownloadConfirmation(
+        url: String,
+        userAgent: String = "",
+        contentDisposition: String? = null,
+        mimeType: String? = null,
+        contentLength: Long = -1L,
+        referer: String? = null
+    ) {
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isBlank()) return
+        val resolvedMime = BrowserDownloadManager.resolveMimeType(trimmedUrl, mimeType)
+        val suggestedName = BrowserDownloadManager.guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
+        val initialLength = if (contentLength <= 0L && trimmedUrl.startsWith("data:", ignoreCase = true)) {
+            BrowserDownloadManager.decodeDataUriByteLength(trimmedUrl)
+        } else {
+            contentLength
+        }
+        val reqId = UUID.randomUUID().toString()
+        val request = PendingDownloadRequest(
+            id = reqId,
+            url = trimmedUrl,
+            fileName = suggestedName,
+            userAgent = userAgent,
+            contentDisposition = contentDisposition,
+            mimeType = resolvedMime,
+            contentLength = initialLength,
+            referer = referer
+        )
+        _uiState.update { it.copy(pendingDownloadRequest = request) }
+
+        val mgr = downloadManager
+        if (mgr != null && initialLength <= 0L &&
+            (trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true))
+        ) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val (probedLen, probedCd) = mgr.probeContentLength(trimmedUrl, userAgent, referer)
+                if (probedLen > 0L || !probedCd.isNullOrBlank()) {
+                    _uiState.update { state ->
+                        val current = state.pendingDownloadRequest
+                        if (current?.id == reqId) {
+                            val updatedCd = current.contentDisposition ?: probedCd
+                            val refinedName = if (!probedCd.isNullOrBlank() &&
+                                (current.fileName.startsWith("download_") || current.fileName.endsWith(".bin"))
+                            ) {
+                                BrowserDownloadManager.guessSafeFileName(trimmedUrl, updatedCd, current.mimeType)
+                            } else {
+                                current.fileName
+                            }
+                            state.copy(
+                                pendingDownloadRequest = current.copy(
+                                    fileName = refinedName,
+                                    contentDisposition = updatedCd,
+                                    contentLength = if (probedLen > 0L) probedLen else current.contentLength
+                                )
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissPendingDownload() {
+        _uiState.update { it.copy(pendingDownloadRequest = null) }
+    }
+
+    fun selectDownloadPresetLocation(preset: DownloadFolderPreset) {
+        _uiState.update {
+            it.copy(
+                downloadDirectoryType = preset.directoryType,
+                downloadTreeUri = null,
+                downloadLocationLabel = preset.label
+            )
+        }
+        persistSettings()
+    }
+
+    fun selectCustomDownloadTreeUri(treeUri: String, displayName: String) {
+        val cleanUri = treeUri.trim()
+        if (cleanUri.isBlank()) return
+        _uiState.update {
+            it.copy(
+                downloadTreeUri = cleanUri,
+                downloadLocationLabel = displayName.trim().ifBlank { "Custom folder" }
+            )
+        }
+        persistSettings()
+    }
+
+    fun confirmPendingDownload(editedFileName: String) {
+        val state = _uiState.value
+        val req = state.pendingDownloadRequest ?: return
+        _uiState.update { it.copy(pendingDownloadRequest = null) }
+        val finalName = editedFileName.trim().ifBlank { req.fileName }
+        enqueueWebDownload(
+            url = req.url,
+            userAgent = req.userAgent,
+            contentDisposition = req.contentDisposition,
+            mimeType = req.mimeType,
+            contentLength = req.contentLength,
+            referer = req.referer,
+            overrideFileName = finalName,
+            targetDirectoryType = state.downloadDirectoryType,
+            targetTreeUri = state.downloadTreeUri
+        )
+    }
+
     fun enqueueWebDownload(
         url: String,
         userAgent: String = "",
         contentDisposition: String? = null,
         mimeType: String? = null,
-        contentLength: Long = -1L
+        contentLength: Long = -1L,
+        referer: String? = null,
+        overrideFileName: String? = null,
+        targetDirectoryType: String? = _uiState.value.downloadDirectoryType,
+        targetTreeUri: String? = _uiState.value.downloadTreeUri
     ) {
         val mgr = downloadManager
         if (mgr != null) {
@@ -972,12 +1320,17 @@ class BrowserViewModel(
                     userAgent = userAgent,
                     contentDisposition = contentDisposition,
                     mimeType = mimeType,
-                    contentLength = contentLength
+                    contentLength = contentLength,
+                    referer = referer,
+                    overrideFileName = overrideFileName,
+                    targetDirectoryType = targetDirectoryType,
+                    targetTreeUri = targetTreeUri
                 )
             }
         } else {
-            val fileName = BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
-            val ext = fileName.substringAfterLast('.', "bin").lowercase()
+            val fileName = overrideFileName?.trim()?.takeIf { it.isNotBlank() }
+                ?: BrowserDownloadManager.guessSafeFileName(url, contentDisposition, mimeType)
+            val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
             addDownloadItem(fileName, url, contentLength.coerceAtLeast(0L), ext)
         }
     }
@@ -1112,9 +1465,18 @@ class BrowserViewModel(
     }
 
     // Tabs Sheet
-    fun openTabsSheet() = _uiState.update { it.copy(showTabsSheet = true, showMenuSheet = false) }
+    fun openTabsSheet() = _uiState.update {
+        it.copy(showTabsSheet = true, showMenuSheet = false, areWebBarsVisible = true)
+    }
     fun closeTabsSheet() = _uiState.update { it.copy(showTabsSheet = false) }
-    fun toggleTabsSheet() = _uiState.update { it.copy(showTabsSheet = !it.showTabsSheet, showMenuSheet = false) }
+    fun toggleTabsSheet() = _uiState.update { state ->
+        val nextShow = !state.showTabsSheet
+        state.copy(
+            showTabsSheet = nextShow,
+            showMenuSheet = false,
+            areWebBarsVisible = if (nextShow) true else state.areWebBarsVisible
+        )
+    }
 
     fun setIncognitoMode(isIncognito: Boolean) {
         _uiState.update { state ->
@@ -1598,10 +1960,188 @@ class BrowserViewModel(
         _uiState.update { it.copy(zoomControlsRequested = show) }
     }
 
+    fun setSaveLoginDetailsEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                saveLoginDetailsEnabled = enabled,
+                pendingSaveLoginPrompt = if (enabled) it.pendingSaveLoginPrompt else null
+            )
+        }
+        persistSettings()
+    }
+
+    fun setKeepWebsitesLoggedIn(enabled: Boolean) {
+        _uiState.update { it.copy(keepWebsitesLoggedIn = enabled) }
+        if (enabled) {
+            SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
+            SystemWebViewEngine.flushCookies()
+        }
+        persistSettings()
+    }
+
+    fun matchingSavedLoginsForUrl(url: String): List<SavedLoginEntry> {
+        val state = _uiState.value
+        if (state.isIncognitoMode) return emptyList()
+        if (SavedLoginStore.isInitialized()) {
+            return SavedLoginStore.getLoginsForUrl(url)
+        }
+        return state.savedLogins.filter { SavedLoginStore.domainsMatch(it.domain, url) }
+    }
+
+    fun onLoginCredentialsSubmitted(url: String, username: String, password: String) {
+        val state = _uiState.value
+        if (state.isIncognitoMode || !state.saveLoginDetailsEnabled) return
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty() || password.isEmpty()) return
+        val domain = SavedLoginStore.normalizeLoginDomain(url)
+        if (domain.isEmpty()) return
+
+        val blocked = if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.isNeverSaveSite(url)
+        } else {
+            val reg = SavedLoginStore.registrableDomain(url)
+            domain in state.neverSaveDomains || reg in state.neverSaveDomains
+        }
+        if (blocked) return
+
+        val existing = if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.findMatchingEntry(url, cleanUser)
+        } else {
+            state.savedLogins.firstOrNull {
+                SavedLoginStore.domainsMatch(it.domain, domain) && it.username.equals(cleanUser, ignoreCase = true)
+            }
+        }
+        if (existing != null && existing.password == password) {
+            if (state.keepWebsitesLoggedIn) {
+                SystemWebViewEngine.flushCookies()
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                pendingSaveLoginPrompt = PendingSaveLoginPrompt(
+                    id = UUID.randomUUID().toString(),
+                    domain = domain,
+                    originUrl = url.trim().ifBlank { "https://$domain" },
+                    username = cleanUser,
+                    password = password,
+                    isUpdate = existing != null
+                )
+            )
+        }
+        if (state.keepWebsitesLoggedIn) {
+            SystemWebViewEngine.flushCookies()
+        }
+    }
+
+    fun confirmSaveLoginPrompt(editedUsername: String? = null, editedPassword: String? = null) {
+        val prompt = _uiState.value.pendingSaveLoginPrompt ?: return
+        val finalUser = (editedUsername ?: prompt.username).trim()
+        val finalPass = editedPassword ?: prompt.password
+        if (finalUser.isEmpty() || finalPass.isEmpty()) {
+            _uiState.update { it.copy(pendingSaveLoginPrompt = null) }
+            return
+        }
+        val nextList = if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.saveLogin(
+                originUrl = prompt.originUrl,
+                username = finalUser,
+                password = finalPass,
+                sync = true
+            )
+            SavedLoginStore.getAllLogins()
+        } else {
+            val nowTs = System.currentTimeMillis()
+            val cur = _uiState.value.savedLogins
+            val existing = cur.firstOrNull {
+                SavedLoginStore.domainsMatch(it.domain, prompt.domain) && it.username.equals(finalUser, ignoreCase = true)
+            }
+            val saved = existing?.copy(
+                domain = prompt.domain,
+                originUrl = prompt.originUrl,
+                username = finalUser,
+                password = finalPass,
+                updatedAtMillis = nowTs
+            ) ?: SavedLoginEntry(
+                id = UUID.randomUUID().toString(),
+                domain = prompt.domain,
+                originUrl = prompt.originUrl,
+                username = finalUser,
+                password = finalPass,
+                updatedAtMillis = nowTs
+            )
+            listOf(saved) + cur.filterNot { it.id == saved.id }
+        }
+        val nextNever = if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.getNeverSaveDomains()
+        } else {
+            _uiState.value.neverSaveDomains - prompt.domain - SavedLoginStore.registrableDomain(prompt.domain)
+        }
+        _uiState.update {
+            it.copy(
+                savedLogins = nextList,
+                neverSaveDomains = nextNever,
+                pendingSaveLoginPrompt = null
+            )
+        }
+    }
+
+    fun dismissSaveLoginPrompt(neverForThisSite: Boolean = false) {
+        val prompt = _uiState.value.pendingSaveLoginPrompt
+        if (neverForThisSite && prompt != null) {
+            if (SavedLoginStore.isInitialized()) {
+                SavedLoginStore.addNeverSaveSite(prompt.originUrl, sync = true)
+            }
+            val reg = SavedLoginStore.registrableDomain(prompt.originUrl).ifBlank { prompt.domain }
+            _uiState.update { state ->
+                val updatedNever = if (SavedLoginStore.isInitialized()) {
+                    SavedLoginStore.getNeverSaveDomains()
+                } else {
+                    state.neverSaveDomains + reg
+                }
+                state.copy(
+                    neverSaveDomains = updatedNever,
+                    pendingSaveLoginPrompt = null
+                )
+            }
+        } else {
+            _uiState.update { it.copy(pendingSaveLoginPrompt = null) }
+        }
+    }
+
+    fun deleteSavedLogin(id: String) {
+        val next = if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.deleteLogin(id, sync = true)
+        } else {
+            _uiState.value.savedLogins.filterNot { it.id == id }
+        }
+        _uiState.update { it.copy(savedLogins = next) }
+    }
+
+    fun clearAllSavedLogins() {
+        if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.clearAllLogins(sync = true)
+        }
+        _uiState.update { it.copy(savedLogins = emptyList(), pendingSaveLoginPrompt = null) }
+    }
+
+    fun clearNeverSaveDomains() {
+        if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.clearNeverSaveSites(sync = true)
+        }
+        _uiState.update { it.copy(neverSaveDomains = emptySet()) }
+    }
+
     fun saveAllStateOnExit(sync: Boolean = false) {
         val state = _uiState.value
         BrowserPreferencesStore.saveSettings(state, sync = sync)
         BrowserPreferencesStore.saveSpeedDials(state.speedDials, sync = sync)
+        BrowserPreferencesStore.saveHomeFolders(
+            speedDialFolders = state.speedDialFolders,
+            homeBookmarkFolders = state.homeBookmarkFolders,
+            sync = sync
+        )
         BrowserPreferencesStore.saveNormalTabs(
             tabs = state.tabs,
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null,
@@ -1610,6 +2150,12 @@ class BrowserViewModel(
         SearchSettingsStore.setSuggestionsEnabled(state.searchSuggestionsEnabled)
         CustomDnsStore.saveProvider(state.dnsProvider)
         CustomDnsStore.saveActiveCustomId(state.activeCustomDnsId)
+        if (SavedLoginStore.isInitialized()) {
+            SavedLoginStore.flush(sync = sync)
+        }
+        if (state.keepWebsitesLoggedIn) {
+            SystemWebViewEngine.flushCookies()
+        }
     }
 
     fun toggleFullscreen() {
@@ -1760,7 +2306,7 @@ class BrowserViewModel(
                 areWebBarsVisible = true,
                 desktopMode = false,
                 javaScriptEnabled = true,
-                blockThirdPartyCookies = true,
+                blockThirdPartyCookies = false,
                 adBlockEnabled = true,
                 dnsProvider = DnsProvider.CLOUDFLARE,
                 activeCustomDnsId = null,
@@ -1775,7 +2321,14 @@ class BrowserViewModel(
                 availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
                 activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
                 availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
-                wifiOnlyDownloads = false
+                wifiOnlyDownloads = false,
+                pendingDownloadRequest = null,
+                downloadDirectoryType = "Download",
+                downloadTreeUri = null,
+                downloadLocationLabel = "Downloads",
+                saveLoginDetailsEnabled = true,
+                keepWebsitesLoggedIn = true,
+                pendingSaveLoginPrompt = null
             )
         }
         persistSettings()

@@ -472,6 +472,9 @@ object ContentBlockerEngine {
         val reqUrl = request.url?.toString() ?: return null
         val headers = request.requestHeaders
         val effectivePageUrl = resolveEffectivePageUrl(pageUrl, headers)
+        if (YouTubeAdBlocker.isYouTubeContext(effectivePageUrl, reqUrl, isMainFrame = request.isForMainFrame)) {
+            return null
+        }
         val resourceType = precomputedResourceType ?: inferResourceType(reqUrl, headers)
         val decision = shouldBlockResource(
             requestUrl = reqUrl,
@@ -603,6 +606,8 @@ object ContentBlockerEngine {
         val lowerUrl = requestUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 
+        if (YouTubeAdBlocker.isYouTubeContext(pageUrl, requestUrl)) return null
+
         val reqHost = FilterListParser.extractHost(requestUrl)
         if (reqHost.isBlank()) return null
         val pageHost = FilterListParser.extractHost(pageUrl)
@@ -724,6 +729,7 @@ object ContentBlockerEngine {
      */
     fun shouldBlockMainFrameSecurity(targetUrl: String): BlockDecision? {
         if (targetUrl.isBlank()) return null
+        if (YouTubeAdBlocker.isYouTubePage(targetUrl)) return null
         val lowerUrl = targetUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 
@@ -791,7 +797,12 @@ object ContentBlockerEngine {
         if (paramsToStrip.isEmpty()) return url
 
         val host = FilterListParser.extractHost(url)
-        if (host == "accounts.google.com" || host.startsWith("auth.") || host.startsWith("login.") || host.contains("oauth")) {
+        if (com.example.webview.WebLoginScripts.isAuthFlowUrl(url) ||
+            host == "accounts.google.com" ||
+            host.startsWith("auth.") ||
+            host.startsWith("login.") ||
+            host.contains("oauth")
+        ) {
             return url
         }
 
@@ -847,6 +858,7 @@ object ContentBlockerEngine {
      * from uBlock Annoyances (High mode), Fanboy's Annoyance List (Extreme mode), and active ad lists.
      */
     fun buildCosmeticFilterJs(pageUrl: String): String? {
+        if (YouTubeAdBlocker.isYouTubePage(pageUrl)) return null
         val current = _state.value
         if (current.adBlockerMode == AdBlockerMode.NORMAL) return null
         if (!current.popupBlockerEnabled && !current.adBlockerEnabled) return null
@@ -923,6 +935,7 @@ object ContentBlockerEngine {
      */
     fun shouldBlockNavigation(targetUrl: String, currentPageUrl: String): BlockDecision? {
         if (targetUrl.isBlank()) return null
+        if (YouTubeAdBlocker.isYouTubeContext(currentPageUrl, targetUrl, isMainFrame = true)) return null
         val lowerUrl = targetUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 

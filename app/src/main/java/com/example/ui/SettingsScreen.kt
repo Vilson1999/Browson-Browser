@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -123,6 +124,7 @@ import com.example.network.DnsProvider
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.adBlockerSettingsItems
 import com.example.ui.components.dnsSettingsItems
+import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
@@ -142,6 +144,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     DOWNLOAD_MANAGER(R.string.settings_download_manager),
     ADS_BLOCKER(R.string.settings_ads_blocker),
     DNS(R.string.settings_dns),
+    SAVED_LOGINS(R.string.settings_saved_logins),
     PRIVACY_SECURITY(R.string.settings_security),
     BROWSER_CONTROLS(R.string.settings_accessibility),
     WEBPAGE_ZOOM(R.string.settings_webpage_zoom),
@@ -203,7 +206,12 @@ fun SettingsScreen(
     initialSubPage: SettingsMenuPage? = null,
     onOpenPrivacyDashboard: () -> Unit = {},
     onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
-    onToggleWifiOnlyDownloads: (Boolean) -> Unit = {}
+    onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
+    onToggleSaveLoginDetails: (Boolean) -> Unit = {},
+    onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
+    onDeleteSavedLogin: (String) -> Unit = {},
+    onClearAllSavedLogins: () -> Unit = {},
+    onClearNeverSaveDomains: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -274,6 +282,7 @@ fun SettingsScreen(
                     item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.Security, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_ads_blocker), Icons.Filled.Shield, { currentSubPage = SettingsMenuPage.ADS_BLOCKER }, "settings_menu_ads_blocker", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.settings_saved_logins), Icons.Filled.Key, { currentSubPage = SettingsMenuPage.SAVED_LOGINS }, "settings_menu_saved_logins", badgeBgColor) }
                     item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
                     item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_webpage_zoom), Icons.Filled.ZoomIn, { currentSubPage = SettingsMenuPage.WEBPAGE_ZOOM }, "settings_menu_webpage_zoom", badgeBgColor) }
@@ -796,6 +805,26 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+
+                        SettingsMenuPage.SAVED_LOGINS -> {
+                            savedLoginsSettingsItems(
+                                saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
+                                keepWebsitesLoggedIn = uiState.keepWebsitesLoggedIn,
+                                savedLogins = uiState.savedLogins,
+                                neverSaveDomains = uiState.neverSaveDomains,
+                                onToggleSaveLoginDetails = onToggleSaveLoginDetails,
+                                onToggleKeepWebsitesLoggedIn = onToggleKeepWebsitesLoggedIn,
+                                onDeleteLogin = onDeleteSavedLogin,
+                                onClearAllLogins = onClearAllSavedLogins,
+                                onClearNeverSaveDomains = onClearNeverSaveDomains,
+                                cardBgColor = appTheme.cardBg,
+                                cardBorderColor = appTheme.cardBorder,
+                                badgeBgColor = badgeBgColor,
+                                accentTint = appTheme.primary,
+                                primaryTextColor = appTheme.onSurface,
+                                secondaryTextColor = appTheme.onSurfaceVariant
+                            )
                         }
 
                         SettingsMenuPage.BROWSER_CONTROLS -> {

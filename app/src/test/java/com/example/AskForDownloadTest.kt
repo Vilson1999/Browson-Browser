@@ -1,0 +1,186 @@
+package com.example
+
+import android.content.Context
+import android.os.Environment
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.BrowserPreferencesStore
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.DownloadFolderPreset
+import com.example.model.PendingDownloadRequest
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.ThemeMode
+import com.example.ui.components.AskForDownloadSheet
+import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class AskForDownloadTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `ask for download popup renders sections in exact order with edit icon left and pill buttons`() {
+        val req = PendingDownloadRequest(
+            id = "req-1",
+            url = "https://example.com/archive.zip",
+            fileName = "archive.zip",
+            mimeType = "application/zip",
+            contentLength = 5 * 1024L * 1024L
+        )
+        var chosenPreset: DownloadFolderPreset? = null
+        var customFolderClicked = false
+        var cancelled = false
+        var confirmedName: String? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(412.dp).height(915.dp).testTag("test_root_container")) {
+                    AskForDownloadSheet(
+                        request = req,
+                        selectedLocationLabel = "Downloads",
+                        selectedDirectoryType = Environment.DIRECTORY_DOWNLOADS,
+                        isCustomTreeSelected = false,
+                        onSelectPresetLocation = { chosenPreset = it },
+                        onChooseCustomFolder = { customFolderClicked = true },
+                        onCancel = { cancelled = true },
+                        onDownload = { confirmedName = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("ask_download_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_edit_name_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_filename_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_file_icon").assertIsDisplayed()
+        composeRule.onNodeWithText("5.0 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("Downloads").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_cancel_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_confirm_btn").assertIsDisplayed()
+
+        // Verify layout order and positioning
+        val rootBounds = composeRule.onNodeWithTag("test_root_container").getUnclippedBoundsInRoot()
+        val sheetBounds = composeRule.onNodeWithTag("ask_download_sheet").getUnclippedBoundsInRoot()
+        val editBtnBounds = composeRule.onNodeWithTag("ask_download_edit_name_btn").getUnclippedBoundsInRoot()
+        val fileNameBounds = composeRule.onNodeWithTag("ask_download_filename_text").getUnclippedBoundsInRoot()
+        val fileNameRowBounds = composeRule.onNodeWithTag("ask_download_filename_row").getUnclippedBoundsInRoot()
+        val fileInfoRowBounds = composeRule.onNodeWithTag("ask_download_file_info_row").getUnclippedBoundsInRoot()
+        val locationRowBounds = composeRule.onNodeWithTag("ask_download_location_row").getUnclippedBoundsInRoot()
+        val cancelBounds = composeRule.onNodeWithTag("ask_download_cancel_btn").getUnclippedBoundsInRoot()
+        val confirmBounds = composeRule.onNodeWithTag("ask_download_confirm_btn").getUnclippedBoundsInRoot()
+
+        // Anchored at bottom of screen
+        assertTrue(
+            "Sheet (${sheetBounds.bottom}) should be anchored at bottom (${rootBounds.bottom})",
+            sheetBounds.bottom.value >= rootBounds.bottom.value - 4f
+        )
+        // Edit icon is on the left side of the file name
+        assertTrue("Edit icon should be left of file name", editBtnBounds.right.value <= fileNameBounds.left.value + 2f)
+        // Vertical stacking: file name -> file icon+size -> download location -> buttons
+        assertTrue("File icon+size below file name", fileInfoRowBounds.top.value >= fileNameRowBounds.bottom.value - 2f)
+        assertTrue("Location below file icon+size", locationRowBounds.top.value >= fileInfoRowBounds.bottom.value - 2f)
+        assertTrue("Action buttons below location", cancelBounds.top.value >= locationRowBounds.bottom.value - 2f)
+        // Cancel on left, Download on right
+        assertTrue("Cancel on left and Download on right", cancelBounds.right.value <= confirmBounds.left.value)
+
+        // Choose location preset & custom folder trigger
+        composeRule.onNodeWithTag("ask_download_choose_location_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_download_preset_documents").performClick()
+        assertEquals(DownloadFolderPreset.DOCUMENTS, chosenPreset)
+
+        composeRule.onNodeWithTag("ask_download_choose_location_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_download_choose_custom_folder").performClick()
+        assertTrue(customFolderClicked)
+
+        // Inline rename then press Download
+        composeRule.onNodeWithTag("ask_download_edit_name_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_download_filename_input").performTextReplacement("renamed-build.zip")
+        composeRule.onNodeWithTag("ask_download_filename_done_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("ask_download_confirm_btn").performClick()
+        assertEquals("renamed-build.zip", confirmedName)
+
+        composeRule.onNodeWithTag("ask_download_cancel_btn").performClick()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun `viewmodel download confirmation handles rename, location persistence, and cancellation`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+
+        // Request download with base64 data URI -> size calculated automatically
+        val payload = "hello-download"
+        val encoded = android.util.Base64.encodeToString(payload.toByteArray(), android.util.Base64.NO_WRAP)
+        viewModel.requestDownloadConfirmation(
+            url = "data:text/plain;base64,$encoded",
+            contentDisposition = "attachment; filename=\"notes.txt\"",
+            mimeType = "text/plain"
+        )
+        val pending = viewModel.uiState.value.pendingDownloadRequest
+        assertNotNull(pending)
+        assertEquals("notes.txt", pending!!.fileName)
+        assertEquals(payload.length.toLong(), pending.contentLength)
+        assertEquals(payload.length.toLong(), BrowserDownloadManager.decodeDataUriByteLength(pending.url))
+
+        // Select preset location and persist on exit
+        viewModel.selectDownloadPresetLocation(DownloadFolderPreset.DOCUMENTS)
+        assertEquals(Environment.DIRECTORY_DOCUMENTS, viewModel.uiState.value.downloadDirectoryType)
+        assertEquals("Documents", viewModel.uiState.value.downloadLocationLabel)
+        assertNull(viewModel.uiState.value.downloadTreeUri)
+
+        // Cancel clears pending without queuing download
+        viewModel.dismissPendingDownload()
+        assertNull(viewModel.uiState.value.pendingDownloadRequest)
+        assertTrue(viewModel.uiState.value.downloadItems.isEmpty())
+
+        // Request again, select custom folder, and confirm with edited file name
+        viewModel.requestDownloadConfirmation(
+            url = "https://example.com/report.pdf",
+            mimeType = "application/pdf",
+            contentLength = 2048L
+        )
+        viewModel.selectCustomDownloadTreeUri("content://com.android.externalstorage.documents/tree/primary%3AMyFolder", "MyFolder")
+        viewModel.confirmPendingDownload("custom-report.pdf")
+
+        assertNull(viewModel.uiState.value.pendingDownloadRequest)
+        assertEquals(1, viewModel.uiState.value.downloadItems.size)
+        assertEquals("custom-report.pdf", viewModel.uiState.value.downloadItems.first().fileName)
+
+        viewModel.saveAllStateOnExit(sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertEquals("MyFolder", restored.downloadLocationLabel)
+        assertEquals("content://com.android.externalstorage.documents/tree/primary%3AMyFolder", restored.downloadTreeUri)
+    }
+}

@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -69,7 +68,8 @@ fun BottomToolbar(
     closedTabId: String? = null,
     onUndoCloseTab: () -> Unit = {},
     onDismissClosedTabPopup: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    includeNavigationBarsPadding: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     val iconColor = appTheme.onSurface
@@ -86,12 +86,13 @@ fun BottomToolbar(
         modifier = modifier
             .fillMaxWidth()
             .background(appTheme.toolbarBg)
+            .testTag("bottom_toolbar")
     ) {
         HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
                 .height(48.dp)
         ) {
             Row(
@@ -218,42 +219,29 @@ fun BottomToolbar(
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
+                        .wrapContentWidth()
+                        .height(34.dp)
                         .testTag("toolbar_closed_tab_undo_pill")
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 14.dp, end = 6.dp),
+                            .wrapContentWidth()
+                            .padding(start = 14.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = closedTabTitle?.takeIf { it.isNotBlank() }?.let { "Closed: $it" } ?: "Tab closed",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.inverseOnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "Tab closed",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            maxLines = 1
+                        )
                         TextButton(
                             onClick = onUndoCloseTab,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(32.dp)
+                                .height(28.dp)
                                 .testTag("toolbar_closed_tab_undo_btn")
                         ) {
                             Text(
