@@ -169,10 +169,7 @@ class AppUpgradeAndBlockerUiTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_privacy"))
-        composeRule.onNodeWithTag("settings_folder_privacy").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
         composeRule.onNodeWithTag("settings_menu_ads_blocker").performClick()
         composeRule.waitForIdle()
 

@@ -273,11 +273,7 @@ class BrowserEnhancementsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_privacy"))
-        composeRule.onNodeWithTag("settings_folder_privacy").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_saved_logins"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_saved_logins"))
         composeRule.onNodeWithTag("settings_menu_saved_logins").performClick()
         composeRule.waitForIdle()
         assertTrue(authInvoked)
@@ -285,7 +281,7 @@ class BrowserEnhancementsTest {
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_security"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
         composeRule.onNodeWithTag("settings_menu_security").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("clear_site_storage_news.example.com"))

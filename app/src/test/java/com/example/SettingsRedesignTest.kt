@@ -25,7 +25,7 @@ class SettingsRedesignTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `root settings consolidates small settings into main folders and supports folder backstack navigation`() {
+    fun `root settings renders all setting cards directly on settings home without intermediate folders`() {
         var bookmarksOpened = false
         var backCalled = false
 
@@ -74,54 +74,50 @@ class SettingsRedesignTest {
 
         composeRule.waitForIdle()
 
-        // Root shows 6 clean main folder/category cards, without scattered small sub-items
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_general"))
-        composeRule.onNodeWithTag("settings_folder_general").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_appearance"))
-        composeRule.onNodeWithTag("settings_menu_appearance").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_toolbars"))
-        composeRule.onNodeWithTag("settings_folder_toolbars").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_privacy"))
-        composeRule.onNodeWithTag("settings_folder_privacy").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_files"))
-        composeRule.onNodeWithTag("settings_folder_files").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_about"))
-        composeRule.onNodeWithTag("settings_menu_about").assertIsDisplayed()
+        // Wrapper folders are completely removed
+        composeRule.onNodeWithTag("settings_folder_general").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_folder_toolbars").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_folder_privacy").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_folder_files").assertDoesNotExist()
 
-        // Scattered small items are moved inside folders
-        composeRule.onNodeWithTag("settings_menu_search").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_menu_dns").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_menu_download_manager").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_menu_tool_menu").assertDoesNotExist()
+        // All 15 individual setting cards are directly accessible on Settings home screen
+        val allMenuTags = listOf(
+            "settings_menu_home_screen",
+            "settings_menu_search",
+            "settings_menu_accessibility",
+            "settings_menu_webpage_zoom",
+            "settings_menu_appearance",
+            "settings_menu_tool_menu",
+            "settings_menu_toolbar",
+            "settings_menu_privacy_dashboard",
+            "settings_menu_ads_blocker",
+            "settings_menu_dns",
+            "settings_menu_security",
+            "settings_menu_saved_logins",
+            "settings_menu_download_manager",
+            "settings_menu_bookmarks",
+            "settings_menu_about"
+        )
+        allMenuTags.forEach { tag ->
+            composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        }
 
-        // Drill into General & Browsing -> Search -> back to General folder -> back to root
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_general"))
-        composeRule.onNodeWithTag("settings_folder_general").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_folder_page_general").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_menu_home_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_menu_search").assertIsDisplayed().performClick()
+        // Direct navigation to Search subpage and back to Settings root
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_search"))
+        composeRule.onNodeWithTag("settings_menu_search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_search").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_folder_page_general").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_folder_back_button").performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
-        // Drill into Downloads & Bookmarks folder -> Bookmarks action
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_files"))
-        composeRule.onNodeWithTag("settings_folder_files").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_folder_page_files").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_menu_download_manager").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_menu_bookmarks").assertIsDisplayed().performClick()
+        // Direct click on Bookmarks card from Settings root
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_bookmarks"))
+        composeRule.onNodeWithTag("settings_menu_bookmarks").performClick()
         assertTrue(bookmarksOpened)
 
-        // Back from folder to root, then back exits Settings
-        composeRule.onNodeWithTag("settings_folder_back_button").performClick()
-        composeRule.waitForIdle()
+        // Back exits Settings
         composeRule.onNodeWithTag("settings_back_button").performClick()
         assertTrue(backCalled)
     }

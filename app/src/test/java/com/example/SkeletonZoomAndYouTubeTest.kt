@@ -168,10 +168,7 @@ class SkeletonZoomAndYouTubeTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_general"))
-        composeRule.onNodeWithTag("settings_folder_general").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_webpage_zoom"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_webpage_zoom"))
         composeRule.onNodeWithTag("settings_menu_webpage_zoom").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_webpage_zoom").assertIsDisplayed()

@@ -176,7 +176,6 @@ import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.adBlockerSettingsItems
 import com.example.ui.components.dnsSettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
-import com.example.ui.components.settingsFolderItems
 import com.example.ui.components.settingsRootItems
 import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
@@ -186,45 +185,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-enum class SettingsMainFolder(
-    val titleResId: Int,
-    val descResId: Int,
-    val testTag: String
-) {
-    GENERAL(
-        titleResId = R.string.settings_folder_general,
-        descResId = R.string.settings_folder_general_desc,
-        testTag = "settings_folder_general"
-    ),
-    TOOLBARS(
-        titleResId = R.string.settings_folder_toolbars,
-        descResId = R.string.settings_folder_toolbars_desc,
-        testTag = "settings_folder_toolbars"
-    ),
-    PRIVACY(
-        titleResId = R.string.settings_folder_privacy,
-        descResId = R.string.settings_folder_privacy_desc,
-        testTag = "settings_folder_privacy"
-    ),
-    FILES(
-        titleResId = R.string.settings_folder_files,
-        descResId = R.string.settings_folder_files_desc,
-        testTag = "settings_folder_files"
-    )
-}
-
-private data class SettingsRouteState(
-    val folder: SettingsMainFolder? = null,
-    val subPage: SettingsMenuPage? = null
-) {
-    val depth: Int
-        get() = when {
-            subPage != null -> 2
-            folder != null -> 1
-            else -> 0
-        }
-}
 
 enum class SettingsMenuPage(val titleResId: Int) {
     HOME_SCREEN(R.string.settings_home_screen),
@@ -334,17 +294,12 @@ fun SettingsScreen(
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
-    var currentFolder by remember(initialSubPage) { mutableStateOf<SettingsMainFolder?>(null) }
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
     var showEncryptedLoginDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedLoginPassphrase by remember { mutableStateOf("") }
 
     BackHandler {
-        when {
-            currentSubPage != null -> currentSubPage = null
-            currentFolder != null -> currentFolder = null
-            else -> onBack()
-        }
+        if (currentSubPage != null) currentSubPage = null else onBack()
     }
 
     val badgeBgColor = when {
@@ -355,10 +310,9 @@ fun SettingsScreen(
 
     val coroutineScope = rememberCoroutineScope()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val routeState = SettingsRouteState(folder = currentFolder, subPage = currentSubPage)
 
     AnimatedContent(
-        targetState = routeState,
+        targetState = currentSubPage,
         transitionSpec = {
             if (!appTheme.isAnimationEnabled) {
                 EnterTransition.None togetherWith ExitTransition.None
@@ -372,7 +326,7 @@ fun SettingsScreen(
                     dampingRatio = 0.74f,
                     baseStiffness = 460f
                 )
-                if (targetState.depth >= initialState.depth) {
+                if (targetState != null) {
                     (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(tween(fadeMs)))
                         .togetherWith(slideOutHorizontally(tween(fadeMs)) { -it / 4 } + fadeOut(tween(fadeMs)))
                 } else {
@@ -382,29 +336,11 @@ fun SettingsScreen(
             }
         },
         label = "settings_navigation"
-    ) { targetRoute ->
-        val targetFolder = targetRoute.folder
-        val targetPage = targetRoute.subPage
-        val screenTag = when {
-            targetPage != null -> "settings_subpage_${targetPage.name.lowercase()}"
-            targetFolder != null -> "settings_folder_page_${targetFolder.name.lowercase()}"
-            else -> "settings_screen"
-        }
-        val topBarTitle = when {
-            targetPage != null -> stringResource(targetPage.titleResId)
-            targetFolder != null -> stringResource(targetFolder.titleResId)
-            else -> stringResource(R.string.settings_title)
-        }
-        val backDesc = when {
-            targetPage != null && targetFolder != null -> "Back to ${stringResource(targetFolder.titleResId)}"
-            targetPage != null || targetFolder != null -> "Back to Settings"
-            else -> stringResource(R.string.nav_back)
-        }
-        val backTag = when {
-            targetPage != null -> "settings_subpage_back_button"
-            targetFolder != null -> "settings_folder_back_button"
-            else -> "settings_back_button"
-        }
+    ) { targetPage ->
+        val screenTag = if (targetPage != null) "settings_subpage_${targetPage.name.lowercase()}" else "settings_screen"
+        val topBarTitle = if (targetPage != null) stringResource(targetPage.titleResId) else stringResource(R.string.settings_title)
+        val backDesc = if (targetPage != null) "Back to Settings" else stringResource(R.string.nav_back)
+        val backTag = if (targetPage != null) "settings_subpage_back_button" else "settings_back_button"
 
         Scaffold(
             modifier = Modifier.fillMaxSize().testTag(screenTag),
@@ -413,19 +349,13 @@ fun SettingsScreen(
             topBar = {
                 LiteTopAppBar(
                     title = topBarTitle,
-                    onBack = {
-                        when {
-                            targetPage != null -> currentSubPage = null
-                            targetFolder != null -> currentFolder = null
-                            else -> onBack()
-                        }
-                    },
+                    onBack = { if (targetPage != null) currentSubPage = null else onBack() },
                     backContentDescription = backDesc,
                     backButtonTestTag = backTag
                 )
             }
         ) { innerPadding ->
-            if (targetPage == null && targetFolder == null) {
+            if (targetPage == null) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -437,30 +367,13 @@ fun SettingsScreen(
                     settingsRootItems(
                         uiState = uiState,
                         blockerState = blockerState,
-                        onOpenFolder = { folder -> currentFolder = folder },
-                        onOpenSubPage = { page -> currentSubPage = page }
-                    )
-                }
-            } else if (targetPage == null && targetFolder != null) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding())
-                        .testTag("settings_folder_list"),
-                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
-                ) {
-                    settingsFolderItems(
-                        folder = targetFolder,
-                        uiState = uiState,
-                        blockerState = blockerState,
                         onOpenSubPage = { page -> currentSubPage = page },
                         onOpenBookmarks = onOpenBookmarks,
                         onOpenPrivacyDashboard = onOpenPrivacyDashboard,
                         onRequireSavedLoginAuth = onRequireSavedLoginAuth
                     )
                 }
-            } else if (targetPage != null) {
+            } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).testTag("settings_subpage_list"),
                     contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottomPadding),

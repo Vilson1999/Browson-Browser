@@ -327,9 +327,7 @@ class SearchSuggestionTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_general"))
-        composeRule.onNodeWithTag("settings_folder_general").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_search"))
         composeRule.onNodeWithTag("settings_menu_search").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_search").assertIsDisplayed()
