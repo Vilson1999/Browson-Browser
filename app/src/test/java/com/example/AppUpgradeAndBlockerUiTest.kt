@@ -36,7 +36,7 @@ class AppUpgradeAndBlockerUiTest {
 
     @Test
     fun `versionCode and applicationId support in-place upgrade over v1`() {
-        assertEquals("com.aistudio.browson.vskxyz", BuildConfig.APPLICATION_ID)
+        assertEquals("com.browson.vilson", BuildConfig.APPLICATION_ID)
         assertTrue(BuildConfig.VERSION_CODE >= 2)
         assertTrue(BuildConfig.VERSION_NAME.isNotBlank())
     }

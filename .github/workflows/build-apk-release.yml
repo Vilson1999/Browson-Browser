@@ -111,7 +111,11 @@ jobs:
           fi
           if ! ./gradlew :app:testDebugUnitTest --build-cache --parallel --max-workers=4 --stacktrace --console=plain $ROBO_ARGS; then
             echo "=== Failed test summary ==="
-            grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
+            else
+              echo "No test result XML directory was generated (failure occurred before tests ran)."
+            fi
             exit 1
           fi
 
