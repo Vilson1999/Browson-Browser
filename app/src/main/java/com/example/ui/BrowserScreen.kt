@@ -39,11 +39,17 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +90,6 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -322,8 +327,7 @@ fun BrowserScreen(
     onVideoPlaybackChanged: (Boolean) -> Unit = {},
     onQrScanClick: (() -> Unit)? = null,
     externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
-    pullToRefreshEnabled: Boolean = true,
-    onEnterPipClick: (() -> Unit)? = null
+    pullToRefreshEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -383,10 +387,7 @@ fun BrowserScreen(
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var domVideoFullscreen by remember(effectiveTabKey) { mutableStateOf(false) }
     var extractedDomSiteColorArgb by remember(effectiveTabKey) {
-        mutableStateOf(
-            pool.get(effectiveTabKey)?.siteThemeColorArgb
-                ?: SiteThemeColorExtractor.resolveBrandColorForHost(url)
-        )
+        mutableStateOf(pool.get(effectiveTabKey)?.siteThemeColorArgb)
     }
     val pageHostHolder = remember { java.util.concurrent.atomic.AtomicReference<String?>(runCatching { Uri.parse(url).host }.getOrNull()) }
     val pageUrlHolder = remember { java.util.concurrent.atomic.AtomicReference(url) }
@@ -671,8 +672,7 @@ fun BrowserScreen(
             lastCommittedUrlHolder.set(null)
             currentDisplayUrl = targetUrl
             pageUrlHolder.set(targetUrl)
-            val immediateBrandColor = SiteThemeColorExtractor.resolveBrandColorForHost(targetUrl)
-            extractedDomSiteColorArgb = immediateBrandColor
+            extractedDomSiteColorArgb = null
             session?.apply {
                 loadedUrl = targetUrl
                 currentDisplayUrl = targetUrl
@@ -680,7 +680,7 @@ fun BrowserScreen(
                 hasPageCommitted = false
                 pageError = null
                 progress = 0f
-                siteThemeColorArgb = immediateBrandColor
+                siteThemeColorArgb = null
                 previewCapturedPageKey = null
                 previewLockedForCurrentPage = false
                 pendingBackForwardPreviewUpdate = false
@@ -796,7 +796,6 @@ fun BrowserScreen(
                         null
                     )
                 }
-                "pip" -> onEnterPipClick?.invoke()
             }
         }
         onWebCommandHandled()
@@ -1109,25 +1108,27 @@ fun BrowserScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = {
-                                if (isLoading) {
-                                    webViewInstance?.stopLoading()
-                                    isLoading = false
-                                    hasPageCommitted = true
-                                } else {
-                                    pageError = null
-                                    webViewInstance?.reload()
-                                }
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                                contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
-                                tint = barSecondaryContentColor,
-                                modifier = Modifier.size(19.dp)
-                            )
+                        if (!isEditingUrl) {
+                            IconButton(
+                                onClick = {
+                                    if (isLoading) {
+                                        webViewInstance?.stopLoading()
+                                        isLoading = false
+                                        hasPageCommitted = true
+                                    } else {
+                                        pageError = null
+                                        webViewInstance?.reload()
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                                    contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
+                                    tint = barSecondaryContentColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
 
                     Box {
@@ -1211,48 +1212,6 @@ fun BrowserScreen(
                                 modifier = Modifier.testTag("menu_option_save_offline")
                             )
                             DropdownMenuItem(
-                                text = { Text("Reading List", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Reading List", tint = Color(0xFF7C3AED), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onOpenOfflinePages()
-                                },
-                                modifier = Modifier.testTag("menu_option_reading_list")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Back to Top", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.ArrowUpward, contentDescription = "Back to Top", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    webViewInstance?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
-                                    webViewInstance?.scrollTo(0, 0)
-                                    onBarsVisibilityChange(true)
-                                },
-                                modifier = Modifier.testTag("menu_option_scroll_top")
-                            )
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && onEnterPipClick != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Picture-in-Picture", fontSize = 14.sp) },
-                                    leadingIcon = { Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "Picture-in-Picture", tint = Color(0xFFE11D48), modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        showMenu = false
-                                        onEnterPipClick()
-                                    },
-                                    modifier = Modifier.testTag("menu_option_pip")
-                                )
-                            }
-                            if (onQrScanClick != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Scan QR Code", fontSize = 14.sp) },
-                                    leadingIcon = { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR Code", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        showMenu = false
-                                        onQrScanClick()
-                                    },
-                                    modifier = Modifier.testTag("menu_option_scan_qr")
-                                )
-                            }
-                            DropdownMenuItem(
                                 text = { Text("Copy Link", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1261,12 +1220,6 @@ fun BrowserScreen(
                                     Toast.makeText(context, "URL copied to clipboard", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.testTag("menu_option_copy_link")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Close Page", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; onClose() },
-                                modifier = Modifier.testTag("menu_option_close")
                             )
                         }
                     }
@@ -1404,18 +1357,22 @@ fun BrowserScreen(
                     Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = barAccentColor, modifier = Modifier.size(18.dp))
                     Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = barPrimaryContentColor)
                     Slider(
-                        value = webZoomPercent.coerceIn(70, 150).toFloat(),
+                        value = ((webZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
                         onValueChange = { raw ->
-                            onWebZoomChange(raw.roundToInt().coerceIn(70, 150))
+                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
+                            onWebZoomChange(snapped)
                         },
                         valueRange = 70f..150f,
+                        steps = 15,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("browser_zoom_slider"),
                         colors = SliderDefaults.colors(
                             thumbColor = barAccentColor,
                             activeTrackColor = barAccentColor,
-                            inactiveTrackColor = barAccentColor.copy(alpha = 0.25f)
+                            inactiveTrackColor = barAccentColor.copy(alpha = 0.25f),
+                            activeTickColor = Color.White.copy(alpha = 0.85f),
+                            inactiveTickColor = barAccentColor.copy(alpha = 0.6f)
                         )
                     )
                     IconButton(
@@ -1451,19 +1408,65 @@ fun BrowserScreen(
                 }
             }
 
-            if (isLoading && progress < 1f) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.TopCenter)
-                        .offset { IntOffset(0, webViewTopOffsetPx) }
-                        .zIndex(5f)
-                        .testTag("browser_loading_progress_bar"),
-                    color = loadingBarColor,
-                    trackColor = barBg
-                )
+            if (!effectiveFullscreen) {
+                val idleTrackColor = if (appTheme.isDark || appTheme.isAmoled) Color.Black else Color.White
+                val isBarLoading = isLoading && progress < 1f
+                if (isBarLoading) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
+                    val shimmerShift by infiniteTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1200, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "google_glowbar_shift"
+                    )
+                    val glowColors = remember {
+                        listOf(
+                            Color(0xFF4285F4), // Google Blue
+                            Color(0xFFEA4335), // Google Red
+                            Color(0xFFFBBC05), // Google Yellow
+                            Color(0xFF34A853), // Google Green
+                            Color(0xFF4285F4)  // Loop back to Blue
+                        )
+                    }
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .align(Alignment.TopCenter)
+                            .offset { IntOffset(0, webViewTopOffsetPx) }
+                            .zIndex(5f)
+                            .testTag("browser_loading_progress_bar")
+                    ) {
+                        drawRect(color = idleTrackColor)
+                        val filledWidth = size.width * progress.coerceIn(0.04f, 1f)
+                        val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
+                        val startX = (shimmerShift * spanWidth) - spanWidth
+                        val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            colors = glowColors,
+                            startX = startX,
+                            endX = startX + spanWidth,
+                            tileMode = androidx.compose.ui.graphics.TileMode.Repeated
+                        )
+                        drawRect(
+                            brush = brush,
+                            size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .align(Alignment.TopCenter)
+                            .offset { IntOffset(0, webViewTopOffsetPx) }
+                            .zIndex(5f)
+                            .background(idleTrackColor)
+                            .testTag("browser_loading_progress_bar")
+                    )
+                }
             }
 
             val topPaddingDp = when {
@@ -2041,15 +2044,13 @@ fun BrowserScreen(
                             }
 
                             private fun extractAndApplySiteThemeColor(wv: WebView?, targetUrl: String?) {
-                                val brandColor = SiteThemeColorExtractor.resolveBrandColorForHost(targetUrl)
-                                if (brandColor != null) {
-                                    session.siteThemeColorArgb = brandColor
+                                if (wv == null || session.isDestroyed || isWebViewDestroyed) {
+                                    session.siteThemeColorArgb = null
                                     if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
-                                        extractedDomSiteColorArgb = brandColor
+                                        extractedDomSiteColorArgb = null
                                     }
                                     return
                                 }
-                                if (wv == null || session.isDestroyed || isWebViewDestroyed) return
                                 runCatching {
                                     wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractSiteColorJs()) { rawColor ->
                                         if (session.isDestroyed || isWebViewDestroyed) return@evaluateJavascript
@@ -2088,10 +2089,7 @@ fun BrowserScreen(
                                 SystemWebViewEngine.updateActivePageUrl(startedTargetUrl)
                                 val startedHost = runCatching { Uri.parse(startedTargetUrl).host?.lowercase() }.getOrNull()
                                 val previousHost = pageHostHolder.get()?.lowercase()
-                                val immediateBrand = SiteThemeColorExtractor.resolveBrandColorForHost(startedTargetUrl)
-                                if (immediateBrand != null) {
-                                    session.siteThemeColorArgb = immediateBrand
-                                } else if (startedHost != null && startedHost != previousHost) {
+                                if (startedHost != null && startedHost != previousHost) {
                                     session.siteThemeColorArgb = null
                                 }
                                 if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
@@ -2115,8 +2113,8 @@ fun BrowserScreen(
                                 autofillBarDismissed = false
                                 domVideoFullscreen = false
                                 currentCommittedTabId.set(tabKeyForClient)
-                                if (immediateBrand != null || (startedHost != null && startedHost != previousHost)) {
-                                    extractedDomSiteColorArgb = immediateBrand
+                                if (startedHost != null && startedHost != previousHost) {
+                                    extractedDomSiteColorArgb = null
                                 }
                                 if (url != null && url != lastCommittedUrlHolder.get()) {
                                     hasPageCommitted = false
@@ -2811,7 +2809,6 @@ fun BrowserScreen(
                             blockedSecurityTarget = null
                             wasReaderApplied = session.wasReaderApplied
                             extractedDomSiteColorArgb = session.siteThemeColorArgb
-                                ?: SiteThemeColorExtractor.resolveBrandColorForHost(restoredUrl)
                             currentCommittedTabId.set(tabKeyForClient)
                             runCatching { onResume() }
                             post {

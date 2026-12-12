@@ -142,6 +142,7 @@ data class BrowserUiState(
     val findInPageRequested: Boolean = false,
     val readerModeActive: Boolean = false,
     val clearCacheTrigger: Int = 0,
+    val dnsEnabled: Boolean = true,
     val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     val customDnsServers: List<CustomDnsServer> = emptyList(),
     val activeCustomDnsId: String? = null,
@@ -2472,14 +2473,22 @@ class BrowserViewModel(
             savedServers.any { it.id == id }
         }
         val savedProvider = CustomDnsStore.loadProvider()
+        val savedEnabled = CustomDnsStore.loadDnsEnabled()
         WebViewDnsResolver.clearCache()
         _uiState.update {
             it.copy(
+                dnsEnabled = savedEnabled,
                 dnsProvider = savedProvider,
                 customDnsServers = savedServers,
                 activeCustomDnsId = savedActiveId
             )
         }
+    }
+
+    fun setDnsEnabled(enabled: Boolean) {
+        WebViewDnsResolver.clearCache()
+        CustomDnsStore.saveDnsEnabled(enabled)
+        _uiState.update { it.copy(dnsEnabled = enabled) }
     }
 
     fun setDnsProvider(provider: DnsProvider) {
@@ -2519,6 +2528,30 @@ class BrowserViewModel(
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveActiveCustomId(id)
         _uiState.update { it.copy(activeCustomDnsId = id) }
+    }
+
+    fun updateCustomDns(
+        id: String,
+        name: String,
+        address: String,
+        forceDoh: Boolean? = null
+    ): Result<CustomDnsServer> {
+        val parsed = CustomDnsValidator.parseAndValidate(name, address, forceDoh)
+        val validated = parsed.getOrElse { return Result.failure(it) }
+        val existing = _uiState.value.customDnsServers.firstOrNull { it.id == id }
+            ?: return Result.failure(IllegalArgumentException("Custom DNS entry not found"))
+        val updatedEntry = validated.copy(
+            id = existing.id,
+            name = if (name.isNotBlank()) validated.name else validated.address,
+            createdAtMillis = existing.createdAtMillis
+        )
+        WebViewDnsResolver.clearCache()
+        _uiState.update { state ->
+            val updatedList = state.customDnsServers.map { if (it.id == id) updatedEntry else it }
+            CustomDnsStore.saveCustomServers(updatedList)
+            state.copy(customDnsServers = updatedList)
+        }
+        return Result.success(updatedEntry)
     }
 
     fun removeCustomDns(id: String) {
@@ -2811,6 +2844,73 @@ class BrowserViewModel(
     }
 
     fun clearTabGroup(tabId: String) = setTabGroup(tabId, null, null)
+
+    fun reorderTab(fromTabId: String, toTabId: String) {
+        if (fromTabId == toTabId) return
+        _uiState.update { state ->
+            fun reorderList(list: List<BrowserTab>): List<BrowserTab> {
+                val fromIndex = list.indexOfFirst { it.id == fromTabId }
+                val toIndex = list.indexOfFirst { it.id == toTabId }
+                if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return list
+                return list.toMutableList().apply {
+                    val item = removeAt(fromIndex)
+                    add(toIndex, item)
+                }
+            }
+            if (state.isIncognitoMode) {
+                state.copy(incognitoTabs = reorderList(state.incognitoTabs))
+            } else {
+                state.copy(tabs = reorderList(state.tabs))
+            }
+        }
+        persistNormalTabs()
+    }
+
+    fun groupTabs(sourceTabId: String, targetTabId: String) {
+        if (sourceTabId == targetTabId) return
+        val presetColors = listOf(0xFF6366F1L, 0xFF10B981L, 0xFFF59E0BL, 0xFFEF4444L, 0xFF3B82F6L)
+        _uiState.update { state ->
+            fun groupInList(list: List<BrowserTab>): List<BrowserTab> {
+                val source = list.firstOrNull { it.id == sourceTabId } ?: return list
+                val target = list.firstOrNull { it.id == targetTabId } ?: return list
+                val existingGroupName = target.groupName?.takeIf { it.isNotBlank() }
+                    ?: source.groupName?.takeIf { it.isNotBlank() }
+                val resolvedName = existingGroupName ?: run {
+                    val usedNames = list.mapNotNull { it.groupName?.takeIf(String::isNotBlank) }.toSet()
+                    var idx = 1
+                    while ("Group $idx" in usedNames) idx++
+                    "Group $idx"
+                }
+                val resolvedColor = target.groupColorHex
+                    ?: source.groupColorHex
+                    ?: presetColors[(resolvedName.hashCode().and(Int.MAX_VALUE)) % presetColors.size]
+
+                val updated = list.map { tab ->
+                    if (tab.id == source.id || tab.id == target.id) {
+                        tab.copy(groupName = resolvedName, groupColorHex = resolvedColor)
+                    } else {
+                        tab
+                    }
+                }.toMutableList()
+
+                val fromIdx = updated.indexOfFirst { it.id == source.id }
+                val targetIdx = updated.indexOfFirst { it.id == target.id }
+                if (fromIdx >= 0 && targetIdx >= 0 && fromIdx != targetIdx) {
+                    val moved = updated.removeAt(fromIdx)
+                    val insertIdx = updated.indexOfFirst { it.id == target.id }
+                        .let { if (it >= 0) (it + 1).coerceAtMost(updated.size) else updated.size }
+                    updated.add(insertIdx, moved)
+                }
+                return updated
+            }
+            if (state.isIncognitoMode) {
+                state.copy(incognitoTabs = groupInList(state.incognitoTabs))
+            } else {
+                state.copy(tabs = groupInList(state.tabs))
+            }
+        }
+        persistNormalTabs()
+    }
 
     fun toggleTabPinned(tabId: String) {
         _uiState.update { state ->

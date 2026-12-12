@@ -21,7 +21,6 @@ import java.lang.ref.WeakReference
 class WebMediaSessionController(
     context: Context,
     private val onTogglePlayPause: () -> Unit,
-    private val onEnterPip: () -> Unit,
     private val onDismiss: () -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -155,7 +154,6 @@ class WebMediaSessionController(
         )
 
         val toggleIntent = buildActionPendingIntent(ACTION_TOGGLE_PLAY, REQ_TOGGLE)
-        val pipIntent = buildActionPendingIntent(ACTION_PIP, REQ_PIP)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
 
         val builder = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
@@ -172,14 +170,6 @@ class WebMediaSessionController(
                 if (isPlaying) "Pause" else "Play",
                 toggleIntent
             )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.addAction(
-                android.R.drawable.ic_menu_crop,
-                "PiP",
-                pipIntent
-            )
-        }
         builder.addAction(
             android.R.drawable.ic_menu_close_clear_cancel,
             "Dismiss",
@@ -206,12 +196,10 @@ class WebMediaSessionController(
     companion object {
         const val CHANNEL_MEDIA_ID = "browson_media_playback"
         const val ACTION_TOGGLE_PLAY = "com.example.MEDIA_ACTION_TOGGLE_PLAY"
-        const val ACTION_PIP = "com.example.MEDIA_ACTION_PIP"
         const val ACTION_DISMISS = "com.example.MEDIA_ACTION_DISMISS"
         private const val NOTIFICATION_ID = 42081
         private const val REQ_OPEN = 4201
         private const val REQ_TOGGLE = 4202
-        private const val REQ_PIP = 4203
         private const val REQ_DISMISS = 4204
 
         @Volatile
@@ -221,7 +209,6 @@ class WebMediaSessionController(
             val controller = activeControllerRef?.get() ?: return
             when (action) {
                 ACTION_TOGGLE_PLAY -> controller.onTogglePlayPause()
-                ACTION_PIP -> controller.onEnterPip()
                 ACTION_DISMISS -> {
                     controller.hide()
                     controller.onDismiss()

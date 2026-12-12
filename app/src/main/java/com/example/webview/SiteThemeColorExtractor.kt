@@ -60,7 +60,7 @@ object SiteThemeColorExtractor {
     }
 
     fun resolveEffectiveBarColor(url: String?, extractedDomColorArgb: Int?): Int? {
-        return resolveBrandColorForHost(url) ?: extractedDomColorArgb
+        return extractedDomColorArgb
     }
 
     fun parseCssColorToArgb(raw: String?): Int? {
@@ -238,16 +238,7 @@ object SiteThemeColorExtractor {
                     return l > 0.5 ? d / (2 - max - min) : d / (max + min);
                 }
 
-                // 1. Explicit meta theme-color
-                var metas = document.querySelectorAll('meta[name="theme-color" i]');
-                for (var i = 0; i < metas.length; i++) {
-                    var media = metas[i].getAttribute('media');
-                    if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
-                    var mc = toRgb(metas[i].getAttribute('content'));
-                    if (mc) return toHex(mc);
-                }
-
-                // 2. Top-of-page headers, navbars, banners & top elements
+                // 1. Website header / topbar background color (highest priority)
                 var vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
                 var headerNodes = [];
                 var seen = [];
@@ -259,20 +250,21 @@ object SiteThemeColorExtractor {
                     }
                 }
                 var queried = document.querySelectorAll(
-                    'header, [role="banner"], #header, #header-bar, .header, #masthead, .masthead, nav, .navbar, .topbar, .top-bar, #nav-main, #navbar-main, h1'
+                    'header, [role="banner"], #header, #header-bar, .header, #masthead, .masthead, nav, .navbar, .topbar, .top-bar, #nav-main, #navbar-main'
                 );
                 for (var q = 0; q < queried.length; q++) addCandidate(queried[q]);
 
                 if (document.elementsFromPoint) {
-                    var pts = [[vw * 0.5, 10], [vw * 0.2, 16], [vw * 0.8, 16], [vw * 0.5, 36]];
+                    var pts = [[vw * 0.5, 8], [vw * 0.2, 16], [vw * 0.8, 16], [vw * 0.5, 32]];
                     for (var pIdx = 0; pIdx < pts.length; pIdx++) {
                         var stack = document.elementsFromPoint(pts[pIdx][0], pts[pIdx][1]) || [];
                         for (var sIdx = 0; sIdx < stack.length; sIdx++) addCandidate(stack[sIdx]);
                     }
                 }
 
-                var firstTopBg = null;
-                var chromaticTopBg = null;
+                // Prefer the topmost opaque header/topbar pinned near y=0
+                var strictHeaderBg = null;
+                var fallbackHeaderBg = null;
                 for (var h = 0; h < headerNodes.length; h++) {
                     var el = headerNodes[h];
                     var st = getComputedStyle(el);
@@ -282,39 +274,90 @@ object SiteThemeColorExtractor {
                     if (rect.top > 120 || rect.bottom < 8) continue;
                     var bg = toRgb(st.backgroundColor);
                     if (!bg) continue;
-                    if (!firstTopBg) firstTopBg = bg;
-                    if (!chromaticTopBg && saturation(bg) >= 0.16) {
-                        chromaticTopBg = bg;
+                    if (rect.top <= 48 && rect.width >= vw * 0.5 && !strictHeaderBg) {
+                        strictHeaderBg = bg;
                         break;
                     }
+                    if (!fallbackHeaderBg) fallbackHeaderBg = bg;
                 }
-                if (chromaticTopBg) return toHex(chromaticTopBg);
-                if (firstTopBg) return toHex(firstTopBg);
+                if (strictHeaderBg) return toHex(strictHeaderBg);
+                if (fallbackHeaderBg) return toHex(fallbackHeaderBg);
 
-                // 3. Top chromatic brand logo SVG fallback
-                var logoEls = document.querySelectorAll('header svg, [role="banner"] svg, .logo, [class*="logo" i] svg, a[aria-label*="home" i] svg');
+                // 2. Fallback when website has no header/topbar: logo / poster color
+                // 2a. Brand logo SVGs or logo elements
+                var logoEls = document.querySelectorAll(
+                    'header svg, [role="banner"] svg, .logo, .logo svg, [class*="logo" i] svg, [class*="brand" i] svg, a[aria-label*="home" i] svg'
+                );
                 for (var l = 0; l < logoEls.length; l++) {
                     var lr = logoEls[l].getBoundingClientRect();
-                    if (lr.width < 12 || lr.height < 12 || lr.top > 130 || lr.bottom < 0) continue;
+                    if (lr.width < 12 || lr.height < 12 || lr.top > 240 || lr.bottom < 0) continue;
                     var ls = getComputedStyle(logoEls[l]);
-                    var lc = toRgb(ls.fill) || toRgb(ls.color) || toRgb(ls.backgroundColor);
-                    if (lc && saturation(lc) >= 0.35 && !(lc.r > 235 && lc.g > 235 && lc.b > 235) && !(lc.r < 25 && lc.g < 25 && lc.b < 25)) {
+                    var lc = toRgb(ls.fill) || toRgb(ls.color) || toRgb(ls.stroke) || toRgb(ls.backgroundColor);
+                    if (lc && saturation(lc) >= 0.22 && !(lc.r > 240 && lc.g > 240 && lc.b > 240) && !(lc.r < 20 && lc.g < 20 && lc.b < 20)) {
                         return toHex(lc);
                     }
                 }
 
-                // 4. MS TileColor or body/html background fallback
+                // 2b. Sample same-origin logo / poster / hero <img> dominant color
+                function sampleImageColor(img) {
+                    try {
+                        if (!img || !img.complete || img.naturalWidth < 12 || img.naturalHeight < 12) return null;
+                        var c = document.createElement('canvas');
+                        c.width = 16;
+                        c.height = 16;
+                        var ctx = c.getContext('2d');
+                        if (!ctx) return null;
+                        ctx.drawImage(img, 0, 0, 16, 16);
+                        var data = ctx.getImageData(0, 0, 16, 16).data;
+                        var rSum = 0, gSum = 0, bSum = 0, count = 0;
+                        var bestSat = 0, bestRgb = null;
+                        for (var idx = 0; idx < data.length; idx += 4) {
+                            var a = data[idx + 3];
+                            if (a < 180) continue;
+                            var rgb = { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
+                            var sat = saturation(rgb);
+                            if (sat >= 0.28 && !(rgb.r > 240 && rgb.g > 240 && rgb.b > 240) && !(rgb.r < 18 && rgb.g < 18 && rgb.b < 18)) {
+                                rSum += rgb.r; gSum += rgb.g; bSum += rgb.b; count++;
+                                if (sat > bestSat) { bestSat = sat; bestRgb = rgb; }
+                            }
+                        }
+                        if (count >= 4) {
+                            return {
+                                r: Math.round(rSum / count),
+                                g: Math.round(gSum / count),
+                                b: Math.round(bSum / count)
+                            };
+                        }
+                        return bestRgb;
+                    } catch (err) {
+                        return null;
+                    }
+                }
+
+                var mediaEls = document.querySelectorAll(
+                    'header img, [class*="logo" i] img, img[class*="logo" i], img[alt*="logo" i], img[class*="poster" i], img[class*="hero" i], img[class*="banner" i]'
+                );
+                for (var mi = 0; mi < mediaEls.length && mi < 6; mi++) {
+                    var sampled = sampleImageColor(mediaEls[mi]);
+                    if (sampled) return toHex(sampled);
+                }
+
+                // 2c. Explicit meta theme-color / msapplication-TileColor (site logo/brand fallback)
+                var metas = document.querySelectorAll('meta[name="theme-color" i]');
+                for (var i = 0; i < metas.length; i++) {
+                    var media = metas[i].getAttribute('media');
+                    if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
+                    var mc = toRgb(metas[i].getAttribute('content'));
+                    if (mc) return toHex(mc);
+                }
+
                 var msTile = document.querySelector('meta[name="msapplication-TileColor" i]');
                 if (msTile) {
                     var mt = toRgb(msTile.getAttribute('content'));
                     if (mt) return toHex(mt);
                 }
 
-                var bodyBg = document.body ? toRgb(getComputedStyle(document.body).backgroundColor) : null;
-                if (bodyBg) return toHex(bodyBg);
-                var docBg = document.documentElement ? toRgb(getComputedStyle(document.documentElement).backgroundColor) : null;
-                if (docBg) return toHex(docBg);
-
+                // No header/topbar, logo, or poster color found -> use browser default white/black
                 return '';
             } catch (e) {
                 return '';

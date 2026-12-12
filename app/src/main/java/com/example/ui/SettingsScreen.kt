@@ -252,7 +252,11 @@ fun SettingsScreen(
     onToggleFullscreen: () -> Unit,
     onClearBrowsingData: () -> Unit,
     onResetAllSettings: () -> Unit,
+    onToggleDnsEnabled: (Boolean) -> Unit = {},
     onAddCustomDns: (name: String, address: String, forceDoh: Boolean?) -> Result<CustomDnsServer> = { name, address, forceDoh ->
+        CustomDnsValidator.parseAndValidate(name, address, forceDoh)
+    },
+    onUpdateCustomDns: (id: String, name: String, address: String, forceDoh: Boolean?) -> Result<CustomDnsServer> = { _, name, address, forceDoh ->
         CustomDnsValidator.parseAndValidate(name, address, forceDoh)
     },
     onSelectCustomDns: (String) -> Unit = {},
@@ -644,6 +648,7 @@ fun SettingsScreen(
                                 SettingsOptionCard(title = "UI Style") {
                                     SettingsIconToggleRow(
                                         title = "Material Design UI",
+                                        subtitle = if (uiState.materialDesignUi) "Material 3 Expressive" else "Default Compose UI",
                                         checked = uiState.materialDesignUi,
                                         onCheckedChange = onToggleMaterialDesignUi,
                                         icon = Icons.Filled.Palette,
@@ -1112,56 +1117,16 @@ fun SettingsScreen(
                                             color = appTheme.onSurface
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = uiState.downloadLocationLabel,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = appTheme.primary,
-                                        modifier = Modifier.testTag("settings_download_location_text")
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = resolvedLocationDisplay,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
                                         color = appTheme.onSurfaceVariant,
                                         maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("settings_download_location_text")
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        DownloadFolderPreset.entries.forEach { preset ->
-                                            val selected = !isCustomFolder && uiState.downloadDirectoryType == preset.directoryType
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = { onSelectDownloadPresetLocation(preset) },
-                                                label = {
-                                                    Text(
-                                                        text = preset.label,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = if (selected) Icons.Filled.Check else Icons.Filled.FolderOpen,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.14f),
-                                                    selectedLabelColor = appTheme.primary,
-                                                    selectedLeadingIconColor = appTheme.primary
-                                                ),
-                                                modifier = Modifier.testTag("settings_download_preset_${preset.name.lowercase()}")
-                                            )
-                                        }
-                                    }
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1197,45 +1162,6 @@ fun SettingsScreen(
                                                 Text("Default", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
-                                    }
-                                }
-                            }
-                            item {
-                                SettingsOptionCard(
-                                    title = "Downloads",
-                                    icon = Icons.Filled.Download,
-                                    iconTint = Color(0xFF2563EB)
-                                ) {
-                                    Text("Saved Downloads: ${uiState.downloadItems.size}", fontSize = 13.sp, color = appTheme.onSurfaceVariant)
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = onOpenDownloads,
-                                        colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("settings_open_downloads_btn")
-                                    ) {
-                                        Text("Open Download Manager", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                onClearCompletedDownloads()
-                                                Toast.makeText(context, "Completed downloads cleared", Toast.LENGTH_SHORT).show()
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = badgeBgColor, contentColor = appTheme.primary),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Clear Completed", fontSize = 12.sp) }
-                                        Button(
-                                            onClick = {
-                                                onClearAllDownloads()
-                                                Toast.makeText(context, "All downloads cleared", Toast.LENGTH_SHORT).show()
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A), contentColor = Color.White),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Clear All", fontSize = 12.sp) }
                                     }
                                 }
                             }
@@ -1302,6 +1228,8 @@ fun SettingsScreen(
 
                         SettingsMenuPage.DNS -> {
                             dnsSettingsItems(
+                                dnsEnabled = uiState.dnsEnabled,
+                                onToggleDnsEnabled = onToggleDnsEnabled,
                                 selectedProvider = uiState.dnsProvider,
                                 customDnsServers = uiState.customDnsServers,
                                 activeCustomDnsId = uiState.activeCustomDnsId,
@@ -1312,6 +1240,7 @@ fun SettingsScreen(
                                 onSelectProvider = onDnsProviderChange,
                                 onSelectCustomDns = onSelectCustomDns,
                                 onAddCustomDns = onAddCustomDns,
+                                onUpdateCustomDns = onUpdateCustomDns,
                                 onRemoveCustomDns = onRemoveCustomDns,
                                 cardBgColor = appTheme.cardBg,
                                 cardBorderColor = appTheme.cardBorder,
@@ -1320,38 +1249,6 @@ fun SettingsScreen(
                                 primaryTextColor = appTheme.onSurface,
                                 secondaryTextColor = appTheme.onSurfaceVariant
                             )
-                            item {
-                                SettingsOptionCard(
-                                    title = "Android System Private DNS",
-                                    icon = Icons.Filled.Dns,
-                                    iconTint = Color(0xFF0284C7)
-                                ) {
-                                    Text(
-                                        text = "For full DoT system-wide DNS encryption across all WebView connections, you can also configure Private DNS in Android network settings.",
-                                        fontSize = 12.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_WIRELESS_SETTINGS)
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                )
-                                            }.onFailure {
-                                                Toast.makeText(context, "Open Settings > Network > Private DNS", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("settings_open_private_dns_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Open Android Private DNS Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
                         }
 
                         SettingsMenuPage.PRIVACY_SECURITY -> {
@@ -1653,16 +1550,20 @@ fun SettingsScreen(
                                     Text("Default Page Zoom", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Slider(
-                                        value = uiState.webZoomPercent.coerceIn(70, 150).toFloat(),
+                                        value = ((uiState.webZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
                                         onValueChange = { raw ->
-                                            onWebZoomChange(raw.roundToInt().coerceIn(70, 150))
+                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
+                                            onWebZoomChange(snapped)
                                         },
                                         valueRange = 70f..150f,
+                                        steps = 15,
                                         modifier = Modifier.fillMaxWidth().testTag("settings_zoom_slider"),
                                         colors = SliderDefaults.colors(
                                             thumbColor = appTheme.primary,
                                             activeTrackColor = appTheme.primary,
-                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f)
+                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f),
+                                            activeTickColor = Color.White.copy(alpha = 0.85f),
+                                            inactiveTickColor = appTheme.primary.copy(alpha = 0.6f)
                                         )
                                     )
                                     if (uiState.webZoomPercent != 100) {
@@ -1741,16 +1642,20 @@ fun SettingsScreen(
                                     Text("Text Font Size", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Slider(
-                                        value = uiState.textZoomPercent.coerceIn(70, 150).toFloat(),
+                                        value = ((uiState.textZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
                                         onValueChange = { raw ->
-                                            onTextZoomChange(raw.roundToInt().coerceIn(70, 150))
+                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
+                                            onTextZoomChange(snapped)
                                         },
                                         valueRange = 70f..150f,
+                                        steps = 15,
                                         modifier = Modifier.fillMaxWidth().testTag("settings_text_zoom_slider"),
                                         colors = SliderDefaults.colors(
                                             thumbColor = appTheme.primary,
                                             activeTrackColor = appTheme.primary,
-                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f)
+                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f),
+                                            activeTickColor = Color.White.copy(alpha = 0.85f),
+                                            inactiveTickColor = appTheme.primary.copy(alpha = 0.6f)
                                         )
                                     )
                                     if (uiState.textZoomPercent != 100) {

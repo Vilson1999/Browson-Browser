@@ -96,10 +96,23 @@ fun BottomToolbar(
         }
     }
 
+    val isExpressive = appTheme.isMaterialDesignUi
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(appTheme.toolbarBg)
+            .then(
+                if (isExpressive) {
+                    Modifier
+                        .background(Color.Transparent)
+                        .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(appTheme.toolbarCornerRadius))
+                        .background(appTheme.toolbarBg)
+                        .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), RoundedCornerShape(appTheme.toolbarCornerRadius))
+                } else {
+                    Modifier.background(appTheme.toolbarBg)
+                }
+            )
             .then(
                 if (swipeToSwitchTabsEnabled) {
                     Modifier.pointerInput(swipeThresholdPx) {
@@ -135,12 +148,14 @@ fun BottomToolbar(
             )
             .testTag("bottom_toolbar")
     ) {
-        HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
+        if (!isExpressive) {
+            HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                .height(48.dp)
+                .then(if (!isExpressive && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+                .height(if (isExpressive) 54.dp else 48.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -184,7 +199,7 @@ fun BottomToolbar(
                             Icon(
                                 Icons.Filled.Home,
                                 contentDescription = stringResource(R.string.nav_home),
-                                tint = appTheme.primary,
+                                tint = iconColor,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

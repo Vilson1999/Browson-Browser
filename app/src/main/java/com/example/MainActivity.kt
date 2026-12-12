@@ -515,7 +515,6 @@ class MainActivity : FragmentActivity() {
                 WebMediaSessionController(
                     context = applicationContext,
                     onTogglePlayPause = { viewModel.requestToggleMediaPlayback() },
-                    onEnterPip = { enterPictureInPictureManual() },
                     onDismiss = { viewModel.setPlayingWebVideo(false) }
                 )
             }
@@ -679,9 +678,9 @@ class MainActivity : FragmentActivity() {
                                         javaScriptEnabled = uiState.javaScriptEnabled,
                                         blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                                         adBlockEnabled = uiState.adBlockEnabled,
-                                        dnsProvider = uiState.dnsProvider,
+                                        dnsProvider = if (uiState.dnsEnabled) uiState.dnsProvider else com.example.network.DnsProvider.SYSTEM,
                                         customDnsServers = uiState.customDnsServers,
-                                        activeCustomDns = uiState.activeCustomDns,
+                                        activeCustomDns = if (uiState.dnsEnabled) uiState.activeCustomDns else null,
                                         safeBrowsingEnabled = uiState.safeBrowsingEnabled,
                                         httpsOnlyMode = uiState.httpsOnlyMode,
                                         isIncognitoMode = uiState.isIncognitoMode,
@@ -771,8 +770,7 @@ class MainActivity : FragmentActivity() {
                                         onVideoPlaybackChanged = { viewModel.setPlayingWebVideo(it) },
                                         onQrScanClick = { showQrScanner = true },
                                         externalAppLinkMode = uiState.externalAppLinkMode,
-                                        pullToRefreshEnabled = uiState.pullToRefreshEnabled,
-                                        onEnterPipClick = ::enterPictureInPictureManual
+                                        pullToRefreshEnabled = uiState.pullToRefreshEnabled
                                     )
                                 } else {
                                     HomeScreen(
@@ -860,6 +858,12 @@ class MainActivity : FragmentActivity() {
                                     onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
                                     onAssignTabGroup = { tabId, groupName, colorHex ->
                                         viewModel.setTabGroup(tabId, groupName, colorHex)
+                                    },
+                                    onReorderTab = { fromTabId, toTabId ->
+                                        viewModel.reorderTab(fromTabId, toTabId)
+                                    },
+                                    onGroupTabs = { sourceTabId, targetTabId ->
+                                        viewModel.groupTabs(sourceTabId, targetTabId)
                                     },
                                     onTogglePinTab = { viewModel.toggleTabPinned(it) },
                                     onDuplicateTab = { viewModel.duplicateTab(it) },
@@ -1086,7 +1090,9 @@ class MainActivity : FragmentActivity() {
                                 ContentBlockerEngine.resetToDefaults()
                                 viewModel.resetAllSettings()
                             },
+                            onToggleDnsEnabled = { viewModel.setDnsEnabled(it) },
                             onAddCustomDns = { name, address, forceDoh -> viewModel.addCustomDns(name, address, forceDoh) },
+                            onUpdateCustomDns = { id, name, address, forceDoh -> viewModel.updateCustomDns(id, name, address, forceDoh) },
                             onSelectCustomDns = { viewModel.selectCustomDns(it) },
                             onRemoveCustomDns = { viewModel.removeCustomDns(it) },
                             initialSubPage = uiState.initialSettingsSubPage,

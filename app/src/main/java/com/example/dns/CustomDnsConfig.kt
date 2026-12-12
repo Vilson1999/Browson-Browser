@@ -175,6 +175,7 @@ object CustomDnsStore {
     private const val KEY_PROVIDER = "selected_dns_provider"
     private const val KEY_ACTIVE_CUSTOM_ID = "active_custom_dns_id"
     private const val KEY_CUSTOM_LIST_JSON = "custom_dns_list_json"
+    private const val KEY_DNS_ENABLED = "dns_enabled"
 
     private var prefs: SharedPreferences? = null
 
@@ -184,6 +185,16 @@ object CustomDnsStore {
     }
 
     fun isInitialized(): Boolean = prefs != null
+
+    fun loadDnsEnabled(): Boolean {
+        val p = prefs ?: return true
+        return p.getBoolean(KEY_DNS_ENABLED, true)
+    }
+
+    fun saveDnsEnabled(enabled: Boolean) {
+        val p = prefs ?: return
+        p.edit().putBoolean(KEY_DNS_ENABLED, enabled).apply()
+    }
 
     fun loadProvider(): DnsProvider {
         val p = prefs ?: return DnsProvider.CLOUDFLARE

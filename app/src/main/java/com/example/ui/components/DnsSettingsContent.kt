@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,34 +16,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +76,15 @@ private val VISIBLE_BUILTIN_DNS_PROVIDERS = listOf(
     DnsProvider.QUAD9
 )
 
+private enum class CustomDnsCheckState {
+    CHECKING,
+    WORKING,
+    FAILED
+}
+
 fun LazyListScope.dnsSettingsItems(
+    dnsEnabled: Boolean = true,
+    onToggleDnsEnabled: (Boolean) -> Unit = {},
     selectedProvider: DnsProvider,
     customDnsServers: List<CustomDnsServer>,
     activeCustomDnsId: String?,
@@ -79,6 +95,9 @@ fun LazyListScope.dnsSettingsItems(
     onSelectProvider: (DnsProvider) -> Unit,
     onSelectCustomDns: (String) -> Unit,
     onAddCustomDns: (name: String, address: String, forceDoh: Boolean?) -> Result<CustomDnsServer>,
+    onUpdateCustomDns: (id: String, name: String, address: String, forceDoh: Boolean?) -> Result<CustomDnsServer> = { _, name, address, forceDoh ->
+        onAddCustomDns(name, address, forceDoh)
+    },
     onRemoveCustomDns: (String) -> Unit,
     cardBgColor: Color,
     cardBorderColor: Color,
@@ -87,109 +106,7 @@ fun LazyListScope.dnsSettingsItems(
     primaryTextColor: Color,
     secondaryTextColor: Color
 ) {
-    // 1. Active DNS Overview & Live DNS Check
-    item {
-        val context = LocalContext.current
-        val coroutineScope = rememberCoroutineScope()
-        val activeCustom = remember(customDnsServers, activeCustomDnsId) {
-            customDnsServers.firstOrNull { it.id == activeCustomDnsId }
-        }
-        val effectiveProvider = if (selectedProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else selectedProvider
-        var isChecking by remember { mutableStateOf(false) }
-
-        val activeTitle = activeCustom?.name ?: effectiveProvider.label
-        val activeSubtitle = activeCustom?.summary ?: effectiveProvider.summary
-
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("dns_overview_card"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBgColor),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, cardBorderColor)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SettingsIconBadge(
-                    icon = Icons.Filled.Dns,
-                    tint = accentTint,
-                    size = 44.dp,
-                    iconSize = 23.dp,
-                    cornerRadius = 13.dp,
-                    contentDescription = stringResource(R.string.settings_dns)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeTitle,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = activeSubtitle,
-                        fontSize = 12.sp,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        if (!isChecking) {
-                            isChecking = true
-                            coroutineScope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        WebViewDnsResolver.checkDnsConnection(effectiveProvider, activeCustom)
-                                    }.getOrNull()
-                                }
-                                isChecking = false
-                                val msg = when {
-                                    result?.isWorking == true -> "$activeTitle DNS working (${result.latencyMs} ms)"
-                                    result != null -> result.errorMessage ?: "DNS check failed"
-                                    else -> "DNS check failed"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    enabled = !isChecking,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentTint.copy(alpha = 0.14f),
-                        contentColor = accentTint
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .testTag("dns_test_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isChecking) "Checking..." else "Check DNS",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-    }
-
-    // 2. Built-in DNS Providers (System DNS removed)
+    // 1. DNS section (renamed from "Built-in DNS Providers") with On/Off toggle
     item {
         val context = LocalContext.current
         Card(
@@ -207,28 +124,48 @@ fun LazyListScope.dnsSettingsItems(
                     .padding(16.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    SettingsIconBadge(
-                        icon = Icons.Filled.Public,
-                        tint = Color(0xFF0284C7),
-                        size = 34.dp,
-                        iconSize = 18.dp,
-                        cornerRadius = 10.dp
-                    )
-                    Text(
-                        text = "Built-in DNS Providers",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsIconBadge(
+                            icon = Icons.Filled.Public,
+                            tint = Color(0xFF0284C7),
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            cornerRadius = 10.dp
+                        )
+                        Text(
+                            text = "DNS",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                    }
+                    Switch(
+                        checked = dnsEnabled,
+                        onCheckedChange = onToggleDnsEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = accentTint
+                        ),
+                        modifier = Modifier.testTag("toggle_dns_enabled")
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (dnsEnabled) 1f else 0.45f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     VISIBLE_BUILTIN_DNS_PROVIDERS.forEach { provider ->
-                        val selected = activeCustomDnsId == null && selectedProvider == provider
+                        val selected = dnsEnabled && activeCustomDnsId == null && selectedProvider == provider
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (selected) accentTint.copy(alpha = 0.12f) else Color.Transparent,
@@ -237,9 +174,9 @@ fun LazyListScope.dnsSettingsItems(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable {
+                                .clickable(enabled = dnsEnabled) {
                                     onSelectProvider(provider)
-                                    Toast.makeText(context, "WebView DNS set to ${provider.label}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "DNS set to ${provider.label}", Toast.LENGTH_SHORT).show()
                                 }
                                 .testTag("dns_provider_${provider.id}")
                         ) {
@@ -286,13 +223,16 @@ fun LazyListScope.dnsSettingsItems(
         }
     }
 
-    // 3. Custom DNS Menu
+    // 2. Custom DNS section (supports multiple custom DNS entries with 3-dot Edit/Delete & live check icon)
     item {
         val context = LocalContext.current
+        val coroutineScope = rememberCoroutineScope()
         var showAddCustomDialog by remember { mutableStateOf(false) }
+        var editingServer by remember { mutableStateOf<CustomDnsServer?>(null) }
         var customNameInput by remember { mutableStateOf("") }
         var customAddressInput by remember { mutableStateOf("") }
         var validationError by remember { mutableStateOf<String?>(null) }
+        val customCheckStates = remember { mutableStateMapOf<String, CustomDnsCheckState>() }
 
         Card(
             modifier = Modifier
@@ -315,7 +255,8 @@ fun LazyListScope.dnsSettingsItems(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         SettingsIconBadge(
                             icon = Icons.Filled.Dns,
@@ -325,25 +266,30 @@ fun LazyListScope.dnsSettingsItems(
                             cornerRadius = 10.dp
                         )
                         Text(
-                            text = stringResource(R.string.dns_custom_title),
+                            text = "Custom DNS",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
+                            color = primaryTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
+                            editingServer = null
                             customNameInput = ""
                             customAddressInput = ""
                             validationError = null
                             showAddCustomDialog = true
                         },
+                        enabled = dnsEnabled,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentTint.copy(alpha = 0.14f),
                             contentColor = accentTint
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
                             .heightIn(min = 36.dp)
                             .testTag("dns_add_custom_button")
@@ -355,18 +301,27 @@ fun LazyListScope.dnsSettingsItems(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.dns_add_custom),
+                            text = "Add",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                 }
 
                 if (customDnsServers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (dnsEnabled) 1f else 0.45f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         customDnsServers.forEach { server ->
-                            val selected = activeCustomDnsId == server.id
+                            val selected = dnsEnabled && activeCustomDnsId == server.id
+                            val checkState = customCheckStates[server.id]
+                            var showRowMenu by remember(server.id) { mutableStateOf(false) }
+
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) accentTint.copy(alpha = 0.12f) else Color.Transparent,
@@ -375,9 +330,21 @@ fun LazyListScope.dnsSettingsItems(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .clickable(enabled = dnsEnabled) {
                                         onSelectCustomDns(server.id)
-                                        Toast.makeText(context, "Custom DNS set to ${server.name}", Toast.LENGTH_SHORT).show()
+                                        customCheckStates[server.id] = CustomDnsCheckState.CHECKING
+                                        coroutineScope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    WebViewDnsResolver.checkDnsConnection(DnsProvider.CLOUDFLARE, server)
+                                                }.getOrNull()
+                                            }
+                                            customCheckStates[server.id] = if (result?.isWorking == true) {
+                                                CustomDnsCheckState.WORKING
+                                            } else {
+                                                CustomDnsCheckState.FAILED
+                                            }
+                                        }
                                     }
                                     .testTag("dns_custom_item_${server.id}")
                             ) {
@@ -397,35 +364,106 @@ fun LazyListScope.dnsSettingsItems(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = server.summary,
+                                            text = server.address,
                                             fontSize = 11.sp,
                                             color = secondaryTextColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Selected",
-                                            tint = accentTint,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
+
+                                    // Status indicator directly before the 3-dot menu
+                                    when (checkState) {
+                                        CustomDnsCheckState.CHECKING -> {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = accentTint,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .testTag("dns_custom_loading_${server.id}")
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        CustomDnsCheckState.WORKING -> {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "DNS working",
+                                                tint = Color(0xFF16A34A),
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("dns_custom_status_ok_${server.id}")
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        CustomDnsCheckState.FAILED -> {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "DNS failed",
+                                                tint = Color(0xFFDC2626),
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("dns_custom_status_fail_${server.id}")
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        null -> Unit
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            onRemoveCustomDns(server.id)
-                                            Toast.makeText(context, "Removed ${server.name}", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.testTag("dns_remove_custom_${server.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = "Delete ${server.name}",
-                                            tint = Color(0xFFDC2626),
-                                            modifier = Modifier.size(18.dp)
-                                        )
+
+                                    Box {
+                                        IconButton(
+                                            onClick = { showRowMenu = true },
+                                            enabled = dnsEnabled,
+                                            modifier = Modifier.testTag("dns_custom_menu_${server.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MoreVert,
+                                                contentDescription = "Custom DNS options",
+                                                tint = secondaryTextColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showRowMenu,
+                                            onDismissRequest = { showRowMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Edit") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Edit,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("dns_edit_custom_${server.id}"),
+                                                onClick = {
+                                                    showRowMenu = false
+                                                    editingServer = server
+                                                    customNameInput = server.name
+                                                    customAddressInput = server.address
+                                                    validationError = null
+                                                    showAddCustomDialog = true
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Delete", color = Color(0xFFDC2626)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Delete,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFFDC2626),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("dns_remove_custom_${server.id}"),
+                                                onClick = {
+                                                    showRowMenu = false
+                                                    customCheckStates.remove(server.id)
+                                                    onRemoveCustomDns(server.id)
+                                                    Toast.makeText(context, "Deleted ${server.name}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -436,9 +474,18 @@ fun LazyListScope.dnsSettingsItems(
         }
 
         if (showAddCustomDialog) {
+            val isEditing = editingServer != null
             AlertDialog(
-                onDismissRequest = { showAddCustomDialog = false },
-                title = { Text(stringResource(R.string.dns_add_custom), fontWeight = FontWeight.Bold) },
+                onDismissRequest = {
+                    showAddCustomDialog = false
+                    editingServer = null
+                },
+                title = {
+                    Text(
+                        text = if (isEditing) "Edit Custom DNS" else "Add Custom DNS",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
@@ -477,11 +524,22 @@ fun LazyListScope.dnsSettingsItems(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val result = onAddCustomDns(customNameInput, customAddressInput, null)
+                            val target = editingServer
+                            val result = if (target != null) {
+                                onUpdateCustomDns(target.id, customNameInput, customAddressInput, null)
+                            } else {
+                                onAddCustomDns(customNameInput, customAddressInput, null)
+                            }
                             result
-                                .onSuccess { added ->
+                                .onSuccess { saved ->
                                     showAddCustomDialog = false
-                                    Toast.makeText(context, "Added ${added.name}", Toast.LENGTH_SHORT).show()
+                                    editingServer = null
+                                    if (target != null) {
+                                        customCheckStates.remove(target.id)
+                                        Toast.makeText(context, "Updated ${saved.name}", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Added ${saved.name}", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 .onFailure { err ->
                                     validationError = err.message ?: "Invalid DNS address"
@@ -494,7 +552,10 @@ fun LazyListScope.dnsSettingsItems(
                 },
                 dismissButton = {
                     TextButton(
-                        onClick = { showAddCustomDialog = false },
+                        onClick = {
+                            showAddCustomDialog = false
+                            editingServer = null
+                        },
                         modifier = Modifier.testTag("dns_custom_cancel_button")
                     ) {
                         Text(stringResource(R.string.dialog_cancel))
@@ -504,5 +565,3 @@ fun LazyListScope.dnsSettingsItems(
         }
     }
 }
-
-

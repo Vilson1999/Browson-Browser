@@ -417,42 +417,54 @@ object YouTubeAdBlocker {
                         return false;
                     }
 
+                    var stripMutated = false;
+
                     function stripAdsFromObject(node, depth) {
-                        if (!node || typeof node !== 'object' || depth > 28) return node;
+                        if (!node || typeof node !== 'object' || depth > 24) return node;
                         if (cleanedNodes && cleanedNodes.has(node)) return node;
                         if (cleanedNodes) {
                             try { cleanedNodes.add(node); } catch (e) {}
                         }
                         if (Array.isArray(node)) {
-                            var out = [];
-                            for (var i = 0; i < node.length; i++) {
+                            for (var i = node.length - 1; i >= 0; i--) {
                                 var item = node[i];
                                 if (item && typeof item === 'object') {
-                                    if (isAdObjectItem(item)) continue;
-                                    out.push(stripAdsFromObject(item, depth + 1));
-                                } else {
-                                    out.push(item);
+                                    if (isAdObjectItem(item)) {
+                                        node.splice(i, 1);
+                                        stripMutated = true;
+                                    } else {
+                                        stripAdsFromObject(item, depth + 1);
+                                    }
                                 }
                             }
-                            return out;
+                            return node;
                         }
-                        if ('adPlacements' in node) node.adPlacements = [];
-                        if ('playerAds' in node) node.playerAds = [];
-                        if ('adSlots' in node) node.adSlots = [];
-                        if ('adBreakHeartbeatParams' in node) delete node.adBreakHeartbeatParams;
-                        if ('adNextParams' in node) delete node.adNextParams;
-                        if ('adRequestConfig' in node) delete node.adRequestConfig;
-                        if ('adBreakParams' in node) delete node.adBreakParams;
-                        if ('instreamAdBreak' in node) delete node.instreamAdBreak;
-                        if ('bkaEnforcementMessageViewModel' in node) delete node.bkaEnforcementMessageViewModel;
-                        if ('enforcementMessageViewModel' in node) delete node.enforcementMessageViewModel;
+                        if ('adPlacements' in node && (!Array.isArray(node.adPlacements) || node.adPlacements.length > 0)) {
+                            node.adPlacements = [];
+                            stripMutated = true;
+                        }
+                        if ('playerAds' in node && (!Array.isArray(node.playerAds) || node.playerAds.length > 0)) {
+                            node.playerAds = [];
+                            stripMutated = true;
+                        }
+                        if ('adSlots' in node && (!Array.isArray(node.adSlots) || node.adSlots.length > 0)) {
+                            node.adSlots = [];
+                            stripMutated = true;
+                        }
+                        if ('adBreakHeartbeatParams' in node) { delete node.adBreakHeartbeatParams; stripMutated = true; }
+                        if ('adNextParams' in node) { delete node.adNextParams; stripMutated = true; }
+                        if ('adRequestConfig' in node) { delete node.adRequestConfig; stripMutated = true; }
+                        if ('adBreakParams' in node) { delete node.adBreakParams; stripMutated = true; }
+                        if ('instreamAdBreak' in node) { delete node.instreamAdBreak; stripMutated = true; }
+                        if ('bkaEnforcementMessageViewModel' in node) { delete node.bkaEnforcementMessageViewModel; stripMutated = true; }
+                        if ('enforcementMessageViewModel' in node) { delete node.enforcementMessageViewModel; stripMutated = true; }
                         var keys = Object.keys(node);
                         for (var j = 0; j < keys.length; j++) {
                             var key = keys[j];
                             if (SKIP_SUBTREE_KEYS[key]) continue;
                             var val = node[key];
                             if (val && typeof val === 'object') {
-                                node[key] = stripAdsFromObject(val, depth + 1);
+                                stripAdsFromObject(val, depth + 1);
                             }
                         }
                         return node;
@@ -473,7 +485,9 @@ object YouTubeAdBlocker {
                         }
                         try {
                             var parsed = origJsonParse.call(JSON, body);
+                            stripMutated = false;
                             stripAdsFromObject(parsed, 0);
+                            if (!stripMutated) return null;
                             return prefix + JSON.stringify(parsed);
                         } catch (e) {
                             return null;
@@ -660,34 +674,7 @@ object YouTubeAdBlocker {
                                     headers: { 'Content-Type': 'application/json' }
                                 }));
                             }
-                            if (!isYouTubePlayerApiUrl(urlStr)) {
-                                return origFetch.apply(this, arguments);
-                            }
-                            return origFetch.apply(this, arguments).then(function(response) {
-                                try {
-                                    if (!response || !response.ok) return response;
-                                    var ct = (response.headers && response.headers.get('content-type')) || '';
-                                    if (ct.indexOf('application/json') === -1 && ct.indexOf('text/') === -1) return response;
-                                    var cloned = response.clone();
-                                    return cloned.text().then(function(txt) {
-                                        try {
-                                            var cleanedBody = cleanJsonStringPayload(txt);
-                                            if (cleanedBody === null) return response;
-                                            var headers = new Headers(response.headers);
-                                            headers.delete('content-length');
-                                            return new Response(cleanedBody, {
-                                                status: response.status,
-                                                statusText: response.statusText,
-                                                headers: headers
-                                            });
-                                        } catch (e) {
-                                            return response;
-                                        }
-                                    }).catch(function() { return response; });
-                                } catch (e) {
-                                    return response;
-                                }
-                            });
+                            return origFetch.apply(this, arguments);
                         };
                     }
 
@@ -809,10 +796,16 @@ object YouTubeAdBlocker {
                         return true;
                     }
 
+                    var adStyleConfirmed = false;
+
                     function handlePlayerAds() {
                         try {
-                            ensureAdStyleInjected();
-                            skipActiveShortsAdIfAny();
+                            if (!adStyleConfirmed) {
+                                adStyleConfirmed = ensureAdStyleInjected();
+                            }
+                            if (location && location.pathname && location.pathname.indexOf('/shorts') === 0) {
+                                skipActiveShortsAdIfAny();
+                            }
                             var player = document.querySelector('#movie_player, .html5-video-player');
                             var video = player ? player.querySelector('video.html5-main-video, video') : document.querySelector('video.html5-main-video');
                             if (player) attachPlayerObserver(player);
@@ -863,20 +856,35 @@ object YouTubeAdBlocker {
                     }
                     window.__browsonYtCheckAds = handlePlayerAds;
 
+                    var activeBootObserver = null;
+                    function disconnectBootObserver() {
+                        if (activeBootObserver) {
+                            try { activeBootObserver.disconnect(); } catch (e) {}
+                            activeBootObserver = null;
+                        }
+                        window.__browsonYtBootObserved = false;
+                    }
                     function attachBootObserver() {
                         var observeRoot = document.documentElement || document.body;
                         if (!observeRoot || typeof MutationObserver !== 'function' || window.__browsonYtBootObserved) return;
+                        if (observedPlayer && document.contains(observedPlayer)) return;
                         window.__browsonYtBootObserved = true;
                         var attachTimer = null;
-                        var bootObserver = new MutationObserver(function() {
-                            if (observedPlayer && document.contains(observedPlayer)) return;
+                        activeBootObserver = new MutationObserver(function() {
+                            if (observedPlayer && document.contains(observedPlayer)) {
+                                disconnectBootObserver();
+                                return;
+                            }
                             if (attachTimer) return;
                             attachTimer = setTimeout(function() {
                                 attachTimer = null;
                                 handlePlayerAds();
-                            }, 100);
+                                if (observedPlayer && document.contains(observedPlayer)) {
+                                    disconnectBootObserver();
+                                }
+                            }, 180);
                         });
-                        bootObserver.observe(observeRoot, {
+                        activeBootObserver.observe(observeRoot, {
                             childList: true,
                             subtree: true
                         });

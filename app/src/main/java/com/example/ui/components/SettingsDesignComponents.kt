@@ -47,11 +47,17 @@ fun SettingsIconBadge(
     contentDescription: String? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val bgAlpha = if (appTheme.isAmoled) 0.20f else if (appTheme.isDark) 0.18f else 0.11f
+    val expressive = appTheme.isMaterialDesignUi
+    val effectiveRadius = if (expressive) (cornerRadius + 4.dp) else cornerRadius
+    val bgAlpha = if (expressive) {
+        if (appTheme.isAmoled) 0.28f else if (appTheme.isDark) 0.26f else 0.16f
+    } else {
+        if (appTheme.isAmoled) 0.20f else if (appTheme.isDark) 0.18f else 0.11f
+    }
     Box(
         modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
+            .size(if (expressive) size + 2.dp else size)
+            .clip(RoundedCornerShape(effectiveRadius))
             .background(tint.copy(alpha = bgAlpha)),
         contentAlignment = Alignment.Center
     ) {
@@ -75,16 +81,18 @@ fun SettingsMenuCard(
     trailingValue: String? = null
 ) {
     val appTheme = LocalAppTheme.current
+    val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
+    val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .testTag(testTag),
-        shape = RoundedCornerShape(16.dp),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
         border = BorderStroke(0.8.dp, appTheme.cardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Row(
             modifier = Modifier
@@ -149,12 +157,14 @@ fun SettingsOptionCard(
     content: @Composable () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
+    val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
+    val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
         border = BorderStroke(0.8.dp, appTheme.cardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
@@ -206,11 +216,12 @@ fun SettingsIconToggleRow(
     subtitle: String? = null
 ) {
     val appTheme = LocalAppTheme.current
+    val rowRadius = if (appTheme.isMaterialDesignUi) 16.dp else 10.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(rowRadius))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -229,7 +240,7 @@ fun SettingsIconToggleRow(
             Text(
                 text = title,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (appTheme.isMaterialDesignUi) FontWeight.SemiBold else FontWeight.Medium,
                 color = appTheme.onSurface
             )
             if (!subtitle.isNullOrBlank()) {
@@ -248,7 +259,8 @@ fun SettingsIconToggleRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = appTheme.primary
+                checkedTrackColor = appTheme.primary,
+                uncheckedTrackColor = if (appTheme.isMaterialDesignUi) appTheme.surfaceVariant else Color.Unspecified
             )
         )
     }

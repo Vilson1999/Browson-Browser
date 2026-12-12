@@ -37,7 +37,6 @@ data class BrowserTool(
 object BrowserToolCatalog {
     val ALL_TOOLS: List<BrowserTool> = listOf(
         BrowserTool("history", Icons.Filled.History, "History"),
-        BrowserTool("offline", Icons.Filled.Flight, "Reading List"),
         BrowserTool("downloads", Icons.Filled.Download, "Downloads"),
         BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks"),
         BrowserTool("desktop", Icons.Filled.DesktopWindows, "Desktop site"),
@@ -66,13 +65,13 @@ object BrowserToolCatalog {
     )
 
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
-        "history", "offline", "downloads", "bookmarks", "desktop",
+        "history", "downloads", "bookmarks", "desktop",
         "find", "translate", "reader", "print", "clear_data",
         "zoom", "ad_block", "full_screen", "cookie", "night_light"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
-        "history", "offline", "downloads",
+        "history", "downloads",
         "bookmarks", "desktop", "find",
         "translate", "reader", "zoom"
     )

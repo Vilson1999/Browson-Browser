@@ -16,7 +16,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -30,6 +32,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.example.model.AnimationType
@@ -70,6 +76,25 @@ data class AppThemeColors(
 ) {
     val uiGradientBrush: Brush?
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }
+
+    // Material 3 Expressive geometry tokens (active only when Material Design UI toggle is ON)
+    val cardCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 28.dp else 18.dp
+
+    val buttonCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 28.dp else 12.dp
+
+    val searchBarCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 30.dp else 24.dp
+
+    val iconContainerCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 18.dp else 12.dp
+
+    val menuCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 24.dp else 14.dp
+
+    val toolbarCornerRadius: Dp
+        get() = if (isMaterialDesignUi) 32.dp else 0.dp
 
     val isAnimationEnabled: Boolean
         get() = animationScale > 0f
@@ -382,10 +407,56 @@ fun BrowsonTheme(
         }
     }
 
+    val expressiveShapes = if (materialDesignUi) {
+        Shapes(
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(14.dp),
+            medium = RoundedCornerShape(20.dp),
+            large = RoundedCornerShape(28.dp),
+            extraLarge = RoundedCornerShape(32.dp)
+        )
+    } else {
+        Shapes(
+            extraSmall = RoundedCornerShape(4.dp),
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(12.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(24.dp)
+        )
+    }
+
+    val effectiveTypography = if (materialDesignUi) {
+        Typography.copy(
+            headlineMedium = Typography.headlineMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp
+            ),
+            headlineSmall = Typography.headlineSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp
+            ),
+            titleLarge = Typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.25).sp
+            ),
+            titleMedium = Typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp
+            ),
+            labelLarge = Typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.1.sp
+            )
+        )
+    } else {
+        Typography
+    }
+
     CompositionLocalProvider(LocalAppTheme provides appThemeColors) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = Typography,
+            typography = effectiveTypography,
+            shapes = expressiveShapes,
             content = content
         )
     }

@@ -274,7 +274,31 @@ fun DownloadScreen(
                         )
                     }
 
-                    // Column 2: Remaining time (icon + remaining time, replaces idle icon)
+                    // Column 2: Downloaded / total size (no "Total Downloading" label)
+                    Box(
+                        modifier = Modifier
+                            .weight(1.45f)
+                            .testTag("download_summary_size"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val sizeText = if (activeDownloads.isNotEmpty()) {
+                            "${BrowserDownloadManager.formatBytes(totalActiveDownloaded)}/${BrowserDownloadManager.formatBytes(totalDownloadingSize)}"
+                        } else {
+                            "0 B/0 B"
+                        }
+                        Text(
+                            text = sizeText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Column 3: Remaining time (icon + remaining time, replaces idle icon)
                     Row(
                         modifier = Modifier
                             .weight(0.9f)
@@ -294,30 +318,6 @@ fun DownloadScreen(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Column 3: Downloaded / total size (no "Total Downloading" label)
-                    Box(
-                        modifier = Modifier
-                            .weight(1.45f)
-                            .testTag("download_summary_size"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val sizeText = if (activeDownloads.isNotEmpty()) {
-                            "${BrowserDownloadManager.formatBytes(totalActiveDownloaded)}/${BrowserDownloadManager.formatBytes(totalDownloadingSize)}"
-                        } else {
-                            "0 B/0 B"
-                        }
-                        Text(
-                            text = sizeText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
