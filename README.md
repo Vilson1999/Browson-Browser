@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Vilson1999/Browson-Browser/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Browson Browser logo" width="180" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Browson Browser logo" width="180" />
 </p>
 
 <h1 align="center">Browson Browser</h1>

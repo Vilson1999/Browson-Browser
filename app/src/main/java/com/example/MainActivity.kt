@@ -86,7 +86,6 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.DownloadScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.HomeScreen
-import com.example.ui.OfflineReadingScreen
 import com.example.ui.PrivacyDashboardScreen
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
@@ -1258,21 +1257,6 @@ class MainActivity : FragmentActivity() {
                                     Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
                                 }
                             }
-                        )
-
-                        uiState.showOfflineReadingScreen -> OfflineReadingScreen(
-                            pages = uiState.offlinePages,
-                            canSaveCurrentPage = uiState.isViewingWeb && (
-                                uiState.currentUrl.startsWith("http://", ignoreCase = true) ||
-                                    uiState.currentUrl.startsWith("https://", ignoreCase = true)
-                                ),
-                            onSaveCurrentPage = {
-                                viewModel.closeOfflineReadingScreen()
-                                viewModel.requestSaveOfflinePage()
-                            },
-                            onOpenOfflinePage = { item -> viewModel.openSavedOfflinePage(item) },
-                            onDeleteOfflinePage = { id -> viewModel.deleteOfflinePage(id) },
-                            onClose = { viewModel.closeOfflineReadingScreen() }
                         )
                     }
 

@@ -25,7 +25,6 @@ import com.example.network.DnsProvider
 import com.example.network.SearchSuggestionService
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
-import com.example.ui.OfflineReadingScreen
 import com.example.ui.PrivacyDashboardScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.ReaderModeJsBuilder
@@ -326,39 +325,6 @@ class BrowserUpgradesAndFeaturesTest {
         assertEquals(AdBlockerMode.HIGH, selectedMode)
         assertTrue(openedAdSettings)
         assertTrue(openedDnsSettings)
-    }
-
-    @Test
-    fun `offline reading screen and web permission dialog trigger callbacks`() {
-        var openedId = ""
-        var deletedId = ""
-        val sample = OfflinePageItem(
-            id = "off-1",
-            title = "Compose Architecture",
-            url = "https://developer.android.com/jetpack/compose",
-            filePath = "/tmp/sample.mht",
-            sizeBytes = 42_000L,
-            savedAt = System.currentTimeMillis()
-        )
-
-        composeTestRule.setContent {
-            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
-                OfflineReadingScreen(
-                    pages = listOf(sample),
-                    canSaveCurrentPage = true,
-                    onSaveCurrentPage = {},
-                    onOpenOfflinePage = { openedId = it.id },
-                    onDeleteOfflinePage = { deletedId = it },
-                    onClose = {}
-                )
-            }
-        }
-
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("offline_item_off-1").performClick()
-        composeTestRule.onNodeWithTag("offline_delete_off-1").performClick()
-        assertEquals("off-1", openedId)
-        assertEquals("off-1", deletedId)
     }
 
     @Test
