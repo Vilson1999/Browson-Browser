@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -40,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
@@ -48,26 +51,33 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -79,6 +89,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -86,6 +98,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,6 +120,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,10 +131,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.blocker.ContentBlockerEngine
+import com.example.data.CustomSearchEngine
+import com.example.data.SessionRestoreMode
+import com.example.data.SuggestionsPrivacyMode
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.BrowserToolCatalog
+import com.example.model.DownloadFolderPreset
+import com.example.model.ExternalAppLinkMode
 import com.example.network.DnsProvider
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.adBlockerSettingsItems
@@ -212,13 +232,37 @@ fun SettingsScreen(
     onDeleteSavedLogin: (String) -> Unit = {},
     onClearAllSavedLogins: () -> Unit = {},
     onClearNeverSaveDomains: () -> Unit = {},
-    onToggleAppSecurity: (Boolean) -> Unit = {}
+    onToggleAppSecurity: (Boolean) -> Unit = {},
+    onAddCustomSearchEngine: (String, String) -> Result<CustomSearchEngine> = { name, tpl ->
+        com.example.data.SiteSettingsStore.addCustomSearchEngine(name, tpl)
+    },
+    onRemoveCustomSearchEngine: (String) -> Unit = {
+        com.example.data.SiteSettingsStore.removeCustomSearchEngine(it)
+    },
+    onSuggestionsPrivacyModeChange: (SuggestionsPrivacyMode) -> Unit = {},
+    onSessionRestoreModeChange: (SessionRestoreMode) -> Unit = {},
+    onToggleLockIncognito: (Boolean) -> Unit = {},
+    onToggleLockSavedLogins: (Boolean) -> Unit = {},
+    onRequireSavedLoginAuth: ((() -> Unit) -> Unit)? = null,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onClearSiteDataForDomain: (String) -> Unit = {},
+    onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit = {},
+    onTogglePullToRefresh: (Boolean) -> Unit = {},
+    onToggleSwipeToolbarTabs: (Boolean) -> Unit = {},
+    onExportEncryptedLoginsWithPassphrase: ((String) -> Unit)? = null,
+    onImportEncryptedLoginsWithPassphrase: ((String) -> Unit)? = null,
+    onSelectDownloadPresetLocation: (DownloadFolderPreset) -> Unit = {},
+    onChooseCustomDownloadFolder: () -> Unit = {},
+    onResetDefaultDownloadFolder: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
+    var showEncryptedLoginDialogMode by remember { mutableStateOf<String?>(null) }
+    var encryptedLoginPassphrase by remember { mutableStateOf("") }
 
     BackHandler {
         if (currentSubPage != null) currentSubPage = null else onBack()
@@ -279,10 +323,21 @@ fun SettingsScreen(
                     item { SettingsMenuItemCard(stringResource(R.string.settings_toolbar), Icons.Filled.ViewStream, { currentSubPage = SettingsMenuPage.TOOLBAR }, "settings_menu_toolbar", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_bookmarks), Icons.Filled.Bookmark, onOpenBookmarks, "settings_menu_bookmarks", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_download_manager), Icons.Filled.Download, { currentSubPage = SettingsMenuPage.DOWNLOAD_MANAGER }, "settings_menu_download_manager", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.Security, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor) }
+                    item { SettingsMenuItemCard(stringResource(R.string.privacy_dashboard_title), Icons.Filled.PrivacyTip, onOpenPrivacyDashboard, "settings_menu_privacy_dashboard", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_ads_blocker), Icons.Filled.Shield, { currentSubPage = SettingsMenuPage.ADS_BLOCKER }, "settings_menu_ads_blocker", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_dns), Icons.Filled.Dns, { currentSubPage = SettingsMenuPage.DNS }, "settings_menu_dns", badgeBgColor) }
-                    item { SettingsMenuItemCard(stringResource(R.string.settings_saved_logins), Icons.Filled.Key, { currentSubPage = SettingsMenuPage.SAVED_LOGINS }, "settings_menu_saved_logins", badgeBgColor) }
+                    item {
+                        SettingsMenuItemCard(
+                            stringResource(R.string.settings_saved_logins),
+                            Icons.Filled.Key,
+                            {
+                                onRequireSavedLoginAuth?.invoke { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+                                    ?: run { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+                            },
+                            "settings_menu_saved_logins",
+                            badgeBgColor
+                        )
+                    }
                     item { SettingsMenuItemCard("Privacy & Security", Icons.Filled.Security, { currentSubPage = SettingsMenuPage.PRIVACY_SECURITY }, "settings_menu_security", badgeBgColor) }
                     item { SettingsMenuItemCard("Browser Controls", Icons.Filled.Tune, { currentSubPage = SettingsMenuPage.BROWSER_CONTROLS }, "settings_menu_accessibility", badgeBgColor) }
                     item { SettingsMenuItemCard(stringResource(R.string.settings_webpage_zoom), Icons.Filled.ZoomIn, { currentSubPage = SettingsMenuPage.WEBPAGE_ZOOM }, "settings_menu_webpage_zoom", badgeBgColor) }
@@ -305,12 +360,52 @@ fun SettingsScreen(
                                         onCheckedChange = onToggleSearchSuggestions,
                                         modifier = Modifier.testTag("toggle_search_suggestions")
                                     )
+                                    if (uiState.searchSuggestionsEnabled) {
+                                        HorizontalDivider(color = appTheme.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                                        Text(
+                                            text = "Suggestions Privacy",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = appTheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            SuggestionsPrivacyMode.entries.forEach { mode ->
+                                                val selected = uiState.suggestionsPrivacyMode == mode
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                                    border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { onSuggestionsPrivacyModeChange(mode) }
+                                                        .testTag("suggestion_privacy_${mode.name.lowercase()}")
+                                                ) {
+                                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                                        Text(
+                                                            text = mode.label,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = appTheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = mode.summary,
+                                                            fontSize = 11.sp,
+                                                            color = appTheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             item {
+                                val builtIns = listOf("Google", "DuckDuckGo", "Bing", "Brave Search", "Yahoo", "Ecosia")
                                 SettingsOptionGroupCard("Default Search Engine") {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("Google", "DuckDuckGo", "Bing", "Brave Search", "Yahoo", "Ecosia").forEach { engine ->
+                                        builtIns.forEach { engine ->
                                             val selected = uiState.defaultSearchEngine.equals(engine, ignoreCase = true)
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
@@ -331,12 +426,121 @@ fun SettingsScreen(
                                                 }
                                             }
                                         }
+                                        uiState.customSearchEngines.forEach { custom ->
+                                            val selected = uiState.defaultSearchEngine.equals(custom.name, ignoreCase = true)
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                                border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable {
+                                                        onDefaultSearchEngineChange(custom.name)
+                                                        Toast.makeText(context, "Search engine set to ${custom.name}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .testTag("custom_search_engine_${custom.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(custom.name, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = appTheme.onSurface)
+                                                        Text(custom.urlTemplate, fontSize = 11.sp, color = appTheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                                                        IconButton(onClick = { onRemoveCustomSearchEngine(custom.id) }) {
+                                                            Icon(Icons.Filled.Delete, contentDescription = "Remove ${custom.name}", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                var newEngineName by remember { mutableStateOf("") }
+                                var newEngineTemplate by remember { mutableStateOf("") }
+                                SettingsOptionGroupCard("Add Custom Search Engine") {
+                                    OutlinedTextField(
+                                        value = newEngineName,
+                                        onValueChange = { newEngineName = it },
+                                        label = { Text("Engine Name (e.g. Startpage)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("custom_engine_name_input")
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = newEngineTemplate,
+                                        onValueChange = { newEngineTemplate = it },
+                                        label = { Text("URL Template with %s") },
+                                        placeholder = { Text("https://www.startpage.com/do/search?q=%s") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("custom_engine_url_input")
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            onAddCustomSearchEngine(newEngineName, newEngineTemplate)
+                                                .onSuccess { added ->
+                                                    newEngineName = ""
+                                                    newEngineTemplate = ""
+                                                    Toast.makeText(context, "Added & selected ${added.name}", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Invalid search template", Toast.LENGTH_SHORT).show()
+                                                }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("custom_engine_add_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add Search Engine", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         }
 
                         SettingsMenuPage.HOME_SCREEN -> {
+                            item {
+                                SettingsOptionGroupCard("Startup & Session Restore") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        SessionRestoreMode.entries.forEach { mode ->
+                                            val selected = uiState.sessionRestoreMode == mode
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                                border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onSessionRestoreModeChange(mode) }
+                                                    .testTag("session_restore_${mode.name.lowercase()}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(mode.label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = appTheme.onSurface)
+                                                        Text(mode.summary, fontSize = 11.sp, color = appTheme.onSurfaceVariant)
+                                                    }
+                                                    if (selected) {
+                                                        Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Home Screen Sections") {
                                     SettingToggleRow("Show Speed Dials", uiState.showSpeedDialsOnHome, onToggleSpeedDialsOnHome, modifier = Modifier.testTag("toggle_home_speed_dials"))
@@ -613,11 +817,26 @@ fun SettingsScreen(
 
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
-                                val downloadDirPath by produceState(initialValue = "Downloads/Browson", context) {
+                                val resolvedLocationDisplay by produceState(
+                                    initialValue = uiState.downloadLocationLabel,
+                                    context,
+                                    uiState.downloadDirectoryType,
+                                    uiState.downloadTreeUri,
+                                    uiState.downloadLocationLabel
+                                ) {
                                     value = withContext(Dispatchers.IO) {
-                                        BrowserDownloadManager.getDownloadsDirectory(context).absolutePath
+                                        BrowserDownloadManager.formatStorageLocationDisplay(
+                                            context = context,
+                                            directoryType = uiState.downloadDirectoryType,
+                                            treeUri = uiState.downloadTreeUri,
+                                            locationLabel = uiState.downloadLocationLabel
+                                        )
                                     }
                                 }
+                                val isCustomFolder = !uiState.downloadTreeUri.isNullOrBlank()
+                                val isDefaultBrowson = !isCustomFolder &&
+                                    uiState.downloadDirectoryType == DownloadFolderPreset.DOWNLOADS.directoryType
+
                                 SettingsOptionGroupCard("Download Preferences") {
                                     SettingToggleRow(
                                         title = stringResource(R.string.download_wifi_only),
@@ -628,13 +847,110 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    Text("Storage Location", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
-                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Folder,
+                                            contentDescription = "Download Storage Location",
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Download Folder",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = appTheme.onSurface
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = downloadDirPath,
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
+                                        text = uiState.downloadLocationLabel,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = appTheme.primary,
+                                        modifier = Modifier.testTag("settings_download_location_text")
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = resolvedLocationDisplay,
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        DownloadFolderPreset.entries.forEach { preset ->
+                                            val selected = !isCustomFolder && uiState.downloadDirectoryType == preset.directoryType
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { onSelectDownloadPresetLocation(preset) },
+                                                label = {
+                                                    Text(
+                                                        text = preset.label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (selected) Icons.Filled.Check else Icons.Filled.FolderOpen,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.14f),
+                                                    selectedLabelColor = appTheme.primary,
+                                                    selectedLeadingIconColor = appTheme.primary
+                                                ),
+                                                modifier = Modifier.testTag("settings_download_preset_${preset.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onChooseCustomDownloadFolder,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("settings_choose_download_folder_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CreateNewFolder,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Choose Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (!isDefaultBrowson) {
+                                            OutlinedButton(
+                                                onClick = onResetDefaultDownloadFolder,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.testTag("settings_reset_download_folder_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.RestartAlt,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Default", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             item {
@@ -753,6 +1069,34 @@ fun SettingsScreen(
                                 primaryTextColor = appTheme.onSurface,
                                 secondaryTextColor = appTheme.onSurfaceVariant
                             )
+                            item {
+                                SettingsOptionGroupCard("Android System Private DNS") {
+                                    Text(
+                                        text = "For full DoT system-wide DNS encryption across all WebView connections, you can also configure Private DNS in Android network settings.",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(context, "Open Settings > Network > Private DNS", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_open_private_dns_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Open Android Private DNS Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
 
                         SettingsMenuPage.PRIVACY_SECURITY -> {
@@ -807,6 +1151,23 @@ fun SettingsScreen(
                                 }
                             }
                             item {
+                                SettingsOptionGroupCard("Biometric & Device Locks") {
+                                    SettingToggleRow(
+                                        title = "Lock Incognito Mode",
+                                        checked = uiState.lockIncognito,
+                                        onCheckedChange = onToggleLockIncognito,
+                                        modifier = Modifier.testTag("toggle_lock_incognito")
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    SettingToggleRow(
+                                        title = "Lock Saved Login Passwords",
+                                        checked = uiState.lockSavedLogins,
+                                        onCheckedChange = onToggleLockSavedLogins,
+                                        modifier = Modifier.testTag("toggle_lock_saved_logins")
+                                    )
+                                }
+                            }
+                            item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
                                     SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)
                                     HorizontalDivider(color = appTheme.cardBorder)
@@ -831,6 +1192,55 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            item {
+                                SettingsOptionGroupCard("Site Cookies & Storage") {
+                                    Text(
+                                        text = "Manage per-site cookies and local web storage saved while browsing.",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    if (uiState.visitedDomains.isEmpty()) {
+                                        Text(
+                                            text = "No site storage recorded yet.",
+                                            fontSize = 12.sp,
+                                            color = appTheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("site_storage_empty_text")
+                                        )
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            uiState.visitedDomains.forEachIndexed { idx, domain ->
+                                                if (idx > 0) HorizontalDivider(color = appTheme.cardBorder)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = domain,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = appTheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    TextButton(
+                                                        onClick = {
+                                                            onClearSiteDataForDomain(domain)
+                                                            Toast.makeText(context, "Cleared storage for $domain", Toast.LENGTH_SHORT).show()
+                                                        },
+                                                        modifier = Modifier.testTag("clear_site_storage_$domain")
+                                                    ) {
+                                                        Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         SettingsMenuPage.SAVED_LOGINS -> {
@@ -849,7 +1259,20 @@ fun SettingsScreen(
                                 badgeBgColor = badgeBgColor,
                                 accentTint = appTheme.primary,
                                 primaryTextColor = appTheme.onSurface,
-                                secondaryTextColor = appTheme.onSurfaceVariant
+                                secondaryTextColor = appTheme.onSurfaceVariant,
+                                onRequireAuth = onRequireSavedLoginAuth,
+                                onExportEncryptedLogins = onExportEncryptedLoginsWithPassphrase?.let {
+                                    {
+                                        encryptedLoginPassphrase = ""
+                                        showEncryptedLoginDialogMode = "export"
+                                    }
+                                },
+                                onImportEncryptedLogins = onImportEncryptedLoginsWithPassphrase?.let {
+                                    {
+                                        encryptedLoginPassphrase = ""
+                                        showEncryptedLoginDialogMode = "import"
+                                    }
+                                }
                             )
                         }
 
@@ -859,6 +1282,62 @@ fun SettingsScreen(
                                     SettingToggleRow("Desktop Site Mode", uiState.desktopMode, onToggleDesktopMode)
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Fullscreen Web View", uiState.isFullscreen, onCheckedChange = { onToggleFullscreen() })
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("Gestures & Navigation") {
+                                    SettingToggleRow(
+                                        title = "Pull-to-Refresh Webpages",
+                                        checked = uiState.pullToRefreshEnabled,
+                                        onCheckedChange = onTogglePullToRefresh,
+                                        modifier = Modifier.testTag("toggle_pull_to_refresh")
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    SettingToggleRow(
+                                        title = "Swipe Toolbar to Switch Tabs",
+                                        checked = uiState.swipeToolbarToSwitchTabsEnabled,
+                                        onCheckedChange = onToggleSwipeToolbarTabs,
+                                        modifier = Modifier.testTag("toggle_swipe_toolbar_tabs")
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsOptionGroupCard("External App Links") {
+                                    Text(
+                                        text = "Choose how links that open another installed Android app should behave.",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ExternalAppLinkMode.entries.forEach { mode ->
+                                            val selected = uiState.externalAppLinkMode == mode
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                                border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onExternalAppLinkModeChange(mode) }
+                                                    .testTag("external_app_mode_${mode.name.lowercase()}")
+                                            ) {
+                                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = appTheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = mode.summary,
+                                                        fontSize = 11.sp,
+                                                        color = appTheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1011,6 +1490,40 @@ fun SettingsScreen(
                                 }
                             }
                             item {
+                                SettingsOptionGroupCard("Backup & Restore") {
+                                    Text(
+                                        text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON. Saved passwords stay excluded for security.",
+                                        fontSize = 12.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = onExportBackup,
+                                            colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).testTag("settings_export_backup_btn")
+                                        ) {
+                                            Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Export JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onImportBackup,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).testTag("settings_import_backup_btn")
+                                        ) {
+                                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Import JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                            item {
                                 SettingsOptionGroupCard("Maintenance") {
                                     Button(
                                         onClick = {
@@ -1033,6 +1546,68 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    showEncryptedLoginDialogMode?.let { mode ->
+        val isExport = mode == "export"
+        AlertDialog(
+            onDismissRequest = {
+                showEncryptedLoginDialogMode = null
+                encryptedLoginPassphrase = ""
+            },
+            modifier = Modifier.testTag("encrypted_logins_passphrase_dialog"),
+            title = { Text(if (isExport) "Encrypt Saved Logins" else "Unlock Encrypted Logins") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isExport) {
+                            "Enter a passphrase (minimum 4 characters) to AES-GCM encrypt your exported passwords."
+                        } else {
+                            "Enter the passphrase used when exporting your encrypted logins file."
+                        },
+                        fontSize = 13.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = encryptedLoginPassphrase,
+                        onValueChange = { encryptedLoginPassphrase = it },
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("encrypted_logins_passphrase_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = encryptedLoginPassphrase.trim().length >= 4,
+                    modifier = Modifier.testTag("encrypted_logins_confirm_btn"),
+                    onClick = {
+                        val passphrase = encryptedLoginPassphrase
+                        showEncryptedLoginDialogMode = null
+                        encryptedLoginPassphrase = ""
+                        if (isExport) {
+                            onExportEncryptedLoginsWithPassphrase?.invoke(passphrase)
+                        } else {
+                            onImportEncryptedLoginsWithPassphrase?.invoke(passphrase)
+                        }
+                    }
+                ) {
+                    Text(if (isExport) "Choose Save Location" else "Choose File")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showEncryptedLoginDialogMode = null
+                        encryptedLoginPassphrase = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -1,0 +1,324 @@
+package com.example
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.SavedLoginStore
+import com.example.data.SiteSettingsStore
+import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadNotificationActionReceiver
+import com.example.model.BrowserTab
+import com.example.model.DownloadItem
+import com.example.model.DownloadStatus
+import com.example.model.ExternalAppLinkMode
+import com.example.model.SavedLoginEntry
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.SettingsScreen
+import com.example.ui.ThemeMode
+import com.example.ui.components.TabsBottomSheet
+import com.example.ui.theme.BrowsonTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.io.File
+import java.security.MessageDigest
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class BrowserEnhancementsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun drainMainAndIo(waitMs: Long = 180L) {
+        Thread.sleep(waitMs)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `encrypted saved logins export and import roundtrip succeeds and rejects wrong passphrase`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        SavedLoginStore.init(context)
+        SavedLoginStore.clearAllLogins(sync = true)
+
+        SavedLoginStore.saveLogin(
+            originUrl = "https://accounts.example.org/signin",
+            username = "alice@example.org",
+            password = "Sup3rSecret!Password",
+            sync = true
+        )
+        assertEquals(1, SavedLoginStore.getAllLogins().size)
+
+        val encryptedJson = SavedLoginStore.exportEncryptedLoginsPayload("correct-horse-99").getOrThrow()
+        assertFalse(encryptedJson.contains("Sup3rSecret!Password"))
+        assertTrue(encryptedJson.contains("browson-encrypted-logins-v1"))
+
+        SavedLoginStore.clearAllLogins(sync = true)
+        assertTrue(SavedLoginStore.getAllLogins().isEmpty())
+
+        val wrongResult = SavedLoginStore.importEncryptedLoginsPayload(encryptedJson, "wrong-passphrase")
+        assertTrue(wrongResult.isFailure)
+
+        val restoredCount = SavedLoginStore.importEncryptedLoginsPayload(encryptedJson, "correct-horse-99").getOrThrow()
+        assertEquals(1, restoredCount)
+        val restored = SavedLoginStore.getAllLogins()
+        assertEquals(1, restored.size)
+        assertEquals("alice@example.org", restored.first().username)
+        assertEquals("Sup3rSecret!Password", restored.first().password)
+    }
+
+    @Test
+    fun `tab pinning duplicate close others and adjacent swipe work cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = BrowserViewModel()
+        vm.attachPersistence(context)
+        drainMainAndIo()
+
+        vm.navigateToUrl("https://one.example.com", "One")
+        val t1 = vm.uiState.value.activeTabId
+        vm.addNewTab(false)
+        vm.navigateToUrl("https://two.example.com", "Two")
+        val t2 = vm.uiState.value.activeTabId
+        vm.addNewTab(false)
+        vm.navigateToUrl("https://three.example.com", "Three")
+        val t3 = vm.uiState.value.activeTabId
+
+        // Pin t1 so Close Other Tabs preserves both active (t3) and pinned (t1)
+        vm.toggleTabPinned(t1)
+        assertTrue(vm.uiState.value.tabs.first { it.id == t1 }.isPinned)
+
+        // Duplicate t2 -> inserts right after t2
+        vm.duplicateTab(t2)
+        val afterDup = vm.uiState.value.tabs
+        assertEquals(4, afterDup.size)
+        assertTrue(afterDup.any { it.url == "https://two.example.com" && it.id != t2 })
+
+        // Close other tabs keeping t3 + pinned t1
+        vm.closeOtherTabs(t3)
+        val remainingIds = vm.uiState.value.tabs.map { it.id }.toSet()
+        assertTrue(t1 in remainingIds)
+        assertTrue(t3 in remainingIds)
+        assertEquals(2, remainingIds.size)
+
+        // Swipe adjacent tab forward/back
+        vm.selectTab(t1)
+        vm.selectAdjacentTab(+1)
+        assertEquals(t3, vm.uiState.value.activeTabId)
+        vm.selectAdjacentTab(-1)
+        assertEquals(t1, vm.uiState.value.activeTabId)
+    }
+
+    @Test
+    fun `visited domains tracking gesture settings and external app mode persist across restart and backup`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        SiteSettingsStore.init(context)
+        SiteSettingsStore.clearVisitedDomains()
+
+        val vm1 = BrowserViewModel()
+        vm1.attachPersistence(context)
+        drainMainAndIo()
+
+        vm1.setExternalAppLinkMode(ExternalAppLinkMode.BROWSER_ONLY)
+        vm1.setPullToRefreshEnabled(false)
+        vm1.setSwipeToolbarToSwitchTabsEnabled(false)
+        vm1.onWebPageNavigated("https://docs.kotlinlang.org/guide", "Kotlin", canGoBack = false, canGoForward = false, recordHistory = true)
+        drainMainAndIo()
+
+        assertTrue("docs.kotlinlang.org" in vm1.uiState.value.visitedDomains)
+        val backupJson = vm1.exportFullBackupJson()
+
+        // Restart into fresh ViewModel
+        val vm2 = BrowserViewModel()
+        vm2.attachPersistence(context)
+        drainMainAndIo()
+        assertEquals(ExternalAppLinkMode.BROWSER_ONLY, vm2.uiState.value.externalAppLinkMode)
+        assertFalse(vm2.uiState.value.pullToRefreshEnabled)
+        assertFalse(vm2.uiState.value.swipeToolbarToSwitchTabsEnabled)
+        assertTrue("docs.kotlinlang.org" in vm2.uiState.value.visitedDomains)
+
+        // Clear single domain storage
+        vm2.clearSiteDataForDomain("docs.kotlinlang.org")
+        assertFalse("docs.kotlinlang.org" in vm2.uiState.value.visitedDomains)
+
+        // Reset to defaults then import backup
+        vm2.resetAllSettings()
+        assertEquals(ExternalAppLinkMode.ASK, vm2.uiState.value.externalAppLinkMode)
+        assertTrue(vm2.uiState.value.pullToRefreshEnabled)
+        vm2.importFullBackupJson(backupJson).getOrThrow()
+        assertEquals(ExternalAppLinkMode.BROWSER_ONLY, vm2.uiState.value.externalAppLinkMode)
+        assertFalse(vm2.uiState.value.pullToRefreshEnabled)
+        assertFalse(vm2.uiState.value.swipeToolbarToSwitchTabsEnabled)
+    }
+
+    @Test
+    fun `download sha256 calculation matches known digest and receiver handles intents safely`() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val sampleFile = File(context.cacheDir, "sample-verify.bin")
+            val content = "browson-sha256-verification-payload".toByteArray(Charsets.UTF_8)
+            sampleFile.writeBytes(content)
+
+            val expectedDigest = MessageDigest.getInstance("SHA-256")
+                .digest(content)
+                .joinToString("") { "%02x".format(it) }
+
+            val item = DownloadItem(
+                id = "dl-verify-1",
+                fileName = sampleFile.name,
+                url = "https://example.com/sample-verify.bin",
+                totalBytes = content.size.toLong(),
+                downloadedBytes = content.size.toLong(),
+                extension = "bin",
+                status = DownloadStatus.COMPLETED,
+                localUri = Uri.fromFile(sampleFile).toString()
+            )
+            val actualDigest = BrowserDownloadManager.computeFileSha256(context, item)
+            assertEquals(expectedDigest, actualDigest)
+
+            val receiver = DownloadNotificationActionReceiver()
+            receiver.onReceive(
+                context,
+                Intent(BrowserDownloadManager.ACTION_NOTIFICATION_PAUSE).putExtra(
+                    BrowserDownloadManager.EXTRA_DOWNLOAD_ID,
+                    "non-existent-id"
+                )
+            )
+            sampleFile.delete()
+        }
+    }
+
+    @Test
+    fun `settings screen gates saved logins behind auth callback and shows site storage clearing`() {
+        var authInvoked = false
+        var clearedDomain: String? = null
+
+        val uiState = BrowserUiState(
+            visitedDomains = listOf("news.example.com", "shop.example.org"),
+            savedLogins = listOf(
+                SavedLoginEntry(
+                    id = "l1",
+                    domain = "news.example.com",
+                    originUrl = "https://news.example.com",
+                    username = "reader",
+                    password = "pw"
+                )
+            )
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = uiState,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {},
+                    onRequireSavedLoginAuth = { proceed ->
+                        authInvoked = true
+                        proceed()
+                    },
+                    onClearSiteDataForDomain = { clearedDomain = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_saved_logins"))
+        composeRule.onNodeWithTag("settings_menu_saved_logins").performClick()
+        composeRule.waitForIdle()
+        assertTrue(authInvoked)
+
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
+        composeRule.onNodeWithTag("settings_menu_security").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("clear_site_storage_news.example.com"))
+        composeRule.onNodeWithTag("clear_site_storage_news.example.com").assertIsDisplayed().performClick()
+        assertEquals("news.example.com", clearedDomain)
+    }
+
+    @Test
+    fun `tabs bottom sheet grid mode exposes search bar and filters tabs`() {
+        val tab1 = BrowserTab(id = "t1", title = "Kotlin Docs", url = "https://kotlinlang.org", isHome = false)
+        val tab2 = BrowserTab(id = "t2", title = "Android News", url = "https://developer.android.com", isHome = false)
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                TabsBottomSheet(
+                    tabs = listOf(tab1, tab2),
+                    incognitoTabs = emptyList(),
+                    isIncognitoMode = false,
+                    activeTabId = tab1.id,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch to grid view where search bar appears
+        composeRule.onNodeWithTag("tab_view_mode_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_search_input").assertIsDisplayed().performTextInput("Android")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Android News").assertIsDisplayed()
+        composeRule.onNodeWithText("Kotlin Docs").assertDoesNotExist()
+    }
+}

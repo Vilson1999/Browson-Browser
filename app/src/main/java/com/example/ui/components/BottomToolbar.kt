@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,10 +38,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,11 +77,17 @@ fun BottomToolbar(
     onUndoCloseTab: () -> Unit = {},
     onDismissClosedTabPopup: () -> Unit = {},
     modifier: Modifier = Modifier,
-    includeNavigationBarsPadding: Boolean = true
+    includeNavigationBarsPadding: Boolean = true,
+    swipeToSwitchTabsEnabled: Boolean = true,
+    onSwipeTab: (Int) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val iconColor = appTheme.onSurface
     val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    var accumulatedDragX by remember { mutableFloatStateOf(0f) }
+    var swipeTriggered by remember { mutableStateOf(false) }
 
     LaunchedEffect(showClosedTabPopup, closedTabId) {
         if (showClosedTabPopup) {
@@ -86,6 +100,39 @@ fun BottomToolbar(
         modifier = modifier
             .fillMaxWidth()
             .background(appTheme.toolbarBg)
+            .then(
+                if (swipeToSwitchTabsEnabled) {
+                    Modifier.pointerInput(swipeThresholdPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                accumulatedDragX = 0f
+                                swipeTriggered = false
+                            },
+                            onDragCancel = {
+                                accumulatedDragX = 0f
+                                swipeTriggered = false
+                            },
+                            onDragEnd = {
+                                accumulatedDragX = 0f
+                                swipeTriggered = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (swipeTriggered) return@detectHorizontalDragGestures
+                                accumulatedDragX += dragAmount
+                                if (accumulatedDragX <= -swipeThresholdPx) {
+                                    swipeTriggered = true
+                                    onSwipeTab(1)
+                                } else if (accumulatedDragX >= swipeThresholdPx) {
+                                    swipeTriggered = true
+                                    onSwipeTab(-1)
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .testTag("bottom_toolbar")
     ) {
         HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)

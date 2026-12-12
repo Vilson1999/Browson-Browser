@@ -55,10 +55,12 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -71,15 +73,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +99,7 @@ import com.example.model.DownloadStatus
 import com.example.ui.components.ExtensionPreservingFileNameText
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.theme.LocalAppTheme
+import kotlinx.coroutines.launch
 
 @Composable
 fun DownloadScreen(
@@ -437,10 +444,15 @@ private fun DownloadItemCard(
     onDelete: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val isComplete = item.isCompleted
     val isFailed = item.status == DownloadStatus.FAILED
     val isActive = item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED || item.isDownloading
     var showItemMenu by remember { mutableStateOf(false) }
+    var sha256Checksum by remember(item.id) { mutableStateOf<String?>(null) }
+    var isHashingSha256 by remember(item.id) { mutableStateOf(false) }
     val progress = if (item.totalBytes > 0) (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val resolvedExt = item.extension.lowercase().ifBlank { BrowserDownloadManager.extractDownloadExtension(item.fileName) }
     val (fileIcon, iconTint) = when {
@@ -547,6 +559,24 @@ private fun DownloadItemCard(
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                 onClick = { showItemMenu = false; onOpenFile() }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Verify SHA-256") },
+                                leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
+                                modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
+                                onClick = {
+                                    showItemMenu = false
+                                    scope.launch {
+                                        isHashingSha256 = true
+                                        val digest = BrowserDownloadManager.computeFileSha256(context, item)
+                                        isHashingSha256 = false
+                                        if (digest != null) {
+                                            sha256Checksum = digest
+                                        } else {
+                                            Toast.makeText(context, "Unable to read downloaded file", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            )
                         } else {
                             DropdownMenuItem(
                                 text = { Text(if (isActive) "Pause" else stringResource(R.string.download_retry)) },
@@ -613,6 +643,52 @@ private fun DownloadItemCard(
                             fontSize = 11.sp,
                             color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            } else if (isHashingSha256 || sha256Checksum != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isHashingSha256) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Calculating SHA-256...",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            val digest = sha256Checksum.orEmpty()
+                            Text(
+                                text = "SHA-256: $digest",
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).testTag("download_sha256_text_${item.id}")
+                            )
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(digest))
+                                    Toast.makeText(context, "SHA-256 copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(32.dp).testTag("download_sha256_copy_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy SHA-256",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

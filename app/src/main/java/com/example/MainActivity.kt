@@ -1,21 +1,28 @@
 package com.example
 
+import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.util.Rational
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,10 +43,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,15 +70,19 @@ import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
+import com.example.media.WebMediaSessionController
 import com.example.network.SearchSettingsStore
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
+import com.example.model.DownloadFolderPreset
+import com.example.security.BiometricAuthHelper
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserViewModel
 import com.example.ui.DownloadScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.HomeScreen
+import com.example.ui.OfflineReadingScreen
 import com.example.ui.PrivacyDashboardScreen
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
@@ -79,6 +94,7 @@ import com.example.ui.components.BottomToolbar
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.SaveLoginPromptOverlay
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
@@ -88,10 +104,36 @@ import com.example.webview.TabWebViewPool
 import java.util.UUID
 import kotlin.math.roundToInt
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: BrowserViewModel by viewModels()
     private val tabWebViewPool = TabWebViewPool()
+    private var allowPipForActiveVideo: Boolean = false
+    private val isInPipModeState = mutableStateOf(false)
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false)) {
+            viewModel.openDownloadScreen()
+            return
+        }
+        if (incoming.action == Intent.ACTION_VIEW) {
+            val targetUrl = incoming.dataString?.trim().orEmpty()
+            if (targetUrl.startsWith("http://", ignoreCase = true) ||
+                targetUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                val state = viewModel.uiState.value
+                val singleEmptyHome = !state.isViewingWeb &&
+                    state.tabs.size == 1 &&
+                    state.tabs.firstOrNull()?.isHome == true
+                if (singleEmptyHome) {
+                    viewModel.navigateToUrl(targetUrl)
+                } else {
+                    viewModel.openUrlInNewTab(targetUrl, isIncognito = false)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,9 +147,7 @@ class MainActivity : ComponentActivity() {
         viewModel.loadPersistedDnsSettings()
         viewModel.loadPersistedSearchSettings()
         viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
-        if (intent?.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false) == true) {
-            viewModel.openDownloadScreen()
-        }
+        handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,13 +166,205 @@ class MainActivity : ComponentActivity() {
                     viewModel.selectCustomDownloadTreeUri(treeUri.toString(), displayName)
                 }
             }
+            var showQrScanner by remember { mutableStateOf(false) }
+            val voiceSearchLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                if (result.resultCode == RESULT_OK) {
+                    val spoken = result.data
+                        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                        ?.firstOrNull()
+                        ?.trim()
+                    if (!spoken.isNullOrBlank()) {
+                        viewModel.submitSearch(spoken)
+                    }
+                }
+            }
+            val launchVoiceSearch: () -> Unit = {
+                val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
+                }
+                runCatching { voiceSearchLauncher.launch(speechIntent) }.onFailure {
+                    Toast.makeText(this@MainActivity, "Voice search unavailable on this device", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val backupExportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(viewModel.exportFullBackupJson().toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        Toast.makeText(this@MainActivity, "Backup exported successfully", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, err.message ?: "Backup export failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val backupImportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val raw = runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    if (raw.isNullOrBlank()) {
+                        Toast.makeText(this@MainActivity, "Could not read backup file", Toast.LENGTH_SHORT).show()
+                    } else {
+                        viewModel.importFullBackupJson(raw)
+                            .onSuccess { summary ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(this@MainActivity, err.message ?: "Invalid backup JSON", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }
+            }
+            var pendingEncryptedLoginExportPassphrase by remember { mutableStateOf<String?>(null) }
+            var pendingEncryptedLoginImportPassphrase by remember { mutableStateOf<String?>(null) }
+            val encryptedLoginsExportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                val passphrase = pendingEncryptedLoginExportPassphrase
+                pendingEncryptedLoginExportPassphrase = null
+                if (uri != null && !passphrase.isNullOrEmpty()) {
+                    viewModel.exportEncryptedSavedLogins(passphrase)
+                        .onSuccess { encryptedPayload ->
+                            runCatching {
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(encryptedPayload.toByteArray(Charsets.UTF_8))
+                                }
+                            }.onSuccess {
+                                Toast.makeText(this@MainActivity, "Encrypted logins exported", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(this@MainActivity, err.message ?: "Export failed", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(this@MainActivity, err.message ?: "Encryption failed", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+            val encryptedLoginsImportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val passphrase = pendingEncryptedLoginImportPassphrase
+                pendingEncryptedLoginImportPassphrase = null
+                if (uri != null && !passphrase.isNullOrEmpty()) {
+                    val raw = runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    if (raw.isNullOrBlank()) {
+                        Toast.makeText(this@MainActivity, "Could not read encrypted logins file", Toast.LENGTH_SHORT).show()
+                    } else {
+                        viewModel.importEncryptedSavedLogins(raw, passphrase)
+                            .onSuccess { count ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Imported $count saved ${if (count == 1) "login" else "logins"}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(this@MainActivity, err.message ?: "Decryption failed", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }
+            }
+            var pendingBookmarkImportTarget by remember { mutableStateOf("folder-mobile" to "Mobile Bookmarks") }
+            val bookmarkExportJsonLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(viewModel.exportBookmarksAsJson().toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        Toast.makeText(this@MainActivity, "Bookmarks JSON saved", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, err.message ?: "Bookmark export failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val bookmarkExportHtmlLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/html")
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(viewModel.exportBookmarksAsHtml().toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        Toast.makeText(this@MainActivity, "Bookmarks HTML saved", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(this@MainActivity, err.message ?: "Bookmark export failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val bookmarkImportFileLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val raw = runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    if (raw.isNullOrBlank()) {
+                        Toast.makeText(this@MainActivity, "Could not read bookmarks file", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val (targetId, targetName) = pendingBookmarkImportTarget
+                        val count = viewModel.importBookmarks(raw, targetId, targetName)
+                        val msg = if (count > 0) {
+                            "Imported $count bookmark${if (count == 1) "" else "s"}"
+                        } else {
+                            "No bookmarks found in selected file"
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            var pendingDownloadConfirmName by remember { mutableStateOf<String?>(null) }
+            val downloadNotifPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) {
+                val queuedName = pendingDownloadConfirmName
+                pendingDownloadConfirmName = null
+                if (queuedName != null) {
+                    viewModel.confirmPendingDownload(queuedName)
+                    Toast.makeText(this@MainActivity, "Downloading $queuedName", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val authenticateOrRun: (Boolean, String, () -> Unit) -> Unit = { requiresAuth, subtitle, action ->
+                if (!requiresAuth) {
+                    action()
+                } else {
+                    BiometricAuthHelper.authenticate(
+                        activity = this@MainActivity,
+                        title = "Unlock Protected Browser Feature",
+                        subtitle = subtitle,
+                        onSuccess = action,
+                        onError = { msg ->
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
 
             fun handleToolAction(toolId: String) {
                 viewModel.closeMenuSheet()
                 when (toolId) {
                     "history" -> viewModel.openHistoryScreen()
                     "downloads" -> viewModel.openDownloadScreen()
-                    "bookmarks", "offline" -> viewModel.openBookmarkScreen()
+                    "bookmarks" -> viewModel.openBookmarkScreen()
+                    "offline" -> viewModel.openOfflineReadingScreen()
                     "new_tab" -> viewModel.addNewTab()
                     "home" -> viewModel.goHome()
                     "desktop" -> {
@@ -141,7 +373,9 @@ class MainActivity : ComponentActivity() {
                     }
                     "incognito" -> {
                         val next = !uiState.isIncognitoMode
-                        if (next && uiState.incognitoTabs.isEmpty()) viewModel.addNewTab(true) else viewModel.setIncognitoMode(next)
+                        authenticateOrRun(next && uiState.lockIncognito, "Authenticate to enter Incognito tabs") {
+                            if (next && uiState.incognitoTabs.isEmpty()) viewModel.addNewTab(true) else viewModel.setIncognitoMode(next)
+                        }
                     }
                     "ad_block" -> {
                         val next = !uiState.adBlockEnabled
@@ -222,7 +456,8 @@ class MainActivity : ComponentActivity() {
                 uiState.showPrivacyDashboardScreen ||
                 uiState.showHistoryScreen ||
                 uiState.showDownloadScreen ||
-                uiState.showBookmarkScreen
+                uiState.showBookmarkScreen ||
+                uiState.showOfflineReadingScreen
 
             val activeWebTabIds = remember(uiState.tabs, uiState.incognitoTabs) {
                 (uiState.tabs + uiState.incognitoTabs)
@@ -245,9 +480,40 @@ class MainActivity : ComponentActivity() {
                 if (!uiState.isViewingWeb) {
                     isVideoFullscreen = false
                     activeSiteThemeColorArgb = null
+                    viewModel.setPlayingWebVideo(false)
                 }
             }
             val activeVideoFullscreen = isVideoFullscreen && uiState.isViewingWeb && !isSecondaryScreenOpen
+            val isInPipMode by isInPipModeState
+            SideEffect {
+                allowPipForActiveVideo = uiState.isViewingWeb &&
+                    !isSecondaryScreenOpen &&
+                    (uiState.isPlayingWebVideo || activeVideoFullscreen)
+            }
+            val mediaSessionController = remember {
+                WebMediaSessionController(
+                    context = applicationContext,
+                    onTogglePlayPause = { viewModel.requestToggleMediaPlayback() },
+                    onEnterPip = { enterPictureInPictureManual() },
+                    onDismiss = { viewModel.setPlayingWebVideo(false) }
+                )
+            }
+            DisposableEffect(Unit) {
+                onDispose { mediaSessionController.release() }
+            }
+            LaunchedEffect(
+                uiState.isPlayingWebVideo,
+                uiState.isViewingWeb,
+                uiState.webPageTitle,
+                uiState.currentUrl,
+                isSecondaryScreenOpen
+            ) {
+                mediaSessionController.updatePlayback(
+                    isPlayingWebVideo = uiState.isPlayingWebVideo && uiState.isViewingWeb && !isSecondaryScreenOpen,
+                    title = uiState.webPageTitle,
+                    subtitle = uiState.currentUrl
+                )
+            }
             DisposableEffect(activeVideoFullscreen) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (activeVideoFullscreen) {
@@ -291,11 +557,11 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appTheme = LocalAppTheme.current
                     val density = LocalDensity.current
-                    val showBottomToolbar = !uiState.isViewingWeb ||
+                    val showBottomToolbar = !isInPipMode && (!uiState.isViewingWeb ||
                         uiState.showClosedTabPopup ||
                         uiState.showTabsSheet ||
                         uiState.showMenuSheet ||
-                        (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible))
+                        (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
                     val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
@@ -348,7 +614,9 @@ class MainActivity : ComponentActivity() {
                                     closedTabTitle = uiState.lastClosedTab?.title,
                                     closedTabId = uiState.lastClosedTab?.id,
                                     onUndoCloseTab = { viewModel.undoCloseTab() },
-                                    onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() }
+                                    onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
+                                    swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
+                                    onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) }
                                 )
                             }
                         }
@@ -387,7 +655,7 @@ class MainActivity : ComponentActivity() {
                                         zoomControlsRequested = uiState.zoomControlsRequested,
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
                                         onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
-                                        isFullscreen = uiState.isFullscreen,
+                                        isFullscreen = uiState.isFullscreen || isInPipMode,
                                         findInPageRequested = uiState.findInPageRequested,
                                         onFindInPageHandled = { viewModel.requestFindInPage(false) },
                                         clearCacheTrigger = uiState.clearCacheTrigger,
@@ -451,7 +719,21 @@ class MainActivity : ComponentActivity() {
                                             viewModel.onLoginCredentialsSubmitted(siteUrl, user, pass)
                                         },
                                         siteThemeColorBarEnabled = uiState.siteThemeColorBarEnabled,
-                                        onSiteThemeColorChange = { activeSiteThemeColorArgb = it }
+                                        onSiteThemeColorChange = { activeSiteThemeColorArgb = it },
+                                        customSearchEngines = uiState.customSearchEngines,
+                                        readerSettings = uiState.readerSettings,
+                                        onReaderSettingsChange = { viewModel.setReaderSettings(it) },
+                                        onCloseReaderMode = { if (uiState.readerModeActive) viewModel.toggleReaderMode() },
+                                        onOfflinePageSaved = { viewModel.onOfflinePageSaved(it) },
+                                        onOpenOfflinePages = { viewModel.openOfflineReadingScreen() },
+                                        siteRulesVersion = uiState.siteRulesVersion,
+                                        onUpdateSiteRule = { u, transform -> viewModel.updateSiteRule(u, transform) },
+                                        onResetSiteRule = { u -> viewModel.resetSiteRule(u) },
+                                        onVideoPlaybackChanged = { viewModel.setPlayingWebVideo(it) },
+                                        onQrScanClick = { showQrScanner = true },
+                                        externalAppLinkMode = uiState.externalAppLinkMode,
+                                        pullToRefreshEnabled = uiState.pullToRefreshEnabled,
+                                        onEnterPipClick = ::enterPictureInPictureManual
                                     )
                                 } else {
                                     HomeScreen(
@@ -495,7 +777,9 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onUngroupHomeFolder = { folderId, section ->
                                             viewModel.ungroupHomeFolder(folderId, section)
-                                        }
+                                        },
+                                        onQrScanClick = { showQrScanner = true },
+                                        onVoiceSearchClick = launchVoiceSearch
                                     )
                                 }
                             }
@@ -517,8 +801,16 @@ class MainActivity : ComponentActivity() {
                                     showClosedTabPopup = uiState.showClosedTabPopup,
                                     onSelectTab = { viewModel.selectTab(it) },
                                     onCloseTab = { viewModel.closeTab(it) },
-                                    onNewTab = { viewModel.addNewTab(it) },
-                                    onToggleIncognito = { viewModel.setIncognitoMode(it) },
+                                    onNewTab = { isIncog ->
+                                        authenticateOrRun(isIncog && uiState.lockIncognito && !uiState.isIncognitoMode, "Authenticate to open an Incognito tab") {
+                                            viewModel.addNewTab(isIncog)
+                                        }
+                                    },
+                                    onToggleIncognito = { isIncog ->
+                                        authenticateOrRun(isIncog && uiState.lockIncognito, "Authenticate to view Incognito tabs") {
+                                            viewModel.setIncognitoMode(isIncog)
+                                        }
+                                    },
                                     onUndoCloseTab = { viewModel.undoCloseTab() },
                                     onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                     onDismiss = { viewModel.closeTabsSheet() },
@@ -527,6 +819,12 @@ class MainActivity : ComponentActivity() {
                                     closedTabs = uiState.closedTabsHistory,
                                     onReopenClosedTab = { viewModel.reopenClosedTab(it) },
                                     onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
+                                    onAssignTabGroup = { tabId, groupName, colorHex ->
+                                        viewModel.setTabGroup(tabId, groupName, colorHex)
+                                    },
+                                    onTogglePinTab = { viewModel.toggleTabPinned(it) },
+                                    onDuplicateTab = { viewModel.duplicateTab(it) },
+                                    onCloseOtherTabs = { viewModel.closeOtherTabs(it) },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
@@ -560,6 +858,8 @@ class MainActivity : ComponentActivity() {
                                         onUndoCloseTab = { viewModel.undoCloseTab() },
                                         onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                         includeNavigationBarsPadding = false,
+                                        swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
+                                        onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -753,7 +1053,71 @@ class MainActivity : ComponentActivity() {
                             onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
                             onClearAllSavedLogins = { viewModel.clearAllSavedLogins() },
                             onClearNeverSaveDomains = { viewModel.clearNeverSaveDomains() },
-                            onToggleAppSecurity = { viewModel.setAppSecurityEnabled(it) }
+                            onToggleAppSecurity = { viewModel.setAppSecurityEnabled(it) },
+                            onAddCustomSearchEngine = { name, tpl -> viewModel.addCustomSearchEngine(name, tpl) },
+                            onRemoveCustomSearchEngine = { id -> viewModel.removeCustomSearchEngine(id) },
+                            onSuggestionsPrivacyModeChange = { viewModel.setSuggestionsPrivacyMode(it) },
+                            onSessionRestoreModeChange = { viewModel.setSessionRestoreMode(it) },
+                            onToggleLockIncognito = { next ->
+                                authenticateOrRun(!next && uiState.lockIncognito, "Authenticate to disable Incognito lock") {
+                                    viewModel.setLockIncognito(next)
+                                }
+                            },
+                            onToggleLockSavedLogins = { next ->
+                                authenticateOrRun(!next && uiState.lockSavedLogins, "Authenticate to disable Saved Logins lock") {
+                                    viewModel.setLockSavedLogins(next)
+                                }
+                            },
+                            onRequireSavedLoginAuth = { proceed ->
+                                authenticateOrRun(uiState.lockSavedLogins, "Authenticate to view or copy saved password", proceed)
+                            },
+                            onExportBackup = {
+                                val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.json"
+                                runCatching { backupExportLauncher.launch(fileName) }.onFailure {
+                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onImportBackup = {
+                                runCatching { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onClearSiteDataForDomain = { viewModel.clearSiteDataForDomain(it) },
+                            onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
+                            onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
+                            onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
+                            onExportEncryptedLoginsWithPassphrase = { passphrase ->
+                                pendingEncryptedLoginExportPassphrase = passphrase
+                                val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
+                                runCatching { encryptedLoginsExportLauncher.launch(fileName) }.onFailure {
+                                    pendingEncryptedLoginExportPassphrase = null
+                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onImportEncryptedLoginsWithPassphrase = { passphrase ->
+                                pendingEncryptedLoginImportPassphrase = passphrase
+                                runCatching { encryptedLoginsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                                    pendingEncryptedLoginImportPassphrase = null
+                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onSelectDownloadPresetLocation = { preset ->
+                                viewModel.selectDownloadPresetLocation(preset)
+                                Toast.makeText(this@MainActivity, "Download folder: ${preset.label}", Toast.LENGTH_SHORT).show()
+                            },
+                            onChooseCustomDownloadFolder = {
+                                runCatching { customFolderLauncher.launch(null) }.onFailure {
+                                    Toast.makeText(this@MainActivity, "Folder picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onResetDefaultDownloadFolder = {
+                                viewModel.selectDownloadPresetLocation(DownloadFolderPreset.DOWNLOADS)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Reset download folder to ${DownloadFolderPreset.DOWNLOADS.label}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         )
 
                         uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -819,7 +1183,42 @@ class MainActivity : ComponentActivity() {
                             onImportBookmarks = { data, fId, fName -> viewModel.importBookmarks(data, fId, fName) },
                             onExportJson = { viewModel.exportBookmarksAsJson() },
                             onExportHtml = { viewModel.exportBookmarksAsHtml() },
-                            onClose = { viewModel.closeBookmarkScreen() }
+                            onClose = { viewModel.closeBookmarkScreen() },
+                            onExportToFile = { format ->
+                                val stamp = System.currentTimeMillis() / 1000
+                                if (format.equals("HTML", ignoreCase = true)) {
+                                    runCatching { bookmarkExportHtmlLauncher.launch("browson-bookmarks-$stamp.html") }.onFailure {
+                                        Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    runCatching { bookmarkExportJsonLauncher.launch("browson-bookmarks-$stamp.json") }.onFailure {
+                                        Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onImportFromFile = { fId, fName ->
+                                pendingBookmarkImportTarget = fId to fName
+                                runCatching {
+                                    bookmarkImportFileLauncher.launch(arrayOf("text/html", "application/json", "text/plain", "*/*"))
+                                }.onFailure {
+                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+
+                        uiState.showOfflineReadingScreen -> OfflineReadingScreen(
+                            pages = uiState.offlinePages,
+                            canSaveCurrentPage = uiState.isViewingWeb && (
+                                uiState.currentUrl.startsWith("http://", ignoreCase = true) ||
+                                    uiState.currentUrl.startsWith("https://", ignoreCase = true)
+                                ),
+                            onSaveCurrentPage = {
+                                viewModel.closeOfflineReadingScreen()
+                                viewModel.requestSaveOfflinePage()
+                            },
+                            onOpenOfflinePage = { item -> viewModel.openSavedOfflinePage(item) },
+                            onDeleteOfflinePage = { id -> viewModel.deleteOfflinePage(id) },
+                            onClose = { viewModel.closeOfflineReadingScreen() }
                         )
                     }
 
@@ -839,12 +1238,22 @@ class MainActivity : ComponentActivity() {
                                 viewModel.dismissPendingDownload()
                             },
                             onDownload = { editedName ->
-                                viewModel.confirmPendingDownload(editedName)
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Downloading $editedName",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                val needsPostNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                if (needsPostNotifPermission) {
+                                    pendingDownloadConfirmName = editedName
+                                    downloadNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    viewModel.confirmPendingDownload(editedName)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Downloading $editedName",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             },
                             appSecurityEnabled = uiState.appSecurityEnabled,
                             modifier = Modifier.zIndex(10f)
@@ -867,6 +1276,37 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.zIndex(12f)
                         )
                     }
+
+                    if (showQrScanner) {
+                        QrScannerDialog(
+                            onScannedText = { scanned ->
+                                showQrScanner = false
+                                viewModel.submitSearch(scanned)
+                            },
+                            onDismiss = { showQrScanner = false }
+                        )
+                    }
+
+                    if (uiState.showRestoreSessionPrompt) {
+                        AlertDialog(
+                            onDismissRequest = { viewModel.confirmRestoreSession(false) },
+                            title = { Text("Restore previous session?") },
+                            text = {
+                                val count = uiState.pendingRestoreTabsCount
+                                Text("You had $count open web ${if (count == 1) "tab" else "tabs"} from your last session.")
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { viewModel.confirmRestoreSession(true) }) {
+                                    Text("Restore Tabs")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { viewModel.confirmRestoreSession(false) }) {
+                                    Text("Start Clean")
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -875,9 +1315,30 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false)) {
-            viewModel.openDownloadScreen()
+        handleIncomingIntent(intent)
+    }
+
+    private fun enterPictureInPictureManual() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && allowPipForActiveVideo && !isInPictureInPictureMode) {
+            enterPictureInPictureManual()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
     }
 
     override fun onPause() {

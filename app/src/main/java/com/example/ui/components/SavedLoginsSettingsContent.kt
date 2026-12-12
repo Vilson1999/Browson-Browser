@@ -19,16 +19,20 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,10 +40,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,7 +83,10 @@ fun LazyListScope.savedLoginsSettingsItems(
     badgeBgColor: Color,
     accentTint: Color,
     primaryTextColor: Color,
-    secondaryTextColor: Color
+    secondaryTextColor: Color,
+    onRequireAuth: ((() -> Unit) -> Unit)? = null,
+    onExportEncryptedLogins: (() -> Unit)? = null,
+    onImportEncryptedLogins: (() -> Unit)? = null
 ) {
     item {
         Card(
@@ -121,7 +133,9 @@ fun LazyListScope.savedLoginsSettingsItems(
             )
             if (savedLogins.isNotEmpty()) {
                 Button(
-                    onClick = onClearAllLogins,
+                    onClick = {
+                        if (onRequireAuth != null) onRequireAuth(onClearAllLogins) else onClearAllLogins()
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFFE53935).copy(alpha = 0.12f),
                         contentColor = Color(0xFFE53935)
@@ -192,7 +206,8 @@ fun LazyListScope.savedLoginsSettingsItems(
                 badgeBgColor = badgeBgColor,
                 accentTint = accentTint,
                 primaryTextColor = primaryTextColor,
-                secondaryTextColor = secondaryTextColor
+                secondaryTextColor = secondaryTextColor,
+                onRequireAuth = onRequireAuth
             )
         }
     }
@@ -244,6 +259,77 @@ fun LazyListScope.savedLoginsSettingsItems(
             }
         }
     }
+
+    if (onExportEncryptedLogins != null || onImportEncryptedLogins != null) {
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("encrypted_logins_backup_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBgColor),
+                border = BorderStroke(1.dp, cardBorderColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Encrypted Passwords Backup",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor
+                    )
+                    Text(
+                        text = "Export or import saved logins protected with AES-GCM encryption and a passphrase you choose.",
+                        fontSize = 12.sp,
+                        color = secondaryTextColor
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onExportEncryptedLogins != null) {
+                            Button(
+                                onClick = {
+                                    if (onRequireAuth != null) onRequireAuth(onExportEncryptedLogins)
+                                    else onExportEncryptedLogins()
+                                },
+                                enabled = savedLogins.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = accentTint, contentColor = Color.White),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_encrypted_logins_btn")
+                            ) {
+                                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (onImportEncryptedLogins != null) {
+                            OutlinedButton(
+                                onClick = onImportEncryptedLogins,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("import_encrypted_logins_btn")
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Import", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -286,7 +372,8 @@ private fun SavedLoginCardItem(
     badgeBgColor: Color,
     accentTint: Color,
     primaryTextColor: Color,
-    secondaryTextColor: Color
+    secondaryTextColor: Color,
+    onRequireAuth: ((() -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
@@ -345,7 +432,9 @@ private fun SavedLoginCardItem(
                     )
                 }
                 IconButton(
-                    onClick = onDelete,
+                    onClick = {
+                        if (onRequireAuth != null) onRequireAuth(onDelete) else onDelete()
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("delete_saved_login_$index")
@@ -418,7 +507,15 @@ private fun SavedLoginCardItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 IconButton(
-                    onClick = { showPassword = !showPassword },
+                    onClick = {
+                        if (showPassword) {
+                            showPassword = false
+                        } else if (onRequireAuth != null) {
+                            onRequireAuth { showPassword = true }
+                        } else {
+                            showPassword = true
+                        }
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("reveal_saved_login_password_$index")
@@ -432,8 +529,11 @@ private fun SavedLoginCardItem(
                 }
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(entry.password))
-                        Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                        val copyAction = {
+                            clipboard.setText(AnnotatedString(entry.password))
+                            Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                        }
+                        if (onRequireAuth != null) onRequireAuth(copyAction) else copyAction()
                     },
                     modifier = Modifier
                         .size(48.dp)

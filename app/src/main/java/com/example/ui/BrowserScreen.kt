@@ -1,9 +1,11 @@
 package com.example.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -13,21 +15,27 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -63,15 +71,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
@@ -84,6 +97,7 @@ import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -145,17 +159,28 @@ import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.YouTubeAdBlocker
+import com.example.data.CustomSearchEngine
+import com.example.data.ReaderAppearanceSettings
+import com.example.data.SiteRule
+import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
 import com.example.downloads.BrowserDownloadManager
+import com.example.model.ExternalAppLinkMode
 import com.example.model.SavedLoginEntry
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.AutofillLoginBar
+import com.example.ui.components.PerSiteShieldSheet
+import com.example.ui.components.ReaderModeBar
+import com.example.ui.components.ReaderModeJsBuilder
 import com.example.ui.components.SearchSuggestionsDropdown
+import com.example.ui.components.WebPermissionKind
+import com.example.ui.components.WebPermissionPromptDialog
 import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.OfflinePageItem
 import com.example.webview.SiteThemeColorExtractor
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
@@ -173,15 +198,36 @@ private val DEFAULT_VIDEO_POSTER_BITMAP: Bitmap by lazy {
     }
 }
 
-private const val READER_MODE_JS = """
+private data class PendingWebPermissionPrompt(
+    val host: String,
+    val origin: String,
+    val kind: WebPermissionKind,
+    val permissionRequest: PermissionRequest? = null,
+    val geoCallback: GeolocationPermissions.Callback? = null
+)
+
+private const val VIDEO_PLAYBACK_OBSERVER_JS = """
     (function() {
-        var el = document.querySelector('article, main, [role="main"]') || document.body;
-        if (!el) return;
-        var title = document.title || '';
-        var html = '<div style="max-width:680px;margin:24px auto;padding:16px;font-family:Georgia,serif;font-size:18px;line-height:1.65;">' +
-            '<h1 style="font-size:24px;line-height:1.3;margin-bottom:16px;">' + title + '</h1>' + el.innerHTML + '</div>';
-        document.body.innerHTML = html;
-        document.querySelectorAll('nav,aside,footer,script,iframe,ins').forEach(function(n){ n.remove(); });
+        try {
+            if (window.__browsonVideoObserverAttached) return;
+            window.__browsonVideoObserverAttached = true;
+            var notify = function(playing) {
+                try {
+                    if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChanged) {
+                        window.BrowsonVideoBridge.onVideoPlaybackChanged(!!playing);
+                    }
+                } catch (e) {}
+            };
+            document.addEventListener('playing', function(e) {
+                if (e && e.target && e.target.tagName === 'VIDEO') notify(true);
+            }, true);
+            document.addEventListener('pause', function(e) {
+                if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
+            }, true);
+            document.addEventListener('ended', function(e) {
+                if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
+            }, true);
+        } catch (e) {}
     })();
 """
 
@@ -262,7 +308,21 @@ fun BrowserScreen(
     savedLoginsForSite: (String) -> List<SavedLoginEntry> = { emptyList() },
     onLoginCredentialsSubmitted: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
     siteThemeColorBarEnabled: Boolean = true,
-    onSiteThemeColorChange: (Int?) -> Unit = {}
+    onSiteThemeColorChange: (Int?) -> Unit = {},
+    customSearchEngines: List<CustomSearchEngine> = emptyList(),
+    readerSettings: ReaderAppearanceSettings = ReaderAppearanceSettings(),
+    onReaderSettingsChange: (ReaderAppearanceSettings) -> Unit = {},
+    onCloseReaderMode: () -> Unit = {},
+    onOfflinePageSaved: (OfflinePageItem) -> Unit = {},
+    onOpenOfflinePages: () -> Unit = {},
+    siteRulesVersion: Int = 0,
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { _, _ -> },
+    onResetSiteRule: (String) -> Unit = {},
+    onVideoPlaybackChanged: (Boolean) -> Unit = {},
+    onQrScanClick: (() -> Unit)? = null,
+    externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
+    pullToRefreshEnabled: Boolean = true,
+    onEnterPipClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -270,19 +330,32 @@ fun BrowserScreen(
     val appTheme = LocalAppTheme.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
 
-    val latestAdBlock by rememberUpdatedState(adBlockEnabled)
+    var currentDisplayUrl by remember { mutableStateOf(url) }
+    val activeSiteRule = remember(currentDisplayUrl, siteRulesVersion) {
+        SiteSettingsStore.getRule(currentDisplayUrl)
+    }
+    val effectiveDesktopMode = activeSiteRule?.desktopMode ?: desktopMode
+    val effectiveJavaScriptEnabled = activeSiteRule?.javaScriptEnabled ?: javaScriptEnabled
+    val effectiveWebZoomPercent = activeSiteRule?.zoomPercent ?: webZoomPercent
+    val effectiveAdBlockEnabled = activeSiteRule?.adBlockEnabled ?: adBlockEnabled
+
+    val latestAdBlock by rememberUpdatedState(effectiveAdBlockEnabled)
     val latestPopupBlock by rememberUpdatedState(blockerState.popupBlockerEnabled)
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestReaderMode by rememberUpdatedState(readerModeActive)
-    val latestDesktopMode by rememberUpdatedState(desktopMode)
-    val latestWebZoomPercent by rememberUpdatedState(webZoomPercent)
+    val latestReaderSettings by rememberUpdatedState(readerSettings)
+    val latestDesktopMode by rememberUpdatedState(effectiveDesktopMode)
+    val latestWebZoomPercent by rememberUpdatedState(effectiveWebZoomPercent)
     val latestPinchToZoom by rememberUpdatedState(pinchToZoomEnabled)
     val latestHideAddressBarOnScroll by rememberUpdatedState(hideAddressBarOnScroll)
     val latestHideToolbarOnScroll by rememberUpdatedState(hideToolbarOnScroll)
     val latestBarsVisible by rememberUpdatedState(areBarsVisible)
+    val latestOnVideoPlaybackChanged by rememberUpdatedState(onVideoPlaybackChanged)
+    val latestOnOfflinePageSaved by rememberUpdatedState(onOfflinePageSaved)
+    val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
 
     val ownedPool = remember { if (tabWebViewPool == null) TabWebViewPool() else null }
     val pool = tabWebViewPool ?: ownedPool!!
@@ -291,7 +364,6 @@ fun BrowserScreen(
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var webViewRecreateKey by remember { mutableIntStateOf(0) }
     var pageTitle by remember { mutableStateOf(url) }
-    var currentDisplayUrl by remember { mutableStateOf(url) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
     var hasPageCommitted by remember { mutableStateOf(false) }
@@ -338,12 +410,91 @@ fun BrowserScreen(
     val latestSavedLoginsForSite by rememberUpdatedState(savedLoginsForSite)
     val latestOnLoginCredentialsSubmitted by rememberUpdatedState(onLoginCredentialsSubmitted)
     val latestOnSiteThemeColorChange by rememberUpdatedState(onSiteThemeColorChange)
+    val latestExternalAppLinkMode by rememberUpdatedState(externalAppLinkMode)
+    val latestPullToRefreshEnabled by rememberUpdatedState(pullToRefreshEnabled)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
     var longPressTarget by remember { mutableStateOf<WebLongPressTarget?>(null) }
+    var pendingExternalAppPrompt by remember { mutableStateOf<Pair<String, Intent>?>(null) }
+    var pullRefreshOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isPullRefreshing by remember { mutableStateOf(false) }
     var autofillSuggestions by remember(effectiveTabKey) { mutableStateOf<List<SavedLoginEntry>>(emptyList()) }
     var autofillBarDismissed by remember(effectiveTabKey) { mutableStateOf(false) }
+
+    var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingPermissionPrompt by remember { mutableStateOf<PendingWebPermissionPrompt?>(null) }
+    var pendingRuntimePermissionPrompt by remember { mutableStateOf<PendingWebPermissionPrompt?>(null) }
+
+    val singleFileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val cb = pendingFilePathCallback
+        pendingFilePathCallback = null
+        cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+    }
+    val multiFileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val cb = pendingFilePathCallback
+        pendingFilePathCallback = null
+        cb?.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+    val webRuntimePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val prompt = pendingRuntimePermissionPrompt
+        pendingRuntimePermissionPrompt = null
+        if (prompt != null) {
+            prompt.permissionRequest?.let { req ->
+                val allOk = grants.values.all { it }
+                if (allOk) {
+                    runCatching { req.grant(req.resources) }
+                } else {
+                    runCatching { req.deny() }
+                }
+            }
+            prompt.geoCallback?.let { cb ->
+                val locGranted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                cb.invoke(prompt.origin, locGranted, false)
+            }
+        }
+    }
+
+    fun fulfillWebPermissionPrompt(prompt: PendingWebPermissionPrompt, persistAllow: Boolean) {
+        if (persistAllow) {
+            latestOnUpdateSiteRule(prompt.host) { rule ->
+                when (prompt.kind) {
+                    WebPermissionKind.CAMERA -> rule.copy(cameraAllowed = true)
+                    WebPermissionKind.MICROPHONE -> rule.copy(micAllowed = true)
+                    WebPermissionKind.CAMERA_AND_MICROPHONE -> rule.copy(cameraAllowed = true, micAllowed = true)
+                    WebPermissionKind.LOCATION -> rule.copy(locationAllowed = true)
+                }
+            }
+        }
+        val requiredAndroidPerms = buildList {
+            when (prompt.kind) {
+                WebPermissionKind.CAMERA -> add(Manifest.permission.CAMERA)
+                WebPermissionKind.MICROPHONE -> add(Manifest.permission.RECORD_AUDIO)
+                WebPermissionKind.CAMERA_AND_MICROPHONE -> {
+                    add(Manifest.permission.CAMERA)
+                    add(Manifest.permission.RECORD_AUDIO)
+                }
+                WebPermissionKind.LOCATION -> add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+        }
+        val missing = requiredAndroidPerms.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            prompt.permissionRequest?.let { req -> runCatching { req.grant(req.resources) } }
+            prompt.geoCallback?.invoke(prompt.origin, true, false)
+        } else {
+            pendingRuntimePermissionPrompt = prompt
+            webRuntimePermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
 
     val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
         appTheme.background.toArgb()
@@ -351,23 +502,27 @@ fun BrowserScreen(
         android.graphics.Color.WHITE
     }
 
+    val isLocalOfflineArchive = currentDisplayUrl.startsWith("file://", ignoreCase = true) &&
+        currentDisplayUrl.contains("/offline_pages/")
+
     val runtimeConfig = WebViewRuntimeConfig(
-        isDesktopSite = desktopMode,
+        isDesktopSite = effectiveDesktopMode,
         isDarkWeb = forceDarkWeb,
         textZoomPercent = textZoomPercent,
-        javaScriptEnabled = javaScriptEnabled,
+        javaScriptEnabled = effectiveJavaScriptEnabled,
         acceptCookies = true,
         blockThirdPartyCookies = blockThirdPartyCookies,
         safeBrowsingEnabled = safeBrowsingEnabled,
         isIncognito = isIncognitoMode,
         forceEnableZoom = pinchToZoomEnabled,
-        webZoomPercent = webZoomPercent,
+        webZoomPercent = effectiveWebZoomPercent,
         httpsOnlyMode = httpsOnlyMode,
-        allowFileAccess = false
+        allowFileAccess = isLocalOfflineArchive
     )
-    val shouldBlockPopups = adBlockEnabled || blockerState.popupBlockerEnabled
+    val shouldBlockPopups = effectiveAdBlockEnabled || blockerState.popupBlockerEnabled
     val latestShouldBlockPopups by rememberUpdatedState(shouldBlockPopups)
     val isVideoFullscreenActive = customFullscreenView != null || domVideoFullscreen
+    val latestIsVideoFullscreen by rememberUpdatedState(isVideoFullscreenActive)
     val effectiveFullscreen = isFullscreen || isVideoFullscreenActive
     val activeSiteColorArgb = if (siteThemeColorBarEnabled && !isVideoFullscreenActive) {
         SiteThemeColorExtractor.resolveEffectiveBarColor(
@@ -465,7 +620,10 @@ fun BrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             isWebViewDestroyed = true
+            pendingFilePathCallback?.onReceiveValue(null)
+            pendingFilePathCallback = null
             latestOnVideoFullscreenChange(false)
+            latestOnVideoPlaybackChanged(false)
             latestOnSiteThemeColorChange(null)
             if (ownedPool != null) {
                 ownedPool.destroyAll()
@@ -563,13 +721,13 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(desktopMode) {
+    LaunchedEffect(effectiveDesktopMode) {
         val session = activeSession?.takeIf { !it.isDestroyed } ?: return@LaunchedEffect
         val wv = webViewInstance
-        if (session.lastDesktopMode != desktopMode) {
-            session.lastDesktopMode = desktopMode
+        if (session.lastDesktopMode != effectiveDesktopMode) {
+            session.lastDesktopMode = effectiveDesktopMode
             if (wv != null && currentDisplayUrl.isNotBlank()) {
-                val rewritten = if (desktopMode) {
+                val rewritten = if (effectiveDesktopMode) {
                     SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(currentDisplayUrl)
                 } else {
                     null
@@ -603,9 +761,44 @@ fun BrowserScreen(
                 "print" -> wv?.let { view ->
                     SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
                 }
+                "save_offline" -> if (wv != null && !currentDisplayUrl.startsWith("file://", ignoreCase = true)) {
+                    SystemWebViewEngine.saveOfflineArchive(
+                        context = context,
+                        webView = wv,
+                        title = pageTitle,
+                        url = currentDisplayUrl
+                    ) { saved ->
+                        if (saved != null) {
+                            latestOnOfflinePageSaved(saved)
+                            Toast.makeText(context, "Saved for offline reading", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Unable to save page offline", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    Toast.makeText(context, "Open an online page to save offline", Toast.LENGTH_SHORT).show()
+                }
+                "scroll_to_top" -> {
+                    wv?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
+                    wv?.scrollTo(0, 0)
+                    onBarsVisibilityChange(true)
+                }
+                "media_toggle_play" -> {
+                    wv?.evaluateJavascript(
+                        "(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}})()",
+                        null
+                    )
+                }
+                "pip" -> onEnterPipClick?.invoke()
             }
         }
         onWebCommandHandled()
+    }
+
+    LaunchedEffect(isLoading) {
+        if (!isLoading) {
+            isPullRefreshing = false
+        }
     }
 
     LaunchedEffect(findInPageRequested) {
@@ -622,11 +815,11 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(webZoomPercent, pinchToZoomEnabled) {
+    LaunchedEffect(effectiveWebZoomPercent, pinchToZoomEnabled) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
         runCatching {
             wv.evaluateJavascript(
-                SystemWebViewEngine.buildWebZoomJs(webZoomPercent, pinchToZoomEnabled),
+                SystemWebViewEngine.buildWebZoomJs(effectiveWebZoomPercent, pinchToZoomEnabled),
                 null
             )
         }
@@ -635,21 +828,20 @@ fun BrowserScreen(
     LaunchedEffect(clearCacheTrigger) {
         if (clearCacheTrigger > 0) {
             runCatching {
+                pool.clearAllHistoryAndCache(context)
                 if (activeSession?.isDestroyed != true) {
                     webViewInstance?.clearCache(true)
                     webViewInstance?.clearHistory()
                 }
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
             }
         }
     }
 
-    LaunchedEffect(readerModeActive) {
+    LaunchedEffect(readerModeActive, readerSettings) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
         if (readerModeActive) {
             wasReaderApplied = true
-            runCatching { wv?.evaluateJavascript(READER_MODE_JS, null) }
+            runCatching { wv?.evaluateJavascript(ReaderModeJsBuilder.buildApplyReaderJs(readerSettings), null) }
         } else if (wasReaderApplied) {
             wasReaderApplied = false
             runCatching { wv?.reload() }
@@ -728,6 +920,11 @@ fun BrowserScreen(
         !hasSiteBarColor -> appTheme.topBarBorder
         isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
         else -> Color.White.copy(alpha = 0.18f)
+    }
+    val loadingBarColor = if (hasSiteBarColor) {
+        Color(SiteThemeColorExtractor.resolveOppositeProgressColor(barBg.toArgb()))
+    } else {
+        appTheme.primary
     }
     val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
 
@@ -832,7 +1029,8 @@ fun BrowserScreen(
                                 val resolved = SystemWebViewEngine.formatAddressOrSearch(
                                     input = target,
                                     engineName = defaultSearchEngine,
-                                    httpsOnly = latestHttpsOnly
+                                    httpsOnly = latestHttpsOnly,
+                                    customEngines = customSearchEngines
                                 )
                                 navigateWebViewSafely(resolved, webViewInstance)
                             }
@@ -983,6 +1181,74 @@ fun BrowserScreen(
                                 modifier = Modifier.testTag("menu_option_zoom")
                             )
                             DropdownMenuItem(
+                                text = { Text("Save Page Offline", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = "Save Page Offline", tint = Color(0xFF0D9488), modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    val wv = webViewInstance
+                                    if (wv != null && !currentDisplayUrl.startsWith("file://", ignoreCase = true)) {
+                                        SystemWebViewEngine.saveOfflineArchive(
+                                            context = context,
+                                            webView = wv,
+                                            title = pageTitle,
+                                            url = currentDisplayUrl
+                                        ) { saved ->
+                                            if (saved != null) {
+                                                latestOnOfflinePageSaved(saved)
+                                                Toast.makeText(context, "Saved for offline reading", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, "Unable to save page offline", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Open an online page to save offline", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("menu_option_save_offline")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Reading List", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Reading List", tint = Color(0xFF7C3AED), modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenOfflinePages()
+                                },
+                                modifier = Modifier.testTag("menu_option_reading_list")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Back to Top", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Filled.ArrowUpward, contentDescription = "Back to Top", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    webViewInstance?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
+                                    webViewInstance?.scrollTo(0, 0)
+                                    onBarsVisibilityChange(true)
+                                },
+                                modifier = Modifier.testTag("menu_option_scroll_top")
+                            )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && onEnterPipClick != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Picture-in-Picture", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "Picture-in-Picture", tint = Color(0xFFE11D48), modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onEnterPipClick()
+                                    },
+                                    modifier = Modifier.testTag("menu_option_pip")
+                                )
+                            }
+                            if (onQrScanClick != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Scan QR Code", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR Code", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onQrScanClick()
+                                    },
+                                    modifier = Modifier.testTag("menu_option_scan_qr")
+                                )
+                            }
+                            DropdownMenuItem(
                                 text = { Text("Copy Link", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1125,11 +1391,12 @@ fun BrowserScreen(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp)
+                        .height(3.dp)
                         .align(Alignment.TopCenter)
                         .offset { IntOffset(0, webViewTopOffsetPx) }
-                        .zIndex(5f),
-                    color = barAccentColor,
+                        .zIndex(5f)
+                        .testTag("browser_loading_progress_bar"),
+                    color = loadingBarColor,
                     trackColor = barBg
                 )
             }
@@ -1227,15 +1494,35 @@ fun BrowserScreen(
                             "BrowsonFsBridge"
                         )
 
+                        runCatching { removeJavascriptInterface("BrowsonVideoBridge") }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onVideoPlaybackChanged(playing: Boolean) {
+                                    post {
+                                        if (!session.isDestroyed && !isWebViewDestroyed &&
+                                            latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                        ) {
+                                            latestOnVideoPlaybackChanged(playing)
+                                        }
+                                    }
+                                }
+                            },
+                            "BrowsonVideoBridge"
+                        )
+
                         var accumulatedScrollDy = 0
                         var lastBarToggleTimeMs = 0L
                         var lastLayoutResizeTimeMs = 0L
                         var lastTouchCssX = 0f
                         var lastTouchCssY = 0f
+                        var pullStartY = 0f
+                        var isPullTracking = false
                         val hideThresholdPx = (48f * resources.displayMetrics.density).toInt().coerceAtLeast(72)
                         val showThresholdPx = (36f * resources.displayMetrics.density).toInt().coerceAtLeast(56)
                         val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
                         val minScrollYToHidePx = (64f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+                        val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
 
                         addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                             if (bottom - top != oldBottom - oldTop) {
@@ -1244,13 +1531,56 @@ fun BrowserScreen(
                         }
 
                         setOnTouchListener { v, event ->
-                            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
-                                event.actionMasked == MotionEvent.ACTION_POINTER_DOWN ||
-                                event.actionMasked == MotionEvent.ACTION_MOVE
-                            ) {
-                                val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
-                                lastTouchCssX = event.x / d
-                                lastTouchCssY = event.y / d
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> {
+                                    val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                                    lastTouchCssX = event.x / d
+                                    lastTouchCssY = event.y / d
+                                    if (latestPullToRefreshEnabled && v.scrollY <= 4 &&
+                                        !latestIsVideoFullscreen && !latestIsEditingUrl
+                                    ) {
+                                        pullStartY = event.y
+                                        isPullTracking = true
+                                    } else {
+                                        isPullTracking = false
+                                    }
+                                    pullRefreshOffsetPx = 0f
+                                }
+                                MotionEvent.ACTION_POINTER_DOWN -> {
+                                    val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                                    lastTouchCssX = event.x / d
+                                    lastTouchCssY = event.y / d
+                                    isPullTracking = false
+                                    pullRefreshOffsetPx = 0f
+                                }
+                                MotionEvent.ACTION_MOVE -> {
+                                    val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                                    lastTouchCssX = event.x / d
+                                    lastTouchCssY = event.y / d
+                                    if (isPullTracking) {
+                                        if (v.scrollY > 4 || !latestPullToRefreshEnabled) {
+                                            isPullTracking = false
+                                            pullRefreshOffsetPx = 0f
+                                        } else {
+                                            val dy = event.y - pullStartY
+                                            pullRefreshOffsetPx = if (dy > 18f) {
+                                                ((dy - 18f) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
+                                            } else {
+                                                0f
+                                            }
+                                        }
+                                    }
+                                }
+                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                    if (isPullTracking && pullRefreshOffsetPx >= pullTriggerPx &&
+                                        event.actionMasked == MotionEvent.ACTION_UP
+                                    ) {
+                                        isPullRefreshing = true
+                                        (v as? WebView)?.reload()
+                                    }
+                                    isPullTracking = false
+                                    pullRefreshOffsetPx = 0f
+                                }
                             }
                             false
                         }
@@ -1408,18 +1738,23 @@ fun BrowserScreen(
                                         }
                                         return false
                                     }
+                                    val siteAdBlockOverride = SiteSettingsStore.getRule(currentPageUrl)?.adBlockEnabled
+                                    val blockAdsHere = siteAdBlockOverride ?: latestAdBlock
                                     ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)?.let { decision ->
-                                        onAdBlocked()
-                                        if (decision.category == BlockerCategory.MALWARE) {
-                                            view?.post {
-                                                blockedSecurityTarget = reqUrl to decision
-                                                isLoading = false
-                                                hasPageCommitted = true
+                                        val isSecurityBlock = decision.category == BlockerCategory.MALWARE
+                                        if (isSecurityBlock || blockAdsHere) {
+                                            onAdBlocked()
+                                            if (isSecurityBlock) {
+                                                view?.post {
+                                                    blockedSecurityTarget = reqUrl to decision
+                                                    isLoading = false
+                                                    hasPageCommitted = true
+                                                }
                                             }
+                                            return true
                                         }
-                                        return true
                                     }
-                                    if (latestAdBlock && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
+                                    if (blockAdsHere && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
                                         ContentBlockerEngine.recordFallbackAdBlocked(
                                             host = host.orEmpty(),
                                             pageHost = pageHostHolder.get().orEmpty(),
@@ -1455,8 +1790,32 @@ fun BrowserScreen(
                                         val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
-                                        if (intent.resolveActivity(ctx.packageManager) != null) {
-                                            ctx.startActivity(intent)
+                                        val resolved = intent.resolveActivity(ctx.packageManager)
+                                        if (resolved != null && resolved.packageName != ctx.packageName) {
+                                            when (latestExternalAppLinkMode) {
+                                                ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                                                ExternalAppLinkMode.BROWSER_ONLY -> {
+                                                    val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                                    if (!fallbackUrl.isNullOrBlank() &&
+                                                        (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                                                    ) {
+                                                        view?.loadUrl(fallbackUrl)
+                                                    } else {
+                                                        view?.post {
+                                                            Toast.makeText(ctx, "Blocked external app launch", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                }
+                                                ExternalAppLinkMode.ASK -> {
+                                                    val appLabel = runCatching {
+                                                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                                        ctx.packageManager.getApplicationLabel(ai).toString()
+                                                    }.getOrDefault(resolved.packageName)
+                                                    view?.post {
+                                                        pendingExternalAppPrompt = appLabel to intent
+                                                    }
+                                                }
+                                            }
                                             true
                                         } else {
                                             val fallbackUrl = intent.getStringExtra("browser_fallback_url")
@@ -1475,8 +1834,23 @@ fun BrowserScreen(
                                     val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
-                                    if (intent.resolveActivity(ctx.packageManager) != null) {
-                                        ctx.startActivity(intent)
+                                    val resolved = intent.resolveActivity(ctx.packageManager)
+                                    if (resolved != null && resolved.packageName != ctx.packageName) {
+                                        when (latestExternalAppLinkMode) {
+                                            ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                                            ExternalAppLinkMode.BROWSER_ONLY -> view?.post {
+                                                Toast.makeText(ctx, "Blocked external app launch", Toast.LENGTH_SHORT).show()
+                                            }
+                                            ExternalAppLinkMode.ASK -> {
+                                                val appLabel = runCatching {
+                                                    val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                                    ctx.packageManager.getApplicationLabel(ai).toString()
+                                                }.getOrDefault(resolved.packageName)
+                                                view?.post {
+                                                    pendingExternalAppPrompt = appLabel to intent
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 return true
@@ -1515,22 +1889,23 @@ fun BrowserScreen(
                                 }
 
                                 val inferredType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: latestAdBlock
 
-                                ContentBlockerEngine.shouldInterceptWebResource(request, effectivePageUrl, inferredType)?.let { blocked ->
-                                    onAdBlocked()
-                                    return blocked
-                                }
+                                if (blockAdsHere) {
+                                    ContentBlockerEngine.shouldInterceptWebResource(request, effectivePageUrl, inferredType)?.let { blocked ->
+                                        onAdBlocked()
+                                        return blocked
+                                    }
 
-                                if (latestAdBlock &&
-                                    WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)
-                                ) {
-                                    ContentBlockerEngine.recordFallbackAdBlocked(
-                                        host = host.orEmpty(),
-                                        pageHost = pageHost.orEmpty(),
-                                        rule = "WebViewAdBlocker"
-                                    )
-                                    onAdBlocked()
-                                    return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                    if (WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
+                                        ContentBlockerEngine.recordFallbackAdBlocked(
+                                            host = host.orEmpty(),
+                                            pageHost = pageHost.orEmpty(),
+                                            rule = "WebViewAdBlocker"
+                                        )
+                                        onAdBlocked()
+                                        return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                    }
                                 }
 
                                 val provider = latestDnsProvider
@@ -1574,6 +1949,23 @@ fun BrowserScreen(
                                                 )
                                                 onDnsBlocked()
                                                 return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                            }
+                                        } else if (provider == DnsProvider.QUAD9 || customDns != null) {
+                                            val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 100L)
+                                            if (brief != null) {
+                                                if (lastReportedHost.get() == null) {
+                                                    lastReportedHost.set(host)
+                                                    onHostResolved(host, brief.ips.firstOrNull(), brief.latencyMs)
+                                                }
+                                                if (brief.isBlocked) {
+                                                    ContentBlockerEngine.recordDnsBlockedEvent(
+                                                        host = host,
+                                                        pageHost = pageHost.orEmpty(),
+                                                        providerLabel = customDns?.name ?: provider.label
+                                                    )
+                                                    onDnsBlocked()
+                                                    return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                                }
                                             }
                                         } else {
                                             WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
@@ -1731,17 +2123,21 @@ fun BrowserScreen(
                                             view?.evaluateJavascript(ytAdJs, null)
                                         }
                                     } else {
-                                        if (latestAdBlock && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
+                                        val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
+                                        if (blockAdsHere && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
                                             view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
                                         }
-                                        ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
-                                            view?.evaluateJavascript(cosmeticJs, null)
+                                        if (blockAdsHere) {
+                                            ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
+                                                view?.evaluateJavascript(cosmeticJs, null)
+                                            }
                                         }
                                     }
                                     SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                         view?.evaluateJavascript(ytJs, null)
                                     }
                                     view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                                    view?.evaluateJavascript(VIDEO_PLAYBACK_OBSERVER_JS, null)
                                     view?.evaluateJavascript(
                                         SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
                                         null
@@ -1888,24 +2284,28 @@ fun BrowserScreen(
                                             view?.evaluateJavascript(ytAdJs, null)
                                         }
                                     } else {
-                                        if (latestAdBlock && !isPureBenchmark) {
+                                        val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
+                                        if (blockAdsHere && !isPureBenchmark) {
                                             view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
                                         }
-                                        ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
-                                            view?.evaluateJavascript(cosmeticJs, null)
+                                        if (blockAdsHere) {
+                                            ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
+                                                view?.evaluateJavascript(cosmeticJs, null)
+                                            }
                                         }
                                     }
                                     SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                         view?.evaluateJavascript(ytJs, null)
                                     }
                                     view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                                    view?.evaluateJavascript(VIDEO_PLAYBACK_OBSERVER_JS, null)
                                     if (latestForceDark && !SystemWebViewEngine.supportsNativeForceDark()) {
                                         view?.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(true), null)
                                     } else {
                                         view?.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(false), null)
                                     }
                                     if (latestReaderMode) {
-                                        view?.evaluateJavascript(READER_MODE_JS, null)
+                                        view?.evaluateJavascript(ReaderModeJsBuilder.buildApplyReaderJs(latestReaderSettings), null)
                                     }
                                     view?.evaluateJavascript(
                                         SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
@@ -2061,6 +2461,8 @@ fun BrowserScreen(
                             override fun onPermissionRequest(request: PermissionRequest?) {
                                 if (request == null) return
                                 val originScheme = request.origin?.scheme?.lowercase().orEmpty()
+                                val reqOrigin = request.origin?.toString().orEmpty()
+                                val reqHost = SiteSettingsStore.normalizeHost(reqOrigin.ifBlank { pageUrlHolder.get() })
                                 val safeProtectedResources = if (originScheme == "https") {
                                     request.resources.filter { res ->
                                         res == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ||
@@ -2071,9 +2473,95 @@ fun BrowserScreen(
                                 }
                                 if (safeProtectedResources.isNotEmpty() && safeProtectedResources.size == request.resources.size) {
                                     runCatching { request.grant(safeProtectedResources.toTypedArray()) }
-                                } else {
-                                    runCatching { request.deny() }
+                                    return
                                 }
+
+                                val wantsCam = PermissionRequest.RESOURCE_VIDEO_CAPTURE in request.resources
+                                val wantsMic = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+                                if (!wantsCam && !wantsMic) {
+                                    runCatching { request.deny() }
+                                    return
+                                }
+                                if (isIncognitoMode && SiteSettingsStore.getRule(reqHost) == null) {
+                                    // Always prompt in incognito rather than persisting defaults
+                                }
+                                val kind = when {
+                                    wantsCam && wantsMic -> WebPermissionKind.CAMERA_AND_MICROPHONE
+                                    wantsCam -> WebPermissionKind.CAMERA
+                                    else -> WebPermissionKind.MICROPHONE
+                                }
+                                val rule = SiteSettingsStore.getRule(reqHost)
+                                val camSaved = rule?.cameraAllowed
+                                val micSaved = rule?.micAllowed
+                                val explicitlyBlocked = (wantsCam && camSaved == false) || (wantsMic && micSaved == false)
+                                val explicitlyAllowed = (!wantsCam || camSaved == true) && (!wantsMic || micSaved == true)
+                                val prompt = PendingWebPermissionPrompt(
+                                    host = reqHost,
+                                    origin = reqOrigin,
+                                    kind = kind,
+                                    permissionRequest = request
+                                )
+                                post {
+                                    when {
+                                        explicitlyBlocked -> runCatching { request.deny() }
+                                        explicitlyAllowed -> fulfillWebPermissionPrompt(prompt, persistAllow = false)
+                                        else -> pendingPermissionPrompt = prompt
+                                    }
+                                }
+                            }
+
+                            override fun onGeolocationPermissionsShowPrompt(
+                                origin: String?,
+                                callback: GeolocationPermissions.Callback?
+                            ) {
+                                if (callback == null || origin.isNullOrBlank()) {
+                                    callback?.invoke(origin, false, false)
+                                    return
+                                }
+                                val reqHost = SiteSettingsStore.normalizeHost(origin.ifBlank { pageUrlHolder.get() })
+                                val saved = SiteSettingsStore.getRule(reqHost)?.locationAllowed
+                                val prompt = PendingWebPermissionPrompt(
+                                    host = reqHost,
+                                    origin = origin,
+                                    kind = WebPermissionKind.LOCATION,
+                                    geoCallback = callback
+                                )
+                                post {
+                                    when (saved) {
+                                        false -> callback.invoke(origin, false, false)
+                                        true -> fulfillWebPermissionPrompt(prompt, persistAllow = false)
+                                        null -> pendingPermissionPrompt = prompt
+                                    }
+                                }
+                            }
+
+                            override fun onShowFileChooser(
+                                webView: WebView?,
+                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                fileChooserParams: FileChooserParams?
+                            ): Boolean {
+                                if (filePathCallback == null) return false
+                                pendingFilePathCallback?.onReceiveValue(null)
+                                pendingFilePathCallback = filePathCallback
+                                val acceptTypes = fileChooserParams?.acceptTypes
+                                    ?.mapNotNull { t -> t?.trim()?.takeIf { it.contains('/') } }
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?.toTypedArray()
+                                    ?: arrayOf("*/*")
+                                val isMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                val launched = runCatching {
+                                    if (isMultiple) {
+                                        multiFileChooserLauncher.launch(acceptTypes)
+                                    } else {
+                                        singleFileChooserLauncher.launch(acceptTypes)
+                                    }
+                                    true
+                                }.getOrElse {
+                                    pendingFilePathCallback?.onReceiveValue(null)
+                                    pendingFilePathCallback = null
+                                    false
+                                }
+                                return launched
                             }
 
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -2290,6 +2778,48 @@ fun BrowserScreen(
             )
             }
 
+            if (pullRefreshOffsetPx > 12f || isPullRefreshing) {
+                Surface(
+                    shape = CircleShape,
+                    color = appTheme.cardBg,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, appTheme.cardBorder),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .testTag("webview_pull_refresh_indicator")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isPullRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = appTheme.primary
+                            )
+                            Text("Refreshing...", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
+                        } else {
+                            val ready = pullRefreshOffsetPx >= (88f * density.density).coerceAtLeast(132f)
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Pull to refresh",
+                                tint = if (ready) appTheme.primary else appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (ready) "Release to refresh" else "Pull to refresh",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (ready) appTheme.primary else appTheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
 
             blockedSecurityTarget?.let { (unsafeUrl, decision) ->
                 Surface(
@@ -2430,6 +2960,22 @@ fun BrowserScreen(
                 )
             }
 
+            if (readerModeActive &&
+                !effectiveFullscreen &&
+                pageError == null &&
+                blockedSecurityTarget == null
+            ) {
+                ReaderModeBar(
+                    settings = readerSettings,
+                    onUpdateSettings = onReaderSettingsChange,
+                    onCloseReader = onCloseReaderMode,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (autofillSuggestions.isNotEmpty() && !autofillBarDismissed) 68.dp else 8.dp)
+                        .zIndex(7f)
+                )
+            }
+
             if (!isIncognitoMode &&
                 !autofillBarDismissed &&
                 autofillSuggestions.isNotEmpty() &&
@@ -2476,7 +3022,8 @@ fun BrowserScreen(
                         val resolved = SystemWebViewEngine.formatAddressOrSearch(
                             input = target,
                             engineName = defaultSearchEngine,
-                            httpsOnly = latestHttpsOnly
+                            httpsOnly = latestHttpsOnly,
+                            customEngines = customSearchEngines
                         )
                         navigateWebViewSafely(resolved, webViewInstance)
                     }
@@ -2494,97 +3041,102 @@ fun BrowserScreen(
     }
 
     if (showProtectionDialog) {
-        val activeDnsTitle = activeCustomDns?.name ?: dnsProvider.label
-        val dnsProtocolLabel = when {
-            activeCustomDns != null -> activeCustomDns.summary
-            else -> dnsProvider.summary
-        }
-        AlertDialog(
-            onDismissRequest = { showProtectionDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF10B981))
-                    Text("WebView Protection & DNS", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        val shieldHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
+            .ifBlank { extractDomain(currentDisplayUrl) }
+        PerSiteShieldSheet(
+            currentUrl = currentDisplayUrl,
+            host = shieldHost,
+            isHttps = currentDisplayUrl.startsWith("https://", ignoreCase = true),
+            isIncognito = isIncognitoMode,
+            siteRule = activeSiteRule,
+            globalAdBlockEnabled = adBlockEnabled,
+            globalJavaScriptEnabled = javaScriptEnabled,
+            globalDesktopMode = desktopMode,
+            globalZoomPercent = webZoomPercent,
+            adsBlockedCount = adsBlockedCount,
+            dnsBlockedCount = dnsBlockedCount,
+            blockerAdsCount = blockerState.blockedAdsCount,
+            blockerTrackersCount = blockerState.blockedTrackersCount,
+            blockerMalwareCount = blockerState.blockedMalwareCount,
+            dnsProvider = dnsProvider,
+            customDnsServers = customDnsServers,
+            activeCustomDns = activeCustomDns,
+            lastResolvedHost = lastResolvedHost,
+            lastResolvedIp = lastResolvedIp,
+            lastDnsLatencyMs = lastDnsLatencyMs,
+            onToggleGlobalAdBlock = onToggleAdBlock,
+            onUpdateSiteRule = { transform ->
+                if (shieldHost.isNotBlank()) {
+                    onUpdateSiteRule(shieldHost, transform)
                 }
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (currentDisplayUrl.startsWith("https://")) "Encrypted HTTPS • ${extractDomain(currentDisplayUrl)}"
-                        else "Not Encrypted (HTTP) • ${extractDomain(currentDisplayUrl)}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (currentDisplayUrl.startsWith("https://")) Color(0xFF10B981) else Color(0xFFD97706)
-                    )
-                    Text(
-                        text = "Blocked: Ads ${blockerState.blockedAdsCount} • Trackers ${blockerState.blockedTrackersCount} • Security ${blockerState.blockedMalwareCount} • Pop-ups ${blockerState.blockedPopupsCount}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Ad Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${blockerState.adsRulesCount} rules (${blockerState.adBlockerMode.label})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            onResetSiteRule = {
+                if (shieldHost.isNotBlank()) {
+                    onResetSiteRule(shieldHost)
+                    webViewInstance?.reload()
+                }
+            },
+            onClearSiteData = {
+                runCatching {
+                    val uri = Uri.parse(currentDisplayUrl)
+                    val origin = "${uri.scheme ?: "https"}://${uri.host ?: shieldHost}"
+                    WebStorage.getInstance().deleteOrigin(origin)
+                    val cm = CookieManager.getInstance()
+                    val existing = cm.getCookie(currentDisplayUrl).orEmpty()
+                    existing.split(';').forEach { pair ->
+                        val cookieName = pair.substringBefore('=').trim()
+                        if (cookieName.isNotEmpty()) {
+                            cm.setCookie(origin, "$cookieName=; Max-Age=0; path=/")
                         }
-                        Switch(checked = adBlockEnabled, onCheckedChange = onToggleAdBlock)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Tracker Blocker", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${blockerState.trackerRulesCount} tracker rules", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = blockerState.trackerBlockerEnabled,
-                            onCheckedChange = { ContentBlockerEngine.setTrackerBlockerEnabled(it) }
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Malware & Security", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${blockerState.malwareRulesCount} security rules", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = blockerState.malwareBlockerEnabled,
-                            onCheckedChange = { ContentBlockerEngine.setMalwareBlockerEnabled(it) }
-                        )
-                    }
-                    HorizontalDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.Dns, contentDescription = null, tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                        Text("WebView DNS ($activeDnsTitle)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        text = "$dnsProtocolLabel • DNS sinkholed: $dnsBlockedCount",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(DnsProvider.CLOUDFLARE, DnsProvider.GOOGLE, DnsProvider.QUAD9).forEach { provider ->
-                            FilterChip(
-                                selected = activeCustomDns == null && dnsProvider == provider,
-                                onClick = {
-                                    onDnsProviderChange(provider)
-                                    webViewInstance?.reload()
-                                },
-                                label = { Text(provider.label, fontSize = 11.sp) }
-                            )
+                    cm.flush()
+                }
+                Toast.makeText(context, "Cleared site data for $shieldHost", Toast.LENGTH_SHORT).show()
+                showProtectionDialog = false
+                webViewInstance?.reload()
+            },
+            onDnsProviderChange = {
+                onDnsProviderChange(it)
+                webViewInstance?.reload()
+            },
+            onSelectCustomDns = {
+                onSelectCustomDns(it)
+                webViewInstance?.reload()
+            },
+            onOpenPrivacyDashboard = {
+                showProtectionDialog = false
+                onOpenPrivacyDashboard()
+            },
+            onDismiss = { showProtectionDialog = false }
+        )
+    }
+
+    pendingPermissionPrompt?.let { prompt ->
+        WebPermissionPromptDialog(
+            host = prompt.host,
+            kind = prompt.kind,
+            onAllowAlwaysForSite = {
+                pendingPermissionPrompt = null
+                fulfillWebPermissionPrompt(prompt, persistAllow = !isIncognitoMode)
+            },
+            onAllowOnce = {
+                pendingPermissionPrompt = null
+                fulfillWebPermissionPrompt(prompt, persistAllow = false)
+            },
+            onDeny = {
+                pendingPermissionPrompt = null
+                if (!isIncognitoMode) {
+                    latestOnUpdateSiteRule(prompt.host) { rule ->
+                        when (prompt.kind) {
+                            WebPermissionKind.CAMERA -> rule.copy(cameraAllowed = false)
+                            WebPermissionKind.MICROPHONE -> rule.copy(micAllowed = false)
+                            WebPermissionKind.CAMERA_AND_MICROPHONE -> rule.copy(cameraAllowed = false, micAllowed = false)
+                            WebPermissionKind.LOCATION -> rule.copy(locationAllowed = false)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showProtectionDialog = false }) { Text("Done") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showProtectionDialog = false
-                        onOpenPrivacyDashboard()
-                    },
-                    modifier = Modifier.testTag("dialog_open_privacy_dashboard")
-                ) {
-                    Text("Privacy Dashboard")
-                }
+                prompt.permissionRequest?.let { runCatching { it.deny() } }
+                prompt.geoCallback?.invoke(prompt.origin, false, false)
             }
         )
     }
@@ -2643,6 +3195,38 @@ fun BrowserScreen(
                         latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
                         Toast.makeText(context, "Downloading $guessedName", Toast.LENGTH_SHORT).show()
                     }
+                }
+            }
+        )
+    }
+
+    pendingExternalAppPrompt?.let { (appName, externalIntent) ->
+        AlertDialog(
+            onDismissRequest = { pendingExternalAppPrompt = null },
+            modifier = Modifier.testTag("external_app_confirm_dialog"),
+            title = { Text("Open in External App?") },
+            text = {
+                Text("This link wants to leave Browson and open $appName.")
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("external_app_confirm_open"),
+                    onClick = {
+                        pendingExternalAppPrompt = null
+                        runCatching { context.startActivity(externalIntent) }.onFailure {
+                            Toast.makeText(context, "Unable to open $appName", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Open App")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("external_app_confirm_cancel"),
+                    onClick = { pendingExternalAppPrompt = null }
+                ) {
+                    Text("Stay in Browser")
                 }
             }
         )

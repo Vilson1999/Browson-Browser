@@ -311,14 +311,34 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("syncBelowPlayerSpacing"))
         assertTrue(script.contains("browson-yt-below-spacer"))
         assertTrue(script.contains("ytm-playlist-panel-renderer"))
+        assertTrue(script.contains("findOverlayContainer"))
+        assertTrue(script.contains("hasPlaylistOrPanel"))
         assertTrue(script.contains("z-index: 25 !important"))
 
-        // Home, Search, and Related regular posters in single-card view
+        // 9:16 portrait thumbnails for Shorts everywhere (shelves and standalone cards)
+        assertTrue(script.contains("aspect-ratio: 9 / 16 !important"))
+        assertTrue(script.contains("browson-shorts-standalone"))
+        assertTrue(script.contains("shortsLockupViewModelHostThumbnailContainer:before"))
+        assertFalse(script.contains("ytm-item-section-renderer *:not(.browson-shorts-card) yt-thumbnail-view-model"))
+        assertTrue(script.contains("ytThumbnailViewModelBlurredImage { display: none !important; }"))
+
+        // Home, Search, Channel, Playlist, and Related regular posters in 16:9 single-card view
+        assertTrue(script.contains("aspect-ratio: 16 / 9 !important"))
         assertTrue(script.contains("ytm-rich-item-renderer:not(.is-shorts):not(.browson-shorts-card)"))
         assertTrue(script.contains("ytm-video-with-context-renderer"))
+        assertTrue(script.contains("ytm-grid-video-renderer:not(.browson-shorts-card)"))
+        assertTrue(script.contains("ytm-playlist-video-renderer:not(.browson-shorts-card)"))
+        assertTrue(script.contains("ytm-playlist-panel-video-renderer .ytLockupViewModelContentImage"))
+        assertFalse(script.contains("ytm-playlist-panel-video-renderer ytm-thumbnail-overlay-time-status-renderer"))
         assertTrue(script.contains("ytm-media-item:not(.browson-shorts-card)"))
         assertTrue(script.contains(".YtmCompactMediaItemHost:not([data-has-subscribe-button=\"true\"])"))
         assertTrue(script.contains("ytLockupViewModelHost"))
+        assertTrue(script.contains("body[engagement-panel-open] ytm-engagement-panel.force-fullscreen"))
+        assertTrue(script.contains("html.browson-yt-edge-tall .player-container.sticky-player:not(.header-in-player)"))
+
+        // Simple default poster, thumbnail, and home background
+        assertTrue(script.contains("ytp-cued-thumbnail-overlay-image"))
+        assertTrue(script.contains("background: transparent !important"))
 
         // Non-watch routes (e.g. /results) must not keep watch player padding/height or top blank space
         assertTrue(script.contains("html.browson-yt-watch .player-container"))
@@ -335,7 +355,9 @@ class SkeletonZoomAndYouTubeTest {
         // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains(":has(> ins.adsbygoogle:only-child)"))
-        assertTrue(com.example.blocker.YouTubeAdBlocker.buildYouTubeAdBlockJs("https://m.youtube.com/results?search_query=music").orEmpty().contains("ytm-in-feed-ad-layout-renderer"))
+        val ytAdJs = com.example.blocker.YouTubeAdBlocker.buildYouTubeAdBlockJs("https://m.youtube.com/results?search_query=music").orEmpty()
+        assertTrue(ytAdJs.contains("ytm-in-feed-ad-layout-renderer"))
+        assertTrue(ytAdJs.contains("ytm-rich-section-renderer:has(> ytm-ad-slot-renderer:only-child)"))
     }
 
     @Test

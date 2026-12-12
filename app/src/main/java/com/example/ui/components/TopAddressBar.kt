@@ -20,6 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +54,9 @@ fun TopAddressBar(
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onQrScanClick: (() -> Unit)? = null,
+    onVoiceSearchClick: (() -> Unit)? = null
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
@@ -136,7 +140,7 @@ fun TopAddressBar(
                     IconButton(
                         onClick = { onQueryChange("") },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("address_bar_clear_btn")
                     ) {
                         Icon(
@@ -165,6 +169,42 @@ fun TopAddressBar(
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            } else if (onQrScanClick != null || onVoiceSearchClick != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onVoiceSearchClick != null) {
+                        IconButton(
+                            onClick = onVoiceSearchClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("address_bar_voice_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Voice Search",
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    if (onQrScanClick != null) {
+                        IconButton(
+                            onClick = onQrScanClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("address_bar_qr_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = "Scan QR Code",
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -76,7 +76,7 @@ class AskForDownloadTest {
 
         composeRule.onNodeWithTag("ask_download_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_edit_name_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("ask_download_filename_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_file_icon").assertIsDisplayed()
         composeRule.onNodeWithText("5.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText("Downloads").assertIsDisplayed()
@@ -87,7 +87,7 @@ class AskForDownloadTest {
         val rootBounds = composeRule.onNodeWithTag("test_root_container").getUnclippedBoundsInRoot()
         val sheetBounds = composeRule.onNodeWithTag("ask_download_sheet").getUnclippedBoundsInRoot()
         val editBtnBounds = composeRule.onNodeWithTag("ask_download_edit_name_btn").getUnclippedBoundsInRoot()
-        val fileNameBounds = composeRule.onNodeWithTag("ask_download_filename_text").getUnclippedBoundsInRoot()
+        val fileNameBounds = composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val fileNameRowBounds = composeRule.onNodeWithTag("ask_download_filename_row").getUnclippedBoundsInRoot()
         val fileInfoRowBounds = composeRule.onNodeWithTag("ask_download_file_info_row").getUnclippedBoundsInRoot()
         val locationRowBounds = composeRule.onNodeWithTag("ask_download_location_row").getUnclippedBoundsInRoot()
@@ -230,7 +230,7 @@ class AskForDownloadTest {
             )
             composeRule.waitForIdle()
 
-            val node = composeRule.onNodeWithTag("ask_download_filename_text").fetchSemanticsNode()
+            val node = composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).fetchSemanticsNode()
             val textList = node.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
             val renderedText = textList.joinToString("") { it.text }
             assertTrue(

@@ -314,7 +314,7 @@ object YouTubeAdBlocker {
                         'ytm-rich-item-renderer:has(> ytm-in-feed-ad-layout-renderer),' +
                         'ytm-item-section-renderer:has(> ytm-ad-slot-renderer:only-child),' +
                         'ytm-item-section-renderer:has(> ytm-in-feed-ad-layout-renderer:only-child),' +
-                        'ytm-rich-section-renderer:has(> ytm-ad-slot-renderer),' +
+                        'ytm-rich-section-renderer:has(> ytm-ad-slot-renderer:only-child),' +
                         'ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer),' +
                         '#masthead-ad,' +
                         '#player-ads,' +

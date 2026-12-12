@@ -10,12 +10,16 @@ import com.example.model.SavedLoginEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 object SavedLoginStore {
     private const val PREFS_NAME = "browson_saved_logins"
@@ -26,6 +30,8 @@ object SavedLoginStore {
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12
     private const val CIPHER_PREFIX = "v1:"
+    private const val EXPORT_FORMAT_V1 = "browson-encrypted-logins-v1"
+    private const val EXPORT_PBKDF2_ITERATIONS = 120_000
 
     private val MULTI_PART_TLDS = setOf(
         "co.uk", "org.uk", "ac.uk", "gov.uk",
@@ -259,6 +265,73 @@ object SavedLoginStore {
     fun flush(sync: Boolean = true) {
         val entries = cachedEntries ?: getAllLogins()
         persistEntries(entries, sync)
+    }
+
+    fun exportEncryptedLoginsPayload(passphrase: String): Result<String> = runCatching {
+        require(passphrase.length >= 4) { "Passphrase must be at least 4 characters" }
+        val entries = getAllLogins()
+        require(entries.isNotEmpty()) { "No saved logins to export" }
+        val plainJson = encodeEntriesJson(entries)
+        val rng = SecureRandom()
+        val salt = ByteArray(16).also { rng.nextBytes(it) }
+        val iv = ByteArray(GCM_IV_BYTES).also { rng.nextBytes(it) }
+        val secretKey = deriveExportAesKey(passphrase, salt, EXPORT_PBKDF2_ITERATIONS)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val encryptedBytes = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+
+        JSONObject()
+            .put("format", EXPORT_FORMAT_V1)
+            .put("kdf", "PBKDF2WithHmacSHA256")
+            .put("iterations", EXPORT_PBKDF2_ITERATIONS)
+            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(encryptedBytes, Base64.NO_WRAP))
+            .toString(2)
+    }
+
+    @Synchronized
+    fun importEncryptedLoginsPayload(rawPayload: String, passphrase: String): Result<Int> = runCatching {
+        require(passphrase.isNotEmpty()) { "Passphrase is required" }
+        val obj = JSONObject(rawPayload.trim())
+        require(obj.optString("format") == EXPORT_FORMAT_V1) { "Unsupported logins backup format" }
+        val iterations = obj.optInt("iterations", EXPORT_PBKDF2_ITERATIONS).coerceIn(10_000, 500_000)
+        val salt = Base64.decode(obj.getString("salt"), Base64.NO_WRAP)
+        val iv = Base64.decode(obj.getString("iv"), Base64.NO_WRAP)
+        val encryptedBytes = Base64.decode(obj.getString("data"), Base64.NO_WRAP)
+        require(salt.size >= 8 && iv.size >= GCM_IV_BYTES && encryptedBytes.isNotEmpty()) {
+            "Corrupted encrypted logins file"
+        }
+
+        val secretKey = deriveExportAesKey(passphrase, salt, iterations)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val plainJson = try {
+            String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Incorrect passphrase or corrupted backup file")
+        }
+
+        val imported = decodeEntriesJson(plainJson)
+        var count = 0
+        imported.reversed().forEach { entry ->
+            if (saveLogin(entry.originUrl, entry.username, entry.password, sync = false) != null) {
+                count++
+            }
+        }
+        flush(sync = true)
+        count
+    }
+
+    private fun deriveExportAesKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKey {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
+        val keyBytes = try {
+            factory.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return SecretKeySpec(keyBytes, "AES")
     }
 
     private fun saveNeverSaveDomains(domains: Set<String>, sync: Boolean) {

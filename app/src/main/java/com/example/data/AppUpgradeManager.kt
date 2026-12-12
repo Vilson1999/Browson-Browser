@@ -188,7 +188,9 @@ object AppUpgradeManager {
             availableKey = "available_tool_menu_ids",
             allowedIds = BrowserToolCatalog.ALL_TOOLS
                 .map { it.id }
-                .filterNot { it == "privacy_dashboard" }
+                .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS },
+            pruneDisallowed = true,
+            enforceToolbarSize = false
         ) || dirty
 
         dirty = mergeMissingCatalogTools(
@@ -197,7 +199,8 @@ object AppUpgradeManager {
             activeKey = "active_toolbar_tool_ids",
             availableKey = "available_toolbar_tool_ids",
             allowedIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS + BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
-            pruneDisallowed = true
+            pruneDisallowed = true,
+            enforceToolbarSize = true
         ) || dirty
 
         if (dirty) {
@@ -211,7 +214,8 @@ object AppUpgradeManager {
         activeKey: String,
         availableKey: String,
         allowedIds: List<String>,
-        pruneDisallowed: Boolean = false
+        pruneDisallowed: Boolean = false,
+        enforceToolbarSize: Boolean = false
     ): Boolean {
         val activeRaw = runCatching { prefs.getString(activeKey, null) }.getOrNull() ?: return false
         val rawActiveIds = decodeToolIds(activeRaw)
@@ -221,12 +225,12 @@ object AppUpgradeManager {
 
         val activeIds = if (pruneDisallowed) {
             val filtered = rawActiveIds.filter { it in allowedSet }
-            if (filtered != rawActiveIds) {
-                val resolvedActive = if (filtered.size in 4..6) {
-                    filtered
-                } else {
-                    (filtered + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in filtered }).take(5)
-                }
+            val resolvedActive = if (enforceToolbarSize && filtered.size !in 4..6) {
+                (filtered + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in filtered }).take(5)
+            } else {
+                filtered
+            }
+            if (resolvedActive != rawActiveIds) {
                 val activeArr = JSONArray()
                 resolvedActive.forEach { activeArr.put(it) }
                 editor.putString(activeKey, activeArr.toString())

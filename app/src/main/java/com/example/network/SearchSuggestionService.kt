@@ -48,27 +48,53 @@ class SearchSuggestionService(
     private val baseUrl: String = GOOGLE_SUGGEST_ENDPOINT,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    suspend fun fetchSuggestions(query: String): List<String> = withContext(ioDispatcher) {
+    @JvmOverloads
+    suspend fun fetchSuggestions(
+        query: String,
+        engineName: String = "Google"
+    ): List<String> = withContext(ioDispatcher) {
         val trimmed = query.trim()
         if (trimmed.isEmpty() || trimmed.length > MAX_QUERY_LENGTH) {
             return@withContext emptyList()
         }
 
-        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return@withContext emptyList()
-        val requestUrl = parsedBase.newBuilder()
-            .addQueryParameter("client", "firefox")
-            .addQueryParameter("q", trimmed)
-            .build()
+        val effectiveBaseUrl = if (baseUrl != GOOGLE_SUGGEST_ENDPOINT) {
+            baseUrl
+        } else {
+            endpointForEngine(engineName)
+        }
+        val parsedBase = effectiveBaseUrl.toHttpUrlOrNull() ?: return@withContext emptyList()
+        val urlBuilder = parsedBase.newBuilder()
+
+        when {
+            effectiveBaseUrl == GOOGLE_SUGGEST_ENDPOINT || baseUrl != GOOGLE_SUGGEST_ENDPOINT -> {
+                urlBuilder.addQueryParameter("client", "firefox")
+                urlBuilder.addQueryParameter("q", trimmed)
+            }
+            engineName.equals("DuckDuckGo", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("q", trimmed)
+            }
+            engineName.equals("Bing", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("query", trimmed)
+            }
+            engineName.equals("Yahoo", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("output", "fxjson")
+                urlBuilder.addQueryParameter("command", trimmed)
+            }
+            else -> {
+                urlBuilder.addQueryParameter("q", trimmed)
+            }
+        }
 
         val request = Request.Builder()
-            .url(requestUrl)
+            .url(urlBuilder.build())
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .get()
             .build()
 
         val responseBody = executeCancellable(request) ?: return@withContext emptyList()
-        parseGoogleSuggestions(responseBody)
+        parseSuggestionsForEngine(responseBody, if (baseUrl != GOOGLE_SUGGEST_ENDPOINT) "Google" else engineName)
     }
 
     private suspend fun executeCancellable(request: Request): String? =
@@ -101,6 +127,12 @@ class SearchSuggestionService(
 
     companion object {
         const val GOOGLE_SUGGEST_ENDPOINT = "https://suggestqueries.google.com/complete/search"
+        const val DUCKDUCKGO_SUGGEST_ENDPOINT = "https://duckduckgo.com/ac/"
+        const val BRAVE_SUGGEST_ENDPOINT = "https://search.brave.com/api/suggest"
+        const val BING_SUGGEST_ENDPOINT = "https://api.bing.com/osjson.aspx"
+        const val YAHOO_SUGGEST_ENDPOINT = "https://search.yahoo.com/sugg/ff"
+        const val ECOSIA_SUGGEST_ENDPOINT = "https://ac.ecosia.org/autocomplete"
+
         private const val MAX_QUERY_LENGTH = 128
         private const val MAX_RESULTS = 8
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android) Browson/1.0"
@@ -111,6 +143,58 @@ class SearchSuggestionService(
                 .readTimeout(4, TimeUnit.SECONDS)
                 .callTimeout(5, TimeUnit.SECONDS)
                 .build()
+        }
+
+        fun endpointForEngine(engineName: String): String = when {
+            engineName.equals("DuckDuckGo", ignoreCase = true) -> DUCKDUCKGO_SUGGEST_ENDPOINT
+            engineName.equals("Brave Search", ignoreCase = true) -> BRAVE_SUGGEST_ENDPOINT
+            engineName.equals("Bing", ignoreCase = true) -> BING_SUGGEST_ENDPOINT
+            engineName.equals("Yahoo", ignoreCase = true) -> YAHOO_SUGGEST_ENDPOINT
+            engineName.equals("Ecosia", ignoreCase = true) -> ECOSIA_SUGGEST_ENDPOINT
+            else -> GOOGLE_SUGGEST_ENDPOINT
+        }
+
+        fun buildLocalSuggestions(
+            query: String,
+            candidates: List<String>
+        ): List<String> {
+            val clean = query.trim().lowercase()
+            if (clean.isEmpty()) return emptyList()
+            val seen = HashSet<String>()
+            return candidates
+                .map { it.trim() }
+                .filter { item ->
+                    item.isNotEmpty() &&
+                        item.contains(clean, ignoreCase = true) &&
+                        seen.add(item.lowercase())
+                }
+                .take(MAX_RESULTS)
+        }
+
+        fun parseSuggestionsForEngine(json: String, engineName: String): List<String> {
+            if (json.isBlank()) return emptyList()
+            if (engineName.equals("DuckDuckGo", ignoreCase = true)) {
+                val ddg = parseDuckDuckGoSuggestions(json)
+                if (ddg.isNotEmpty()) return ddg
+            }
+            return parseGoogleSuggestions(json)
+        }
+
+        fun parseDuckDuckGoSuggestions(json: String): List<String> {
+            if (json.isBlank()) return emptyList()
+            return runCatching {
+                val root = JSONArray(json)
+                buildList {
+                    val seen = HashSet<String>()
+                    for (i in 0 until root.length()) {
+                        val phrase = root.optJSONObject(i)?.optString("phrase")?.trim().orEmpty()
+                        if (phrase.isNotEmpty() && seen.add(phrase.lowercase())) {
+                            add(phrase)
+                            if (size >= MAX_RESULTS) break
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
         }
 
         fun parseGoogleSuggestions(json: String): List<String> {

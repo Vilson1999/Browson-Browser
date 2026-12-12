@@ -73,6 +73,25 @@ class SiteColorAndFullscreenTest {
         assertFalse(SiteThemeColorExtractor.isLightColor(0xFFFF0000.toInt()))
         assertTrue(SiteThemeColorExtractor.isLightColor(0xFFFFFC00.toInt()))
         assertTrue(SiteThemeColorExtractor.isLightColor(0xFFFFFFFF.toInt()))
+
+        // Red address bar -> cyan opposite progress color (not white, not red)
+        val ytProgress = SiteThemeColorExtractor.resolveOppositeProgressColor(0xFFFF0000.toInt())
+        assertFalse(ytProgress == 0xFFFFFFFF.toInt())
+        assertFalse(ytProgress == 0xFFFF0000.toInt())
+        val ytR = (ytProgress ushr 16) and 0xFF
+        val ytG = (ytProgress ushr 8) and 0xFF
+        val ytB = ytProgress and 0xFF
+        assertTrue(ytG > ytR && ytB > ytR)
+
+        // Blue address bar -> warm orange opposite progress color
+        val fbProgress = SiteThemeColorExtractor.resolveOppositeProgressColor(0xFF1877F2.toInt())
+        val fbR = (fbProgress ushr 16) and 0xFF
+        val fbB = fbProgress and 0xFF
+        assertTrue(fbR > fbB)
+
+        // Neutral light vs neutral dark invert cleanly
+        assertEquals(0xFF111827.toInt(), SiteThemeColorExtractor.resolveOppositeProgressColor(0xFFFFFFFF.toInt()))
+        assertEquals(0xFFFFFFFF.toInt(), SiteThemeColorExtractor.resolveOppositeProgressColor(0xFF121212.toInt()))
     }
 
     @Test

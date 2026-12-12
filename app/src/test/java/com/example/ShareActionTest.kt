@@ -63,7 +63,7 @@ class ShareActionTest {
     }
 
     @Test
-    fun `menu bottom sheet displays share tool and invokes callback`() {
+    fun `menu bottom sheet hides removed share tool while allowing remaining tools`() {
         val executedTools = mutableListOf<String>()
 
         composeRule.setContent {
@@ -82,8 +82,9 @@ class ShareActionTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_share").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("tool_share").assertDoesNotExist()
+        composeRule.onNodeWithTag("tool_bookmarks").assertIsDisplayed().performClick()
 
-        assertEquals(listOf("share"), executedTools)
+        assertEquals(listOf("bookmarks"), executedTools)
     }
 }

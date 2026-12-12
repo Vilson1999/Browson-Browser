@@ -3,4 +3,6 @@
     <include domain="sharedpref" path="." />
     <include domain="database" path="." />
     <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
+    <exclude domain="sharedpref" path="browson_saved_logins.xml" />
+    <exclude domain="sharedpref" path="browson_site_settings_prefs.xml" />
 </full-backup-content>

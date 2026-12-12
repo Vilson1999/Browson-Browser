@@ -100,8 +100,17 @@ data class BrowserTab(
     val url: String,
     val isHome: Boolean = true,
     val isIncognito: Boolean = false,
-    val navId: Long = 0L
+    val navId: Long = 0L,
+    val groupName: String? = null,
+    val groupColorHex: Long? = null,
+    val isPinned: Boolean = false
 )
+
+enum class ExternalAppLinkMode(val label: String, val summary: String) {
+    ASK("Ask before opening", "Prompt before launching external apps from links"),
+    BROWSER_ONLY("Keep in browser", "Stay in Browson and block external app intents"),
+    OPEN_APP("Open in app", "Allow supported links to open external apps directly")
+}
 
 data class ClosedTabEntry(
     val tab: BrowserTab,
@@ -162,7 +171,7 @@ data class DownloadItem(
 }
 
 enum class DownloadFolderPreset(val label: String, val directoryType: String) {
-    DOWNLOADS("Downloads", android.os.Environment.DIRECTORY_DOWNLOADS),
+    DOWNLOADS("Downloads/Browson", android.os.Environment.DIRECTORY_DOWNLOADS),
     DOCUMENTS("Documents", android.os.Environment.DIRECTORY_DOCUMENTS),
     PICTURES("Pictures", android.os.Environment.DIRECTORY_PICTURES),
     MUSIC("Music", android.os.Environment.DIRECTORY_MUSIC),

@@ -1,0 +1,389 @@
+package com.example.data
+
+import com.example.dns.CustomDnsServer
+import com.example.dns.CustomDnsValidator
+import com.example.model.BookmarkFolder
+import com.example.model.BookmarkItem
+import com.example.model.ExternalAppLinkMode
+import com.example.model.HomeFolderSection
+import com.example.model.HomeIconFolder
+import com.example.model.SpeedDialItem
+import com.example.network.DnsProvider
+import com.example.ui.BrowserUiState
+import com.example.ui.ThemeMode
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+data class BackupPayload(
+    val version: Int,
+    val exportedAtMillis: Long,
+    val speedDials: List<SpeedDialItem>,
+    val speedDialFolders: List<HomeIconFolder>,
+    val homeBookmarkFolders: List<HomeIconFolder>,
+    val bookmarks: List<BookmarkItem>,
+    val bookmarkFolders: List<BookmarkFolder>,
+    val customDnsServers: List<CustomDnsServer>,
+    val customSearchEngines: List<CustomSearchEngine>,
+    val siteRules: List<SiteRule>,
+    val themeMode: ThemeMode,
+    val amoledMode: Boolean,
+    val materialDesignUi: Boolean,
+    val defaultSearchEngine: String,
+    val searchSuggestionsEnabled: Boolean,
+    val suggestionsPrivacyMode: SuggestionsPrivacyMode,
+    val sessionRestoreMode: SessionRestoreMode,
+    val desktopMode: Boolean,
+    val javaScriptEnabled: Boolean,
+    val blockThirdPartyCookies: Boolean,
+    val adBlockEnabled: Boolean,
+    val dnsProvider: DnsProvider,
+    val safeBrowsingEnabled: Boolean,
+    val httpsOnlyMode: Boolean,
+    val forceDarkWeb: Boolean,
+    val textZoomPercent: Int,
+    val webZoomPercent: Int,
+    val pinchToZoomEnabled: Boolean,
+    val hideAddressBarOnScroll: Boolean,
+    val hideToolbarOnScroll: Boolean,
+    val siteThemeColorBarEnabled: Boolean,
+    val wifiOnlyDownloads: Boolean,
+    val readerSettings: ReaderAppearanceSettings,
+    val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
+    val pullToRefreshEnabled: Boolean = true,
+    val swipeToolbarToSwitchTabsEnabled: Boolean = true
+)
+
+data class BackupRestoreSummary(
+    val speedDialsCount: Int,
+    val bookmarksCount: Int,
+    val customDnsCount: Int,
+    val searchEnginesCount: Int,
+    val siteRulesCount: Int
+)
+
+object BackupRestoreManager {
+    private const val BACKUP_VERSION = 1
+
+    fun exportBackupJson(uiState: BrowserUiState): String {
+        val root = JSONObject()
+        root.put("version", BACKUP_VERSION)
+        root.put("exportedAtMillis", System.currentTimeMillis())
+
+        root.put("speedDials", JSONArray().apply {
+            uiState.speedDials.forEach { d ->
+                put(
+                    JSONObject()
+                        .put("id", d.id)
+                        .put("title", d.title)
+                        .put("url", d.url)
+                        .put("initial", d.initial)
+                        .put("colorHex", d.colorHex)
+                )
+            }
+        })
+
+        root.put("speedDialFolders", encodeHomeFolders(uiState.speedDialFolders))
+        root.put("homeBookmarkFolders", encodeHomeFolders(uiState.homeBookmarkFolders))
+
+        root.put("bookmarkFolders", JSONArray().apply {
+            uiState.bookmarkFolders.forEach { f ->
+                put(
+                    JSONObject()
+                        .put("id", f.id)
+                        .put("name", f.name)
+                        .put("colorHex", f.colorHex)
+                        .put("isDefault", f.isDefault)
+                )
+            }
+        })
+
+        root.put("bookmarks", JSONArray().apply {
+            uiState.bookmarks.forEach { b ->
+                put(
+                    JSONObject()
+                        .put("id", b.id)
+                        .put("title", b.title)
+                        .put("url", b.url)
+                        .put("initial", b.initial)
+                        .put("colorHex", b.colorHex)
+                        .put("showOnHomeScreen", b.showOnHomeScreen)
+                        .put("folderId", b.folderId)
+                        .put("folderName", b.folderName)
+                )
+            }
+        })
+
+        root.put("customDnsServers", JSONArray().apply {
+            uiState.customDnsServers.forEach { dns ->
+                put(
+                    JSONObject()
+                        .put("id", dns.id)
+                        .put("name", dns.name)
+                        .put("address", dns.address)
+                        .put("isDoh", dns.isDoh)
+                )
+            }
+        })
+
+        root.put("customSearchEngines", JSONArray().apply {
+            SiteSettingsStore.getCustomSearchEngines().forEach { eng ->
+                put(
+                    JSONObject()
+                        .put("id", eng.id)
+                        .put("name", eng.name)
+                        .put("urlTemplate", eng.urlTemplate)
+                )
+            }
+        })
+
+        root.put("siteRules", JSONArray().apply {
+            SiteSettingsStore.getAllRules().forEach { rule ->
+                put(
+                    JSONObject().apply {
+                        put("domain", rule.domain)
+                        rule.adBlockEnabled?.let { put("adBlockEnabled", it) }
+                        rule.javaScriptEnabled?.let { put("javaScriptEnabled", it) }
+                        rule.desktopMode?.let { put("desktopMode", it) }
+                        rule.zoomPercent?.let { put("zoomPercent", it) }
+                        rule.cameraAllowed?.let { put("cameraAllowed", it) }
+                        rule.micAllowed?.let { put("micAllowed", it) }
+                        rule.locationAllowed?.let { put("locationAllowed", it) }
+                    }
+                )
+            }
+        })
+
+        root.put("settings", JSONObject().apply {
+            put("themeMode", uiState.themeMode.name)
+            put("amoledMode", uiState.amoledMode)
+            put("materialDesignUi", uiState.materialDesignUi)
+            put("defaultSearchEngine", uiState.defaultSearchEngine)
+            put("searchSuggestionsEnabled", uiState.searchSuggestionsEnabled)
+            put("suggestionsPrivacyMode", uiState.suggestionsPrivacyMode.name)
+            put("sessionRestoreMode", uiState.sessionRestoreMode.name)
+            put("desktopMode", uiState.desktopMode)
+            put("javaScriptEnabled", uiState.javaScriptEnabled)
+            put("blockThirdPartyCookies", uiState.blockThirdPartyCookies)
+            put("adBlockEnabled", uiState.adBlockEnabled)
+            put("dnsProvider", uiState.dnsProvider.name)
+            put("safeBrowsingEnabled", uiState.safeBrowsingEnabled)
+            put("httpsOnlyMode", uiState.httpsOnlyMode)
+            put("forceDarkWeb", uiState.forceDarkWeb)
+            put("textZoomPercent", uiState.textZoomPercent)
+            put("webZoomPercent", uiState.webZoomPercent)
+            put("pinchToZoomEnabled", uiState.pinchToZoomEnabled)
+            put("hideAddressBarOnScroll", uiState.hideAddressBarOnScroll)
+            put("hideToolbarOnScroll", uiState.hideToolbarOnScroll)
+            put("siteThemeColorBarEnabled", uiState.siteThemeColorBarEnabled)
+            put("wifiOnlyDownloads", uiState.wifiOnlyDownloads)
+            put("readerTheme", uiState.readerSettings.theme)
+            put("readerFontFamily", uiState.readerSettings.fontFamily)
+            put("readerFontSizePx", uiState.readerSettings.fontSizePx)
+            put("externalAppLinkMode", uiState.externalAppLinkMode.name)
+            put("pullToRefreshEnabled", uiState.pullToRefreshEnabled)
+            put("swipeToolbarToSwitchTabsEnabled", uiState.swipeToolbarToSwitchTabsEnabled)
+        })
+
+        return root.toString(2)
+    }
+
+    fun parseBackupJson(rawJson: String): Result<BackupPayload> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.isNotEmpty()) { "Backup file is empty" }
+        val root = JSONObject(trimmed)
+        val version = root.optInt("version", 1)
+        require(version >= 1) { "Unsupported backup format" }
+
+        val speedDials = mutableListOf<SpeedDialItem>()
+        val sdArr = root.optJSONArray("speedDials") ?: JSONArray()
+        for (i in 0 until sdArr.length()) {
+            val o = sdArr.optJSONObject(i) ?: continue
+            val url = o.optString("url").trim()
+            if (url.isBlank()) continue
+            val title = o.optString("title").trim().ifBlank { url }
+            speedDials.add(
+                SpeedDialItem(
+                    id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    title = title,
+                    url = url,
+                    initial = o.optString("initial").ifBlank { title.take(2).uppercase() },
+                    colorHex = o.optLong("colorHex", 0xFF4285F4)
+                )
+            )
+        }
+
+        val speedDialFolders = decodeHomeFolders(root.optJSONArray("speedDialFolders"), HomeFolderSection.SPEED_DIAL)
+        val homeBookmarkFolders = decodeHomeFolders(root.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK)
+
+        val bookmarkFolders = mutableListOf<BookmarkFolder>()
+        val bfArr = root.optJSONArray("bookmarkFolders") ?: JSONArray()
+        for (i in 0 until bfArr.length()) {
+            val o = bfArr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            val name = o.optString("name").trim()
+            if (id.isNotBlank() && name.isNotBlank()) {
+                bookmarkFolders.add(
+                    BookmarkFolder(
+                        id = id,
+                        name = name,
+                        colorHex = o.optLong("colorHex", 0xFF10B981),
+                        isDefault = o.optBoolean("isDefault", false)
+                    )
+                )
+            }
+        }
+
+        val bookmarks = mutableListOf<BookmarkItem>()
+        val bmArr = root.optJSONArray("bookmarks") ?: JSONArray()
+        for (i in 0 until bmArr.length()) {
+            val o = bmArr.optJSONObject(i) ?: continue
+            val url = o.optString("url").trim()
+            if (url.isBlank()) continue
+            val title = o.optString("title").trim().ifBlank { url }
+            bookmarks.add(
+                BookmarkItem(
+                    id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    title = title,
+                    url = url,
+                    initial = o.optString("initial").ifBlank { title.take(2).uppercase() },
+                    colorHex = o.optLong("colorHex", 0xFF10B981),
+                    showOnHomeScreen = o.optBoolean("showOnHomeScreen", true),
+                    folderId = o.optString("folderId").ifBlank { "folder-mobile" },
+                    folderName = o.optString("folderName").ifBlank { "Mobile Bookmarks" }
+                )
+            )
+        }
+
+        val customDns = mutableListOf<CustomDnsServer>()
+        val dnsArr = root.optJSONArray("customDnsServers") ?: JSONArray()
+        for (i in 0 until dnsArr.length()) {
+            val o = dnsArr.optJSONObject(i) ?: continue
+            val parsed = CustomDnsValidator.parseAndValidate(
+                rawName = o.optString("name"),
+                rawAddress = o.optString("address"),
+                forceDoh = if (o.has("isDoh")) o.optBoolean("isDoh") else null
+            ).getOrNull()
+            if (parsed != null) customDns.add(parsed)
+        }
+
+        val customEngines = mutableListOf<CustomSearchEngine>()
+        val engArr = root.optJSONArray("customSearchEngines") ?: JSONArray()
+        for (i in 0 until engArr.length()) {
+            val o = engArr.optJSONObject(i) ?: continue
+            val name = o.optString("name").trim()
+            val tpl = o.optString("urlTemplate").trim()
+            if (name.isNotBlank() && SiteSettingsStore.isValidEngineTemplate(tpl)) {
+                customEngines.add(
+                    CustomSearchEngine(
+                        id = o.optString("id").ifBlank { "cse-${UUID.randomUUID().toString().take(8)}" },
+                        name = name,
+                        urlTemplate = tpl
+                    )
+                )
+            }
+        }
+
+        val siteRules = mutableListOf<SiteRule>()
+        val ruleArr = root.optJSONArray("siteRules") ?: JSONArray()
+        for (i in 0 until ruleArr.length()) {
+            val o = ruleArr.optJSONObject(i) ?: continue
+            val domain = SiteSettingsStore.normalizeHost(o.optString("domain"))
+            if (domain.isBlank()) continue
+            val rule = SiteRule(
+                domain = domain,
+                adBlockEnabled = if (o.has("adBlockEnabled") && !o.isNull("adBlockEnabled")) o.optBoolean("adBlockEnabled") else null,
+                javaScriptEnabled = if (o.has("javaScriptEnabled") && !o.isNull("javaScriptEnabled")) o.optBoolean("javaScriptEnabled") else null,
+                desktopMode = if (o.has("desktopMode") && !o.isNull("desktopMode")) o.optBoolean("desktopMode") else null,
+                zoomPercent = if (o.has("zoomPercent") && !o.isNull("zoomPercent")) o.optInt("zoomPercent") else null,
+                cameraAllowed = if (o.has("cameraAllowed") && !o.isNull("cameraAllowed")) o.optBoolean("cameraAllowed") else null,
+                micAllowed = if (o.has("micAllowed") && !o.isNull("micAllowed")) o.optBoolean("micAllowed") else null,
+                locationAllowed = if (o.has("locationAllowed") && !o.isNull("locationAllowed")) o.optBoolean("locationAllowed") else null
+            )
+            if (rule.hasAnyOverride()) siteRules.add(rule)
+        }
+
+        val s = root.optJSONObject("settings") ?: JSONObject()
+        BackupPayload(
+            version = version,
+            exportedAtMillis = root.optLong("exportedAtMillis", System.currentTimeMillis()),
+            speedDials = speedDials,
+            speedDialFolders = speedDialFolders,
+            homeBookmarkFolders = homeBookmarkFolders,
+            bookmarks = bookmarks,
+            bookmarkFolders = bookmarkFolders,
+            customDnsServers = customDns,
+            customSearchEngines = customEngines,
+            siteRules = siteRules,
+            themeMode = runCatching { ThemeMode.valueOf(s.optString("themeMode", "SYSTEM")) }.getOrDefault(ThemeMode.SYSTEM),
+            amoledMode = s.optBoolean("amoledMode", false),
+            materialDesignUi = s.optBoolean("materialDesignUi", false),
+            defaultSearchEngine = s.optString("defaultSearchEngine", "Google").ifBlank { "Google" },
+            searchSuggestionsEnabled = s.optBoolean("searchSuggestionsEnabled", true),
+            suggestionsPrivacyMode = runCatching {
+                SuggestionsPrivacyMode.valueOf(s.optString("suggestionsPrivacyMode", SuggestionsPrivacyMode.SEARCH_ENGINE.name))
+            }.getOrDefault(SuggestionsPrivacyMode.SEARCH_ENGINE),
+            sessionRestoreMode = runCatching {
+                SessionRestoreMode.valueOf(s.optString("sessionRestoreMode", SessionRestoreMode.RESTORE_LAST.name))
+            }.getOrDefault(SessionRestoreMode.RESTORE_LAST),
+            desktopMode = s.optBoolean("desktopMode", false),
+            javaScriptEnabled = s.optBoolean("javaScriptEnabled", true),
+            blockThirdPartyCookies = s.optBoolean("blockThirdPartyCookies", false),
+            adBlockEnabled = s.optBoolean("adBlockEnabled", true),
+            dnsProvider = runCatching { DnsProvider.valueOf(s.optString("dnsProvider", DnsProvider.CLOUDFLARE.name)) }
+                .getOrDefault(DnsProvider.CLOUDFLARE),
+            safeBrowsingEnabled = s.optBoolean("safeBrowsingEnabled", true),
+            httpsOnlyMode = s.optBoolean("httpsOnlyMode", false),
+            forceDarkWeb = s.optBoolean("forceDarkWeb", false),
+            textZoomPercent = s.optInt("textZoomPercent", 100).coerceIn(70, 150),
+            webZoomPercent = s.optInt("webZoomPercent", 100).coerceIn(70, 150),
+            pinchToZoomEnabled = s.optBoolean("pinchToZoomEnabled", true),
+            hideAddressBarOnScroll = s.optBoolean("hideAddressBarOnScroll", true),
+            hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", true),
+            siteThemeColorBarEnabled = s.optBoolean("siteThemeColorBarEnabled", true),
+            wifiOnlyDownloads = s.optBoolean("wifiOnlyDownloads", false),
+            readerSettings = ReaderAppearanceSettings(
+                theme = s.optString("readerTheme", "light").ifBlank { "light" },
+                fontFamily = s.optString("readerFontFamily", "serif").ifBlank { "serif" },
+                fontSizePx = s.optInt("readerFontSizePx", 18).coerceIn(14, 26)
+            ),
+            externalAppLinkMode = runCatching {
+                ExternalAppLinkMode.valueOf(s.optString("externalAppLinkMode", ExternalAppLinkMode.ASK.name))
+            }.getOrDefault(ExternalAppLinkMode.ASK),
+            pullToRefreshEnabled = s.optBoolean("pullToRefreshEnabled", true),
+            swipeToolbarToSwitchTabsEnabled = s.optBoolean("swipeToolbarToSwitchTabsEnabled", true)
+        )
+    }
+
+    private fun encodeHomeFolders(folders: List<HomeIconFolder>): JSONArray = JSONArray().apply {
+        folders.forEach { folder ->
+            put(
+                JSONObject()
+                    .put("id", folder.id)
+                    .put("name", folder.name)
+                    .put("itemIds", JSONArray(folder.itemIds))
+            )
+        }
+    }
+
+    private fun decodeHomeFolders(arr: JSONArray?, section: HomeFolderSection): List<HomeIconFolder> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim().ifBlank { "Folder" }
+                val idsArr = obj.optJSONArray("itemIds") ?: continue
+                val ids = buildList {
+                    for (j in 0 until idsArr.length()) {
+                        val itemId = idsArr.optString(j).trim()
+                        if (itemId.isNotEmpty()) add(itemId)
+                    }
+                }.distinct()
+                if (id.isNotBlank() && ids.size >= 2) {
+                    add(HomeIconFolder(id = id, name = name, itemIds = ids, section = section))
+                }
+            }
+        }
+    }
+}

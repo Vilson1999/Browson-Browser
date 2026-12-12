@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Speed
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +73,7 @@ import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
+import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
 import com.example.ui.components.toTileVisual
@@ -111,15 +114,27 @@ fun HomeScreen(
     onRenameHomeFolder: (folderId: String, section: HomeFolderSection, newName: String) -> Unit = { _, _, _ -> },
     onRemoveFromHomeFolder: (folderId: String, itemId: String, section: HomeFolderSection) -> Unit = { _, _, _ -> },
     onUngroupHomeFolder: (folderId: String, section: HomeFolderSection) -> Unit = { _, _ -> },
+    onQrScanClick: (() -> Unit)? = null,
+    onVoiceSearchClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
     val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
     val focusManager = LocalFocusManager.current
+    val clipboardManager = LocalClipboardManager.current
     var isAddressBarFocused by remember { mutableStateOf(false) }
+    var clipboardUrlHint by remember { mutableStateOf<String?>(null) }
     var isDraggingHomeIcon by remember { mutableStateOf(false) }
     var openedFolderRef by remember { mutableStateOf<Pair<HomeFolderSection, String>?>(null) }
+
+    LaunchedEffect(isAddressBarFocused) {
+        clipboardUrlHint = if (isAddressBarFocused) {
+            extractClipboardNavigableUrl(clipboardManager.getText()?.text)
+        } else {
+            null
+        }
+    }
 
     val pages = remember(showSpeedDials, showBookmarks, showRecent) {
         buildList {
@@ -178,8 +193,57 @@ fun HomeScreen(
                         onSearchSubmit(it)
                     },
                     onFocusChange = { focused -> isAddressBarFocused = focused },
+                    onQrScanClick = onQrScanClick,
+                    onVoiceSearchClick = onVoiceSearchClick,
                     modifier = Modifier.testTag("home_top_address_bar")
                 )
+
+                val clipHint = clipboardUrlHint
+                if (isAddressBarFocused && searchQuery.isEmpty() && !clipHint.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = appTheme.searchBarBg,
+                        border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                isAddressBarFocused = false
+                                focusManager.clearFocus()
+                                onClearSuggestions()
+                                onSearchSubmit(clipHint)
+                            }
+                            .testTag("home_paste_and_go_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "Paste and Go",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "Paste & Go",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary
+                            )
+                            Text(
+                                text = clipHint,
+                                fontSize = 12.sp,
+                                color = appTheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     if (pages.isNotEmpty()) {

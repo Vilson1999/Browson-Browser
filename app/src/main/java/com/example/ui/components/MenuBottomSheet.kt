@@ -206,7 +206,7 @@ fun MenuBottomSheet(
                     }
                 }
             }
-            val visibleToolIds = activeToolIds.filterNot { it == "privacy_dashboard" }
+            val visibleToolIds = activeToolIds.filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS }
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 visibleToolIds.chunked(3).forEach { rowTools ->
                     Row(

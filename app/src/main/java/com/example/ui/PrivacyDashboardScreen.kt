@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
@@ -37,8 +38,11 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -81,14 +85,14 @@ fun PrivacyDashboardScreen(
     uiState: BrowserUiState,
     blockerState: BlockerSettingsState,
     onToggleAdBlocker: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSelectAdBlockerMode: (AdBlockerMode) -> Unit,
+    onSelectAdBlockerMode: (AdBlockerMode) -> Unit,
     onToggleTrackerBlocker: (Boolean) -> Unit,
     onToggleMalwareBlocker: (Boolean) -> Unit,
     onTogglePopupBlocker: (Boolean) -> Unit,
     onSyncFiltersNow: () -> Unit,
     onResetStats: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenAdBlockerSettings: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onOpenDnsSettings: () -> Unit = {},
+    onOpenAdBlockerSettings: () -> Unit = {},
+    onOpenDnsSettings: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -262,6 +266,90 @@ fun PrivacyDashboardScreen(
                                 onToggle = onTogglePopupBlocker,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    }
+                }
+
+                // 3. Ad Blocking Level & Quick Settings Shortcuts
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, appTheme.cardBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Ad Blocking Level",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    AdBlockerMode.LITE to "privacy_dashboard_mode_lite",
+                                    AdBlockerMode.NORMAL to "privacy_dashboard_mode_normal",
+                                    AdBlockerMode.HIGH to "privacy_dashboard_mode_high"
+                                ).forEach { (mode, tag) ->
+                                    val selected = blockerState.adBlockerMode == mode
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectAdBlockerMode(mode) },
+                                        label = {
+                                            Text(
+                                                text = mode.label,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
+                                            selectedLabelColor = appTheme.primary
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag(tag)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenAdBlockerSettings,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("privacy_dashboard_adblocker_shortcut")
+                                ) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Filter Lists", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenDnsSettings,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("privacy_dashboard_dns_shortcut")
+                                ) {
+                                    Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(uiState.activeDnsLabel, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }

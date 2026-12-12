@@ -330,6 +330,38 @@ object WebViewDnsResolver {
         }
     }
 
+    fun resolveHostWithBriefWait(
+        host: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer? = null,
+        timeoutMs: Long = 100L,
+        onResolved: ((DnsLookupResult) -> Unit)? = null
+    ): DnsLookupResult? {
+        val cleanHost = host.lowercase().trim()
+        getCachedResult(cleanHost, provider, customDns)?.let { return it }
+        if (customDns == null && !provider.blocksAds) {
+            prefetchHostAsync(cleanHost, provider, customDns, onResolved)
+            return null
+        }
+        val future = java.util.concurrent.CompletableFuture<DnsLookupResult>()
+        val cacheKey = buildCacheKey(cleanHost, provider, customDns)
+        if (inFlightPrefetches.add(cacheKey)) {
+            prefetchExecutor.execute {
+                try {
+                    val res = resolveHost(cleanHost, provider, customDns)
+                    onResolved?.invoke(res)
+                    future.complete(res)
+                } finally {
+                    inFlightPrefetches.remove(cacheKey)
+                }
+            }
+            return runCatching {
+                future.get(timeoutMs.coerceIn(20L, 300L), java.util.concurrent.TimeUnit.MILLISECONDS)
+            }.getOrNull()
+        }
+        return null
+    }
+
     @JvmOverloads
     fun resolveHost(
         host: String,

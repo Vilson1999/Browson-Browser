@@ -124,6 +124,60 @@ object SiteThemeColorExtractor {
 
     fun isLightColor(argb: Int): Boolean = calculateLuminance(argb) > 0.45
 
+    fun resolveOppositeProgressColor(barColorArgb: Int): Int {
+        val r = ((barColorArgb ushr 16) and 0xFF) / 255f
+        val g = ((barColorArgb ushr 8) and 0xFF) / 255f
+        val b = (barColorArgb and 0xFF) / 255f
+
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val l = (max + min) / 2f
+        val d = max - min
+
+        if (d < 0.001f) {
+            return if (isLightColor(barColorArgb)) 0xFF111827.toInt() else 0xFFFFFFFF.toInt()
+        }
+
+        val s = if (l > 0.5f) d / (2f - max - min) else d / (max + min)
+        if (s < 0.16f) {
+            return if (isLightColor(barColorArgb)) 0xFF111827.toInt() else 0xFFFFFFFF.toInt()
+        }
+
+        var h = when (max) {
+            r -> ((g - b) / d + (if (g < b) 6f else 0f)) * 60f
+            g -> ((b - r) / d + 2f) * 60f
+            else -> ((r - g) / d + 4f) * 60f
+        }
+        val oppH = (h + 180f) % 360f
+        val oppS = maxOf(s, 0.85f).coerceIn(0.85f, 1.0f)
+        // Keep yellow/green complementary hues deep enough to contrast cleanly against white pages too
+        val oppL = when {
+            oppH in 55f..150f -> 0.38f
+            oppH in 150f..205f -> 0.44f
+            else -> 0.48f
+        }
+
+        return hslToArgb(oppH, oppS, oppL)
+    }
+
+    private fun hslToArgb(h: Float, s: Float, l: Float): Int {
+        val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
+        val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+        val m = l - c / 2f
+        val (r1, g1, b1) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val r = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
+        val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
+        val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     fun buildExtractSiteColorJs(): String = """
         (function() {
             try {

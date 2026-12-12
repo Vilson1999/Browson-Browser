@@ -169,7 +169,7 @@ jobs:
           fi
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
-        run: ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease --build-cache --parallel --max-workers=4 --stacktrace --console=plain
+        run: ./gradlew :app:assembleRelease --build-cache --parallel --max-workers=4 --stacktrace --console=plain
 
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks

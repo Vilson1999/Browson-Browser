@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -68,6 +69,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -121,7 +123,9 @@ fun BookmarkScreen(
     onExportJson: () -> String,
     onExportHtml: () -> String,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExportToFile: ((format: String) -> Unit)? = null,
+    onImportFromFile: ((targetFolderId: String, targetFolderName: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -251,7 +255,7 @@ fun BookmarkScreen(
                                         onClick = { showTopOverflowMenu = false; showImportDialog = true }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("${stringResource(R.string.bookmark_export)} (JSON)") },
+                                        text = { Text(stringResource(R.string.bookmark_export)) },
                                         leadingIcon = { Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showExportDialog = true }
                                     )
@@ -446,6 +450,12 @@ fun BookmarkScreen(
                 val count = onImportBookmarks(content, fId, fName)
                 showImportDialog = false
                 Toast.makeText(context, "Successfully imported $count bookmarks", Toast.LENGTH_LONG).show()
+            },
+            onImportFromFile = onImportFromFile?.let { handler ->
+                { fId, fName ->
+                    showImportDialog = false
+                    handler(fId, fName)
+                }
             }
         )
     }
@@ -455,7 +465,8 @@ fun BookmarkScreen(
             onDismiss = { showExportDialog = false },
             onExportJson = onExportJson,
             onExportHtml = onExportHtml,
-            context = context
+            context = context,
+            onExportToFile = onExportToFile
         )
     }
 
@@ -683,7 +694,12 @@ private fun CreateFolderDialog(onDismiss: () -> Unit, onConfirm: (String, Long) 
 }
 
 @Composable
-private fun ImportBookmarksDialog(folders: List<BookmarkFolder>, onDismiss: () -> Unit, onImport: (String, String, String) -> Unit) {
+private fun ImportBookmarksDialog(
+    folders: List<BookmarkFolder>,
+    onDismiss: () -> Unit,
+    onImport: (String, String, String) -> Unit,
+    onImportFromFile: ((String, String) -> Unit)? = null
+) {
     var importText by remember { mutableStateOf("") }
     val defaultFolder = folders.firstOrNull()
     val targetFolderId = defaultFolder?.id ?: "folder-mobile"
@@ -700,12 +716,23 @@ private fun ImportBookmarksDialog(folders: List<BookmarkFolder>, onDismiss: () -
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Paste JSON, HTML bookmark format (<a href='...'>), or line-by-line URLs:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onImportFromFile != null) {
+                    OutlinedButton(
+                        onClick = { onImportFromFile(targetFolderId, targetFolderName) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("bookmark_import_file_btn")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Choose File (.html / .json)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text("Or paste JSON, HTML bookmark format (<a href='...'>), or line-by-line URLs:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = importText,
                     onValueChange = { importText = it },
                     placeholder = { Text(stringResource(R.string.bookmark_import_hint)) },
-                    modifier = Modifier.fillMaxWidth().height(130.dp).testTag("import_text_input")
+                    modifier = Modifier.fillMaxWidth().height(120.dp).testTag("import_text_input")
                 )
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -734,7 +761,13 @@ private fun ImportBookmarksDialog(folders: List<BookmarkFolder>, onDismiss: () -
 }
 
 @Composable
-private fun ExportBookmarksDialog(onDismiss: () -> Unit, onExportJson: () -> String, onExportHtml: () -> String, context: Context) {
+private fun ExportBookmarksDialog(
+    onDismiss: () -> Unit,
+    onExportJson: () -> String,
+    onExportHtml: () -> String,
+    context: Context,
+    onExportToFile: ((String) -> Unit)? = null
+) {
     var exportFormat by remember { mutableStateOf("JSON") }
     val exportedData = remember(exportFormat) { if (exportFormat == "JSON") onExportJson() else onExportHtml() }
 
@@ -759,6 +792,16 @@ private fun ExportBookmarksDialog(onDismiss: () -> Unit, onExportJson: () -> Str
                     readOnly = true,
                     modifier = Modifier.fillMaxWidth().height(150.dp).testTag("export_text_preview")
                 )
+                if (onExportToFile != null) {
+                    Button(
+                        onClick = { onExportToFile(exportFormat) },
+                        modifier = Modifier.fillMaxWidth().testTag("bookmark_export_save_file_btn")
+                    ) {
+                        Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save as ${if (exportFormat == "JSON") ".json" else ".html"} File")
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {

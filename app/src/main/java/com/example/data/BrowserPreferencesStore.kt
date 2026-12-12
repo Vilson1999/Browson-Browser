@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
+import com.example.model.ExternalAppLinkMode
 import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
@@ -62,6 +63,9 @@ object BrowserPreferencesStore {
     private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
     private const val KEY_SITE_THEME_COLOR_BAR_ENABLED = "site_theme_color_bar_enabled"
     private const val KEY_APP_SECURITY_ENABLED = "app_security_enabled"
+    private const val KEY_EXTERNAL_APP_LINK_MODE = "external_app_link_mode"
+    private const val KEY_PULL_TO_REFRESH_ENABLED = "pull_to_refresh_enabled"
+    private const val KEY_SWIPE_TOOLBAR_TABS_ENABLED = "swipe_toolbar_tabs_enabled"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -99,14 +103,15 @@ object BrowserPreferencesStore {
             if (migratedFromAmoled) true else current.amoledMode
         )
 
+        val allowedMenuIds = BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS
         val activeToolMenu = (loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds)
-            .filterNot { it == "privacy_dashboard" }
+            .filter { it in allowedMenuIds }
         val loadedAvailableMenu = (loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds)
-            .filterNot { it == "privacy_dashboard" }
+            .filter { it in allowedMenuIds && it !in activeToolMenu }
         val knownMenuTools = (activeToolMenu + loadedAvailableMenu).toSet()
         val availableToolMenu = loadedAvailableMenu + BrowserToolCatalog.ALL_TOOLS
             .map { it.id }
-            .filter { it !in knownMenuTools && it != "privacy_dashboard" }
+            .filter { it in allowedMenuIds && it !in knownMenuTools }
 
         val allowedToolbarIds = BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS
         val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
@@ -204,12 +209,31 @@ object BrowserPreferencesStore {
             downloadDirectoryType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, current.downloadDirectoryType)
                 ?.takeIf { it.isNotBlank() } ?: current.downloadDirectoryType,
             downloadTreeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, current.downloadTreeUri)?.takeIf { it.isNotBlank() },
-            downloadLocationLabel = safeString(p, KEY_DOWNLOAD_LOCATION_LABEL, current.downloadLocationLabel)
-                ?.takeIf { it.isNotBlank() } ?: current.downloadLocationLabel,
+            downloadLocationLabel = run {
+                val savedTree = safeString(p, KEY_DOWNLOAD_TREE_URI, current.downloadTreeUri)?.takeIf { it.isNotBlank() }
+                val savedDirType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, current.downloadDirectoryType)
+                    ?.takeIf { it.isNotBlank() } ?: current.downloadDirectoryType
+                val rawLabel = safeString(p, KEY_DOWNLOAD_LOCATION_LABEL, current.downloadLocationLabel)
+                    ?.takeIf { it.isNotBlank() } ?: current.downloadLocationLabel
+                if (savedTree == null && savedDirType == android.os.Environment.DIRECTORY_DOWNLOADS && rawLabel == "Downloads") {
+                    "Downloads/Browson"
+                } else {
+                    rawLabel
+                }
+            },
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
             keepWebsitesLoggedIn = true,
             siteThemeColorBarEnabled = safeBoolean(p, KEY_SITE_THEME_COLOR_BAR_ENABLED, current.siteThemeColorBarEnabled),
-            appSecurityEnabled = safeBoolean(p, KEY_APP_SECURITY_ENABLED, current.appSecurityEnabled)
+            appSecurityEnabled = safeBoolean(p, KEY_APP_SECURITY_ENABLED, current.appSecurityEnabled),
+            externalAppLinkMode = safeString(p, KEY_EXTERNAL_APP_LINK_MODE, current.externalAppLinkMode.name)
+                ?.let { raw -> runCatching { ExternalAppLinkMode.valueOf(raw) }.getOrNull() }
+                ?: current.externalAppLinkMode,
+            pullToRefreshEnabled = safeBoolean(p, KEY_PULL_TO_REFRESH_ENABLED, current.pullToRefreshEnabled),
+            swipeToolbarToSwitchTabsEnabled = safeBoolean(
+                p,
+                KEY_SWIPE_TOOLBAR_TABS_ENABLED,
+                current.swipeToolbarToSwitchTabsEnabled
+            )
         )
     }
 
@@ -297,6 +321,9 @@ object BrowserPreferencesStore {
             putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, true)
             putBoolean(KEY_SITE_THEME_COLOR_BAR_ENABLED, state.siteThemeColorBarEnabled)
             putBoolean(KEY_APP_SECURITY_ENABLED, state.appSecurityEnabled)
+            putString(KEY_EXTERNAL_APP_LINK_MODE, state.externalAppLinkMode.name)
+            putBoolean(KEY_PULL_TO_REFRESH_ENABLED, state.pullToRefreshEnabled)
+            putBoolean(KEY_SWIPE_TOOLBAR_TABS_ENABLED, state.swipeToolbarToSwitchTabsEnabled)
             if (sync) commit() else apply()
         }
     }
@@ -339,6 +366,11 @@ object BrowserPreferencesStore {
                     .put("title", tab.title)
                     .put("url", tab.url)
                     .put("isHome", tab.isHome)
+                    .put("isPinned", tab.isPinned)
+                    .apply {
+                        if (!tab.groupName.isNullOrBlank()) put("groupName", tab.groupName)
+                        if (tab.groupColorHex != null) put("groupColorHex", tab.groupColorHex)
+                    }
             )
         }
         p.edit().apply {
@@ -414,13 +446,22 @@ object BrowserPreferencesStore {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id")
                     if (id.isBlank()) continue
+                    val groupName = obj.optString("groupName").trim().takeIf { it.isNotBlank() }
+                    val groupColorHex = if (obj.has("groupColorHex") && !obj.isNull("groupColorHex")) {
+                        obj.optLong("groupColorHex")
+                    } else {
+                        null
+                    }
                     add(
                         BrowserTab(
                             id = id,
                             title = obj.optString("title", "Home"),
                             url = obj.optString("url", ""),
                             isHome = obj.optBoolean("isHome", true),
-                            isIncognito = false
+                            isIncognito = false,
+                            groupName = groupName,
+                            groupColorHex = groupColorHex,
+                            isPinned = obj.optBoolean("isPinned", false)
                         )
                     )
                 }

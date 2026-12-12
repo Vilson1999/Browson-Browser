@@ -67,7 +67,7 @@ class MenuLongPressAndUiCleanupTest {
                     onOpenBookmarks = {},
                     onToolSelected = {},
                     onToolLongPress = { longPressedTools.add(it) },
-                    activeToolIds = listOf("downloads", "desktop", "share"),
+                    activeToolIds = listOf("downloads", "desktop", "history"),
                     onDismiss = {}
                 )
             }
@@ -76,10 +76,53 @@ class MenuLongPressAndUiCleanupTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tool_desktop").assertIsDisplayed().performTouchInput { longClick() }
         composeRule.onNodeWithTag("tool_downloads").assertIsDisplayed().performTouchInput { longClick() }
-        composeRule.onNodeWithTag("tool_share").assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tool_history").assertIsDisplayed().performTouchInput { longClick() }
         composeRule.waitForIdle()
 
         assertEquals(listOf("desktop", "downloads"), longPressedTools)
+    }
+
+    @Test
+    fun `removed items are excluded from tool menu catalog, MenuBottomSheet, and persisted preferences`() {
+        val removedFromToolMenu = listOf(
+            "share", "dark_mode", "incognito", "view_source",
+            "new_tab", "home", "nav_back", "nav_forward",
+            "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard"
+        )
+
+        removedFromToolMenu.forEach { id ->
+            assertFalse("Unexpected in ALLOWED_TOOL_MENU_IDS: $id", id in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+            assertFalse("Unexpected in DEFAULT_ACTIVE_IDS: $id", id in BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+            assertFalse("Unexpected in DEFAULT_AVAILABLE_IDS: $id", id in BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
+        }
+
+        // Bottom toolbar still keeps its navigation items
+        assertEquals(
+            listOf("nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu"),
+            BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                MenuBottomSheet(
+                    themeMode = ThemeMode.LIGHT,
+                    onThemeModeChange = {},
+                    onAddSpeedDial = {},
+                    onOpenSettings = {},
+                    onOpenBookmarks = {},
+                    onToolSelected = {},
+                    activeToolIds = removedFromToolMenu + listOf("history", "bookmarks"),
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_history").assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_bookmarks").assertIsDisplayed()
+        removedFromToolMenu.forEach { id ->
+            composeRule.onNodeWithTag("tool_$id").assertDoesNotExist()
+        }
     }
 
     @Test

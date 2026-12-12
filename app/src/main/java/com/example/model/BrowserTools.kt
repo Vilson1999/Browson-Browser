@@ -65,15 +65,21 @@ object BrowserToolCatalog {
         BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu")
     )
 
+    val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
+        "history", "offline", "downloads", "bookmarks", "desktop",
+        "find", "translate", "reader", "print", "clear_data",
+        "zoom", "ad_block", "full_screen", "cookie", "night_light"
+    )
+
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "offline", "downloads",
         "bookmarks", "desktop", "find",
-        "share", "dark_mode", "translate"
+        "translate", "reader", "zoom"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
         .map { it.id }
-        .filterNot { it in DEFAULT_ACTIVE_IDS || it.startsWith("nav_") || it == "privacy_dashboard" }
+        .filter { it in ALLOWED_TOOL_MENU_IDS && it !in DEFAULT_ACTIVE_IDS }
 
     val DEFAULT_ACTIVE_TOOLBAR_IDS: List<String> = listOf(
         "nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu"

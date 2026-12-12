@@ -6,15 +6,18 @@ import android.app.DownloadManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -35,20 +38,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -78,11 +84,15 @@ class BrowserDownloadManager(
     internal var debugStage: String = "init"
 
     init {
+        activeManagerRef = WeakReference(this)
         ensureNotificationChannels(appContext)
         resumeTrackingIfNeeded()
     }
 
     fun release() {
+        if (activeManagerRef?.get() === this) {
+            activeManagerRef = null
+        }
         synchronized(jobLock) {
             activeJobs.values.forEach { it.cancel() }
             activeJobs.clear()
@@ -199,6 +209,7 @@ class BrowserDownloadManager(
                 mimeType = resolvedMime,
                 extension = ext,
                 targetDir = resolvedDir,
+                targetDirectoryType = targetDirectoryType,
                 targetTreeUri = targetTreeUri
             )
         }
@@ -281,7 +292,7 @@ class BrowserDownloadManager(
         val destination = destinationsById[currentItem.id]
         val downloadsDir = getDownloadsDirectoryForType(appContext, destination?.directoryType).apply { mkdirs() }
 
-        while (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+        if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
             currentCoroutineContext().ensureActive()
             val waiting = currentItem.copy(
                 isDownloading = true,
@@ -292,7 +303,7 @@ class BrowserDownloadManager(
             currentItem = waiting
             repository.upsert(waiting)
             postProgressNotification(waiting)
-            delay(1500L)
+            awaitUnmeteredWifiConnected(appContext) { wifiOnlyDownloads }
         }
 
         if (currentItem.errorReason == "Waiting for Wi-Fi") {
@@ -462,18 +473,30 @@ class BrowserDownloadManager(
                     Uri.fromFile(fallbackFile).toString()
                 }
             } else {
-                val finalOutputFile = if (targetFile.exists() && targetFile != partFile) {
-                    val safeName = deduplicateFileName(appContext, resolvedFileName, downloadsDir)
-                    File(downloadsDir, safeName).also { resolvedFileName = safeName }
+                val effectiveDirType = destination?.directoryType?.takeIf { it.isNotBlank() }
+                    ?: Environment.DIRECTORY_DOWNLOADS
+                val mediaUri = if (effectiveDirType == Environment.DIRECTORY_DOWNLOADS) {
+                    writeFileToMediaStoreDownloads(appContext, resolvedFileName, finalMime, partFile)
                 } else {
-                    targetFile
+                    null
                 }
-                if (!partFile.renameTo(finalOutputFile)) {
-                    partFile.copyTo(finalOutputFile, overwrite = true)
+                if (mediaUri != null) {
                     partFile.delete()
+                    mediaUri.toString()
+                } else {
+                    val finalOutputFile = if (targetFile.exists() && targetFile != partFile) {
+                        val safeName = deduplicateFileName(appContext, resolvedFileName, downloadsDir)
+                        File(downloadsDir, safeName).also { resolvedFileName = safeName }
+                    } else {
+                        targetFile
+                    }
+                    if (!partFile.renameTo(finalOutputFile)) {
+                        partFile.copyTo(finalOutputFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    finalSize = finalOutputFile.length().coerceAtLeast(downloaded)
+                    Uri.fromFile(finalOutputFile).toString()
                 }
-                finalSize = finalOutputFile.length().coerceAtLeast(downloaded)
-                Uri.fromFile(finalOutputFile).toString()
             }
 
             destinationsById.remove(currentItem.id)
@@ -580,6 +603,7 @@ class BrowserDownloadManager(
         mimeType: String,
         extension: String,
         targetDir: File = getDownloadsDirectory(appContext),
+        targetDirectoryType: String? = Environment.DIRECTORY_DOWNLOADS,
         targetTreeUri: String? = null
     ): DownloadItem = withContext(Dispatchers.IO) {
         targetDir.mkdirs()
@@ -594,6 +618,7 @@ class BrowserDownloadManager(
             } else {
                 URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
             }
+            val effectiveDirType = targetDirectoryType?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
             val localUri = if (!targetTreeUri.isNullOrBlank()) {
                 val created = writeBytesToSafTree(appContext, targetTreeUri, fileName, mimeType, bytes)
                 if (created != null) {
@@ -603,8 +628,17 @@ class BrowserDownloadManager(
                     Uri.fromFile(targetFile).toString()
                 }
             } else {
-                targetFile.writeBytes(bytes)
-                Uri.fromFile(targetFile).toString()
+                val mediaUri = if (effectiveDirType == Environment.DIRECTORY_DOWNLOADS) {
+                    writeBytesToMediaStoreDownloads(appContext, fileName, mimeType, bytes)
+                } else {
+                    null
+                }
+                if (mediaUri != null) {
+                    mediaUri.toString()
+                } else {
+                    targetFile.writeBytes(bytes)
+                    Uri.fromFile(targetFile).toString()
+                }
             }
             destinationsById.remove(id)
             val completed = DownloadItem(
@@ -685,7 +719,8 @@ class BrowserDownloadManager(
             }
             speedTracker.remove(item.id)
             cancelProgressNotification(item.id)
-            val partLen = partFileFor(getDownloadsDirectory(appContext), item.fileName)
+            val dir = getDownloadsDirectoryForType(appContext, destinationsById[item.id]?.directoryType)
+            val partLen = partFileFor(dir, item.fileName)
                 .takeIf { it.exists() }?.length() ?: 0L
             val savedBytes = maxOf(item.downloadedBytes, partLen)
             repository.updateProgress(
@@ -746,6 +781,18 @@ class BrowserDownloadManager(
         items.forEach { retryOrResume(it) }
     }
 
+    suspend fun pauseById(downloadId: String) {
+        val current = repository.getAllOnce().firstOrNull { it.id == downloadId } ?: return
+        if (current.isDownloading || current.status == DownloadStatus.RUNNING || current.status == DownloadStatus.QUEUED) {
+            pauseOrResume(current)
+        }
+    }
+
+    suspend fun cancelDownloadById(downloadId: String) {
+        val current = repository.getAllOnce().firstOrNull { it.id == downloadId } ?: return
+        deleteDownload(current)
+    }
+
     suspend fun deleteDownload(item: DownloadItem) {
         synchronized(jobLock) {
             userTouchedIds.add(item.id)
@@ -797,7 +844,12 @@ class BrowserDownloadManager(
                 when {
                     parsed.scheme == "file" && parsed.path != null -> File(parsed.path!!).delete()
                     parsed.scheme == "content" -> runCatching {
-                        DocumentsContract.deleteDocument(appContext.contentResolver, parsed)
+                        val deletedDoc = runCatching {
+                            DocumentsContract.deleteDocument(appContext.contentResolver, parsed)
+                        }.getOrDefault(false)
+                        if (!deletedDoc) {
+                            appContext.contentResolver.delete(parsed, null, null)
+                        }
                     }
                 }
             }
@@ -830,6 +882,19 @@ class BrowserDownloadManager(
             }
         }
 
+        val pauseIntent = buildNotificationActionPendingIntent(
+            context = appContext,
+            action = ACTION_NOTIFICATION_PAUSE,
+            downloadId = item.id,
+            requestCode = progressNotificationId(item.id) xor 0x1111
+        )
+        val cancelIntent = buildNotificationActionPendingIntent(
+            context = appContext,
+            action = ACTION_NOTIFICATION_CANCEL,
+            downloadId = item.id,
+            requestCode = progressNotificationId(item.id) xor 0x2222
+        )
+
         val notification = NotificationCompat.Builder(appContext, CHANNEL_PROGRESS_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(item.fileName)
@@ -839,6 +904,8 @@ class BrowserDownloadManager(
             .setOnlyAlertOnce(true)
             .setProgress(100, percent, indeterminate)
             .setContentIntent(buildOpenDownloadsPendingIntent(appContext, item.id.hashCode()))
+            .addAction(android.R.drawable.ic_media_pause, "Pause", pauseIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
             .build()
 
         runCatching {
@@ -899,9 +966,79 @@ class BrowserDownloadManager(
     }
 
     companion object {
+        const val BROWSON_FOLDER_NAME = "Browson"
         const val CHANNEL_PROGRESS_ID = "browson_downloads_progress"
         const val CHANNEL_COMPLETE_ID = "browson_downloads_complete"
         const val EXTRA_OPEN_DOWNLOADS = "com.example.EXTRA_OPEN_DOWNLOADS"
+        const val EXTRA_DOWNLOAD_ID = "com.example.EXTRA_DOWNLOAD_ID"
+        const val ACTION_NOTIFICATION_PAUSE = "com.example.DOWNLOAD_ACTION_PAUSE"
+        const val ACTION_NOTIFICATION_CANCEL = "com.example.DOWNLOAD_ACTION_CANCEL"
+
+        @Volatile
+        private var activeManagerRef: WeakReference<BrowserDownloadManager>? = null
+
+        fun dispatchNotificationAction(action: String, downloadId: String) {
+            val mgr = activeManagerRef?.get() ?: return
+            mgr.scope.launch {
+                when (action) {
+                    ACTION_NOTIFICATION_PAUSE -> mgr.pauseById(downloadId)
+                    ACTION_NOTIFICATION_CANCEL -> mgr.cancelDownloadById(downloadId)
+                }
+            }
+        }
+
+        private fun buildNotificationActionPendingIntent(
+            context: Context,
+            action: String,
+            downloadId: String,
+            requestCode: Int
+        ): PendingIntent {
+            val intent = Intent(context, DownloadNotificationActionReceiver::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        suspend fun computeFileSha256(context: Context, item: DownloadItem): String? =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(16 * 1024)
+                    val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it.trim()) }
+                    val fileCandidate = when {
+                        parsed?.scheme == "file" && !parsed.path.isNullOrBlank() -> File(parsed.path!!)
+                        else -> File(getDownloadsDirectory(context), item.fileName)
+                    }
+                    when {
+                        parsed?.scheme == "content" -> {
+                            context.contentResolver.openInputStream(parsed)?.use { input ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    digest.update(buffer, 0, read)
+                                }
+                            } ?: return@runCatching null
+                        }
+                        fileCandidate.exists() && fileCandidate.isFile -> {
+                            fileCandidate.inputStream().use { input ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    digest.update(buffer, 0, read)
+                                }
+                            }
+                        }
+                        else -> return@runCatching null
+                    }
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }.getOrNull()
+            }
 
         private const val DEFAULT_MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -943,6 +1080,45 @@ class BrowserDownloadManager(
             }.getOrDefault(true)
         }
 
+        private suspend fun awaitUnmeteredWifiConnected(
+            context: Context,
+            isWifiOnlyStillEnabled: () -> Boolean
+        ) {
+            if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) return
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            suspendCancellableCoroutine { continuation ->
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    private fun checkAndResume() {
+                        if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) {
+                            if (continuation.isActive) {
+                                runCatching { cm.unregisterNetworkCallback(this) }
+                                continuation.resume(Unit)
+                            }
+                        }
+                    }
+
+                    override fun onAvailable(network: Network) = checkAndResume()
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = checkAndResume()
+                }
+                val registered = runCatching {
+                    cm.registerDefaultNetworkCallback(callback)
+                    true
+                }.getOrDefault(false)
+                if (!registered) {
+                    if (continuation.isActive) continuation.resume(Unit)
+                    return@suspendCancellableCoroutine
+                }
+                if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                    if (continuation.isActive) continuation.resume(Unit)
+                    return@suspendCancellableCoroutine
+                }
+                continuation.invokeOnCancellation {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                }
+            }
+        }
+
         fun progressNotificationId(id: String): Int = (id.hashCode() and 0x7FFFFFFF)
         fun completionNotificationId(id: String): Int = ((id.hashCode() xor 0x5A5A5A5A) and 0x7FFFFFFF)
 
@@ -951,8 +1127,31 @@ class BrowserDownloadManager(
 
         fun getDownloadsDirectoryForType(context: Context, directoryType: String?): File {
             val dirType = directoryType?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
-            return context.getExternalFilesDir(dirType)
+            val baseDir = context.getExternalFilesDir(dirType)
                 ?: File(context.filesDir, dirType)
+            return if (dirType == Environment.DIRECTORY_DOWNLOADS) {
+                File(baseDir, BROWSON_FOLDER_NAME).apply { mkdirs() }
+            } else {
+                baseDir.apply { mkdirs() }
+            }
+        }
+
+        fun formatStorageLocationDisplay(
+            context: Context,
+            directoryType: String,
+            treeUri: String?,
+            locationLabel: String
+        ): String {
+            if (!treeUri.isNullOrBlank()) {
+                val folderName = resolveSafFolderName(context, treeUri)
+                return "Custom Folder: $folderName"
+            }
+            val cleanType = directoryType.ifBlank { Environment.DIRECTORY_DOWNLOADS }
+            return if (cleanType == Environment.DIRECTORY_DOWNLOADS) {
+                "Downloads/$BROWSON_FOLDER_NAME • ${getDownloadsDirectoryForType(context, cleanType).absolutePath}"
+            } else {
+                "$locationLabel • ${getDownloadsDirectoryForType(context, cleanType).absolutePath}"
+            }
         }
 
         fun resolveSafFolderName(context: Context, treeUriString: String): String {
@@ -1013,6 +1212,74 @@ class BrowserDownloadManager(
             } ?: return@runCatching null
             docUri
         }.getOrNull()
+
+        private fun writeFileToMediaStoreDownloads(
+            context: Context,
+            fileName: String,
+            mimeType: String,
+            sourceFile: File
+        ): Uri? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            return runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$BROWSON_FOLDER_NAME")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                val copied = resolver.openOutputStream(itemUri)?.use { out ->
+                    sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    out.flush()
+                    true
+                } ?: false
+                if (!copied) {
+                    runCatching { resolver.delete(itemUri, null, null) }
+                    return@runCatching null
+                }
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                runCatching { resolver.update(itemUri, doneValues, null, null) }
+                itemUri
+            }.getOrNull()
+        }
+
+        private fun writeBytesToMediaStoreDownloads(
+            context: Context,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray
+        ): Uri? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            return runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$BROWSON_FOLDER_NAME")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                val written = resolver.openOutputStream(itemUri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    true
+                } ?: false
+                if (!written) {
+                    runCatching { resolver.delete(itemUri, null, null) }
+                    return@runCatching null
+                }
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                runCatching { resolver.update(itemUri, doneValues, null, null) }
+                itemUri
+            }.getOrNull()
+        }
 
         private fun writeBytesToSafTree(
             context: Context,

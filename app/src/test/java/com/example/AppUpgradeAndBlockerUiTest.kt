@@ -101,8 +101,13 @@ class AppUpgradeAndBlockerUiTest {
         assertEquals(0x123456L, restored.customPrimaryHex)
         assertTrue(restored.availableToolMenuIds.containsAll(
             BrowserToolCatalog.ALL_TOOLS.map { it.id }
-                .filterNot { it in restored.activeToolMenuIds || it == "privacy_dashboard" }
+                .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS && it !in restored.activeToolMenuIds }
         ))
+        listOf("share", "dark_mode", "incognito", "view_source", "new_tab", "home", "nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard")
+            .forEach { removedId ->
+                assertFalse("Removed tool $removedId must not remain in activeToolMenuIds", removedId in restored.activeToolMenuIds)
+                assertFalse("Removed tool $removedId must not remain in availableToolMenuIds", removedId in restored.availableToolMenuIds)
+            }
 
         // Subsequent launch on same version is idempotent
         val secondRun = AppUpgradeManager.runIfNeeded(
