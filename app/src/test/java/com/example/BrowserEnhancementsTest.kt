@@ -290,7 +290,7 @@ class BrowserEnhancementsTest {
     }
 
     @Test
-    fun `tabs bottom sheet grid mode exposes search bar and filters tabs`() {
+    fun `tabs bottom sheet renders posters without removed grid view toggle`() {
         val tab1 = BrowserTab(id = "t1", title = "Kotlin Docs", url = "https://kotlinlang.org", isHome = false)
         val tab2 = BrowserTab(id = "t2", title = "Android News", url = "https://developer.android.com", isHome = false)
 
@@ -312,13 +312,8 @@ class BrowserEnhancementsTest {
         }
         composeRule.waitForIdle()
 
-        // Switch to grid view where search bar appears
-        composeRule.onNodeWithTag("tab_view_mode_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_search_input").assertIsDisplayed().performTextInput("Android")
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Android News").assertIsDisplayed()
-        composeRule.onNodeWithText("Kotlin Docs").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_poster_t1").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_poster_t2").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_view_mode_toggle").assertDoesNotExist()
     }
 }

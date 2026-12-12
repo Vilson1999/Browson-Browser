@@ -250,7 +250,7 @@ class BrowserUpgradesAndFeaturesTest {
     }
 
     @Test
-    fun `tabs bottom sheet toggles between default carousel and grouped grid view`() {
+    fun `tabs bottom sheet renders default carousel posters without grid toggle`() {
         val tabs = listOf(
             BrowserTab("tab-1", "Home", "", isHome = true, groupName = "Work", groupColorHex = 0xFF6366F1),
             BrowserTab("tab-2", "Kotlin", "https://kotlinlang.org", isHome = false, groupName = "Work", groupColorHex = 0xFF6366F1),
@@ -275,18 +275,9 @@ class BrowserUpgradesAndFeaturesTest {
         }
 
         composeTestRule.waitForIdle()
-        // Default carousel preserves existing 9:16 posters
         composeTestRule.onNodeWithTag("tab_poster_tab-2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_view_mode_toggle").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tab_grid_container").assertDoesNotExist()
-
-        // Toggle into Grid View and filter by Group chip
-        composeTestRule.onNodeWithTag("tab_view_mode_toggle").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tab_grid_container").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_group_chip_Reading").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tab_grid_card_tab-3").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_grid_card_tab-2").assertDoesNotExist()
     }
 
     @Test

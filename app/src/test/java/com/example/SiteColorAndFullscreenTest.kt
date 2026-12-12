@@ -195,7 +195,7 @@ class SiteColorAndFullscreenTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
-        assertEquals(0xFFFF0000.toInt(), reportedStatusBarColor)
+        assertNull(reportedStatusBarColor)
 
         toggleEnabled = false
         composeRule.waitForIdle()

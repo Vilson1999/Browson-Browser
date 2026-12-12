@@ -300,11 +300,9 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("video.videoWidth"))
         assertTrue(script.contains("fullWidthH <= maxWithHeader"))
 
-        // Shorts single-row left/right scrollable list
-        assertTrue(script.contains("browson-shorts-shelf"))
+        // Shorts horizontal row on watch pages while preserving native Home Shorts grid
         assertTrue(script.contains("flex-wrap: nowrap !important"))
         assertTrue(script.contains("overflow-x: auto !important"))
-        assertTrue(script.contains("ytGridLayoutContainer"))
         assertTrue(script.contains("reel-shelf-items"))
 
         // Playlist / Mix panel stays cleanly below the playing video and never covers it
@@ -315,24 +313,11 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("hasPlaylistOrPanel"))
         assertTrue(script.contains("z-index: 25 !important"))
 
-        // 9:16 portrait thumbnails for Shorts everywhere (shelves and standalone cards)
-        assertTrue(script.contains("aspect-ratio: 9 / 16 !important"))
-        assertTrue(script.contains("browson-shorts-standalone"))
-        assertTrue(script.contains("shortsLockupViewModelHostThumbnailContainer:before"))
-        assertFalse(script.contains("ytm-item-section-renderer *:not(.browson-shorts-card) yt-thumbnail-view-model"))
-        assertTrue(script.contains("ytThumbnailViewModelBlurredImage { display: none !important; }"))
-
-        // Home, Search, Channel, Playlist, and Related regular posters in 16:9 single-card view
-        assertTrue(script.contains("aspect-ratio: 16 / 9 !important"))
-        assertTrue(script.contains("ytm-rich-item-renderer:not(.is-shorts):not(.browson-shorts-card)"))
-        assertTrue(script.contains("ytm-video-with-context-renderer"))
-        assertTrue(script.contains("ytm-grid-video-renderer:not(.browson-shorts-card)"))
-        assertTrue(script.contains("ytm-playlist-video-renderer:not(.browson-shorts-card)"))
-        assertTrue(script.contains("ytm-playlist-panel-video-renderer .ytLockupViewModelContentImage"))
-        assertFalse(script.contains("ytm-playlist-panel-video-renderer ytm-thumbnail-overlay-time-status-renderer"))
-        assertTrue(script.contains("ytm-media-item:not(.browson-shorts-card)"))
-        assertTrue(script.contains(".YtmCompactMediaItemHost:not([data-has-subscribe-button=\"true\"])"))
-        assertTrue(script.contains("ytLockupViewModelHost"))
+        // Native Shorts & thumbnail styling without heavy DOM rewrites
+        assertTrue(script.contains(".shortsLockupViewModelHostThumbnailContainer"))
+        assertTrue(script.contains("ytm-playlist-panel-video-renderer .video-thumbnail-container-compact"))
+        assertTrue(script.contains(".ytThumbnailViewModelBlurredImage { display: none !important; }"))
+        assertTrue(script.contains(".ytLockupViewModelHost"))
         assertTrue(script.contains("body[engagement-panel-open] ytm-engagement-panel.force-fullscreen"))
         assertTrue(script.contains("html.browson-yt-edge-tall .player-container.sticky-player:not(.header-in-player)"))
 

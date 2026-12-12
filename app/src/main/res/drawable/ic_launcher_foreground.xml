@@ -3,6 +3,6 @@
     <item
         android:width="53dp"
         android:height="53dp"
-        android:drawable="@drawable/browson_glass_icon_1797092567569"
+        android:drawable="@drawable/browson_small_chakra_1797098971281"
         android:gravity="center" />
 </layer-list>

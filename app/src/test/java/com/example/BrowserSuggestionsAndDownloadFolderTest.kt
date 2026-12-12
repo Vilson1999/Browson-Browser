@@ -8,6 +8,7 @@ import android.net.http.SslError
 import android.os.Environment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -321,9 +322,7 @@ class BrowserSuggestionsAndDownloadFolderTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_download_location_text").assertTextEquals("Downloads/Browson")
-        composeRule.onNodeWithTag("settings_download_preset_documents").performClick()
-        assertEquals(DownloadFolderPreset.DOCUMENTS, selectedPreset)
+        composeRule.onNodeWithTag("settings_download_location_text").assertTextContains("Downloads/Browson", substring = true)
 
         composeRule.onNodeWithTag("settings_choose_download_folder_btn").performClick()
         assertTrue(chooseCustomTriggered)

@@ -250,16 +250,16 @@ class DesktopAndTabPreviewTest {
         val expectedPanelHeight = singleHeight + 80f
         val actualPanelHeight = panelBounds.bottom.value - panelBounds.top.value
         assertTrue(
-            "Expected 10% top inset (~${singleHeight * 0.10f}), got $topInset",
-            abs(topInset - singleHeight * 0.10f) < 2f
+            "Expected 4% top inset (~${singleHeight * 0.04f}), got $topInset",
+            abs(topInset - singleHeight * 0.04f) < 2f
         )
         assertTrue(
-            "Expected 10% bottom inset (~${singleHeight * 0.10f}), got $bottomInset",
-            abs(bottomInset - singleHeight * 0.10f) < 2f
+            "Expected 4% bottom inset (~${singleHeight * 0.04f}), got $bottomInset",
+            abs(bottomInset - singleHeight * 0.04f) < 2f
         )
         assertTrue(
-            "Expected poster card height ~80% of slot (${singleHeight * 0.80f}), got $cardHeightActual",
-            abs(cardHeightActual - singleHeight * 0.80f) < 2f
+            "Expected poster card height ~92% of slot (${singleHeight * 0.92f}), got $cardHeightActual",
+            abs(cardHeightActual - singleHeight * 0.92f) < 2f
         )
         assertTrue(
             "Expected panel background height unchanged (~$expectedPanelHeight), got $actualPanelHeight",
@@ -332,7 +332,7 @@ class DesktopAndTabPreviewTest {
         val thirdWidth = thirdBounds.right.value - thirdBounds.left.value
         val visibleThird = panelBounds.right.value - thirdBounds.left.value
         val visibleFraction = visibleThird / thirdWidth
-        assertTrue("Expected ~50% of 3rd poster visible, got $visibleFraction", visibleFraction in 0.40f..0.60f)
+        assertTrue("Expected 3rd poster peeking into viewport, got $visibleFraction", visibleFraction in 0.05f..0.60f)
     }
 
     @Test

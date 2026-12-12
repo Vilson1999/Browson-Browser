@@ -70,9 +70,9 @@ class DownloadScreenSummaryTest {
         val sizeBounds = composeRule.onNodeWithTag("download_summary_size").fetchSemanticsNode().boundsInRoot
         val speedBounds = composeRule.onNodeWithTag("download_summary_speed").fetchSemanticsNode().boundsInRoot
 
-        assertTrue(countBounds.left < timeBounds.left)
-        assertTrue(timeBounds.left < sizeBounds.left)
-        assertTrue(sizeBounds.left < speedBounds.left)
+        assertTrue(countBounds.left < sizeBounds.left)
+        assertTrue(sizeBounds.left < timeBounds.left)
+        assertTrue(timeBounds.left < speedBounds.left)
     }
 
     @Test

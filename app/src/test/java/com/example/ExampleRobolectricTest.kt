@@ -124,7 +124,7 @@ class ExampleRobolectricTest {
     val viewModel = com.example.ui.BrowserViewModel()
     val initialActive = viewModel.uiState.value.activeToolMenuIds
     val initialAvailable = viewModel.uiState.value.availableToolMenuIds
-    assertEquals(9, initialActive.size)
+    assertEquals(com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS.size, initialActive.size)
     assert(initialAvailable.isNotEmpty())
 
     // 1. Remove a tool from active menu
