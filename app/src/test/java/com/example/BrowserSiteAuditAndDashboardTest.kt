@@ -52,8 +52,8 @@ class BrowserSiteAuditAndDashboardTest {
 
     @Test
     fun `vegamovies and sarkariresult blocking works across all ad blocker modes and shields`() {
-        // --- NORMAL MODE (EasyList + Trackers + Malware + Popups) ---
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        // --- DIAMOND LITE MODE ---
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.LITE)
 
         // Third-party ad networks blocked on websites
         assertEquals(
@@ -109,10 +109,10 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- HIGH MODE (Normal + High across all 4 categories) ---
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        // --- DIAMOND NORMAL MODE (85%–90% ads + Trackers + Privacy + Popups) ---
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
 
-        // SarkariResult uBlock ad networks (MGID, FundingChoices)
+        // SarkariResult native ad networks (MGID, FundingChoices)
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource(
@@ -128,8 +128,8 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- EXTREME MODE (uBlock + EasyList + AdGuard) ---
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        // --- DIAMOND HIGH MODE (92%–99% ads + Trackers + Privacy + Popups) ---
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
 
         // Vegamovies AdGuard extreme streaming networks
         assertEquals(
@@ -183,7 +183,7 @@ class BrowserSiteAuditAndDashboardTest {
     @Test
     fun `live privacy telemetry events track ads trackers malware popups dns and reset together`() {
         val viewModel = BrowserViewModel()
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
 
         ContentBlockerEngine.shouldBlockResource("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "https://www.sarkariresult.com/")
         ContentBlockerEngine.shouldBlockResource("https://connect.facebook.net/en_US/fbevents.js", "https://www.sarkariresult.com/")

@@ -335,14 +335,14 @@ private fun HeroTelemetryCard(
                     }
                     Column {
                         Text(
-                            text = if (shieldActive) "SHIELD ACTIVE" else "SHIELD PAUSED",
+                            text = if (shieldActive) "DIAMOND SHIELD ACTIVE" else "SHIELD PAUSED",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (shieldActive) ColorDns else ColorPopup,
                             letterSpacing = 0.6.sp
                         )
                         Text(
-                            text = "${blockerState.adBlockerMode.label} • $activeDnsLabel",
+                            text = "Diamond ${blockerState.adBlockerMode.label} • $activeDnsLabel",
                             fontSize = 12.sp,
                             color = appTheme.onSurfaceVariant,
                             maxLines = 1,

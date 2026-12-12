@@ -328,8 +328,11 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("blocker_toggle_tracker").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_ad_mode_row"))
         composeRule.onNodeWithTag("blocker_ad_mode_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_pill_normal").assertDoesNotExist()
+        composeRule.onNodeWithTag("ad_blocker_mode_pill_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_lite").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_normal").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_high").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertDoesNotExist()
         composeRule.onNodeWithTag("blocker_uploaded_lists_card").assertDoesNotExist()
 
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()

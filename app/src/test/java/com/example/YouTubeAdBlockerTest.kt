@@ -149,7 +149,7 @@ class YouTubeAdBlockerTest {
 
     @Test
     fun `other browser and system blockers are bypassed completely on youtube`() {
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         val ytPage = "https://m.youtube.com/watch?v=test123"
         val initialAdsCount = ContentBlockerEngine.state.value.blockedAdsCount
 

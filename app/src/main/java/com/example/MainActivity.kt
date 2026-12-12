@@ -752,7 +752,8 @@ class MainActivity : ComponentActivity() {
                             onToggleKeepWebsitesLoggedIn = { viewModel.setKeepWebsitesLoggedIn(it) },
                             onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
                             onClearAllSavedLogins = { viewModel.clearAllSavedLogins() },
-                            onClearNeverSaveDomains = { viewModel.clearNeverSaveDomains() }
+                            onClearNeverSaveDomains = { viewModel.clearNeverSaveDomains() },
+                            onToggleAppSecurity = { viewModel.setAppSecurityEnabled(it) }
                         )
 
                         uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -845,6 +846,7 @@ class MainActivity : ComponentActivity() {
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
+                            appSecurityEnabled = uiState.appSecurityEnabled,
                             modifier = Modifier.zIndex(10f)
                         )
                     }

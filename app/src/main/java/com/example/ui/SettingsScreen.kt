@@ -212,7 +212,8 @@ fun SettingsScreen(
     onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
     onDeleteSavedLogin: (String) -> Unit = {},
     onClearAllSavedLogins: () -> Unit = {},
-    onClearNeverSaveDomains: () -> Unit = {}
+    onClearNeverSaveDomains: () -> Unit = {},
+    onToggleAppSecurity: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -794,6 +795,63 @@ fun SettingsScreen(
                         }
 
                         SettingsMenuPage.PRIVACY_SECURITY -> {
+                            item {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_app_security_card"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = appTheme.cardBg,
+                                    border = BorderStroke(1.dp, appTheme.cardBorder)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(appTheme.primary.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Security,
+                                                    contentDescription = "App Security",
+                                                    tint = appTheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "App Security (Lite)",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = appTheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Guards against harmful websites, phishing links & virus downloads",
+                                                    fontSize = 11.sp,
+                                                    color = appTheme.onSurfaceVariant,
+                                                    lineHeight = 14.sp
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Switch(
+                                                checked = uiState.appSecurityEnabled,
+                                                onCheckedChange = onToggleAppSecurity,
+                                                modifier = Modifier.testTag("toggle_app_security"),
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = appTheme.primary
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             item {
                                 SettingsOptionGroupCard("Web Protection & Cookies") {
                                     SettingToggleRow("Safe Browsing Protection", uiState.safeBrowsingEnabled, onToggleSafeBrowsing)

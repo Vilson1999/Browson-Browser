@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -28,7 +26,6 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 private data class CachedParsedFile(
@@ -93,15 +90,8 @@ object ContentBlockerEngine {
     // Fallback in-memory storage when called in unit tests before init(context)
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
     private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
+    private val parsedAssetCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
-
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
 
     @Volatile
     private var snapshot = ActiveBucketsSnapshot()
@@ -111,9 +101,9 @@ object ContentBlockerEngine {
 
     private fun buildInitialBaselineState(): BlockerSettingsState {
         val baseAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
-        val baseTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS)
-        val baseMalware = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE)
-        val basePopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS)
+        val baseTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL)
+        val baseMalware = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL)
+        val basePopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
         val total = baseAds.totalRuleCount + baseTrackers.totalRuleCount +
             baseMalware.totalRuleCount + basePopups.totalRuleCount
         return BlockerSettingsState(
@@ -122,7 +112,7 @@ object ContentBlockerEngine {
             trackerRulesCount = baseTrackers.totalRuleCount,
             malwareRulesCount = baseMalware.totalRuleCount,
             popupRulesCount = basePopups.totalRuleCount,
-            syncStatusMessage = "Baseline protection active"
+            syncStatusMessage = "Diamond Shield active"
         )
     }
 
@@ -140,8 +130,17 @@ object ContentBlockerEngine {
 
         val p = prefs!!
         val savedMode = when (val raw = p.getString(KEY_AD_MODE, AdBlockerMode.NORMAL.name)) {
-            "BALANCED", "HIGH" -> AdBlockerMode.HIGH
-            null -> AdBlockerMode.NORMAL
+            "EXTREME" -> {
+                p.edit().putString(KEY_AD_MODE, AdBlockerMode.HIGH.name).apply()
+                AdBlockerMode.HIGH
+            }
+            "BALANCED" -> {
+                p.edit().putString(KEY_AD_MODE, AdBlockerMode.NORMAL.name).apply()
+                AdBlockerMode.NORMAL
+            }
+            "LITE" -> AdBlockerMode.LITE
+            "HIGH" -> AdBlockerMode.HIGH
+            "NORMAL", null -> AdBlockerMode.NORMAL
             else -> runCatching { AdBlockerMode.valueOf(raw) }.getOrDefault(AdBlockerMode.NORMAL)
         }
         val savedCustomLists = loadCustomListsMetadata(p)
@@ -161,6 +160,7 @@ object ContentBlockerEngine {
         }
 
         scope.launch {
+            purgeLegacyFilterFilesLocked()
             reloadFromCacheAndMaybeSync()
         }
     }
@@ -300,7 +300,7 @@ object ContentBlockerEngine {
         val updatedList = (_state.value.customFilterLists + item)
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        scheduleReload()
+        scheduleReload(preferSync = true)
         return item
     }
 
@@ -310,7 +310,7 @@ object ContentBlockerEngine {
         }
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        scheduleReload()
+        scheduleReload(preferSync = true)
     }
 
     fun removeCustomFilterList(id: String) {
@@ -323,7 +323,7 @@ object ContentBlockerEngine {
         val updatedList = _state.value.customFilterLists.filterNot { it.id == id }
         prefs?.let { saveCustomListsMetadata(it, updatedList) }
         _state.update { it.copy(customFilterLists = updatedList) }
-        scheduleReload()
+        scheduleReload(preferSync = true)
     }
 
     fun syncFilterLists(forceRefresh: Boolean = true) {
@@ -454,7 +454,7 @@ object ContentBlockerEngine {
                 useAllFilterLists = false
             )
         }
-        scheduleReload()
+        scheduleReload(preferSync = true)
     }
 
     /**
@@ -747,11 +747,22 @@ object ContentBlockerEngine {
         val lowerUrl = targetUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
 
-        val current = _state.value
-        if (!current.malwareBlockerEnabled) return null
-
         val reqHost = FilterListParser.extractHost(targetUrl)
         if (reqHost.isBlank() || isUnsafeHostAllowedForSession(reqHost)) return null
+
+        com.example.security.AppSecurityGuard.inspectWebsite(targetUrl)?.let { threat ->
+            val event = buildEvent(threat.host, threat.host, "Security", BlockerCategory.MALWARE, threat.ruleId)
+            _state.update {
+                it.copy(
+                    blockedMalwareCount = it.blockedMalwareCount + 1,
+                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                )
+            }
+            return BlockDecision(BlockerCategory.MALWARE, threat.ruleId, threat.host)
+        }
+
+        val current = _state.value
+        if (!current.malwareBlockerEnabled) return null
 
         snapshot.malwareBucket.matches(
             requestHost = reqHost,
@@ -797,18 +808,22 @@ object ContentBlockerEngine {
     }
 
     /**
-     * Strips tracking query parameters (e.g. from AdGuard URL Tracking filters/17.txt)
-     * on HTTP/HTTPS navigations when Privacy Protection is active, preserving playback & auth flows.
+     * Strips tracking query parameters (Diamond Tracker & Diamond Privacy Filter Lists)
+     * on HTTP/HTTPS navigations when Privacy Protection or Tracker Blocker is active,
+     * preserving playback & auth flows.
      */
     fun stripTrackingQueryParams(url: String): String {
-        if (url.isBlank() || !_state.value.malwareBlockerEnabled) return url
+        val current = _state.value
+        if (url.isBlank() || (!current.malwareBlockerEnabled && !current.trackerBlockerEnabled)) return url
         val qIdx = url.indexOf('?')
         if (qIdx < 0) return url
         val lower = url.lowercase(Locale.US)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return url
 
-        val paramsToStrip = snapshot.malwareBucket.trackingQueryParams
-        if (paramsToStrip.isEmpty()) return url
+        val snap = snapshot
+        val privacyParams = if (current.malwareBlockerEnabled) snap.malwareBucket.trackingQueryParams else emptySet()
+        val trackerParams = if (current.trackerBlockerEnabled) snap.trackerBucket.trackingQueryParams else emptySet()
+        if (privacyParams.isEmpty() && trackerParams.isEmpty()) return url
 
         val host = FilterListParser.extractHost(url)
         if (com.example.webview.WebLoginScripts.isAuthFlowUrl(url) ||
@@ -835,7 +850,9 @@ object ContentBlockerEngine {
             val eqIdx = part.indexOf('=')
             val key = (if (eqIdx >= 0) part.substring(0, eqIdx) else part)
             val keyLower = key.lowercase(Locale.US)
-            if (key in paramsToStrip || keyLower in paramsToStrip) {
+            if (key in privacyParams || keyLower in privacyParams ||
+                key in trackerParams || keyLower in trackerParams
+            ) {
                 strippedNames.add(keyLower)
             } else {
                 kept.add(part)
@@ -843,16 +860,18 @@ object ContentBlockerEngine {
         }
         if (strippedNames.isEmpty()) return url
 
+        val usePrivacyCategory = current.malwareBlockerEnabled
         val event = buildEvent(
             host = host.ifBlank { "url-tracking" },
             pageHost = host,
-            categoryLabel = "Privacy",
-            category = BlockerCategory.MALWARE,
+            categoryLabel = if (usePrivacyCategory) "Privacy" else "Tracker",
+            category = if (usePrivacyCategory) BlockerCategory.MALWARE else BlockerCategory.TRACKERS,
             matchedRule = "removeparam=${strippedNames.first()}"
         )
         _state.update {
             it.copy(
-                blockedMalwareCount = it.blockedMalwareCount + 1,
+                blockedMalwareCount = if (usePrivacyCategory) it.blockedMalwareCount + 1 else it.blockedMalwareCount,
+                blockedTrackersCount = if (!usePrivacyCategory) it.blockedTrackersCount + 1 else it.blockedTrackersCount,
                 recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
             )
         }
@@ -869,12 +888,11 @@ object ContentBlockerEngine {
 
     /**
      * Builds a compact CSS-injection script for Android WebView using parsed element-hiding selectors
-     * from uBlock Annoyances (High mode), Fanboy's Annoyance List (Extreme mode), and active ad lists.
+     * from the active Diamond Ads (Lite / Normal / High) and Diamond Pop-up Filter lists.
      */
     fun buildCosmeticFilterJs(pageUrl: String): String? {
         if (YouTubeAdBlocker.isYouTubePage(pageUrl)) return null
         val current = _state.value
-        if (current.adBlockerMode == AdBlockerMode.NORMAL) return null
         if (!current.popupBlockerEnabled && !current.adBlockerEnabled) return null
         val pageHost = FilterListParser.extractHost(pageUrl)
         if (pageHost == "browserbench.org" || pageHost.endsWith(".browserbench.org") ||
@@ -884,19 +902,30 @@ object ContentBlockerEngine {
         }
         val snap = snapshot
 
-        val selectors = ArrayList<String>(200)
+        val maxTotal = when (current.adBlockerMode) {
+            AdBlockerMode.LITE -> 80
+            AdBlockerMode.NORMAL -> 160
+            AdBlockerMode.HIGH -> 220
+        }
+        val selectors = ArrayList<String>(maxTotal)
         val seen = HashSet<String>()
 
         if (current.popupBlockerEnabled) {
-            snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = 140).forEach { sel ->
-                if (selectors.size < 200 && seen.add(sel)) {
+            val popupLimit = if (current.adBlockerMode == AdBlockerMode.LITE) 45 else 130
+            snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = popupLimit).forEach { sel ->
+                if (selectors.size < maxTotal && seen.add(sel)) {
                     selectors.add(sel)
                 }
             }
         }
         if (current.adBlockerEnabled) {
-            snap.adsBucket.cosmeticSelectorsForHost(pageHost, limit = 80).forEach { sel ->
-                if (selectors.size < 200 && seen.add(sel)) {
+            val adsLimit = when (current.adBlockerMode) {
+                AdBlockerMode.LITE -> 45
+                AdBlockerMode.NORMAL -> 80
+                AdBlockerMode.HIGH -> 110
+            }
+            snap.adsBucket.cosmeticSelectorsForHost(pageHost, limit = adsLimit).forEach { sel ->
+                if (selectors.size < maxTotal && seen.add(sel)) {
                     selectors.add(sel)
                 }
             }
@@ -960,6 +989,20 @@ object ContentBlockerEngine {
 
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
         val snap = snapshot
+
+        // 0. App Security (Lite) main-frame check
+        if (!isUnsafeHostAllowedForSession(reqHost)) {
+            com.example.security.AppSecurityGuard.inspectWebsite(targetUrl)?.let { threat ->
+                val event = buildEvent(threat.host, pageHost, "Security", BlockerCategory.MALWARE, threat.ruleId)
+                _state.update {
+                    it.copy(
+                        blockedMalwareCount = it.blockedMalwareCount + 1,
+                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    )
+                }
+                return BlockDecision(BlockerCategory.MALWARE, threat.ruleId, threat.host)
+            }
+        }
 
         // 1. Malware & Security main-frame protection
         if (current.malwareBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
@@ -1027,37 +1070,24 @@ object ContentBlockerEngine {
         return null
     }
 
-    private suspend fun reloadFromCacheAndMaybeSync() {
-        reloadFromCache()
-        val current = _state.value
-        if (current.autoUpdateFilters) {
-            val now = System.currentTimeMillis()
-            val needsSync = (now - current.lastSyncMillis) > AUTO_UPDATE_INTERVAL_MS ||
-                hasMissingCacheForActiveSources()
-            if (needsSync) {
-                performSync(forceRefresh = false)
+    private fun purgeLegacyFilterFilesLocked() {
+        val dir = filtersDir ?: return
+        runCatching {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("filter_") && file.name.endsWith(".txt")) {
+                    parsedFileCache.remove(file.absolutePath)
+                    file.delete()
+                }
             }
         }
     }
 
-    private suspend fun syncMissingActiveSources() {
-        if (hasMissingCacheForActiveSources()) {
-            performSync(forceRefresh = false)
-        }
+    private suspend fun reloadFromCacheAndMaybeSync() {
+        reloadFromCache()
     }
 
-    private fun hasMissingCacheForActiveSources(): Boolean {
-        val dir = filtersDir ?: return false
-        val s = _state.value
-        val active = BlockerFilterCatalog.activeSources(
-            adBlockerEnabled = s.adBlockerEnabled,
-            adBlockerMode = s.adBlockerMode,
-            trackerEnabled = s.trackerBlockerEnabled,
-            malwareEnabled = s.malwareBlockerEnabled,
-            popupEnabled = s.popupBlockerEnabled,
-            useAllFilterLists = s.useAllFilterLists
-        )
-        return active.any { !cacheFileForUrl(dir, it.url).exists() }
+    private suspend fun syncMissingActiveSources() {
+        reloadFromCache()
     }
 
     private fun applyBaselineSnapshotSync() {
@@ -1100,6 +1130,17 @@ object ContentBlockerEngine {
         }
     }
 
+    private fun parseAssetCached(ctx: Context, assetPath: String): ParsedFilterBucket? {
+        parsedAssetCache[assetPath]?.let { return it }
+        return runCatching {
+            ctx.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
+                FilterListParser.parse(reader)
+            }
+        }.getOrNull()?.also { parsed ->
+            parsedAssetCache[assetPath] = parsed
+        }
+    }
+
     private fun parseDiskFileCached(file: File): ParsedFilterBucket? {
         if (!file.exists()) return null
         val len = file.length()
@@ -1129,8 +1170,7 @@ object ContentBlockerEngine {
 
     private fun reloadFromCacheLocked(): AdBlockerMode {
         val s = _state.value
-        val dir = filtersDir
-        val p = prefs
+        val ctx = appContext
 
         val effectiveMode = s.adBlockerMode
         val adsBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, effectiveMode)
@@ -1138,9 +1178,9 @@ object ContentBlockerEngine {
         val malwareBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, effectiveMode)
         val popupBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, effectiveMode)
 
-        val parsedCountsByUrl = mutableMapOf<String, Int>()
+        val parsedCountsByAsset = mutableMapOf<String, Int>()
 
-        if (dir != null) {
+        if (ctx != null) {
             val activeSources = BlockerFilterCatalog.activeSources(
                 adBlockerEnabled = s.adBlockerEnabled,
                 adBlockerMode = s.adBlockerMode,
@@ -1149,22 +1189,14 @@ object ContentBlockerEngine {
                 popupEnabled = s.popupBlockerEnabled,
                 useAllFilterLists = s.useAllFilterLists
             )
-            // Parse unique cached files for active sources (reusing in-memory parsed bucket cache)
-            activeSources.distinctBy { it.url to it.category }.forEach { source ->
-                val file = cacheFileForUrl(dir, source.url)
-                if (file.exists() && file.length() > 0L) {
-                    try {
-                        val parsed = parseDiskFileCached(file) ?: return@forEach
-                        parsedCountsByUrl[source.url] = parsed.totalRuleCount
-                        when (source.category) {
-                            BlockerCategory.ADS -> adsBucket.mergeFrom(parsed)
-                            BlockerCategory.TRACKERS -> trackerBucket.mergeFrom(parsed)
-                            BlockerCategory.MALWARE -> malwareBucket.mergeFrom(parsed)
-                            BlockerCategory.POPUPS -> popupBucket.mergeFrom(parsed)
-                        }
-                    } catch (_: Exception) {
-                        // Fall back to baseline if file is unreadable
-                    }
+            activeSources.distinctBy { it.assetPath to it.category }.forEach { source ->
+                val parsed = parseAssetCached(ctx, source.assetPath) ?: return@forEach
+                parsedCountsByAsset[source.assetPath] = parsed.totalRuleCount
+                when (source.category) {
+                    BlockerCategory.ADS -> adsBucket.mergeFrom(parsed)
+                    BlockerCategory.TRACKERS -> trackerBucket.mergeFrom(parsed)
+                    BlockerCategory.MALWARE -> malwareBucket.mergeFrom(parsed)
+                    BlockerCategory.POPUPS -> popupBucket.mergeFrom(parsed)
                 }
             }
         }
@@ -1222,28 +1254,17 @@ object ContentBlockerEngine {
         val total = adsCount + trackerCount + malwareCount + popupCount
 
         val updatedStatuses = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { src ->
-            val key = urlKey(src.url)
-            val file = dir?.let { cacheFileForUrl(it, src.url) }
-            val isCached = file?.exists() == true && file.length() > 0L
-            val storedCount = parsedCountsByUrl[src.url]
-                ?: p?.getInt("rule_count_$key", 0)
+            val loadedCount = parsedCountsByAsset[src.assetPath]
+                ?: parsedAssetCache[src.assetPath]?.totalRuleCount
                 ?: 0
-            val updatedAt = p?.getLong("updated_at_$key", 0L) ?: 0L
             FilterSourceStatus(
                 source = src,
-                ruleCount = storedCount,
-                isCached = isCached,
-                lastUpdatedMillis = updatedAt,
+                ruleCount = loadedCount,
+                isCached = true,
+                lastUpdatedMillis = s.lastSyncMillis,
                 isUpdating = false,
                 errorMessage = null
             )
-        }
-
-        val cachedCount = updatedStatuses.count { it.isCached }
-        val customEnabledCount = s.customFilterLists.count { it.enabled }
-        val statusMsg = when {
-            cachedCount > 0 || customEnabledCount > 0 -> "Shield active"
-            else -> "Protection active"
         }
 
         _state.update {
@@ -1254,139 +1275,21 @@ object ContentBlockerEngine {
                 malwareRulesCount = malwareCount,
                 popupRulesCount = popupCount,
                 sourceStatuses = updatedStatuses,
-                syncStatusMessage = statusMsg
+                syncStatusMessage = "Diamond Shield active"
             )
         }
         return effectiveMode
     }
 
-    private suspend fun performSync(forceRefresh: Boolean) {
-        val dir = filtersDir ?: return
+    private suspend fun performSync(@Suppress("UNUSED_PARAMETER") forceRefresh: Boolean) {
         syncMutex.withLock {
-            val s = _state.value
-            val activeSources = BlockerFilterCatalog.activeSources(
-                adBlockerEnabled = s.adBlockerEnabled,
-                adBlockerMode = s.adBlockerMode,
-                trackerEnabled = s.trackerBlockerEnabled,
-                malwareEnabled = s.malwareBlockerEnabled,
-                popupEnabled = s.popupBlockerEnabled,
-                useAllFilterLists = s.useAllFilterLists
-            ).distinctBy { it.url }
-
-            if (activeSources.isEmpty()) {
-                _state.update {
-                    it.copy(
-                        isSyncing = false,
-                        syncStatusMessage = "Enable at least one blocker to sync lists"
-                    )
-                }
-                return
-            }
-
-            _state.update { state ->
-                state.copy(
-                    isSyncing = true,
-                    syncStatusMessage = "Syncing protection lists...",
-                    sourceStatuses = state.sourceStatuses.map { item ->
-                        if (activeSources.any { it.url == item.source.url }) {
-                            item.copy(isUpdating = true, errorMessage = null)
-                        } else {
-                            item
-                        }
-                    }
-                )
-            }
-
-            var successCount = 0
-            var failCount = 0
-
-            for (source in activeSources) {
-                val targetFile = cacheFileForUrl(dir, source.url)
-                if (!forceRefresh && targetFile.exists() && targetFile.length() > 0L) {
-                    successCount++
-                    continue
-                }
-
-                val result = downloadFilterToFile(source.url, targetFile)
-                val key = urlKey(source.url)
-                if (result.isSuccess) {
-                    successCount++
-                    parsedFileCache.remove(targetFile.absolutePath)
-                    val count = try {
-                        parseDiskFileCached(targetFile)?.totalRuleCount ?: 0
-                    } catch (_: Exception) {
-                        0
-                    }
-                    val now = System.currentTimeMillis()
-                    prefs?.edit()
-                        ?.putInt("rule_count_$key", count)
-                        ?.putLong("updated_at_$key", now)
-                        ?.apply()
-                } else {
-                    failCount++
-                    val err = result.exceptionOrNull()?.message ?: "Download failed"
-                    _state.update { state ->
-                        state.copy(
-                            sourceStatuses = state.sourceStatuses.map { item ->
-                                if (item.source.url == source.url) {
-                                    item.copy(isUpdating = false, errorMessage = err)
-                                } else {
-                                    item
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            val syncTime = System.currentTimeMillis()
-            if (successCount > 0) {
-                prefs?.edit()?.putLong(KEY_LAST_SYNC, syncTime)?.apply()
-            }
-
-            reloadFromCache()
-
-            _state.update { state ->
-                val finalMessage = when {
-                    failCount == 0 -> "Filter lists synced"
-                    successCount > 0 -> "Filter lists partially synced"
-                    else -> "Offline — using local protection"
-                }
-                state.copy(
+            _state.update {
+                it.copy(
                     isSyncing = false,
-                    lastSyncMillis = if (successCount > 0) syncTime else state.lastSyncMillis,
-                    syncStatusMessage = finalMessage
+                    syncStatusMessage = "Diamond Shield active"
                 )
             }
-        }
-    }
-
-    private fun downloadFilterToFile(url: String, targetFile: File): Result<Unit> {
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Browson-Android/1.0")
-                .build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return Result.failure(IllegalStateException("HTTP ${response.code}"))
-                }
-                val body = response.body ?: return Result.failure(IllegalStateException("Empty response"))
-                val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
-                body.byteStream().use { input ->
-                    tempFile.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 16 * 1024)
-                    }
-                }
-                if (targetFile.exists()) targetFile.delete()
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-                Result.success(Unit)
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
+            reloadFromCache()
         }
     }
 

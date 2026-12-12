@@ -241,8 +241,19 @@ object AppUpgradeManager {
             val p = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
             if (p.all.isEmpty()) return@forEach
             val rawMode = runCatching { p.getString("ad_blocker_mode", null) }.getOrNull()
-            if (rawMode == "BALANCED") {
-                p.edit().putString("ad_blocker_mode", "HIGH").commit()
+            when (rawMode) {
+                "BALANCED" -> p.edit().putString("ad_blocker_mode", "NORMAL").commit()
+                "EXTREME" -> p.edit().putString("ad_blocker_mode", "HIGH").commit()
+            }
+        }
+        runCatching {
+            val dir = java.io.File(context.filesDir, "blocker_filters")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.startsWith("filter_") && file.name.endsWith(".txt")) {
+                        file.delete()
+                    }
+                }
             }
         }
     }

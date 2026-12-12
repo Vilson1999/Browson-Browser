@@ -84,9 +84,9 @@ class AppUpgradeAndBlockerUiTest {
         assertFalse(legacyPrefs.getBoolean("hide_address_bar_on_scroll", true))
         assertFalse(legacyPrefs.getBoolean("hide_toolbar_on_scroll", true))
 
-        // Legacy BALANCED blocker mode upgraded safely to HIGH
+        // Legacy BALANCED blocker mode upgraded safely to NORMAL (Diamond Normal)
         assertEquals(
-            "HIGH",
+            "NORMAL",
             context.getSharedPreferences("browson_blocker_prefs", Context.MODE_PRIVATE)
                 .getString("ad_blocker_mode", null)
         )
@@ -168,26 +168,25 @@ class AppUpgradeAndBlockerUiTest {
         composeRule.onNodeWithTag("settings_menu_ads_blocker").performClick()
         composeRule.waitForIdle()
 
-        // Core cards + Ad Blocker 2nd row mode menu exist
+        // Core cards + Ad Blocker 2nd row one-row pill (Lite, Normal, High) exist
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_ads"))
         composeRule.onNodeWithText("Ad Blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("blocker_ad_mode_row").assertIsDisplayed()
         composeRule.onNodeWithText("Ad Blocker Mode").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ad_blocker_mode_pill_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("ad_blocker_mode_dropdown").assertDoesNotExist()
 
-        // Dropdown menu lists Normal, High, Extreme and switches mode
+        // One-row pill shows Lite, Normal, High side-by-side and switches mode directly
+        composeRule.onNodeWithTag("ad_blocker_mode_option_lite").assertIsDisplayed()
         composeRule.onNodeWithTag("ad_blocker_mode_option_normal").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_mode_option_high").assertIsDisplayed()
-        composeRule.onNodeWithTag("ad_blocker_mode_option_extreme").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(AdBlockerMode.EXTREME, ContentBlockerEngine.state.value.adBlockerMode)
-
-        composeRule.onNodeWithTag("ad_blocker_mode_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ad_blocker_mode_option_high").performClick()
+        composeRule.onNodeWithTag("ad_blocker_mode_option_high").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(AdBlockerMode.HIGH, ContentBlockerEngine.state.value.adBlockerMode)
+
+        composeRule.onNodeWithTag("ad_blocker_mode_option_lite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AdBlockerMode.LITE, ContentBlockerEngine.state.value.adBlockerMode)
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("blocker_card_popup"))
         composeRule.onNodeWithText("Pop-up Blocker").assertIsDisplayed()

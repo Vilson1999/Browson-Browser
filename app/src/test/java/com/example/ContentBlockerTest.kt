@@ -37,73 +37,46 @@ class ContentBlockerTest {
     }
 
     @Test
-    fun `verify exact filter list URLs match requirements`() {
-        // Normal (Lite): Peter Lowe + AdGuard Mobile Ads + Disconnect.me Privacy (no duplicate Peter Lowe; Popups use WebView)
+    fun `verify exact diamond filter list assets match requirements`() {
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_PETER_LOWE, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_ADS_LITE),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.LITE).map { it.assetPath }
         )
         assertEquals(
-            emptyList<String>(),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.NORMAL).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_ADS_NORMAL),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL).map { it.assetPath }
         )
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_DISCONNECT_TRACKING),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.NORMAL).map { it.url }
-        )
-
-        // High (Balanced): EasyList + AdGuard Mobile Ads + uBlock Annoyances + EasyPrivacy + AdGuard URL Tracking
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH),
+            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH).map { it.assetPath }
         )
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_UBLOCK_ANNOYANCES),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.HIGH).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_POPUPS),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.NORMAL).map { it.assetPath }
         )
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_EASYPRIVACY),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.HIGH).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_TRACKERS),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL).map { it.assetPath }
         )
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.HIGH).map { it.url }
+            listOf(BlockerFilterCatalog.ASSET_DIAMOND_PRIVACY),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.NORMAL).map { it.assetPath }
         )
 
-        // Extreme (Heavy-Lite): AdGuard Base + AdGuard Mobile Ads + Fanboy's Annoyance + EasyPrivacy + URL Tracking + AdGuard Malware
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_ADGUARD_EXTREME_2, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME).map { it.url }
-        )
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_FANBOY_ANNOYANCE),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.EXTREME).map { it.url }
-        )
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_EASYPRIVACY),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.EXTREME).map { it.url }
-        )
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17, BlockerFilterCatalog.URL_ADGUARD_MALWARE_4),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.EXTREME).map { it.url }
-        )
+        listOf(AdBlockerMode.LITE, AdBlockerMode.NORMAL, AdBlockerMode.HIGH).forEach { mode ->
+            val active = BlockerFilterCatalog.activeSources(true, mode, true, true, true)
+            assertEquals(4, active.size)
+            assertEquals(active.size, active.distinctBy { it.assetPath }.size)
+        }
 
-        // Non-duplicative active source counts per mode: Normal=3, High=5, Extreme=6
-        val normalActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true)
-        assertEquals(3, normalActive.size)
-        assertEquals(normalActive.size, normalActive.distinctBy { it.url }.size)
-
-        val highActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true)
-        assertEquals(5, highActive.size)
-        assertEquals(highActive.size, highActive.distinctBy { it.url }.size)
-
-        val extremeActive = BlockerFilterCatalog.activeSources(true, AdBlockerMode.EXTREME, true, true, true)
-        assertEquals(6, extremeActive.size)
-        assertEquals(extremeActive.size, extremeActive.distinctBy { it.url }.size)
-
-        // Desktop-only heavy/redundant lists removed for Android WebView
-        val allUrls = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { it.url }
-        assertTrue(allUrls.none { it.contains("StevenBlack") || it.endsWith("/filters/filters.txt") })
+        // Verify all 6 Diamond asset files exist inside app assets and parse cleanly
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        BlockerFilterCatalog.ALL_UNIQUE_SOURCES.forEach { src ->
+            val parsed = context.assets.open(src.assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
+                FilterListParser.parse(reader)
+            }
+            assertTrue("Expected non-empty Diamond asset ${src.assetPath}", parsed.totalRuleCount >= 2_500)
+        }
     }
 
     @Test
@@ -268,13 +241,13 @@ class ContentBlockerTest {
         )
         assertEquals(BlockerCategory.POPUPS, popupHit?.category)
 
-        // 5. High mode uses ONLY High mode lists; Extreme mode uses ONLY Extreme mode lists (no cross-mode overlap)
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        // 5. Diamond Lite -> Normal -> High progression
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.LITE)
         assertEquals(
             BlockerCategory.ADS,
-            ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com")?.category
+            ContentBlockerEngine.shouldBlockResource("https://ads.mopub.com/ad.js", "https://news.example.com")?.category
         )
-        assertNull(ContentBlockerEngine.shouldBlockResource("https://ads.mopub.com/ad.js", "https://news.example.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com"))
         assertNull(ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.TRACKERS,
@@ -284,20 +257,23 @@ class ContentBlockerTest {
             BlockerCategory.MALWARE,
             ContentBlockerEngine.shouldBlockNavigation("https://click.linksynergy.com/fs-bin/click", "https://news.example.com")?.category
         )
-        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://coinhive.com/lib/miner.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.POPUPS,
             ContentBlockerEngine.shouldBlockNavigation("https://juicyads.com/go/1", "https://news.example.com")?.category
         )
-        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://propellerpops.com/go/1", "https://news.example.com"))
 
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com")?.category
+        )
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com"))
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         assertEquals(
             BlockerCategory.ADS,
             ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com")?.category
         )
-        assertNull(ContentBlockerEngine.shouldBlockResource("https://ads.mopub.com/ad.js", "https://news.example.com"))
-        assertNull(ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com"))
         assertEquals(
             BlockerCategory.TRACKERS,
             ContentBlockerEngine.shouldBlockResource("https://beacon.krxd.net/optout_check", "https://news.example.com")?.category
@@ -310,7 +286,6 @@ class ContentBlockerTest {
             BlockerCategory.POPUPS,
             ContentBlockerEngine.shouldBlockNavigation("https://propellerpops.com/go/1", "https://news.example.com")?.category
         )
-        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://juicyads.com/go/1", "https://news.example.com"))
 
         // 6. Disabling ad blocker stops ad blocking while keeping trackers active
         ContentBlockerEngine.setAdBlockerEnabled(false)
@@ -467,30 +442,64 @@ class ContentBlockerTest {
         assertTrue(parsed.trackingQueryParams.none { it.startsWith("/") })
 
         ContentBlockerEngine.resetToDefaults()
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
-        assertNull(ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/"))
-        assertEquals(
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share",
-            ContentBlockerEngine.stripTrackingQueryParams("https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share")
-        )
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.LITE)
+        val liteCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
+        assertNotNull(liteCosmeticJs)
+        assertTrue(liteCosmeticJs!!.contains("adsbygoogle"))
 
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
-        val highCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
-        assertNotNull(highCosmeticJs)
-        assertTrue(highCosmeticJs!!.contains("#onetrust-consent-sdk"))
-        assertTrue(!highCosmeticJs.contains(".newsletter-popup"))
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        val normalCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
+        assertNotNull(normalCosmeticJs)
+        assertTrue(normalCosmeticJs!!.contains("#onetrust-consent-sdk"))
 
         val cleaned = ContentBlockerEngine.stripTrackingQueryParams(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share&fbclid=12345"
         )
         assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", cleaned)
 
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
-        val extremeCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
-        assertNotNull(extremeCosmeticJs)
-        assertTrue(extremeCosmeticJs!!.contains(".newsletter-popup"))
-        assertTrue(!extremeCosmeticJs.contains("#onetrust-consent-sdk"))
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        val highCosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://example.org/")
+        assertNotNull(highCosmeticJs)
+        assertTrue(highCosmeticJs!!.contains(".newsletter-popup"))
+        assertTrue(highCosmeticJs.contains("#onetrust-consent-sdk"))
 
+        ContentBlockerEngine.resetToDefaults()
+    }
+
+    @Test
+    fun `diamond filters never false-block major websites and parser drops malformed html fragments`() {
+        val malformed = FilterListParser.parseText(
+            """
+            href^="https://facebook.com/sharer?u=
+            <script>alert(1)</script>
+            ||safe-ad.example^
+            """.trimIndent()
+        )
+        assertTrue(malformed.urlSubstrings.isEmpty())
+        assertTrue(malformed.substringRules.isEmpty())
+        assertNotNull(malformed.matches("safe-ad.example", "https://safe-ad.example/ad.js", isThirdParty = true))
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ContentBlockerEngine.init(context)
+        val safeSites = listOf(
+            "https://www.bing.com/search?q=android",
+            "https://www.google.com/search?q=compose",
+            "https://duckduckgo.com/?q=test",
+            "https://t.co/abc123",
+            "https://soundcloud.com/discover",
+            "https://github.com/trending",
+            "https://en.wikipedia.org/wiki/Android",
+            "https://www.reddit.com/r/androiddev/",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+        AdBlockerMode.entries.forEach { mode ->
+            ContentBlockerEngine.setAdBlockerMode(mode)
+            safeSites.forEach { site ->
+                assertNull("Main-frame security false positive on $site in $mode", ContentBlockerEngine.shouldBlockMainFrameSecurity(site))
+                assertNull("Navigation false positive on $site in $mode", ContentBlockerEngine.shouldBlockNavigation(site, "https://example.org/"))
+                assertNull("Resource false positive on $site in $mode", ContentBlockerEngine.shouldBlockResource(site, site))
+            }
+        }
         ContentBlockerEngine.resetToDefaults()
     }
 }

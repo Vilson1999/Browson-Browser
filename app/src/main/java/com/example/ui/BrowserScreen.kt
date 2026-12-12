@@ -1981,9 +1981,26 @@ fun BrowserScreen(
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                if (session.isDestroyed) return
+                                if (session.isDestroyed || isWebViewDestroyed) return
                                 if (request?.isForMainFrame == true) {
-                                    val msg = error?.description?.toString() ?: "Unable to load page"
+                                    val errorCode = error?.errorCode ?: ERROR_UNKNOWN
+                                    val rawDesc = error?.description?.toString()?.trim().orEmpty()
+                                    if (rawDesc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                        return
+                                    }
+                                    val reqUrl = request.url?.toString().orEmpty()
+                                    val activeUrl = pageUrlHolder.get().ifBlank { session.currentDisplayUrl }
+                                    if (reqUrl.isNotBlank() && activeUrl.isNotBlank()) {
+                                        val reqHost = runCatching { Uri.parse(reqUrl).host?.lowercase() }.getOrNull()
+                                        val activeHost = runCatching { Uri.parse(activeUrl).host?.lowercase() }.getOrNull()
+                                        if (reqHost != null && activeHost != null && reqHost != activeHost) {
+                                            return
+                                        }
+                                    }
+                                    if (blockedSecurityTarget != null || errorCode == ERROR_UNSAFE_RESOURCE) {
+                                        return
+                                    }
+                                    val msg = rawDesc.ifBlank { "Unable to load page" }
                                     session.isLoading = false
                                     session.hasPageCommitted = true
                                     session.pageError = msg
@@ -1997,7 +2014,13 @@ fun BrowserScreen(
 
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                                 handler?.cancel()
-                                if (session.isDestroyed) return
+                                if (session.isDestroyed || isWebViewDestroyed) return
+                                if (blockedSecurityTarget != null) return
+                                val errHost = runCatching { Uri.parse(error?.url.orEmpty()).host?.lowercase() }.getOrNull()
+                                val activeHost = pageHostHolder.get()?.lowercase()
+                                if (session.hasPageCommitted && errHost != null && activeHost != null && errHost != activeHost) {
+                                    return
+                                }
                                 val msg = "Secure connection failed (SSL certificate error)"
                                 session.isLoading = false
                                 session.hasPageCommitted = true
@@ -2299,7 +2322,12 @@ fun BrowserScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "${decision.matchedHost} matched Browson's Malware & Phishing security list (${decision.matchedRule}).",
+                            text = if (decision.matchedRule.startsWith("app-security:")) {
+                                com.example.security.AppSecurityGuard.inspectWebsite(unsafeUrl)?.description
+                                    ?: "${decision.matchedHost} was blocked by Browson App Security (${decision.matchedRule})."
+                            } else {
+                                "${decision.matchedHost} matched Browson's Malware & Phishing security list (${decision.matchedRule})."
+                            },
                             fontSize = 13.sp,
                             color = appTheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

@@ -180,7 +180,7 @@ fun MenuBottomSheet(
                 }
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onCloseApp)
                         .testTag("tool_menu_close_button"),
@@ -188,7 +188,7 @@ fun MenuBottomSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(19.6.dp)
+                            .size(29.4.dp)
                             .clip(CircleShape)
                             .background(closeAppColor.copy(alpha = 0.12f))
                             .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
@@ -200,7 +200,7 @@ fun MenuBottomSheet(
                             contentDescription = stringResource(R.string.tool_close_app),
                             tint = closeAppColor,
                             modifier = Modifier
-                                .size(19.5.dp)
+                                .size(23.4.dp)
                                 .testTag("tool_menu_close_button_icon")
                         )
                     }

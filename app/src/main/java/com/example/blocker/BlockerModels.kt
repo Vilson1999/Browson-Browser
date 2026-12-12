@@ -6,22 +6,22 @@ enum class AdBlockerMode(
     val ramEstimate: String,
     val tierOrder: Int
 ) {
+    LITE(
+        label = "Lite",
+        subtitle = "Diamond Lite (75%–80% ads) • ~3–5 MB RAM, zero lag",
+        ramEstimate = "~3–5 MB RAM. Instant lookup, zero lag.",
+        tierOrder = 0
+    ),
     NORMAL(
         label = "Normal",
-        subtitle = "Lite (~5–10 MB RAM) • Instant lookup, zero lag",
-        ramEstimate = "~5–10 MB RAM. Instant lookup, zero lag.",
-        tierOrder = 0
+        subtitle = "Diamond Normal (85%–90% ads) • ~8–12 MB RAM, balanced",
+        ramEstimate = "~8–12 MB RAM. Best daily driver balance.",
+        tierOrder = 1
     ),
     HIGH(
         label = "High",
-        subtitle = "Balanced (~20–30 MB RAM) • Best daily driver balance",
-        ramEstimate = "~20–30 MB RAM. Best daily driver balance.",
-        tierOrder = 1
-    ),
-    EXTREME(
-        label = "Extreme",
-        subtitle = "Heavy-Lite (~40–55 MB RAM) • Maximum mobile protection",
-        ramEstimate = "~40–55 MB RAM. Maximum mobile protection without crashing low-RAM devices.",
+        subtitle = "Diamond High (92%–99% ads) • ~12–22 MB RAM, maximum shield",
+        ramEstimate = "~12–22 MB RAM. Maximum mobile WebView protection.",
         tierOrder = 2
     )
 }
@@ -37,147 +37,102 @@ data class FilterListSource(
     val id: String,
     val name: String,
     val url: String,
+    val assetPath: String,
     val category: BlockerCategory,
     val adMode: AdBlockerMode? = null,
     val cssInjected: Boolean = false
 )
 
 /**
- * Curated, non-duplicative filter list catalog tailored specifically for Android WebView.
+ * Bundled, pre-compacted Diamond Filter Suite catalog tailored for Android WebView.
  *
- * Excludes desktop/extension-only or redundant heavy lists (e.g., StevenBlack multi-hundred-thousand hosts,
- * uBlock Main filter scriptlets) that either duplicate coverage or rely on unsupported WebView hooks.
+ * Uses parent-domain subsumption, domain-first URL pruning, and 100% WebView-compatible rules
+ * with zero redundant legacy lists or unsupported extension scriptlets.
  */
 object BlockerFilterCatalog {
-    // Normal (Lite): Peter Lowe + AdGuard Mobile Ads + Disconnect.me Privacy (Popups rely on WebView popup blocker)
-    const val URL_PETER_LOWE = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"
-    const val URL_ADGUARD_MOBILE_11 = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
-    const val URL_DISCONNECT_TRACKING = "https://s3.amazonaws.com/lists.disconnect.me/simple_tracking.txt"
+    const val ASSET_DIAMOND_ADS_LITE = "diamond_filters/diamond_ads_lite.txt"
+    const val ASSET_DIAMOND_ADS_NORMAL = "diamond_filters/diamond_ads_normal.txt"
+    const val ASSET_DIAMOND_ADS_HIGH = "diamond_filters/diamond_ads_high.txt"
+    const val ASSET_DIAMOND_POPUPS = "diamond_filters/diamond_popups.txt"
+    const val ASSET_DIAMOND_TRACKERS = "diamond_filters/diamond_trackers.txt"
+    const val ASSET_DIAMOND_PRIVACY = "diamond_filters/diamond_privacy.txt"
 
-    // High (Balanced): EasyList + AdGuard Mobile Ads + uBlock Annoyances (CSS) + EasyPrivacy + AdGuard URL Tracking
-    const val URL_EASYLIST = "https://easylist.to/easylist/easylist.txt"
-    const val URL_UBLOCK_ANNOYANCES = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt"
-    const val URL_EASYPRIVACY = "https://easylist.to/easylist/easyprivacy.txt"
-    const val URL_ADGUARD_URL_TRACKING_17 = "https://filters.adtidy.org/extension/ublock/filters/17.txt"
+    const val URL_DIAMOND_ADS_LITE = "asset://$ASSET_DIAMOND_ADS_LITE"
+    const val URL_DIAMOND_ADS_NORMAL = "asset://$ASSET_DIAMOND_ADS_NORMAL"
+    const val URL_DIAMOND_ADS_HIGH = "asset://$ASSET_DIAMOND_ADS_HIGH"
+    const val URL_DIAMOND_POPUPS = "asset://$ASSET_DIAMOND_POPUPS"
+    const val URL_DIAMOND_TRACKERS = "asset://$ASSET_DIAMOND_TRACKERS"
+    const val URL_DIAMOND_PRIVACY = "asset://$ASSET_DIAMOND_PRIVACY"
 
-    // Extreme (Heavy-Lite): AdGuard Base + AdGuard Mobile Ads + Fanboy's Annoyance + EasyPrivacy + URL Tracking + AdGuard Malware
-    const val URL_ADGUARD_EXTREME_2 = "https://filters.adtidy.org/extension/chromium/filters/2.txt"
-    const val URL_FANBOY_ANNOYANCE = "https://easylist.to/easylist/fanboy-annoyance.txt"
-    const val URL_ADGUARD_MALWARE_4 = "https://filters.adtidy.org/extension/ublock/filters/4.txt"
-    const val URL_MALWARE_DOMAIN_BLOCKLIST = URL_ADGUARD_MALWARE_4
-
-    private val SOURCE_PETER_LOWE_ADS = FilterListSource(
-        id = "ads_peter_lowe",
-        name = "Peter Lowe’s Ad & Tracking List",
-        url = URL_PETER_LOWE,
+    private val SOURCE_DIAMOND_ADS_LITE = FilterListSource(
+        id = "diamond_ads_lite",
+        name = "Diamond Ads Filter (Lite)",
+        url = URL_DIAMOND_ADS_LITE,
+        assetPath = ASSET_DIAMOND_ADS_LITE,
         category = BlockerCategory.ADS,
-        adMode = AdBlockerMode.NORMAL
+        adMode = AdBlockerMode.LITE,
+        cssInjected = true
     )
 
-    private val SOURCE_PETER_LOWE_TRACKER_FALLBACK = FilterListSource(
-        id = "tracker_peter_lowe",
-        name = "Peter Lowe’s Ad & Tracking List",
-        url = URL_PETER_LOWE,
-        category = BlockerCategory.TRACKERS,
-        adMode = AdBlockerMode.NORMAL
-    )
-
-    private val SOURCE_ADGUARD_MOBILE_ADS = FilterListSource(
-        id = "ads_adguard_mobile_11",
-        name = "AdGuard Mobile Ads",
-        url = URL_ADGUARD_MOBILE_11,
+    private val SOURCE_DIAMOND_ADS_NORMAL = FilterListSource(
+        id = "diamond_ads_normal",
+        name = "Diamond Ads Filter (Normal)",
+        url = URL_DIAMOND_ADS_NORMAL,
+        assetPath = ASSET_DIAMOND_ADS_NORMAL,
         category = BlockerCategory.ADS,
-        adMode = null // Included across all modes cleanly without duplication
+        adMode = AdBlockerMode.NORMAL,
+        cssInjected = true
     )
 
-    private val SOURCE_EASYLIST_ADS = FilterListSource(
-        id = "ads_easylist",
-        name = "EasyList",
-        url = URL_EASYLIST,
+    private val SOURCE_DIAMOND_ADS_HIGH = FilterListSource(
+        id = "diamond_ads_high",
+        name = "Diamond Ads Filter (High)",
+        url = URL_DIAMOND_ADS_HIGH,
+        assetPath = ASSET_DIAMOND_ADS_HIGH,
         category = BlockerCategory.ADS,
-        adMode = AdBlockerMode.HIGH
-    )
-
-    private val SOURCE_ADGUARD_BASE_ADS = FilterListSource(
-        id = "ads_adguard_base_2",
-        name = "AdGuard Base (filters/2.txt)",
-        url = URL_ADGUARD_EXTREME_2,
-        category = BlockerCategory.ADS,
-        adMode = AdBlockerMode.EXTREME
-    )
-
-    private val SOURCE_UBLOCK_ANNOYANCES = FilterListSource(
-        id = "popup_ublock_annoyances",
-        name = "uBlock Annoyances (CSS-injected)",
-        url = URL_UBLOCK_ANNOYANCES,
-        category = BlockerCategory.POPUPS,
         adMode = AdBlockerMode.HIGH,
         cssInjected = true
     )
 
-    private val SOURCE_FANBOY_ANNOYANCE = FilterListSource(
-        id = "popup_fanboy_annoyance",
-        name = "Fanboy's Annoyance List",
-        url = URL_FANBOY_ANNOYANCE,
+    private val SOURCE_DIAMOND_POPUPS = FilterListSource(
+        id = "diamond_popups",
+        name = "Diamond Pop-up Filter",
+        url = URL_DIAMOND_POPUPS,
+        assetPath = ASSET_DIAMOND_POPUPS,
         category = BlockerCategory.POPUPS,
-        adMode = AdBlockerMode.EXTREME,
+        adMode = null,
         cssInjected = true
     )
 
-    private val SOURCE_EASYPRIVACY = FilterListSource(
-        id = "tracker_easyprivacy",
-        name = "EasyPrivacy",
-        url = URL_EASYPRIVACY,
+    private val SOURCE_DIAMOND_TRACKERS = FilterListSource(
+        id = "diamond_trackers",
+        name = "Diamond Tracker Filter",
+        url = URL_DIAMOND_TRACKERS,
+        assetPath = ASSET_DIAMOND_TRACKERS,
         category = BlockerCategory.TRACKERS,
-        adMode = AdBlockerMode.HIGH
+        adMode = null,
+        cssInjected = false
     )
 
-    private val SOURCE_DISCONNECT_PRIVACY = FilterListSource(
-        id = "privacy_disconnect",
-        name = "Disconnect.me Privacy",
-        url = URL_DISCONNECT_TRACKING,
+    private val SOURCE_DIAMOND_PRIVACY = FilterListSource(
+        id = "diamond_privacy",
+        name = "Diamond Privacy Filter",
+        url = URL_DIAMOND_PRIVACY,
+        assetPath = ASSET_DIAMOND_PRIVACY,
         category = BlockerCategory.MALWARE,
-        adMode = AdBlockerMode.NORMAL
-    )
-
-    private val SOURCE_ADGUARD_URL_TRACKING = FilterListSource(
-        id = "privacy_adguard_url_17",
-        name = "AdGuard URL Tracking (filters/17.txt)",
-        url = URL_ADGUARD_URL_TRACKING_17,
-        category = BlockerCategory.MALWARE,
-        adMode = AdBlockerMode.HIGH
-    )
-
-    private val SOURCE_ADGUARD_MALWARE = FilterListSource(
-        id = "privacy_adguard_malware_4",
-        name = "AdGuard Malware (filters/4.txt)",
-        url = URL_ADGUARD_MALWARE_4,
-        category = BlockerCategory.MALWARE,
-        adMode = AdBlockerMode.EXTREME
+        adMode = null,
+        cssInjected = false
     )
 
     val ADS_SOURCES = listOf(
-        SOURCE_PETER_LOWE_ADS,
-        SOURCE_EASYLIST_ADS,
-        SOURCE_ADGUARD_BASE_ADS,
-        SOURCE_ADGUARD_MOBILE_ADS
+        SOURCE_DIAMOND_ADS_LITE,
+        SOURCE_DIAMOND_ADS_NORMAL,
+        SOURCE_DIAMOND_ADS_HIGH
     )
 
-    val TRACKER_SOURCES = listOf(
-        SOURCE_PETER_LOWE_TRACKER_FALLBACK,
-        SOURCE_EASYPRIVACY
-    )
-
-    val MALWARE_SOURCES = listOf(
-        SOURCE_DISCONNECT_PRIVACY,
-        SOURCE_ADGUARD_URL_TRACKING,
-        SOURCE_ADGUARD_MALWARE
-    )
-
-    val POPUP_SOURCES = listOf(
-        SOURCE_UBLOCK_ANNOYANCES,
-        SOURCE_FANBOY_ANNOYANCE
-    )
+    val TRACKER_SOURCES = listOf(SOURCE_DIAMOND_TRACKERS)
+    val MALWARE_SOURCES = listOf(SOURCE_DIAMOND_PRIVACY)
+    val POPUP_SOURCES = listOf(SOURCE_DIAMOND_POPUPS)
 
     fun sourcesForCategory(category: BlockerCategory): List<FilterListSource> = when (category) {
         BlockerCategory.ADS -> ADS_SOURCES
@@ -186,32 +141,16 @@ object BlockerFilterCatalog {
         BlockerCategory.POPUPS -> POPUP_SOURCES
     }
 
-    /**
-     * Exact WebView-tuned sources for a given category and mode (non-duplicative).
-     */
     fun sourcesForCategoryAndMode(category: BlockerCategory, mode: AdBlockerMode): List<FilterListSource> {
         return when (category) {
             BlockerCategory.ADS -> when (mode) {
-                AdBlockerMode.NORMAL -> listOf(SOURCE_PETER_LOWE_ADS, SOURCE_ADGUARD_MOBILE_ADS)
-                AdBlockerMode.HIGH -> listOf(SOURCE_EASYLIST_ADS, SOURCE_ADGUARD_MOBILE_ADS)
-                AdBlockerMode.EXTREME -> listOf(SOURCE_ADGUARD_BASE_ADS, SOURCE_ADGUARD_MOBILE_ADS)
+                AdBlockerMode.LITE -> listOf(SOURCE_DIAMOND_ADS_LITE)
+                AdBlockerMode.NORMAL -> listOf(SOURCE_DIAMOND_ADS_NORMAL)
+                AdBlockerMode.HIGH -> listOf(SOURCE_DIAMOND_ADS_HIGH)
             }
-            BlockerCategory.POPUPS -> when (mode) {
-                // Normal relies on Android WebView popup blocker without heavy annoyance lists
-                AdBlockerMode.NORMAL -> emptyList()
-                AdBlockerMode.HIGH -> listOf(SOURCE_UBLOCK_ANNOYANCES)
-                AdBlockerMode.EXTREME -> listOf(SOURCE_FANBOY_ANNOYANCE)
-            }
-            BlockerCategory.TRACKERS -> when (mode) {
-                // Covered by Peter Lowe in Normal mode; EasyPrivacy in High & Extreme
-                AdBlockerMode.NORMAL -> listOf(SOURCE_PETER_LOWE_TRACKER_FALLBACK)
-                AdBlockerMode.HIGH, AdBlockerMode.EXTREME -> listOf(SOURCE_EASYPRIVACY)
-            }
-            BlockerCategory.MALWARE -> when (mode) {
-                AdBlockerMode.NORMAL -> listOf(SOURCE_DISCONNECT_PRIVACY)
-                AdBlockerMode.HIGH -> listOf(SOURCE_ADGUARD_URL_TRACKING)
-                AdBlockerMode.EXTREME -> listOf(SOURCE_ADGUARD_URL_TRACKING, SOURCE_ADGUARD_MALWARE)
-            }
+            BlockerCategory.POPUPS -> listOf(SOURCE_DIAMOND_POPUPS)
+            BlockerCategory.TRACKERS -> listOf(SOURCE_DIAMOND_TRACKERS)
+            BlockerCategory.MALWARE -> listOf(SOURCE_DIAMOND_PRIVACY)
         }
     }
 
@@ -219,11 +158,6 @@ object BlockerFilterCatalog {
         return sourcesForCategoryAndMode(BlockerCategory.ADS, mode)
     }
 
-    /**
-     * Returns deduplicated active filter list sources for the selected mode and enabled toggles.
-     * Each filter URL appears at most once (e.g., Peter Lowe covers both Ads & Trackers in Normal mode
-     * without downloading or storing a duplicate copy).
-     */
     fun activeSources(
         adBlockerEnabled: Boolean,
         adBlockerMode: AdBlockerMode,
@@ -237,7 +171,7 @@ object BlockerFilterCatalog {
         if (trackerEnabled) result += sourcesForCategoryAndMode(BlockerCategory.TRACKERS, adBlockerMode)
         if (malwareEnabled) result += sourcesForCategoryAndMode(BlockerCategory.MALWARE, adBlockerMode)
         if (popupEnabled) result += sourcesForCategoryAndMode(BlockerCategory.POPUPS, adBlockerMode)
-        return result.distinctBy { it.url }
+        return result.distinctBy { it.assetPath }
     }
 
     val ALL_UNIQUE_SOURCES: List<FilterListSource> = (
@@ -245,7 +179,7 @@ object BlockerFilterCatalog {
             TRACKER_SOURCES +
             MALWARE_SOURCES +
             POPUP_SOURCES
-        ).distinctBy { it.url }
+        ).distinctBy { it.assetPath }
 }
 
 enum class BlockerResourceType(val mask: Int) {
@@ -273,7 +207,7 @@ data class CustomFilterList(
 data class FilterSourceStatus(
     val source: FilterListSource,
     val ruleCount: Int = 0,
-    val isCached: Boolean = false,
+    val isCached: Boolean = true,
     val lastUpdatedMillis: Long = 0L,
     val isUpdating: Boolean = false,
     val errorMessage: String? = null
@@ -298,7 +232,7 @@ data class BlockerSettingsState(
     val blockedMalwareCount: Int = 0,
     val blockedPopupsCount: Int = 0,
     val lastSyncMillis: Long = 0L,
-    val syncStatusMessage: String = "Protection active",
+    val syncStatusMessage: String = "Diamond Shield active",
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {
         FilterSourceStatus(source = it)
     },

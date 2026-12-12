@@ -42,8 +42,10 @@ import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -78,6 +80,8 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadFolderPreset
 import com.example.model.PendingDownloadRequest
+import com.example.security.AppSecurityGuard
+import com.example.security.DownloadRiskLevel
 import com.example.ui.theme.LocalAppTheme
 
 @Composable
@@ -90,7 +94,8 @@ fun AskForDownloadSheet(
     onChooseCustomFolder: () -> Unit,
     onCancel: () -> Unit,
     onDownload: (editedFileName: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    appSecurityEnabled: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     var editedFileName by remember(request.id) { mutableStateOf(request.fileName) }
@@ -118,6 +123,16 @@ fun AskForDownloadSheet(
     } else {
         "Unknown size"
     }
+    val securityVerdict = remember(request.id, request.url, displayFileName, request.mimeType, appSecurityEnabled) {
+        AppSecurityGuard.inspectDownload(
+            url = request.url,
+            fileName = displayFileName,
+            mimeType = request.mimeType,
+            securityEnabled = appSecurityEnabled
+        )
+    }
+    val isDangerousDownload = securityVerdict.riskLevel == DownloadRiskLevel.DANGEROUS
+    val showSecurityBanner = securityVerdict.riskLevel != DownloadRiskLevel.SAFE
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -438,7 +453,53 @@ fun AskForDownloadSheet(
                     }
                 }
 
-                // 4. Bottom row: Red pill Cancel (left) and Green pill Download (right)
+                if (showSecurityBanner) {
+                    val bannerColor = if (isDangerousDownload) Color(0xFFDC2626) else Color(0xFFD97706)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_download_security_banner"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = bannerColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = if (isDangerousDownload) Icons.Filled.Warning else Icons.Filled.Security,
+                                contentDescription = securityVerdict.title,
+                                tint = bannerColor,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = securityVerdict.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = bannerColor
+                                )
+                                Text(
+                                    text = securityVerdict.message,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = appTheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Bottom row: Red pill Cancel (left) and Green/Amber pill Download (right)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -470,7 +531,7 @@ fun AskForDownloadSheet(
                         onClick = { onDownload(displayFileName) },
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF16A34A),
+                            containerColor = if (isDangerousDownload) Color(0xFFB45309) else Color(0xFF16A34A),
                             contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -480,9 +541,11 @@ fun AskForDownloadSheet(
                             .testTag("ask_download_confirm_btn")
                     ) {
                         Text(
-                            text = "Download",
+                            text = if (isDangerousDownload) "Download Anyway" else "Download",
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

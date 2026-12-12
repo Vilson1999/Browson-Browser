@@ -76,8 +76,8 @@ class BenchmarkAndGpuSiteTest {
     }
 
     @Test
-    fun `web gpuscore com runs cleanly in Extreme blocker mode with WebGL WebGPU WASM pass through and keepScreenOn`() {
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+    fun `web gpuscore com runs cleanly in High blocker mode with WebGL WebGPU WASM pass through and keepScreenOn`() {
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         ContentBlockerEngine.resetBlockedCounters()
 
         var rootView: View? = null
@@ -182,7 +182,7 @@ class BenchmarkAndGpuSiteTest {
 
     @Test
     fun `browserbench org Speedometer JetStream MotionMark run with zero cosmetic bloat and throttled SPA fragment updates`() {
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         ContentBlockerEngine.resetBlockedCounters()
 
         var rootView: View? = null

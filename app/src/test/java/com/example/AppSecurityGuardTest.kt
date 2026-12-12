@@ -1,0 +1,244 @@
+package com.example
+
+import android.content.Context
+import android.os.Environment
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.test.core.app.ApplicationProvider
+import com.example.blocker.BlockerCategory
+import com.example.blocker.ContentBlockerEngine
+import com.example.data.BrowserPreferencesStore
+import com.example.model.PendingDownloadRequest
+import com.example.security.AppSecurityGuard
+import com.example.security.DownloadRiskLevel
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.SettingsScreen
+import com.example.ui.ThemeMode
+import com.example.ui.components.AskForDownloadSheet
+import com.example.ui.theme.BrowsonTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class AppSecurityGuardTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Before
+    fun setUp() {
+        AppSecurityGuard.isEnabled = true
+        ContentBlockerEngine.clearSessionUnsafeHosts()
+    }
+
+    @After
+    fun tearDown() {
+        AppSecurityGuard.isEnabled = true
+        ContentBlockerEngine.clearSessionUnsafeHosts()
+    }
+
+    @Test
+    fun `website threat guard blocks phishing, virus executables, scareware, and unsafe ip payloads while allowing normal sites`() {
+        // 1. Credential spoofing with @ userInfo
+        val spoofHit = ContentBlockerEngine.shouldBlockMainFrameSecurity("https://google.com@evil-login.example/signin")
+        assertNotNull(spoofHit)
+        assertEquals(BlockerCategory.MALWARE, spoofHit!!.category)
+
+        // 2. Punycode homograph on login
+        val punyHit = AppSecurityGuard.inspectWebsite("https://xn--gogle-1qa.com/login")
+        assertNotNull(punyHit)
+        assertEquals("app-security:punycode-homograph", punyHit!!.ruleId)
+
+        // 3. Direct executable & double-extension virus links
+        assertNotNull(AppSecurityGuard.inspectWebsite("https://files.example.net/patch/setup.exe"))
+        assertNotNull(AppSecurityGuard.inspectWebsite("https://files.example.net/doc/invoice.pdf.apk"))
+
+        // 4. Scareware virus alert lure
+        assertNotNull(AppSecurityGuard.inspectWebsite("https://alert.bad-example.net/your-phone-has-virus"))
+
+        // 5. Public IPv4 HTTP APK vs safe local LAN IP
+        assertNotNull(AppSecurityGuard.inspectWebsite("http://203.0.113.45/app.apk"))
+        assertNull(AppSecurityGuard.inspectWebsite("http://192.168.1.25:8080/app.apk"))
+
+        // 6. Major normal websites are never falsely blocked
+        val safeSites = listOf(
+            "https://www.google.com/search?q=android+security",
+            "https://github.com/user/repo/releases",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://en.wikipedia.org/wiki/Computer_virus",
+            "https://www.sarkariresult.com/"
+        )
+        safeSites.forEach { site ->
+            assertNull("Expected safe website not to be blocked: $site", AppSecurityGuard.inspectWebsite(site))
+        }
+
+        // 7. Disabling guard or allowing host for session bypasses block
+        ContentBlockerEngine.allowUnsafeHostForSession("https://files.example.net/patch/setup.exe")
+        assertNull(ContentBlockerEngine.shouldBlockMainFrameSecurity("https://files.example.net/patch/setup.exe"))
+
+        AppSecurityGuard.isEnabled = false
+        assertNull(AppSecurityGuard.inspectWebsite("https://google.com@evil-login.example/signin"))
+    }
+
+    @Test
+    fun `download guard classifies safe, warning, and dangerous virus downloads accurately`() {
+        val safePdf = AppSecurityGuard.inspectDownload(
+            url = "https://example.com/manual.pdf",
+            fileName = "manual.pdf",
+            mimeType = "application/pdf"
+        )
+        assertEquals(DownloadRiskLevel.SAFE, safePdf.riskLevel)
+
+        val safeTarGz = AppSecurityGuard.inspectDownload(
+            url = "https://github.com/org/repo/archive.tar.gz",
+            fileName = "archive.tar.gz",
+            mimeType = "application/gzip"
+        )
+        assertEquals(DownloadRiskLevel.SAFE, safeTarGz.riskLevel)
+
+        val dangerousExe = AppSecurityGuard.inspectDownload(
+            url = "https://example.com/dropper.exe",
+            fileName = "dropper.exe",
+            mimeType = "application/x-msdownload"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, dangerousExe.riskLevel)
+
+        val doubleExtVirus = AppSecurityGuard.inspectDownload(
+            url = "https://example.com/photo.jpg.apk",
+            fileName = "photo.jpg.apk",
+            mimeType = "application/vnd.android.package-archive"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, doubleExtVirus.riskLevel)
+
+        val spoofedMime = AppSecurityGuard.inspectDownload(
+            url = "https://example.com/statement.pdf",
+            fileName = "statement.pdf",
+            mimeType = "application/x-msdownload"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, spoofedMime.riskLevel)
+
+        val httpApk = AppSecurityGuard.inspectDownload(
+            url = "http://example.org/app-release.apk",
+            fileName = "app-release.apk",
+            mimeType = "application/vnd.android.package-archive"
+        )
+        assertEquals(DownloadRiskLevel.WARNING, httpApk.riskLevel)
+    }
+
+    @Test
+    fun `ask for download sheet renders security warning banner for dangerous executable files`() {
+        val dangerousReq = PendingDownloadRequest(
+            id = "req-virus",
+            url = "https://untrusted.example.net/invoice.pdf.exe",
+            fileName = "invoice.pdf.exe",
+            mimeType = "application/octet-stream",
+            contentLength = 1024L * 512L
+        )
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                AskForDownloadSheet(
+                    request = dangerousReq,
+                    selectedLocationLabel = "Downloads",
+                    selectedDirectoryType = Environment.DIRECTORY_DOWNLOADS,
+                    isCustomTreeSelected = false,
+                    onSelectPresetLocation = {},
+                    onChooseCustomFolder = {},
+                    onCancel = {},
+                    onDownload = {},
+                    appSecurityEnabled = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_download_security_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Disguised Virus Risk").assertIsDisplayed()
+        composeRule.onNodeWithText("Download Anyway").assertIsDisplayed()
+    }
+
+    @Test
+    fun `app security toggle renders in settings and persists across restart`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+        assertTrue(viewModel.uiState.value.appSecurityEnabled)
+
+        var toggledValue: Boolean? = null
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = BrowserUiState(appSecurityEnabled = true),
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { false },
+                    onAddToolbarTool = { false },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {},
+                    onToggleAppSecurity = { toggledValue = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
+        composeRule.onNodeWithTag("settings_menu_security").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_app_security_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_app_security").assertIsDisplayed().performClick()
+        assertEquals(false, toggledValue)
+
+        viewModel.setAppSecurityEnabled(false)
+        assertFalse(AppSecurityGuard.isEnabled)
+        viewModel.saveAllStateOnExit(sync = true)
+
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertFalse(restored.appSecurityEnabled)
+    }
+}

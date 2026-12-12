@@ -24,164 +24,88 @@ import java.util.concurrent.Executors
 class DnsAndAdBlockerUnitTest {
 
     @Test
-    fun `three ad blocker modes map without duplicates across webview-compatible lists`() {
-        assertEquals(listOf(AdBlockerMode.NORMAL, AdBlockerMode.HIGH, AdBlockerMode.EXTREME), AdBlockerMode.entries)
+    fun `three diamond ad blocker modes map cleanly across bundled webview-compatible lists`() {
+        assertEquals(listOf(AdBlockerMode.LITE, AdBlockerMode.NORMAL, AdBlockerMode.HIGH), AdBlockerMode.entries)
+
+        val liteAds = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.LITE)
+        assertEquals(listOf(BlockerFilterCatalog.URL_DIAMOND_ADS_LITE), liteAds.map { it.url })
 
         val normalAds = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.NORMAL)
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_PETER_LOWE, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            normalAds.map { it.url }
-        )
+        assertEquals(listOf(BlockerFilterCatalog.URL_DIAMOND_ADS_NORMAL), normalAds.map { it.url })
 
         val highAds = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.HIGH)
+        assertEquals(listOf(BlockerFilterCatalog.URL_DIAMOND_ADS_HIGH), highAds.map { it.url })
+
+        // Popups, Trackers, and Privacy use their dedicated Diamond lists across all modes
         assertEquals(
-            listOf(BlockerFilterCatalog.URL_EASYLIST, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            highAds.map { it.url }
+            listOf(BlockerFilterCatalog.URL_DIAMOND_POPUPS),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.LITE).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_DIAMOND_TRACKERS),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL).map { it.url }
+        )
+        assertEquals(
+            listOf(BlockerFilterCatalog.URL_DIAMOND_PRIVACY),
+            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.MALWARE, AdBlockerMode.HIGH).map { it.url }
         )
 
-        val extremeAds = BlockerFilterCatalog.sourcesForAdMode(AdBlockerMode.EXTREME)
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_ADGUARD_EXTREME_2, BlockerFilterCatalog.URL_ADGUARD_MOBILE_11),
-            extremeAds.map { it.url }
-        )
-
-        // Normal relies on WebView popup blocker; High adds uBlock Annoyances; Extreme uses Fanboy's Annoyance
-        assertTrue(BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.NORMAL).isEmpty())
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_UBLOCK_ANNOYANCES),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.HIGH).map { it.url }
-        )
-        assertEquals(
-            listOf(BlockerFilterCatalog.URL_FANBOY_ANNOYANCE),
-            BlockerFilterCatalog.sourcesForCategoryAndMode(BlockerCategory.POPUPS, AdBlockerMode.EXTREME).map { it.url }
-        )
-
-        // Active sources per mode have zero duplicate URLs: Normal=3, High=5, Extreme=6
+        // Active sources per mode have zero duplicate assetPaths: 4 active categories -> 4 distinct Diamond lists
+        val activeLite = BlockerFilterCatalog.activeSources(true, AdBlockerMode.LITE, true, true, true)
         val activeNormal = BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true)
         val activeHigh = BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true)
-        val activeExtreme = BlockerFilterCatalog.activeSources(true, AdBlockerMode.EXTREME, true, true, true)
-        assertEquals(3, activeNormal.size)
-        assertEquals(5, activeHigh.size)
-        assertEquals(6, activeExtreme.size)
-        assertEquals(activeNormal.size, activeNormal.distinctBy { it.url }.size)
-        assertEquals(activeHigh.size, activeHigh.distinctBy { it.url }.size)
-        assertEquals(activeExtreme.size, activeExtreme.distinctBy { it.url }.size)
+        assertEquals(4, activeLite.size)
+        assertEquals(4, activeNormal.size)
+        assertEquals(4, activeHigh.size)
+        assertEquals(activeLite.size, activeLite.distinctBy { it.assetPath }.size)
+        assertEquals(activeNormal.size, activeNormal.distinctBy { it.assetPath }.size)
+        assertEquals(activeHigh.size, activeHigh.distinctBy { it.assetPath }.size)
+
+        // All legacy third-party lists are removed
+        val allUrls = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { it.url }
+        assertTrue(allUrls.none { it.startsWith("http") })
     }
 
     @Test
-    fun `modes use only their own filter lists and never overlap other mode rules`() {
-        // Catalog URL isolation per mode (and useAllFilterLists=true must never override selected mode)
-        val normalUrls = BlockerFilterCatalog.activeSources(true, AdBlockerMode.NORMAL, true, true, true, useAllFilterLists = true)
-            .map { it.url }.toSet()
-        assertEquals(
-            setOf(
-                BlockerFilterCatalog.URL_PETER_LOWE,
-                BlockerFilterCatalog.URL_ADGUARD_MOBILE_11,
-                BlockerFilterCatalog.URL_DISCONNECT_TRACKING
-            ),
-            normalUrls
-        )
-
-        val highUrls = BlockerFilterCatalog.activeSources(true, AdBlockerMode.HIGH, true, true, true, useAllFilterLists = true)
-            .map { it.url }.toSet()
-        assertEquals(
-            setOf(
-                BlockerFilterCatalog.URL_EASYLIST,
-                BlockerFilterCatalog.URL_ADGUARD_MOBILE_11,
-                BlockerFilterCatalog.URL_UBLOCK_ANNOYANCES,
-                BlockerFilterCatalog.URL_EASYPRIVACY,
-                BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17
-            ),
-            highUrls
-        )
-
-        val extremeUrls = BlockerFilterCatalog.activeSources(true, AdBlockerMode.EXTREME, true, true, true, useAllFilterLists = true)
-            .map { it.url }.toSet()
-        assertEquals(
-            setOf(
-                BlockerFilterCatalog.URL_ADGUARD_EXTREME_2,
-                BlockerFilterCatalog.URL_ADGUARD_MOBILE_11,
-                BlockerFilterCatalog.URL_FANBOY_ANNOYANCE,
-                BlockerFilterCatalog.URL_EASYPRIVACY,
-                BlockerFilterCatalog.URL_ADGUARD_URL_TRACKING_17,
-                BlockerFilterCatalog.URL_ADGUARD_MALWARE_4
-            ),
-            extremeUrls
-        )
-
-        // ADS baseline isolation:
-        // - mopub.com (Normal Peter Lowe) only in NORMAL
-        // - mgid.com (High EasyList) only in HIGH
-        // - effectivegatecpm.com (Extreme AdGuard Base) only in EXTREME
+    fun `diamond modes differentiate ads tiers and isolate trackers privacy and popups`() {
+        val liteAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.LITE)
         val normalAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
         val highAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.HIGH)
-        val extremeAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.EXTREME)
-        assertNotNull(normalAds.matches("ads.mopub.com", "https://ads.mopub.com/ad.js", isThirdParty = true))
-        assertNull(highAds.matches("ads.mopub.com", "https://ads.mopub.com/ad.js", isThirdParty = true))
-        assertNull(extremeAds.matches("ads.mopub.com", "https://ads.mopub.com/ad.js", isThirdParty = true))
 
-        assertNull(normalAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        // Core major ad network blocked across all 3 Diamond Ads tiers
+        assertNotNull(liteAds.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", isThirdParty = true))
+        assertNotNull(normalAds.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", isThirdParty = true))
+        assertNotNull(highAds.matches("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", isThirdParty = true))
+
+        // Native/SSP networks added in Normal & High (excluded from Lite)
+        assertNull(liteAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
+        assertNotNull(normalAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
         assertNotNull(highAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
-        assertNull(extremeAds.matches("cdn.mgid.com", "https://cdn.mgid.com/widget.js", isThirdParty = true))
 
+        // Heavy streaming/popunder networks reserved for High tier
+        assertNull(liteAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
         assertNull(normalAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
-        assertNull(highAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
-        assertNotNull(extremeAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
+        assertNotNull(highAds.matches("www.effectivegatecpm.com", "https://www.effectivegatecpm.com/invoke.js", isThirdParty = true))
 
-        // TRACKERS baseline isolation:
-        // - histats.com (Peter Lowe) only in NORMAL
-        // - scorecardresearch.com / krxd.net (EasyPrivacy) only in HIGH & EXTREME
-        val normalTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL)
-        val highTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.HIGH)
-        val extremeTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.EXTREME)
-        assertNotNull(normalTrackers.matches("s10.histats.com", "https://s10.histats.com/js15.js", isThirdParty = true))
-        assertNull(highTrackers.matches("s10.histats.com", "https://s10.histats.com/js15.js", isThirdParty = true))
-        assertNull(extremeTrackers.matches("s10.histats.com", "https://s10.histats.com/js15.js", isThirdParty = true))
+        // Diamond Trackers baseline works across modes
+        val trackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.LITE)
+        assertNotNull(trackers.matches("s10.histats.com", "https://s10.histats.com/js15.js", isThirdParty = true))
+        assertNotNull(trackers.matches("sb.scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
+        assertTrue(trackers.trackingQueryParams.contains("utm_source"))
 
-        assertNull(normalTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
-        assertNotNull(highTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
-        assertNotNull(extremeTrackers.matches("scorecardresearch.com", "https://sb.scorecardresearch.com/beacon.js", isThirdParty = true))
+        // Diamond Privacy baseline blocks link trackers, phishing & miners and strips tracking query params
+        val privacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.LITE)
+        assertNotNull(privacy.matches("malware-check.disconnect.me", "https://malware-check.disconnect.me/test", isThirdParty = true))
+        assertNotNull(privacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
+        assertNotNull(privacy.matches("jsecoin.com", "https://load.jsecoin.com/load.js", isThirdParty = true))
+        assertTrue(privacy.trackingQueryParams.contains("utm_source"))
 
-        // PRIVACY & SECURITY baseline isolation:
-        // - malware-check.disconnect.me only in NORMAL
-        // - trackingQueryParams (filters/17.txt) only in HIGH & EXTREME
-        // - coinhive.com & jsecoin.com (filters/4.txt) only in EXTREME
-        val normalPrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL)
-        val highPrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.HIGH)
-        val extremePrivacy = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.EXTREME)
-        assertNotNull(normalPrivacy.matches("malware-check.disconnect.me", "https://malware-check.disconnect.me/test", isThirdParty = true))
-        assertNull(highPrivacy.matches("malware-check.disconnect.me", "https://malware-check.disconnect.me/test", isThirdParty = true))
-        assertNull(extremePrivacy.matches("malware-check.disconnect.me", "https://malware-check.disconnect.me/test", isThirdParty = true))
-
-        assertTrue(normalPrivacy.trackingQueryParams.isEmpty())
-        assertTrue(highPrivacy.trackingQueryParams.contains("utm_source"))
-        assertTrue(extremePrivacy.trackingQueryParams.contains("utm_source"))
-
-        assertNull(normalPrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
-        assertNull(highPrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
-        assertNotNull(extremePrivacy.matches("coinhive.com", "https://coinhive.com/lib/miner.js", isThirdParty = true))
-        assertNotNull(extremePrivacy.matches("jsecoin.com", "https://load.jsecoin.com/load.js", isThirdParty = true))
-
-        // POPUPS & ANNOYANCES baseline isolation:
-        // - NORMAL: no cosmetic selectors
-        // - HIGH: uBlock Annoyances (juicyads.com, #onetrust-consent-sdk) only
-        // - EXTREME: Fanboy's Annoyance (propellerpops.com, .newsletter-popup) only
-        val normalPopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
-        val highPopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.HIGH)
-        val extremePopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.EXTREME)
-        assertTrue(normalPopups.cosmeticGenericSelectors.isEmpty())
-        assertNull(normalPopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
-        assertNotNull(highPopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
-        assertNull(extremePopups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
-
-        assertNull(normalPopups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
-        assertNull(highPopups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
-        assertNotNull(extremePopups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
-
-        assertTrue(highPopups.cosmeticSelectorsForHost("example.org").contains("#onetrust-consent-sdk"))
-        assertFalse(highPopups.cosmeticSelectorsForHost("example.org").contains(".newsletter-popup"))
-        assertTrue(extremePopups.cosmeticSelectorsForHost("example.org").contains(".newsletter-popup"))
-        assertFalse(extremePopups.cosmeticSelectorsForHost("example.org").contains("#onetrust-consent-sdk"))
+        // Diamond Popups baseline blocks popup redirects, scripts, and overlay/cookie CSS selectors
+        val popups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.LITE)
+        assertNotNull(popups.matches("juicyads.com", "https://juicyads.com/win", isThirdParty = true, isPopupContext = true))
+        assertNotNull(popups.matches("propellerpops.com", "https://propellerpops.com/win", isThirdParty = true, isPopupContext = true))
+        assertTrue(popups.cosmeticSelectorsForHost("example.org").contains("#onetrust-consent-sdk"))
+        assertTrue(popups.cosmeticSelectorsForHost("example.org").contains(".newsletter-popup"))
     }
 
     @Test

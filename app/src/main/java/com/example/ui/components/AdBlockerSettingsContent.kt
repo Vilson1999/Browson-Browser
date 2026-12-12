@@ -20,17 +20,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -38,16 +34,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +88,7 @@ fun LazyListScope.adBlockerSettingsItems(
         )
     }
 
-    // 1. Ad Blocker (Row 1 = Toggle, Row 2 = Ad Blocker Mode menu: Normal / High / Extreme)
+    // 1. Ad Blocker (Row 1 = Toggle, Row 2 = Ad Blocker Mode menu: Lite / Normal / High)
     item {
         AdBlockerPrimaryCard(
             enabled = blockerState.adBlockerEnabled,
@@ -114,7 +109,7 @@ fun LazyListScope.adBlockerSettingsItems(
         BlockerOptionCard(
             title = "Pop-up Blocker",
             description = if (blockerState.popupBlockerEnabled) {
-                "Blocks pop-ups, redirects & intrusive overlays"
+                "Diamond Pop-up Filter • Blocks pop-ups, redirects & overlays"
             } else {
                 "Disabled"
             },
@@ -137,7 +132,7 @@ fun LazyListScope.adBlockerSettingsItems(
         BlockerOptionCard(
             title = "Privacy Protection",
             description = if (blockerState.malwareBlockerEnabled) {
-                "Protects against adware, unsafe links & URL tracking"
+                "Diamond Privacy Filter • Blocks unsafe links, miners & URL tracking"
             } else {
                 "Disabled"
             },
@@ -160,7 +155,7 @@ fun LazyListScope.adBlockerSettingsItems(
         BlockerOptionCard(
             title = "Tracker Blocker",
             description = if (blockerState.trackerBlockerEnabled) {
-                "Blocks analytics, telemetry & tracking scripts"
+                "Diamond Tracker Filter • Blocks analytics, telemetry & beacons"
             } else {
                 "Disabled"
             },
@@ -227,7 +222,7 @@ private fun ShieldOverviewCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (blockerState.anyBlockerEnabled) "Browson Shield Active" else "Protection Paused",
+                        text = if (blockerState.anyBlockerEnabled) "Diamond Shield Active" else "Protection Paused",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryTextColor
@@ -432,8 +427,6 @@ private fun AdBlockerPrimaryCard(
     primaryTextColor: Color,
     secondaryTextColor: Color
 ) {
-    var modeMenuExpanded by remember { mutableStateOf(false) }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -476,7 +469,7 @@ private fun AdBlockerPrimaryCard(
                         color = primaryTextColor
                     )
                     Text(
-                        text = if (enabled) "Blocks banner, video & webpage ads" else "Disabled",
+                        text = if (enabled) "Diamond Ads Filter • Blocks banner, video & webpage ads" else "Disabled",
                         fontSize = 12.sp,
                         color = secondaryTextColor
                     )
@@ -495,117 +488,96 @@ private fun AdBlockerPrimaryCard(
 
             HorizontalDivider(color = cardBorderColor)
 
-            // Row 2: Ad Blocker Mode (Normal, High, Extreme) mode menu
-            Row(
+            // Row 2: Ad Blocker Mode (Lite, Normal, High) as one-row pill
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .clickable { modeMenuExpanded = true }
                     .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag("blocker_ad_mode_row"),
-                verticalAlignment = Alignment.CenterVertically
+                    .testTag("blocker_ad_mode_row")
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Ad Blocker Mode",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = selectedMode.subtitle,
-                        fontSize = 12.sp,
-                        color = secondaryTextColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = accentTint.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, accentTint.copy(alpha = 0.35f)),
+                    Box(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { modeMenuExpanded = true }
-                            .testTag("ad_blocker_mode_menu_button")
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(badgeBgColor),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = selectedMode.label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentTint
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.ArrowDropDown,
-                                contentDescription = "Select Ad Blocker Mode",
-                                tint = accentTint,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = accentTint,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ad Blocker Mode",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                        Text(
+                            text = selectedMode.subtitle,
+                            fontSize = 12.sp,
+                            color = secondaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
-                    DropdownMenu(
-                        expanded = modeMenuExpanded,
-                        onDismissRequest = { modeMenuExpanded = false },
-                        modifier = Modifier.testTag("ad_blocker_mode_dropdown")
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = badgeBgColor,
+                    border = BorderStroke(1.dp, cardBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ad_blocker_mode_pill_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         AdBlockerMode.entries.forEach { mode ->
                             val isSelected = selectedMode == mode
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = mode.label,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) accentTint else primaryTextColor
-                                        )
-                                        Text(
-                                            text = mode.subtitle,
-                                            fontSize = 11.sp,
-                                            color = secondaryTextColor
-                                        )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isSelected) accentTint else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .semantics { selected = isSelected }
+                                    .clickable(role = Role.RadioButton) {
+                                        onSelectAdBlockerMode(mode)
                                     }
-                                },
-                                trailingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = "Selected",
-                                            tint = accentTint,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    modeMenuExpanded = false
-                                    onSelectAdBlockerMode(mode)
-                                },
-                                modifier = Modifier.testTag("ad_blocker_mode_option_${mode.name.lowercase()}")
-                            )
+                                    .testTag("ad_blocker_mode_option_${mode.name.lowercase()}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color.White else primaryTextColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -374,9 +374,9 @@ class FiveSiteBlockerAndYouTubeAuditTest {
     }
 
     @Test
-    fun `5 websites across Normal High Extreme ad blocker modes report verified performance with zero false positives`() {
+    fun `5 websites across Diamond Lite Normal High ad blocker modes report verified performance with zero false positives`() {
         val sites = buildFiveWebsiteProfiles()
-        val modes = listOf(AdBlockerMode.NORMAL, AdBlockerMode.HIGH, AdBlockerMode.EXTREME)
+        val modes = listOf(AdBlockerMode.LITE, AdBlockerMode.NORMAL, AdBlockerMode.HIGH)
         val results = sites.flatMap { site ->
             modes.map { mode -> runModeBenchmarkForSite(site, mode) }
         }
@@ -391,28 +391,21 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         }
 
         sites.forEachIndexed { idx, site ->
-            val normalBm = results[idx * 3]
-            val highBm = results[idx * 3 + 1]
-            val extremeBm = results[idx * 3 + 2]
+            val liteBm = results[idx * 3]
+            val normalBm = results[idx * 3 + 1]
+            val highBm = results[idx * 3 + 2]
 
-            listOf(normalBm, highBm, extremeBm).forEach { bm ->
+            listOf(liteBm, normalBm, highBm).forEach { bm ->
                 assertEquals("Zero false positives required for ${bm.siteName} in ${bm.mode}", 0, bm.safeFalsePositives)
-                assertTrue("Expected positive ad/tracker blocking on ${bm.siteName} in ${bm.mode}", bm.totalBlocked >= 5)
+                assertTrue("Cosmetic JS active for ${bm.siteName} in ${bm.mode}", bm.cosmeticCssActive)
+                assertTrue("Strips tracking params on ${site.name} in ${bm.mode}", bm.strippedTrackedUrl)
             }
 
-            assertFalse("Normal mode keeps cosmetic JS off", normalBm.cosmeticCssActive)
-            assertTrue("High mode enables cosmetic JS", highBm.cosmeticCssActive)
-            assertTrue("Extreme mode enables cosmetic JS", extremeBm.cosmeticCssActive)
-
-            assertFalse("Normal mode skips query tracking stripping", normalBm.strippedTrackedUrl)
-            assertTrue("High mode strips tracking params on ${site.name}", highBm.strippedTrackedUrl)
-            assertTrue("Extreme mode strips tracking params on ${site.name}", extremeBm.strippedTrackedUrl)
-
-            // High covers standard ads/trackers/popups/CMPs; Extreme adds cryptomining, hijackers, and aggressive annoyances
-            assertTrue("High block rate too low on ${site.name}: ${highBm.blockRatePercent}%", highBm.blockRatePercent >= 75)
-            assertTrue("Extreme block rate too low on ${site.name}: ${extremeBm.blockRatePercent}%", extremeBm.blockRatePercent >= 90)
-            assertTrue("Extreme must block at least as much as High on ${site.name}", extremeBm.totalBlocked >= highBm.totalBlocked)
-            assertTrue("Extreme must block at least as much as Normal on ${site.name}", extremeBm.totalBlocked >= normalBm.totalBlocked)
+            assertTrue("Lite block rate too low on ${site.name}: ${liteBm.blockRatePercent}%", liteBm.blockRatePercent >= 70)
+            assertTrue("Normal block rate too low on ${site.name}: ${normalBm.blockRatePercent}%", normalBm.blockRatePercent >= 80)
+            assertTrue("High block rate too low on ${site.name}: ${highBm.blockRatePercent}%", highBm.blockRatePercent >= 90)
+            assertTrue("Normal must block at least as much as Lite on ${site.name}", normalBm.totalBlocked >= liteBm.totalBlocked)
+            assertTrue("High must block at least as much as Normal on ${site.name}", highBm.totalBlocked >= normalBm.totalBlocked)
         }
         ContentBlockerEngine.resetToDefaults()
         ContentBlockerEngine.resetBlockedCounters()
@@ -424,7 +417,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         var fullscreenStateChanges = mutableListOf<Boolean>()
         var openedNewTabUrls = mutableListOf<String>()
 
-        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.EXTREME)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
         ContentBlockerEngine.resetBlockedCounters()
 
         composeRule.setContent {

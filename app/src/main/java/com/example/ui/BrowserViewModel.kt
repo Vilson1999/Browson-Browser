@@ -154,7 +154,8 @@ data class BrowserUiState(
     val savedLogins: List<SavedLoginEntry> = emptyList(),
     val neverSaveDomains: Set<String> = emptySet(),
     val pendingSaveLoginPrompt: PendingSaveLoginPrompt? = null,
-    val siteThemeColorBarEnabled: Boolean = true
+    val siteThemeColorBarEnabled: Boolean = true,
+    val appSecurityEnabled: Boolean = true
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -233,7 +234,9 @@ class BrowserViewModel(
             BrowserPreferencesStore.applyToState(state).copy(
                 savedLogins = SavedLoginStore.getAllLogins(),
                 neverSaveDomains = SavedLoginStore.getNeverSaveDomains()
-            )
+            ).also { restored ->
+                com.example.security.AppSecurityGuard.isEnabled = restored.appSecurityEnabled
+            }
         }
 
         val db = BrowsonDatabase.getInstance(appContext)
@@ -2244,6 +2247,12 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setAppSecurityEnabled(enabled: Boolean) {
+        com.example.security.AppSecurityGuard.isEnabled = enabled
+        _uiState.update { it.copy(appSecurityEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setHttpsOnlyMode(enabled: Boolean) {
         _uiState.update { it.copy(httpsOnlyMode = enabled) }
         persistSettings()
@@ -2287,6 +2296,7 @@ class BrowserViewModel(
         SearchSettingsStore.setSuggestionsEnabled(true)
         suggestionJob?.cancel()
         activeSuggestionQuery = ""
+        com.example.security.AppSecurityGuard.isEnabled = true
         _uiState.update {
             it.copy(
                 themeMode = ThemeMode.SYSTEM,
@@ -2333,7 +2343,8 @@ class BrowserViewModel(
                 saveLoginDetailsEnabled = true,
                 keepWebsitesLoggedIn = true,
                 pendingSaveLoginPrompt = null,
-                siteThemeColorBarEnabled = true
+                siteThemeColorBarEnabled = true,
+                appSecurityEnabled = true
             )
         }
         persistSettings()
