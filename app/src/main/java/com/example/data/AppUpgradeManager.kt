@@ -185,14 +185,19 @@ object AppUpgradeManager {
             prefs = p,
             editor = editor,
             activeKey = "active_tool_menu_ids",
-            availableKey = "available_tool_menu_ids"
+            availableKey = "available_tool_menu_ids",
+            allowedIds = BrowserToolCatalog.ALL_TOOLS
+                .map { it.id }
+                .filterNot { it == "privacy_dashboard" }
         ) || dirty
 
         dirty = mergeMissingCatalogTools(
             prefs = p,
             editor = editor,
             activeKey = "active_toolbar_tool_ids",
-            availableKey = "available_toolbar_tool_ids"
+            availableKey = "available_toolbar_tool_ids",
+            allowedIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS + BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
+            pruneDisallowed = true
         ) || dirty
 
         if (dirty) {
@@ -204,16 +209,47 @@ object AppUpgradeManager {
         prefs: SharedPreferences,
         editor: SharedPreferences.Editor,
         activeKey: String,
-        availableKey: String
+        availableKey: String,
+        allowedIds: List<String>,
+        pruneDisallowed: Boolean = false
     ): Boolean {
         val activeRaw = runCatching { prefs.getString(activeKey, null) }.getOrNull() ?: return false
-        val activeIds = decodeToolIds(activeRaw)
-        val availableIds = decodeToolIds(runCatching { prefs.getString(availableKey, null) }.getOrNull())
+        val rawActiveIds = decodeToolIds(activeRaw)
+        val rawAvailableIds = decodeToolIds(runCatching { prefs.getString(availableKey, null) }.getOrNull())
+        val allowedSet = allowedIds.toSet()
+        var changed = false
+
+        val activeIds = if (pruneDisallowed) {
+            val filtered = rawActiveIds.filter { it in allowedSet }
+            if (filtered != rawActiveIds) {
+                val resolvedActive = if (filtered.size in 4..6) {
+                    filtered
+                } else {
+                    (filtered + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in filtered }).take(5)
+                }
+                val activeArr = JSONArray()
+                resolvedActive.forEach { activeArr.put(it) }
+                editor.putString(activeKey, activeArr.toString())
+                changed = true
+                resolvedActive
+            } else {
+                rawActiveIds
+            }
+        } else {
+            rawActiveIds
+        }
+
+        val availableIds = if (pruneDisallowed) {
+            val filtered = rawAvailableIds.filter { it in allowedSet && it !in activeIds }
+            if (filtered != rawAvailableIds) changed = true
+            filtered
+        } else {
+            rawAvailableIds
+        }
+
         val known = (activeIds + availableIds).toSet()
-        val missing = BrowserToolCatalog.ALL_TOOLS
-            .map { it.id }
-            .filter { it !in known }
-        if (missing.isEmpty()) return false
+        val missing = allowedIds.filter { it !in known }
+        if (missing.isEmpty() && !changed) return false
 
         val merged = availableIds + missing
         val arr = JSONArray()

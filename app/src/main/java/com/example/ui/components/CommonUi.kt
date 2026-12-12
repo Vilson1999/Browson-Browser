@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -24,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,9 +33,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -295,5 +305,129 @@ fun HomeSectionHeader(
                 )
             }
         }
+    }
+}
+
+internal fun splitFileNameAndExtension(fileName: String): Pair<String, String> {
+    val trimmed = fileName.trim()
+    if (trimmed.isEmpty()) return "" to ""
+    val lower = trimmed.lowercase()
+    val compoundExtensions = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
+    for (compound in compoundExtensions) {
+        if (lower.endsWith(compound) && trimmed.length > compound.length) {
+            val splitIdx = trimmed.length - compound.length
+            return trimmed.substring(0, splitIdx) to trimmed.substring(splitIdx)
+        }
+    }
+    val lastDot = trimmed.lastIndexOf('.')
+    if (lastDot <= 0 || lastDot >= trimmed.lastIndex) {
+        return trimmed to ""
+    }
+    val ext = trimmed.substring(lastDot)
+    if (ext.length > 16 || ext.any { it == ' ' || it == '/' || it == '\\' }) {
+        return trimmed to ""
+    }
+    return trimmed.substring(0, lastDot) to ext
+}
+
+internal fun fitFileNameWithExtension(
+    fileName: String,
+    maxLines: Int,
+    maxWidthPx: Int,
+    style: TextStyle,
+    textMeasurer: TextMeasurer
+): String {
+    if (fileName.isEmpty() || maxWidthPx <= 0 || maxLines <= 0) return fileName
+
+    val fullLayout = textMeasurer.measure(
+        text = AnnotatedString(fileName),
+        style = style,
+        maxLines = maxLines,
+        softWrap = true,
+        overflow = TextOverflow.Clip,
+        constraints = Constraints(maxWidth = maxWidthPx)
+    )
+    if (!fullLayout.hasVisualOverflow) {
+        return fileName
+    }
+
+    val (baseName, ext) = splitFileNameAndExtension(fileName)
+    if (ext.isEmpty() || baseName.isEmpty()) {
+        return fileName
+    }
+
+    var low = 0
+    var high = baseName.length - 1
+    var best: String? = null
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        var cut = mid
+        if (cut > 0 && Character.isHighSurrogate(baseName[cut - 1])) {
+            cut -= 1
+        }
+        val candidate = "${baseName.substring(0, cut)}…$ext"
+        val layout = textMeasurer.measure(
+            text = AnnotatedString(candidate),
+            style = style,
+            maxLines = maxLines,
+            softWrap = true,
+            overflow = TextOverflow.Clip,
+            constraints = Constraints(maxWidth = maxWidthPx)
+        )
+        if (!layout.hasVisualOverflow) {
+            best = candidate
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return best ?: "…$ext"
+}
+
+@Composable
+fun ExtensionPreservingFileNameText(
+    fileName: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    textModifier: Modifier = Modifier,
+    maxLines: Int = 2
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val textMeasurer = rememberTextMeasurer()
+        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        val density = LocalDensity.current
+        val fontFamilyResolver = LocalFontFamilyResolver.current
+        val layoutDirection = LocalLayoutDirection.current
+
+        val displayText = remember(
+            fileName,
+            maxWidthPx,
+            style,
+            maxLines,
+            density,
+            fontFamilyResolver,
+            layoutDirection
+        ) {
+            if (maxWidthPx <= 0 || fileName.isEmpty()) {
+                fileName
+            } else {
+                fitFileNameWithExtension(
+                    fileName = fileName,
+                    maxLines = maxLines,
+                    maxWidthPx = maxWidthPx,
+                    style = style,
+                    textMeasurer = textMeasurer
+                )
+            }
+        }
+
+        Text(
+            text = displayText,
+            style = style,
+            maxLines = maxLines,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
+            modifier = textModifier
+        )
     }
 }

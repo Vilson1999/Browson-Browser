@@ -215,9 +215,10 @@ class BrowserSiteAuditAndDashboardTest {
     fun `menus tool catalog viewmodel navigation and dns providers operate cleanly`() {
         val viewModel = BrowserViewModel()
 
-        // Privacy dashboard tool exists in catalog and available toolbar tools
+        // Privacy dashboard tool exists in catalog and is excluded from toolbar tools
         assertTrue(BrowserToolCatalog.ALL_TOOLS.any { it.id == "privacy_dashboard" })
-        assertTrue("privacy_dashboard" in BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
+        assertFalse("privacy_dashboard" in BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
+        assertTrue("history" in BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
 
         // Navigation helpers open Privacy Dashboard or Settings subpage cleanly
         viewModel.openPrivacyDashboardScreen()

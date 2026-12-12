@@ -108,16 +108,18 @@ object BrowserPreferencesStore {
             .map { it.id }
             .filter { it !in knownMenuTools && it != "privacy_dashboard" }
 
+        val allowedToolbarIds = BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS
         val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
-        val activeToolbar = if (loadedToolbar != null && loadedToolbar.size in 4..6) {
-            loadedToolbar
-        } else {
-            current.activeToolbarToolIds
+            ?.filter { it in allowedToolbarIds }
+        val activeToolbar = when {
+            loadedToolbar == null -> current.activeToolbarToolIds
+            loadedToolbar.size in 4..6 -> loadedToolbar
+            else -> (loadedToolbar + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in loadedToolbar }).take(5)
         }
-        val loadedAvailableToolbar = loadStringList(p, KEY_AVAILABLE_TOOLBAR_TOOL_IDS) ?: current.availableToolbarToolIds
+        val loadedAvailableToolbar = (loadStringList(p, KEY_AVAILABLE_TOOLBAR_TOOL_IDS) ?: current.availableToolbarToolIds)
+            .filter { it in allowedToolbarIds && it !in activeToolbar }
         val knownToolbarTools = (activeToolbar + loadedAvailableToolbar).toSet()
-        val availableToolbar = loadedAvailableToolbar + BrowserToolCatalog.ALL_TOOLS
-            .map { it.id }
+        val availableToolbar = loadedAvailableToolbar + (BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS + BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
             .filter { it !in knownToolbarTools }
 
         val resolvedSpeedDials = if (safeBoolean(p, KEY_SPEED_DIALS_SEEDED, false) || p.contains(KEY_SPEED_DIALS_JSON)) {

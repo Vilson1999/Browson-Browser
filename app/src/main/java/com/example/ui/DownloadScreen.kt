@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +90,7 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.ui.components.ExtensionPreservingFileNameText
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.theme.LocalAppTheme
 
@@ -480,7 +482,18 @@ private fun DownloadItemCard(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.fileName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ExtensionPreservingFileNameText(
+                        fileName = item.fileName,
+                        maxLines = 2,
+                        style = TextStyle(
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        textModifier = Modifier.fillMaxWidth()
+                    )
                     Text(
                         text = when {
                             isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(maxOf(item.totalBytes, item.downloadedBytes))}"

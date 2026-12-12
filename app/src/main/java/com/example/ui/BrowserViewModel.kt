@@ -1422,9 +1422,14 @@ class BrowserViewModel(
         _uiState.update { state ->
             if (state.activeToolbarToolIds.size > 4 && toolId in state.activeToolbarToolIds) {
                 removed = true
+                val updatedAvailable = if (toolId in BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS) {
+                    (state.availableToolbarToolIds - toolId) + toolId
+                } else {
+                    state.availableToolbarToolIds - toolId
+                }
                 state.copy(
                     activeToolbarToolIds = state.activeToolbarToolIds - toolId,
-                    availableToolbarToolIds = (state.availableToolbarToolIds - toolId) + toolId
+                    availableToolbarToolIds = updatedAvailable
                 )
             } else state
         }
@@ -1435,7 +1440,10 @@ class BrowserViewModel(
     fun addToolToToolbar(toolId: String): Boolean {
         var added = false
         _uiState.update { state ->
-            if (state.activeToolbarToolIds.size < 6 && toolId in state.availableToolbarToolIds) {
+            if (state.activeToolbarToolIds.size < 6 &&
+                toolId in BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS &&
+                toolId in state.availableToolbarToolIds
+            ) {
                 added = true
                 state.copy(
                     availableToolbarToolIds = state.availableToolbarToolIds - toolId,

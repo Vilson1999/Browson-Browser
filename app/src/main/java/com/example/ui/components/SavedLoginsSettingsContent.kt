@@ -95,11 +95,9 @@ fun LazyListScope.savedLoginsSettingsItems(
 
                 LoginToggleItemRow(
                     title = "Offer to Save Login Details",
-                    subtitle = "Prompt to save encrypted usernames & passwords and autofill when signing in",
                     checked = saveLoginDetailsEnabled,
                     onCheckedChange = onToggleSaveLoginDetails,
                     primaryTextColor = primaryTextColor,
-                    secondaryTextColor = secondaryTextColor,
                     accentTint = accentTint,
                     modifier = Modifier.testTag("toggle_save_login_details")
                 )
@@ -180,11 +178,6 @@ fun LazyListScope.savedLoginsSettingsItems(
                         fontWeight = FontWeight.SemiBold,
                         color = primaryTextColor
                     )
-                    Text(
-                        text = "Sign in on any website in normal browsing mode and tap Save when prompted.",
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
                 }
             }
         }
@@ -256,11 +249,9 @@ fun LazyListScope.savedLoginsSettingsItems(
 @Composable
 private fun LoginToggleItemRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     primaryTextColor: Color,
-    secondaryTextColor: Color,
     accentTint: Color,
     modifier: Modifier = Modifier
 ) {
@@ -272,11 +263,7 @@ private fun LoginToggleItemRow(
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryTextColor)
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(subtitle, fontSize = 11.sp, color = secondaryTextColor, lineHeight = 15.sp)
-        }
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryTextColor, modifier = Modifier.weight(1f))
         Spacer(modifier = Modifier.width(10.dp))
         Switch(
             checked = checked,

@@ -124,4 +124,38 @@ class ExampleUnitTest {
     viewModel.setAmoledMode(true)
     assertTrue(viewModel.uiState.value.amoledMode)
   }
+
+  @Test
+  fun testSplitFileNameAndExtension() {
+    assertEquals(
+      "org.mozilla.fenix_164.0a1-2016199959_3arch_6dpi_6a7a389e84f9884d" to ".apkm",
+      com.example.ui.components.splitFileNameAndExtension(
+        "org.mozilla.fenix_164.0a1-2016199959_3arch_6dpi_6a7a389e84f9884d.apkm"
+      )
+    )
+    assertEquals("movie_4k_final" to ".mp4", com.example.ui.components.splitFileNameAndExtension("movie_4k_final.mp4"))
+    assertEquals("track_01" to ".mp3", com.example.ui.components.splitFileNameAndExtension("track_01.mp3"))
+    assertEquals("app-release" to ".apk", com.example.ui.components.splitFileNameAndExtension("app-release.apk"))
+    assertEquals("archive-src" to ".tar.gz", com.example.ui.components.splitFileNameAndExtension("archive-src.tar.gz"))
+    assertEquals("README" to "", com.example.ui.components.splitFileNameAndExtension("README"))
+  }
+
+  @Test
+  fun testToolbarMenuAllowedAndRemovedTools() {
+    val removedIds = setOf(
+      "bookmarks", "new_tab", "share", "dark_mode", "desktop",
+      "find", "reader", "ad_block", "privacy_dashboard", "offline",
+      "translate", "incognito", "print", "clear_data", "zoom",
+      "cookie", "view_source", "night_light", "home"
+    )
+    assertEquals(listOf("history", "downloads", "full_screen"), com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
+    assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS })
+    assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS })
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertEquals(listOf("history", "downloads", "full_screen"), viewModel.uiState.value.availableToolbarToolIds)
+    assertFalse(viewModel.addToolToToolbar("bookmarks"))
+    assertTrue(viewModel.addToolToToolbar("history"))
+    assertTrue("history" in viewModel.uiState.value.activeToolbarToolIds)
+  }
 }

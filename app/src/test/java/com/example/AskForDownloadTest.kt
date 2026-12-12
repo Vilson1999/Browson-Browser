@@ -183,4 +183,60 @@ class AskForDownloadTest {
         assertEquals("MyFolder", restored.downloadLocationLabel)
         assertEquals("content://com.android.externalstorage.documents/tree/primary%3AMyFolder", restored.downloadTreeUri)
     }
+
+    @Test
+    fun `long filenames wrap up to two rows and always keep file extension visible`() {
+        val longNames = listOf(
+            "org.mozilla.fenix_164.0a1-2016199959_3arch_6dpi_6a7a389e84f9884d_very_long_build_hash_123456.apkm" to ".apkm",
+            "ultra_hd_4k_60fps_documentary_recording_episode_12_extended_directors_cut_final_render.mp4" to ".mp4",
+            "classical_symphony_orchestra_live_concert_recording_master_remastered_2026_edition.mp3" to ".mp3",
+            "com.example.enterprise.release.universal.signed.aligned.production.build.v12.4.0.9999.apk" to ".apk",
+            "linux_kernel_source_archive_backup_snapshot_2026_12_11_full_distribution_bundle.tar.gz" to ".tar.gz"
+        )
+        val currentReq = androidx.compose.runtime.mutableStateOf(
+            PendingDownloadRequest(
+                id = "long-req-0",
+                url = "https://example.com/${longNames[0].first}",
+                fileName = longNames[0].first,
+                mimeType = "application/octet-stream",
+                contentLength = 1024L * 1024L
+            )
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(800.dp)) {
+                    AskForDownloadSheet(
+                        request = currentReq.value,
+                        selectedLocationLabel = "Downloads",
+                        selectedDirectoryType = Environment.DIRECTORY_DOWNLOADS,
+                        isCustomTreeSelected = false,
+                        onSelectPresetLocation = {},
+                        onChooseCustomFolder = {},
+                        onCancel = {},
+                        onDownload = {}
+                    )
+                }
+            }
+        }
+
+        longNames.forEachIndexed { idx, (fullName, expectedExt) ->
+            currentReq.value = PendingDownloadRequest(
+                id = "long-req-$idx",
+                url = "https://example.com/$fullName",
+                fileName = fullName,
+                mimeType = "application/octet-stream",
+                contentLength = 1024L * 1024L
+            )
+            composeRule.waitForIdle()
+
+            val node = composeRule.onNodeWithTag("ask_download_filename_text").fetchSemanticsNode()
+            val textList = node.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            val renderedText = textList.joinToString("") { it.text }
+            assertTrue(
+                "Rendered filename '$renderedText' must end with '$expectedExt'",
+                renderedText.endsWith(expectedExt)
+            )
+        }
+    }
 }

@@ -48,10 +48,10 @@
     <string name="settings_app_colour_desc">Choose 10 normal colors or 10 dual-tone themes</string>
     <string name="settings_reduce_animations">Reduce Animations</string>
     <string name="settings_reduce_animations_desc">Reduces transition and animation speed by 50% (Default: 0.75x)</string>
-    <string name="settings_tool_menu">Tool Menu</string>
+    <string name="settings_tool_menu">Toolbar</string>
     <string name="settings_tool_menu_desc">Customize 3x3 menu items &amp; quick pills</string>
-    <string name="settings_toolbar">Toolbar</string>
-    <string name="settings_toolbar_desc">Toolbar position, address bar &amp; controls</string>
+    <string name="settings_toolbar">Tool Menu</string>
+    <string name="settings_toolbar_desc">Tool menu position, address bar &amp; controls</string>
     <string name="settings_download_manager">Download Manager</string>
     <string name="settings_download_manager_desc">Storage location &amp; Wi-Fi download preferences</string>
     <string name="settings_security">Security</string>
@@ -119,7 +119,7 @@
     <string name="blocker_upload_filter_list">Upload Filter List</string>
     <string name="blocker_uploaded_lists_empty">No custom filter lists uploaded yet</string>
     <string name="blocker_delete_list">Delete filter list</string>
-    <string name="customize_nav_bar">Customize Toolbar</string>
+    <string name="customize_nav_bar">Customize Tool Menu</string>
     <string name="error_invalid_website">Please enter a valid website address</string>
     <string name="action_clear_input">Clear input</string>
     <string name="action_go">Go</string>

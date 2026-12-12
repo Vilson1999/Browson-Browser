@@ -343,7 +343,7 @@ class HomeAndBrowserBarsTest {
         composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
         composeRule.onNodeWithTag("dns_overview_card").assertIsDisplayed()
         composeRule.onNodeWithTag("dns_test_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("dns_health_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("dns_health_status").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_provider_cloudflare"))
         composeRule.onNodeWithTag("dns_provider_cloudflare").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("dns_provider_google"))

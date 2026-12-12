@@ -78,7 +78,7 @@ class PersistenceAcrossRestartTest {
         vm1.setForceDarkWeb(true)
         vm1.setTextZoomPercent(125)
         vm1.removeToolFromMenu("translate")
-        vm1.addToolToToolbar("bookmarks")
+        vm1.addToolToToolbar("history")
 
         // 2. Save a custom speed dial, bookmark, folder, and history visit
         vm1.addSpeedDial("Kotlin Docs", "kotlinlang.org/docs")
@@ -121,7 +121,7 @@ class PersistenceAcrossRestartTest {
         assertTrue(restored.forceDarkWeb)
         assertEquals(125, restored.textZoomPercent)
         assertFalse("translate" in restored.activeToolMenuIds)
-        assertTrue("bookmarks" in restored.activeToolbarToolIds)
+        assertTrue("history" in restored.activeToolbarToolIds)
 
         assertTrue(restored.speedDials.any { it.title == "Kotlin Docs" && it.url == "https://kotlinlang.org/docs" })
         assertTrue(restored.bookmarkFolders.any { it.name == "Saved Tech" })

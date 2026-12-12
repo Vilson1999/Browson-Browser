@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,83 +179,104 @@ fun AskForDownloadSheet(
                         .background(appTheme.onSurfaceVariant.copy(alpha = 0.28f))
                 )
 
-                // 1. Top row: File name with edit icon on the LEFT side
-                if (isEditingName) {
-                    OutlinedTextField(
-                        value = editedFileName,
-                        onValueChange = { editedFileName = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ask_download_filename_input"),
-                        label = { Text("File name") },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
+                // 1. Top row: File name with background layout and edit icon on the LEFT side
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ask_download_filename_row"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = appTheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, appTheme.cardBorder)
+                ) {
+                    if (isEditingName) {
+                        OutlinedTextField(
+                            value = editedFileName,
+                            onValueChange = { editedFileName = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("ask_download_filename_input"),
+                            label = { Text("File name") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        editedFileName = editedFileName.trim().ifBlank { request.fileName }
+                                        isEditingName = false
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("ask_download_filename_done_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Save file name",
+                                        tint = Color(0xFF16A34A)
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
                                     editedFileName = editedFileName.trim().ifBlank { request.fileName }
                                     isEditingName = false
-                                },
+                                }
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isEditingName = true }
+                                .padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { isEditingName = true },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .testTag("ask_download_filename_done_btn")
+                                    .testTag("ask_download_edit_name_btn")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Save file name",
-                                    tint = Color(0xFF16A34A)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(appTheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit file name",
+                                        tint = appTheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                editedFileName = editedFileName.trim().ifBlank { request.fileName }
-                                isEditingName = false
-                            }
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ask_download_filename_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { isEditingName = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("ask_download_edit_name_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Edit file name",
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ExtensionPreservingFileNameText(
+                                fileName = displayFileName,
+                                maxLines = 2,
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appTheme.onSurface
+                                ),
+                                modifier = Modifier.weight(1f),
+                                textModifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ask_download_filename_text")
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = displayFileName,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = appTheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { isEditingName = true }
-                                .testTag("ask_download_filename_text")
-                        )
                     }
                 }
 

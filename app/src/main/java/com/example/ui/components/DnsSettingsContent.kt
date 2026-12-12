@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,11 +36,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.dns.CustomDnsServer
-import com.example.network.DnsHealthCheckResult
 import com.example.network.DnsProvider
 import com.example.network.WebViewDnsResolver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val VISIBLE_BUILTIN_DNS_PROVIDERS = listOf(
@@ -89,30 +87,16 @@ fun LazyListScope.dnsSettingsItems(
 ) {
     // 1. Active DNS Overview & Live DNS Check
     item {
+        val context = LocalContext.current
+        val coroutineScope = rememberCoroutineScope()
         val activeCustom = remember(customDnsServers, activeCustomDnsId) {
             customDnsServers.firstOrNull { it.id == activeCustomDnsId }
         }
         val effectiveProvider = if (selectedProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else selectedProvider
-        var checkTrigger by remember { mutableIntStateOf(0) }
         var isChecking by remember { mutableStateOf(false) }
-        var healthResult by remember { mutableStateOf<DnsHealthCheckResult?>(null) }
-
-        LaunchedEffect(effectiveProvider, activeCustom?.id, checkTrigger) {
-            isChecking = true
-            healthResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    WebViewDnsResolver.checkDnsConnection(effectiveProvider, activeCustom)
-                }.getOrNull()
-            }
-            isChecking = false
-        }
 
         val activeTitle = activeCustom?.name ?: effectiveProvider.label
         val activeSubtitle = activeCustom?.summary ?: effectiveProvider.summary
-        val protocolText = when {
-            activeCustom != null -> if (activeCustom.isDoh) "Custom DoH Active" else "Custom UDP DNS Active"
-            else -> "Encrypted DoH Active"
-        }
 
         Card(
             modifier = Modifier
@@ -123,142 +107,87 @@ fun LazyListScope.dnsSettingsItems(
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(badgeBgColor),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(badgeBgColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Dns,
-                            contentDescription = stringResource(R.string.settings_dns),
-                            tint = accentTint,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = activeSubtitle,
-                            fontSize = 12.sp,
-                            color = secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Dns,
+                        contentDescription = stringResource(R.string.settings_dns),
+                        tint = accentTint,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (!lastResolvedHost.isNullOrBlank()) {
-                        val resolvedLabel = lastResolvedIp ?: "Blocked"
-                        val latencyLabel = if (lastDnsLatencyMs > 0L) " (${lastDnsLatencyMs} ms)" else ""
-                        "Last: $lastResolvedHost -> $resolvedLabel$latencyLabel • Blocked: $dnsBlockedCount"
-                    } else {
-                        "$protocolText • DNS Blocked: $dnsBlockedCount"
-                    },
-                    fontSize = 12.sp,
-                    color = secondaryTextColor
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val status = healthResult
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dns_health_status"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        when {
-                            isChecking -> {
-                                Text(
-                                    text = "Checking DNS...",
-                                    fontSize = 12.sp,
-                                    color = secondaryTextColor,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            status?.isWorking == true -> {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "DNS Working",
-                                    tint = Color(0xFF16A34A),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Working • ${status.resolvedIps.firstOrNull().orEmpty()} (${status.latencyMs} ms)",
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF16A34A),
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            status != null -> {
-                                Icon(
-                                    imageVector = Icons.Filled.ErrorOutline,
-                                    contentDescription = "DNS Check Failed",
-                                    tint = Color(0xFFD97706),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = status.errorMessage ?: "DNS check failed",
-                                    fontSize = 12.sp,
-                                    color = Color(0xFFD97706),
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeTitle,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeSubtitle,
+                        fontSize = 12.sp,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (!isChecking) {
+                            isChecking = true
+                            coroutineScope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        WebViewDnsResolver.checkDnsConnection(effectiveProvider, activeCustom)
+                                    }.getOrNull()
+                                }
+                                isChecking = false
+                                val msg = when {
+                                    result?.isWorking == true -> "$activeTitle DNS working (${result.latencyMs} ms)"
+                                    result != null -> result.errorMessage ?: "DNS check failed"
+                                    else -> "DNS check failed"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = { checkTrigger++ },
-                        enabled = !isChecking,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentTint.copy(alpha = 0.14f),
-                            contentColor = accentTint
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .testTag("dns_test_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Check DNS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    },
+                    enabled = !isChecking,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentTint.copy(alpha = 0.14f),
+                        contentColor = accentTint
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("dns_test_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isChecking) "Checking..." else "Check DNS",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -406,15 +335,8 @@ fun LazyListScope.dnsSettingsItems(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (customDnsServers.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.dns_custom_empty),
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                } else {
+                if (customDnsServers.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         customDnsServers.forEach { server ->
                             val selected = activeCustomDnsId == server.id

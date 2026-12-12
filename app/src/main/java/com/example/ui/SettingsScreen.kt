@@ -128,7 +128,6 @@ import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
-import com.example.webview.SystemWebViewEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -217,7 +216,6 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
-    val engineInfo by SystemWebViewEngine.engineInfo.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
@@ -307,11 +305,6 @@ fun SettingsScreen(
                                         onCheckedChange = onToggleSearchSuggestions,
                                         modifier = Modifier.testTag("toggle_search_suggestions")
                                     )
-                                    Text(
-                                        text = stringResource(R.string.search_suggestions_desc),
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
                                 }
                             }
                             item {
@@ -361,11 +354,6 @@ fun SettingsScreen(
                                         onCheckedChange = onToggleHideAddressBarOnScroll,
                                         modifier = Modifier.testTag("toggle_hide_address_bar_on_scroll")
                                     )
-                                    Text(
-                                        text = "Hide top address bar when scrolling down on websites",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
                                 }
                             }
                             item {
@@ -375,11 +363,6 @@ fun SettingsScreen(
                                         checked = uiState.hideToolbarOnScroll,
                                         onCheckedChange = onToggleHideToolbarOnScroll,
                                         modifier = Modifier.testTag("toggle_hide_toolbar_on_scroll")
-                                    )
-                                    Text(
-                                        text = "Hide bottom navigation toolbar when scrolling down on websites",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -393,12 +376,6 @@ fun SettingsScreen(
                                         checked = uiState.materialDesignUi,
                                         onCheckedChange = onToggleMaterialDesignUi,
                                         modifier = Modifier.testTag("switch_material_design_ui")
-                                    )
-                                    Text(
-                                        text = if (uiState.materialDesignUi) "Card layout background & Material Design icons enabled"
-                                        else "Simple background UI & normal icons active",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -439,11 +416,6 @@ fun SettingsScreen(
                                             }
                                         },
                                         modifier = Modifier.testTag("toggle_amoled_mode")
-                                    )
-                                    Text(
-                                        text = "Use pure #000000 black surfaces in dark mode",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -525,12 +497,6 @@ fun SettingsScreen(
                                         onCheckedChange = onToggleSiteThemeColorBar,
                                         modifier = Modifier.testTag("toggle_site_theme_color_bar")
                                     )
-                                    Text(
-                                        text = "Match the address bar and notification bar to each website's top header or logo color",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 8.dp)
-                                    )
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Force Dark Mode on Web Pages", uiState.forceDarkWeb, onToggleForceDarkWeb)
                                     HorizontalDivider(color = appTheme.cardBorder)
@@ -566,8 +532,8 @@ fun SettingsScreen(
                         SettingsMenuPage.TOOL_MENU -> {
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools in Tool Menu",
-                                    subtitle = "${uiState.activeToolMenuIds.size} tools shown (long press to reorder)",
+                                    title = "Tools in Toolbar",
+                                    subtitle = "${uiState.activeToolMenuIds.size} tools",
                                     toolIds = uiState.activeToolMenuIds,
                                     isTopBox = true,
                                     onReset = {
@@ -587,7 +553,7 @@ fun SettingsScreen(
                             item {
                                 ToolCustomizationBox(
                                     title = "Available Tools",
-                                    subtitle = "${uiState.availableToolMenuIds.size} tools can be added",
+                                    subtitle = "${uiState.availableToolMenuIds.size} available",
                                     toolIds = uiState.availableToolMenuIds,
                                     isTopBox = false,
                                     onAction = { id ->
@@ -596,7 +562,7 @@ fun SettingsScreen(
                                     },
                                     tagPrefix = "available_tool",
                                     boxTag = "below_box_tool_menu",
-                                    emptyMessage = "All available tools are in your Tool Menu."
+                                    emptyMessage = "All available tools are in your Toolbar."
                                 )
                             }
                         }
@@ -604,17 +570,17 @@ fun SettingsScreen(
                         SettingsMenuPage.TOOLBAR -> {
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools in Toolbar",
-                                    subtitle = "${uiState.activeToolbarToolIds.size} / 6 icons (min 4, max 6)",
+                                    title = "Tools in Tool Menu",
+                                    subtitle = "${uiState.activeToolbarToolIds.size} / 6",
                                     toolIds = uiState.activeToolbarToolIds,
                                     isTopBox = true,
                                     onReset = {
                                         onResetToolbar()
-                                        Toast.makeText(context, "Reset to default toolbar icons", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Reset to default tool menu icons", Toast.LENGTH_SHORT).show()
                                     },
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size <= 4) {
-                                            Toast.makeText(context, "Toolbar requires at least 4 icons", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Tool Menu requires at least 4 icons", Toast.LENGTH_SHORT).show()
                                         } else if (onRemoveToolbarTool(id)) {
                                             Toast.makeText(context, "Removed ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
                                         }
@@ -627,20 +593,20 @@ fun SettingsScreen(
                             }
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools you can add to Toolbar",
-                                    subtitle = "${uiState.availableToolbarToolIds.size} available (max 6 in toolbar)",
+                                    title = "Tools you can add to Tool Menu",
+                                    subtitle = "${uiState.availableToolbarToolIds.size} available",
                                     toolIds = uiState.availableToolbarToolIds,
                                     isTopBox = false,
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size >= 6) {
-                                            Toast.makeText(context, "Toolbar can have at most 6 icons", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Tool Menu can have at most 6 icons", Toast.LENGTH_SHORT).show()
                                         } else if (onAddToolbarTool(id)) {
                                             Toast.makeText(context, "Added ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     tagPrefix = "toolbar_available_tool",
                                     boxTag = "below_box_toolbar",
-                                    emptyMessage = "All tools are currently added to your Toolbar."
+                                    emptyMessage = "All tools are currently added to your Tool Menu."
                                 )
                             }
                         }
@@ -659,12 +625,7 @@ fun SettingsScreen(
                                         onCheckedChange = onToggleWifiOnlyDownloads,
                                         modifier = Modifier.testTag("toggle_wifi_only_downloads")
                                     )
-                                    Text(
-                                        text = stringResource(R.string.download_wifi_only_desc),
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text("Storage Location", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
@@ -824,20 +785,13 @@ fun SettingsScreen(
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "App Security (Lite)",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = appTheme.onSurface
-                                                )
-                                                Text(
-                                                    text = "Guards against harmful websites, phishing links & virus downloads",
-                                                    fontSize = 11.sp,
-                                                    color = appTheme.onSurfaceVariant,
-                                                    lineHeight = 14.sp
-                                                )
-                                            }
+                                            Text(
+                                                text = "App Security (Lite)",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = appTheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Switch(
                                                 checked = uiState.appSecurityEnabled,
@@ -901,32 +855,6 @@ fun SettingsScreen(
 
                         SettingsMenuPage.BROWSER_CONTROLS -> {
                             item {
-                                SettingsOptionGroupCard("Google / System WebView Render Engine") {
-                                    Text(
-                                        text = if (engineInfo.isGoogleWebView) "Google System WebView Active" else "System WebView Active",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = appTheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Package: ${engineInfo.packageName}",
-                                        fontSize = 12.sp,
-                                        color = appTheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Version: ${engineInfo.versionName} • Warmed up: ${if (engineInfo.isWarmedUp) "Yes" else "Ready"}",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Safe Browsing API: ${if (engineInfo.supportsSafeBrowsing) "Supported" else "Standard"} • Algorithmic Dark: ${if (engineInfo.supportsAlgorithmicDarkening) "Supported" else "CSS Fallback"}",
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            item {
                                 SettingsOptionGroupCard("Page & Viewing Controls") {
                                     SettingToggleRow("Desktop Site Mode", uiState.desktopMode, onToggleDesktopMode)
                                     HorizontalDivider(color = appTheme.cardBorder)
@@ -939,7 +867,6 @@ fun SettingsScreen(
                             item {
                                 SettingsOptionGroupCard("Webpage Zoom In / Out") {
                                     Text("Default Page Zoom", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
-                                    Text("Scales entire webpage layout, images & text", fontSize = 11.sp, color = appTheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Slider(
                                         value = uiState.webZoomPercent.coerceIn(70, 150).toFloat(),
@@ -1012,11 +939,6 @@ fun SettingsScreen(
                                         checked = uiState.pinchToZoomEnabled,
                                         onCheckedChange = onTogglePinchToZoom,
                                         modifier = Modifier.testTag("toggle_pinch_to_zoom")
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.zoom_pinch_desc),
-                                        fontSize = 11.sp,
-                                        color = appTheme.onSurfaceVariant
                                     )
                                 }
                             }

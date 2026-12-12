@@ -80,9 +80,11 @@ object BrowserToolCatalog {
     )
 
     val DEFAULT_AVAILABLE_TOOLBAR_IDS: List<String> = listOf(
-        "history", "downloads", "bookmarks", "new_tab", "share",
-        "dark_mode", "desktop", "find", "reader", "ad_block", "privacy_dashboard"
+        "history", "downloads", "full_screen"
     )
+
+    val ALLOWED_TOOLBAR_TOOL_IDS: Set<String> =
+        (DEFAULT_ACTIVE_TOOLBAR_IDS + DEFAULT_AVAILABLE_TOOLBAR_IDS).toSet()
 
     fun getTool(id: String): BrowserTool {
         return ALL_TOOLS.firstOrNull { it.id == id }

@@ -108,11 +108,6 @@ fun LazyListScope.adBlockerSettingsItems(
     item {
         BlockerOptionCard(
             title = "Pop-up Blocker",
-            description = if (blockerState.popupBlockerEnabled) {
-                "Diamond Pop-up Filter • Blocks pop-ups, redirects & overlays"
-            } else {
-                "Disabled"
-            },
             icon = Icons.AutoMirrored.Filled.OpenInNew,
             enabled = blockerState.popupBlockerEnabled,
             cardTestTag = "blocker_card_popup",
@@ -122,8 +117,7 @@ fun LazyListScope.adBlockerSettingsItems(
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
             accentTint = accentTint,
-            primaryTextColor = primaryTextColor,
-            secondaryTextColor = secondaryTextColor
+            primaryTextColor = primaryTextColor
         )
     }
 
@@ -131,11 +125,6 @@ fun LazyListScope.adBlockerSettingsItems(
     item {
         BlockerOptionCard(
             title = "Privacy Protection",
-            description = if (blockerState.malwareBlockerEnabled) {
-                "Diamond Privacy Filter • Blocks unsafe links, miners & URL tracking"
-            } else {
-                "Disabled"
-            },
             icon = Icons.Filled.Security,
             enabled = blockerState.malwareBlockerEnabled,
             cardTestTag = "blocker_card_privacy",
@@ -145,8 +134,7 @@ fun LazyListScope.adBlockerSettingsItems(
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
             accentTint = Color(0xFFDC2626),
-            primaryTextColor = primaryTextColor,
-            secondaryTextColor = secondaryTextColor
+            primaryTextColor = primaryTextColor
         )
     }
 
@@ -154,11 +142,6 @@ fun LazyListScope.adBlockerSettingsItems(
     item {
         BlockerOptionCard(
             title = "Tracker Blocker",
-            description = if (blockerState.trackerBlockerEnabled) {
-                "Diamond Tracker Filter • Blocks analytics, telemetry & beacons"
-            } else {
-                "Disabled"
-            },
             icon = Icons.Filled.VisibilityOff,
             enabled = blockerState.trackerBlockerEnabled,
             cardTestTag = "blocker_card_tracker",
@@ -168,8 +151,7 @@ fun LazyListScope.adBlockerSettingsItems(
             cardBorderColor = cardBorderColor,
             badgeBgColor = badgeBgColor,
             accentTint = accentTint,
-            primaryTextColor = primaryTextColor,
-            secondaryTextColor = secondaryTextColor
+            primaryTextColor = primaryTextColor
         )
     }
 }
@@ -220,19 +202,13 @@ private fun ShieldOverviewCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (blockerState.anyBlockerEnabled) "Diamond Shield Active" else "Protection Paused",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = "${blockerState.totalBlockedCount} blocked across ads, trackers, privacy & pop-ups",
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                }
+                Text(
+                    text = if (blockerState.anyBlockerEnabled) "Diamond Shield Active" else "Protection Paused",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -342,7 +318,6 @@ private fun StatChip(
 @Composable
 private fun BlockerOptionCard(
     title: String,
-    description: String,
     icon: ImageVector,
     enabled: Boolean,
     cardTestTag: String,
@@ -352,8 +327,7 @@ private fun BlockerOptionCard(
     cardBorderColor: Color,
     badgeBgColor: Color,
     accentTint: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
+    primaryTextColor: Color
 ) {
     Card(
         modifier = Modifier
@@ -387,19 +361,13 @@ private fun BlockerOptionCard(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryTextColor
-                )
-                Text(
-                    text = description,
-                    fontSize = 12.sp,
-                    color = secondaryTextColor
-                )
-            }
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = primaryTextColor,
+                modifier = Modifier.weight(1f)
+            )
             Spacer(modifier = Modifier.width(8.dp))
             Switch(
                 checked = enabled,
@@ -461,19 +429,13 @@ private fun AdBlockerPrimaryCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Ad Blocker",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = if (enabled) "Diamond Ads Filter • Blocks banner, video & webpage ads" else "Disabled",
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                }
+                Text(
+                    text = "Ad Blocker",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor,
+                    modifier = Modifier.weight(1f)
+                )
                 Spacer(modifier = Modifier.width(8.dp))
                 Switch(
                     checked = enabled,
@@ -514,21 +476,13 @@ private fun AdBlockerPrimaryCard(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Ad Blocker Mode",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = selectedMode.subtitle,
-                            fontSize = 12.sp,
-                            color = secondaryTextColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "Ad Blocker Mode",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))

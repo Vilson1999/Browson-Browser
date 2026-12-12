@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -126,7 +125,6 @@ fun PrivacyDashboardScreen(
         topBar = {
             LiteTopAppBar(
                 title = stringResource(R.string.privacy_dashboard_title),
-                subtitle = stringResource(R.string.privacy_dashboard_subtitle),
                 onBack = onClose,
                 backContentDescription = stringResource(R.string.nav_back),
                 backButtonTestTag = "privacy_dashboard_back_button",
@@ -197,7 +195,6 @@ fun PrivacyDashboardScreen(
                         totalBlocked = totalBlocked,
                         shieldActive = shieldActive,
                         blockerState = blockerState,
-                        activeDnsLabel = uiState.activeDnsLabel,
                         segments = segments,
                         onSyncFiltersNow = onSyncFiltersNow
                     )
@@ -286,7 +283,6 @@ private fun HeroTelemetryCard(
     totalBlocked: Int,
     shieldActive: Boolean,
     blockerState: BlockerSettingsState,
-    activeDnsLabel: String,
     segments: List<MetricSegment>,
     onSyncFiltersNow: () -> Unit
 ) {
@@ -333,22 +329,13 @@ private fun HeroTelemetryCard(
                             )
                         }
                     }
-                    Column {
-                        Text(
-                            text = if (shieldActive) "DIAMOND SHIELD ACTIVE" else "SHIELD PAUSED",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (shieldActive) ColorDns else ColorPopup,
-                            letterSpacing = 0.6.sp
-                        )
-                        Text(
-                            text = "Diamond ${blockerState.adBlockerMode.label} • $activeDnsLabel",
-                            fontSize = 12.sp,
-                            color = appTheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = if (shieldActive) "DIAMOND SHIELD ACTIVE" else "SHIELD PAUSED",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (shieldActive) ColorDns else ColorPopup,
+                        letterSpacing = 0.6.sp
+                    )
                 }
 
                 Surface(
@@ -401,12 +388,6 @@ private fun HeroTelemetryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.privacy_dashboard_total_blocked),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = appTheme.onSurfaceVariant
-                    )
                     Text(
                         text = totalBlocked.toString(),
                         style = TextStyle(
@@ -462,14 +443,6 @@ private fun HeroTelemetryCard(
                         }
                     }
                 }
-            }
-
-            AnimatedVisibility(visible = blockerState.syncStatusMessage.isNotBlank()) {
-                Text(
-                    text = blockerState.syncStatusMessage,
-                    fontSize = 11.sp,
-                    color = appTheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -618,11 +591,13 @@ private fun CategoryMetricCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = if (enabled) "Protection active" else "Module paused",
-                    fontSize = 11.sp,
-                    color = if (enabled) appTheme.onSurfaceVariant else ColorMalware
-                )
+                if (!enabled) {
+                    Text(
+                        text = "Module paused",
+                        fontSize = 11.sp,
+                        color = ColorMalware
+                    )
+                }
             }
         }
     }
