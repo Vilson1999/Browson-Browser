@@ -24,7 +24,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -102,7 +104,7 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_overview_card"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
@@ -113,20 +115,14 @@ fun LazyListScope.dnsSettingsItems(
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Dns,
-                        contentDescription = stringResource(R.string.settings_dns),
-                        tint = accentTint,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                SettingsIconBadge(
+                    icon = Icons.Filled.Dns,
+                    tint = accentTint,
+                    size = 44.dp,
+                    iconSize = 23.dp,
+                    cornerRadius = 13.dp,
+                    contentDescription = stringResource(R.string.settings_dns)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -200,7 +196,7 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_builtin_providers_card"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
@@ -210,12 +206,24 @@ fun LazyListScope.dnsSettingsItems(
                     .fillMaxWidth()
                     .padding(16.dp)
             ) {
-                Text(
-                    text = "Built-in DNS Providers",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryTextColor
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Public,
+                        tint = Color(0xFF0284C7),
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        cornerRadius = 10.dp
+                    )
+                    Text(
+                        text = "Built-in DNS Providers",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,8 +248,15 @@ fun LazyListScope.dnsSettingsItems(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                SettingsIconBadge(
+                                    icon = Icons.Filled.Security,
+                                    tint = if (selected) accentTint else secondaryTextColor,
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
+                                    cornerRadius = 9.dp
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = provider.label,
@@ -283,7 +298,7 @@ fun LazyListScope.dnsSettingsItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dns_custom_section_card"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.dp, cardBorderColor)
@@ -298,12 +313,24 @@ fun LazyListScope.dnsSettingsItems(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = stringResource(R.string.dns_custom_title),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsIconBadge(
+                            icon = Icons.Filled.Dns,
+                            tint = Color(0xFF7C3AED),
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            cornerRadius = 10.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.dns_custom_title),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                    }
                     Button(
                         onClick = {
                             customNameInput = ""

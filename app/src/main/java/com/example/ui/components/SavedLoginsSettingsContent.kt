@@ -91,18 +91,30 @@ fun LazyListScope.savedLoginsSettingsItems(
     item {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = cardBgColor),
             border = BorderStroke(1.dp, cardBorderColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                Text(
-                    text = "Sessions & Credential Saving",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryTextColor
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Key,
+                        tint = accentTint,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        cornerRadius = 10.dp
+                    )
+                    Text(
+                        text = "Sessions & Credential Saving",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
 
                 LoginToggleItemRow(
@@ -160,7 +172,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("saved_logins_empty_card"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBgColor),
                 border = BorderStroke(1.dp, cardBorderColor),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -172,20 +184,13 @@ fun LazyListScope.savedLoginsSettingsItems(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = badgeBgColor,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = null,
-                                tint = accentTint,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Key,
+                        tint = accentTint,
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                        cornerRadius = 15.dp
+                    )
                     Text(
                         text = "No saved login details yet",
                         fontSize = 14.sp,
@@ -266,7 +271,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("encrypted_logins_backup_card"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBgColor),
                 border = BorderStroke(1.dp, cardBorderColor),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -277,12 +282,24 @@ fun LazyListScope.savedLoginsSettingsItems(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Encrypted Passwords Backup",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsIconBadge(
+                            icon = Icons.Filled.Lock,
+                            tint = Color(0xFF7C3AED),
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            cornerRadius = 10.dp
+                        )
+                        Text(
+                            text = "Encrypted Passwords Backup",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                    }
                     Text(
                         text = "Export or import saved logins protected with AES-GCM encryption and a passphrase you choose.",
                         fontSize = 12.sp,
@@ -384,7 +401,7 @@ private fun SavedLoginCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("saved_login_card_$index"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         border = BorderStroke(1.dp, cardBorderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -399,20 +416,13 @@ private fun SavedLoginCardItem(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Key,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                SettingsIconBadge(
+                    icon = Icons.Filled.Key,
+                    tint = accentTint,
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                    cornerRadius = 11.dp
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

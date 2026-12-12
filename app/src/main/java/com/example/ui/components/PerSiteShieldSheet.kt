@@ -87,9 +87,13 @@ fun extractSslCertificateSummary(
     val issuedTo = certificate?.issuedTo
     val issuedBy = certificate?.issuedBy
     return SslCertificateSummary(
-        issuedToCn = issuedTo?.cName?.takeIf { it.isNotBlank() } ?: "Unavailable",
+        issuedToCn = issuedTo?.cName?.takeIf { it.isNotBlank() }
+            ?: issuedTo?.dName?.takeIf { it.isNotBlank() }
+            ?: "Unavailable",
         issuedToOrg = issuedTo?.oName?.takeIf { it.isNotBlank() } ?: "Not specified",
-        issuedByCn = issuedBy?.cName?.takeIf { it.isNotBlank() } ?: "Unavailable",
+        issuedByCn = issuedBy?.cName?.takeIf { it.isNotBlank() }
+            ?: issuedBy?.dName?.takeIf { it.isNotBlank() }
+            ?: "Unavailable",
         issuedByOrg = issuedBy?.oName?.takeIf { it.isNotBlank() } ?: "Not specified",
         validFrom = certificate?.validNotBeforeDate?.let { runCatching { dateFmt.format(it) }.getOrNull() } ?: "Unknown",
         validUntil = certificate?.validNotAfterDate?.let { runCatching { dateFmt.format(it) }.getOrNull() } ?: "Unknown",
@@ -265,8 +269,18 @@ fun PerSiteShieldSheet(
                                 ) {
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     if (certificateSummary != null) {
-                                        SslDetailLine("Issued to", "${certificateSummary.issuedToCn} (${certificateSummary.issuedToOrg})")
-                                        SslDetailLine("Issued by", "${certificateSummary.issuedByCn} (${certificateSummary.issuedByOrg})")
+                                        val issuedToDisplay = if (certificateSummary.issuedToOrg != "Not specified") {
+                                            "${certificateSummary.issuedToCn} (${certificateSummary.issuedToOrg})"
+                                        } else {
+                                            certificateSummary.issuedToCn
+                                        }
+                                        val issuedByDisplay = if (certificateSummary.issuedByOrg != "Not specified") {
+                                            "${certificateSummary.issuedByCn} (${certificateSummary.issuedByOrg})"
+                                        } else {
+                                            certificateSummary.issuedByCn
+                                        }
+                                        SslDetailLine("Issued to", issuedToDisplay)
+                                        SslDetailLine("Issued by", issuedByDisplay)
                                         SslDetailLine("Valid period", "${certificateSummary.validFrom} -> ${certificateSummary.validUntil}")
                                     } else {
                                         Text(

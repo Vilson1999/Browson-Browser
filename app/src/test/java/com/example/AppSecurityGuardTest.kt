@@ -226,7 +226,10 @@ class AppSecurityGuardTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_privacy"))
+        composeRule.onNodeWithTag("settings_folder_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_security"))
         composeRule.onNodeWithTag("settings_menu_security").performClick()
         composeRule.waitForIdle()
 

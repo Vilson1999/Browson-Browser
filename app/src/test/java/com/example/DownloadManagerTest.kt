@@ -3,6 +3,7 @@ package com.example
 import android.app.DownloadManager
 import android.app.NotificationManager
 import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -140,13 +141,10 @@ class DownloadManagerTest {
             assertTrue(result.fileName.startsWith("notes"))
             assertNotNull(result.localUri)
 
-            val savedFile = File(
-                BrowserDownloadManager.getDownloadsDirectory(context),
-                result.fileName
-            )
-            assertTrue(savedFile.exists())
-            assertEquals("hello browson", savedFile.readText())
-            savedFile.delete()
+            val savedBytes = readDownloadedBytes(result)
+            assertNotNull(savedBytes)
+            assertEquals("hello browson", savedBytes!!.toString(Charsets.UTF_8))
+            cleanupDownloadedItem(result)
 
             assertNotNull(nm.getNotificationChannel(BrowserDownloadManager.CHANNEL_PROGRESS_ID))
             assertNotNull(nm.getNotificationChannel(BrowserDownloadManager.CHANNEL_COMPLETE_ID))
@@ -334,10 +332,11 @@ class DownloadManagerTest {
             assertEquals(payload.size.toLong(), terminal.downloadedBytes)
             assertEquals(payload.size.toLong(), terminal.totalBytes)
 
-            val savedFile = File(BrowserDownloadManager.getDownloadsDirectory(context), terminal.fileName)
-            assertTrue(savedFile.exists())
-            assertEquals(payload.size, savedFile.readBytes().size)
-            savedFile.delete()
+            val savedBytes = readDownloadedBytes(terminal)
+            assertNotNull(savedBytes)
+            assertEquals(payload.size, savedBytes!!.size)
+            assertTrue(payload.contentEquals(savedBytes))
+            cleanupDownloadedItem(terminal)
         } finally {
             manager.release()
             runCatching { serverSocket.close() }
@@ -389,5 +388,29 @@ class DownloadManagerTest {
             runCatching { serverSocket.close() }
             runCatching { serverThread.join(1000L) }
         }
+    }
+
+    private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
+        val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        if (parsed?.scheme == "content") {
+            context.contentResolver.openInputStream(parsed)?.use { return it.readBytes() }
+        }
+        val file = when {
+            parsed?.scheme == "file" && !parsed.path.isNullOrBlank() -> File(parsed.path!!)
+            else -> File(BrowserDownloadManager.getDownloadsDirectory(context), item.fileName)
+        }
+        return if (file.exists()) file.readBytes() else null
+    }
+
+    private fun cleanupDownloadedItem(item: DownloadItem) {
+        val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        if (parsed?.scheme == "content") {
+            runCatching { context.contentResolver.delete(parsed, null, null) }
+        }
+        val file = when {
+            parsed?.scheme == "file" && !parsed.path.isNullOrBlank() -> File(parsed.path!!)
+            else -> File(BrowserDownloadManager.getDownloadsDirectory(context), item.fileName)
+        }
+        if (file.exists()) file.delete()
     }
 }

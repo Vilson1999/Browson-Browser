@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
@@ -376,6 +377,7 @@ fun BrowserScreen(
     var findQuery by remember { mutableStateOf("") }
     var isEditingUrl by remember { mutableStateOf(false) }
     var editedUrlText by remember { mutableStateOf(url) }
+    var clipboardPasteUrl by remember { mutableStateOf<String?>(null) }
     var wasReaderApplied by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -709,7 +711,12 @@ fun BrowserScreen(
 
     LaunchedEffect(isEditingUrl) {
         if (isEditingUrl) {
+            clipboardPasteUrl = com.example.ui.components.extractClipboardNavigableUrl(
+                clipboardManager.getText()?.text
+            )?.takeUnless { it == currentDisplayUrl }
             runCatching { addressFocusRequester.requestFocus() }
+        } else {
+            clipboardPasteUrl = null
         }
     }
 
@@ -1266,6 +1273,67 @@ fun BrowserScreen(
                         }
                     }
                     HorizontalDivider(thickness = 1.dp, color = barBorder)
+
+        val clipPasteTarget = clipboardPasteUrl
+        if (isEditingUrl && !clipPasteTarget.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(barBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("browser_paste_and_go_bar")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = appTheme.searchBarBg,
+                    border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            keyboardController?.hide()
+                            isEditingUrl = false
+                            onClearSuggestions()
+                            val resolved = SystemWebViewEngine.formatAddressOrSearch(
+                                input = clipPasteTarget,
+                                engineName = defaultSearchEngine,
+                                httpsOnly = latestHttpsOnly,
+                                customEngines = customSearchEngines
+                            )
+                            navigateWebViewSafely(resolved, webViewInstance)
+                        }
+                        .testTag("browser_paste_and_go_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentPaste,
+                            contentDescription = "Paste and Go",
+                            tint = barAccentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Paste & Go",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = barAccentColor
+                        )
+                        Text(
+                            text = clipPasteTarget,
+                            fontSize = 12.sp,
+                            color = barSecondaryContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = barBorder)
+        }
 
         AnimatedVisibility(
             visible = showFindInPage,

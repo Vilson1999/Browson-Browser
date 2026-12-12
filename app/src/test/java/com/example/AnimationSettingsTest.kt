@@ -9,11 +9,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.AnimationType
 import com.example.ui.BrowserUiState
@@ -118,35 +120,43 @@ class AnimationSettingsTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("toggle_animation_scale").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_scale_pill_1x").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_animation_scale"))
+        composeRule.onNodeWithTag("toggle_animation_scale").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_1x"))
+        composeRule.onNodeWithTag("animation_scale_pill_1x").assertIsDisplayed()
         composeRule.onNodeWithTag("animation_scale_pill_0.75x").assertIsDisplayed()
         composeRule.onNodeWithTag("animation_scale_pill_0.5x").assertIsDisplayed()
         composeRule.onNodeWithTag("animation_scale_pill_0.25x").assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_type_lite").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_type_normal").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_lite"))
+        composeRule.onNodeWithTag("animation_type_lite").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_normal"))
+        composeRule.onNodeWithTag("animation_type_normal").assertIsDisplayed()
 
         // Select 0.5x pill and Lite Mode
-        composeRule.onNodeWithTag("animation_scale_pill_0.5x").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_0.5x"))
+        composeRule.onNodeWithTag("animation_scale_pill_0.5x").performClick()
         composeRule.waitForIdle()
         assertEquals(0.5f, viewModel.uiState.value.animationScale, 0.001f)
 
-        composeRule.onNodeWithTag("animation_type_lite").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_lite"))
+        composeRule.onNodeWithTag("animation_type_lite").performClick()
         composeRule.waitForIdle()
         assertEquals(AnimationType.LITE, viewModel.uiState.value.animationType)
-        composeRule.onNodeWithText("Lite Mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("animation_type_status").assertTextEquals("Lite Mode")
 
         // Turn Animation Scale OFF -> scale becomes 0f and Animation Type turns off too
-        composeRule.onNodeWithTag("toggle_animation_scale").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_animation_scale"))
+        composeRule.onNodeWithTag("toggle_animation_scale").performClick()
         composeRule.waitForIdle()
         assertEquals(0f, viewModel.uiState.value.animationScale, 0.001f)
-        composeRule.onNodeWithTag("animation_type_status").performScrollTo()
-        composeRule.onNodeWithText("Off").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_normal"))
+        composeRule.onNodeWithTag("animation_type_status").assertTextEquals("Off").assertIsDisplayed()
         composeRule.onNodeWithTag("animation_type_lite").assertIsNotEnabled()
         composeRule.onNodeWithTag("animation_type_normal").assertIsNotEnabled()
 
         // Turn Animation Scale back ON -> restores 0.5x and Lite Mode
-        composeRule.onNodeWithTag("toggle_animation_scale").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_animation_scale"))
+        composeRule.onNodeWithTag("toggle_animation_scale").performClick()
         composeRule.waitForIdle()
         assertEquals(0.5f, viewModel.uiState.value.animationScale, 0.001f)
         assertEquals(AnimationType.LITE, viewModel.uiState.value.animationType)

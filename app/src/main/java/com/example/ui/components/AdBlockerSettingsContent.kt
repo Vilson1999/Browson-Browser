@@ -171,7 +171,7 @@ private fun ShieldOverviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("blocker_overview_card"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
@@ -185,20 +185,14 @@ private fun ShieldOverviewCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(accentTint.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.GppGood,
-                        contentDescription = "Browson Shield Status",
-                        tint = if (blockerState.anyBlockerEnabled) accentTint else secondaryTextColor,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                SettingsIconBadge(
+                    icon = Icons.Filled.GppGood,
+                    tint = if (blockerState.anyBlockerEnabled) accentTint else secondaryTextColor,
+                    size = 44.dp,
+                    iconSize = 24.dp,
+                    cornerRadius = 13.dp,
+                    contentDescription = "Browson Shield Status"
+                )
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -333,7 +327,7 @@ private fun BlockerOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(cardTestTag),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
@@ -346,20 +340,13 @@ private fun BlockerOptionCard(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(badgeBgColor),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            SettingsIconBadge(
+                icon = icon,
+                tint = accentTint,
+                size = 40.dp,
+                iconSize = 20.dp,
+                cornerRadius = 12.dp
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = title,
@@ -399,7 +386,7 @@ private fun AdBlockerPrimaryCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("blocker_card_ads"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, cardBorderColor)
@@ -414,20 +401,13 @@ private fun AdBlockerPrimaryCard(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(badgeBgColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Block,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                SettingsIconBadge(
+                    icon = Icons.Filled.Block,
+                    tint = accentTint,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 12.dp
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = "Ad Blocker",
@@ -461,20 +441,13 @@ private fun AdBlockerPrimaryCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(badgeBgColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = null,
-                            tint = accentTint,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Tune,
+                        tint = accentTint,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        cornerRadius = 12.dp
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = "Ad Blocker Mode",

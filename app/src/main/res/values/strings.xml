@@ -155,4 +155,13 @@
     <string name="tabs_smart_control_desc">Run new &amp; active tabs while freezing older tabs to prevent lag or crashes</string>
     <string name="tabs_running_tab_title">Running Tab</string>
     <string name="tabs_running_tab_desc">Choose 1 to 20 active tabs; all other tabs freeze and stop</string>
+    <string name="settings_folder_general">General &amp; Browsing</string>
+    <string name="settings_folder_general_desc">Search engine, home screen, controls &amp; page zoom</string>
+    <string name="settings_folder_toolbars">Toolbars &amp; Menus</string>
+    <string name="settings_folder_toolbars_desc">Customize 3x3 menu grid &amp; bottom bar icons</string>
+    <string name="settings_folder_privacy">Privacy, Shield &amp; DNS</string>
+    <string name="settings_folder_privacy_desc">Ads blocker, DNS, locks, saved logins &amp; dashboard</string>
+    <string name="settings_folder_files">Downloads &amp; Bookmarks</string>
+    <string name="settings_folder_files_desc">Download folder, Wi-Fi rules &amp; saved bookmarks</string>
+    <string name="settings_folder_about_desc">Developer info, JSON backup &amp; reset defaults</string>
 </resources>

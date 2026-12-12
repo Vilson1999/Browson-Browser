@@ -188,6 +188,9 @@ class HomeAndBrowserBarsTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_general"))
+        composeRule.onNodeWithTag("settings_folder_general").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_menu_home_screen").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_home_screen").assertIsDisplayed()
@@ -314,7 +317,10 @@ class HomeAndBrowserBarsTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_folder_privacy"))
+        composeRule.onNodeWithTag("settings_folder_privacy").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_ads_blocker"))
         composeRule.onNodeWithTag("settings_menu_ads_blocker").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_ads_blocker").assertIsDisplayed()
@@ -337,7 +343,7 @@ class HomeAndBrowserBarsTest {
 
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_dns"))
+        composeRule.onNodeWithTag("settings_folder_list").performScrollToNode(hasTestTag("settings_menu_dns"))
         composeRule.onNodeWithTag("settings_menu_dns").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_dns").assertIsDisplayed()
