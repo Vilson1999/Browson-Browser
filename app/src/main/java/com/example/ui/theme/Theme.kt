@@ -2,6 +2,19 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -19,7 +32,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
+import com.example.model.AnimationType
 import com.example.ui.ThemeMode
+import kotlin.math.roundToInt
 
 data class AppThemeColors(
     val mode: ThemeMode,
@@ -46,7 +61,8 @@ data class AppThemeColors(
     val onSurface: Color,
     val onSurfaceVariant: Color,
     val reduceAnimations: Boolean = false,
-    val animationScale: Float = 0.75f,
+    val animationScale: Float = 1f,
+    val animationType: AnimationType = AnimationType.NORMAL,
     val uiGradientId: String? = null,
     val uiGradientColors: List<Color>? = null,
     val customPrimaryColor: Color? = null,
@@ -54,6 +70,86 @@ data class AppThemeColors(
 ) {
     val uiGradientBrush: Brush?
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }
+
+    val isAnimationEnabled: Boolean
+        get() = animationScale > 0f
+
+    val effectiveAnimationType: AnimationType?
+        get() = if (isAnimationEnabled) animationType else null
+
+    fun scaledDuration(baseMs: Int, minMs: Int = 20): Int {
+        if (!isAnimationEnabled) return 0
+        val factor = if (animationType == AnimationType.LITE) 0.65f else 1f
+        return (baseMs * factor * animationScale).roundToInt().coerceAtLeast(minMs)
+    }
+
+    fun <T> motionSpec(
+        baseMs: Int = 240,
+        dampingRatio: Float = 0.68f,
+        baseStiffness: Float = 420f
+    ): FiniteAnimationSpec<T> {
+        if (!isAnimationEnabled) return snap()
+        return if (animationType == AnimationType.LITE) {
+            tween(durationMillis = scaledDuration(baseMs), easing = FastOutSlowInEasing)
+        } else {
+            val scale = animationScale.coerceAtLeast(0.25f)
+            spring(
+                dampingRatio = dampingRatio,
+                stiffness = (baseStiffness / (scale * scale)).coerceIn(180f, 12000f)
+            )
+        }
+    }
+
+    fun <T> colorMotionSpec(baseMs: Int = 200): FiniteAnimationSpec<T> {
+        if (!isAnimationEnabled) return snap()
+        return tween(durationMillis = scaledDuration(baseMs), easing = FastOutSlowInEasing)
+    }
+
+    fun panelEnterTransition(baseMs: Int = 180): EnterTransition {
+        if (!isAnimationEnabled) return EnterTransition.None
+        val ms = scaledDuration(baseMs)
+        return if (animationType == AnimationType.LITE) {
+            fadeIn(tween(ms))
+        } else {
+            fadeIn(tween(ms)) + expandVertically(motionSpec(baseMs, dampingRatio = 0.72f))
+        }
+    }
+
+    fun panelExitTransition(baseMs: Int = 140): ExitTransition {
+        if (!isAnimationEnabled) return ExitTransition.None
+        val ms = scaledDuration(baseMs)
+        return if (animationType == AnimationType.LITE) {
+            fadeOut(tween(ms))
+        } else {
+            fadeOut(tween(ms)) + shrinkVertically(tween(ms, easing = FastOutSlowInEasing))
+        }
+    }
+
+    fun popupEnterTransition(baseMs: Int = 180): EnterTransition {
+        if (!isAnimationEnabled) return EnterTransition.None
+        val ms = scaledDuration(baseMs)
+        return if (animationType == AnimationType.LITE) {
+            fadeIn(tween(ms))
+        } else {
+            fadeIn(tween(ms)) + scaleIn(
+                initialScale = 0.90f,
+                animationSpec = motionSpec(baseMs, dampingRatio = 0.62f, baseStiffness = 500f)
+            )
+        }
+    }
+
+    fun popupExitTransition(baseMs: Int = 130): ExitTransition {
+        if (!isAnimationEnabled) return ExitTransition.None
+        val ms = scaledDuration(baseMs)
+        return if (animationType == AnimationType.LITE) {
+            fadeOut(tween(ms))
+        } else {
+            fadeOut(tween(ms)) + scaleOut(
+                targetScale = 0.94f,
+                animationSpec = tween(ms, easing = FastOutSlowInEasing)
+            )
+        }
+    }
 }
 
 val LocalAppTheme = staticCompositionLocalOf {
@@ -90,7 +186,8 @@ fun BrowsonTheme(
     amoledMode: Boolean = false,
     materialDesignUi: Boolean = false,
     reduceAnimations: Boolean = false,
-    animationScale: Float = 0.75f,
+    animationScale: Float = 1f,
+    animationType: AnimationType = AnimationType.NORMAL,
     uiGradientId: String? = null,
     customPrimaryHex: Long? = null,
     customIconBgHex: Long? = null,
@@ -226,7 +323,8 @@ fun BrowsonTheme(
             else -> LightOnSurfaceVariant
         },
         reduceAnimations = reduceAnimations,
-        animationScale = if (reduceAnimations) (animationScale * 0.5f).coerceAtLeast(0.1f) else animationScale,
+        animationScale = animationScale.coerceIn(0f, 1f),
+        animationType = animationType,
         uiGradientId = uiGradientId,
         uiGradientColors = resolvedGradient,
         customPrimaryColor = customPrimary,

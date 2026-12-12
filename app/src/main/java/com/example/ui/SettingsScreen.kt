@@ -13,6 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +49,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
@@ -137,6 +141,7 @@ import com.example.data.SuggestionsPrivacyMode
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
 import com.example.downloads.BrowserDownloadManager
+import com.example.model.AnimationType
 import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
@@ -177,8 +182,10 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onToggleMaterialDesignUi: (Boolean) -> Unit,
-    onToggleReduceAnimations: (Boolean) -> Unit,
+    onToggleReduceAnimations: (Boolean) -> Unit = {},
     onAnimationScaleChange: (Float) -> Unit,
+    onToggleAnimationsEnabled: (Boolean) -> Unit = {},
+    onAnimationTypeChange: (AnimationType) -> Unit = {},
     onDefaultSearchEngineChange: (String) -> Unit,
     onToggleSearchSuggestions: (Boolean) -> Unit = {},
     onToggleSpeedDialsOnHome: (Boolean) -> Unit,
@@ -274,22 +281,31 @@ fun SettingsScreen(
         else -> Color(0xFFEAF5EE)
     }
 
-    val navAnimMs = if (appTheme.animationScale <= 0f) 0 else (120 * appTheme.animationScale).toInt().coerceAtLeast(45)
-
     val coroutineScope = rememberCoroutineScope()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     AnimatedContent(
         targetState = currentSubPage,
         transitionSpec = {
-            if (navAnimMs == 0) {
+            if (!appTheme.isAnimationEnabled) {
                 EnterTransition.None togetherWith ExitTransition.None
-            } else if (targetState != null) {
-                (slideInHorizontally(tween(navAnimMs)) { it / 3 } + fadeIn(tween(navAnimMs)))
-                    .togetherWith(slideOutHorizontally(tween(navAnimMs)) { -it / 4 } + fadeOut(tween(navAnimMs)))
+            } else if (appTheme.animationType == AnimationType.LITE) {
+                val liteMs = appTheme.scaledDuration(130)
+                fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
             } else {
-                (slideInHorizontally(tween(navAnimMs)) { -it / 4 } + fadeIn(tween(navAnimMs)))
-                    .togetherWith(slideOutHorizontally(tween(navAnimMs)) { it / 3 } + fadeOut(tween(navAnimMs)))
+                val fadeMs = appTheme.scaledDuration(160)
+                val slideSpec = appTheme.motionSpec<IntOffset>(
+                    baseMs = 200,
+                    dampingRatio = 0.74f,
+                    baseStiffness = 460f
+                )
+                if (targetState != null) {
+                    (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(tween(fadeMs)))
+                        .togetherWith(slideOutHorizontally(tween(fadeMs)) { -it / 4 } + fadeOut(tween(fadeMs)))
+                } else {
+                    (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(tween(fadeMs)))
+                        .togetherWith(slideOutHorizontally(tween(fadeMs)) { it / 3 } + fadeOut(tween(fadeMs)))
+                }
             }
         },
         label = "settings_navigation"
@@ -704,29 +720,165 @@ fun SettingsScreen(
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     SettingToggleRow("Force Dark Mode on Web Pages", uiState.forceDarkWeb, onToggleForceDarkWeb)
                                     HorizontalDivider(color = appTheme.cardBorder)
+                                    val animationsEnabled = uiState.animationScale > 0f
                                     SettingToggleRow(
-                                        title = stringResource(R.string.settings_reduce_animations),
-                                        checked = uiState.reduceAnimations,
-                                        onCheckedChange = {
-                                            onToggleReduceAnimations(it)
-                                            onAnimationScaleChange(if (it) 0.375f else 0.75f)
-                                        }
+                                        title = stringResource(R.string.settings_animation_scale),
+                                        checked = animationsEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onToggleAnimationsEnabled(enabled)
+                                            onToggleReduceAnimations(!enabled)
+                                        },
+                                        modifier = Modifier.testTag("toggle_animation_scale")
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("0.75x" to 0.75f, "0.5x" to 0.5f, "0.25x" to 0.25f, "Off" to 0f).forEach { (label, scale) ->
-                                            FilterChip(
-                                                selected = abs(uiState.animationScale - scale) < 0.05f,
-                                                onClick = {
-                                                    onAnimationScaleChange(scale)
-                                                    onToggleReduceAnimations(scale < 0.75f)
-                                                },
-                                                label = { Text(label, fontSize = 11.sp) },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = appTheme.primary.copy(alpha = 0.2f),
-                                                    selectedLabelColor = appTheme.primary
-                                                )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (animationsEnabled) 1f else 0.45f)
+                                            .testTag("animation_scale_pills_row"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf("1x" to 1f, "0.75x" to 0.75f, "0.5x" to 0.5f, "0.25x" to 0.25f).forEach { (label, scale) ->
+                                            val selected = animationsEnabled && abs(uiState.animationScale - scale) < 0.05f
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.18f) else badgeBgColor,
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) appTheme.primary else appTheme.cardBorder
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable {
+                                                        onAnimationScaleChange(scale)
+                                                        onToggleReduceAnimations(scale < 0.75f)
+                                                    }
+                                                    .testTag("animation_scale_pill_$label")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (selected) appTheme.primary else appTheme.onSurface,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = appTheme.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("animation_type_menu_header"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.settings_animation_type),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (animationsEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
                                             )
+                                            Text(
+                                                text = if (animationsEnabled) {
+                                                    uiState.animationType.summary
+                                                } else {
+                                                    "Turned off when Animation Scale is off"
+                                                },
+                                                fontSize = 11.sp,
+                                                color = appTheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (animationsEnabled) appTheme.primary.copy(alpha = 0.14f) else appTheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (animationsEnabled) appTheme.primary.copy(alpha = 0.4f) else appTheme.cardBorder
+                                            ),
+                                            modifier = Modifier.testTag("animation_type_status")
+                                        ) {
+                                            Text(
+                                                text = if (animationsEnabled) uiState.animationType.label else "Off",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (animationsEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (animationsEnabled) 1f else 0.45f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AnimationType.entries.forEach { type ->
+                                            val selected = animationsEnabled && uiState.animationType == type
+                                            val modeIcon = if (type == AnimationType.LITE) Icons.Filled.Bolt else Icons.Filled.AutoAwesome
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) appTheme.primary else appTheme.cardBorder
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable(enabled = animationsEnabled) {
+                                                        onAnimationTypeChange(type)
+                                                    }
+                                                    .testTag("animation_type_${type.name.lowercase()}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = modeIcon,
+                                                        contentDescription = type.label,
+                                                        tint = if (selected) appTheme.primary else appTheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = type.label,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = appTheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = type.summary,
+                                                            fontSize = 11.sp,
+                                                            color = appTheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CheckCircle,
+                                                            contentDescription = "Selected",
+                                                            tint = appTheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1482,7 +1634,7 @@ fun SettingsScreen(
                                         Text("Lead Android Developer & Creator", fontSize = 13.sp, color = appTheme.primary, fontWeight = FontWeight.Medium)
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "Browson Native Web Browser v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                            text = "Browson Native Web Browser v${BuildConfig.VERSION_NAME}",
                                             fontSize = 12.sp,
                                             color = appTheme.onSurfaceVariant
                                         )

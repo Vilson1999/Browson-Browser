@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
 import com.example.model.HomeFolderSection
@@ -259,10 +262,17 @@ fun HomeScreen(
                                         selectedIndex = pagerState.currentPage,
                                         onSelectIndex = { idx ->
                                             coroutineScope.launch {
-                                                if (appTheme.animationScale <= 0f) {
+                                                if (!appTheme.isAnimationEnabled) {
                                                     pagerState.scrollToPage(idx)
                                                 } else {
-                                                    pagerState.animateScrollToPage(idx)
+                                                    pagerState.animateScrollToPage(
+                                                        page = idx,
+                                                        animationSpec = appTheme.motionSpec(
+                                                            baseMs = 260,
+                                                            dampingRatio = 0.72f,
+                                                            baseStiffness = 400f
+                                                        )
+                                                    )
                                                 }
                                             }
                                         },
@@ -541,6 +551,12 @@ private fun NarrowPillItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val appTheme = LocalAppTheme.current
+    val pillScale by animateFloatAsState(
+        targetValue = if (isSelected && appTheme.effectiveAnimationType == AnimationType.NORMAL) 1.03f else 1f,
+        animationSpec = appTheme.motionSpec(baseMs = 180, dampingRatio = 0.58f, baseStiffness = 500f),
+        label = "home_pill_scale"
+    )
     val bgColor = if (isSelected) selectedPillColor else unselectedBg
     val textColor = if (isSelected) selectedTextColor else unselectedTextColor
     val borderColor = if (isSelected) selectedBorderColor else unselectedBorder
@@ -548,6 +564,10 @@ private fun NarrowPillItem(
 
     Row(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pillScale
+                scaleY = pillScale
+            }
             .height(38.dp)
             .clip(pillShape)
             .background(bgColor)

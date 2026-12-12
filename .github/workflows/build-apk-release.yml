@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21 LTS (Temurin)
         uses: actions/setup-java@v6
@@ -113,60 +115,94 @@ jobs:
             exit 1
           fi
 
-      - name: Cache CI fallback release keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.browson-ci-keystore
-          key: browson-ci-release-keystore-v1
-
       - name: Prepare release signing keystore and version
         id: keystore
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          BASE_VER=$(sed -n 's/.*"\([0-9][0-9.]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          git fetch --tags --force >/dev/null 2>&1 || true
+
+          BASE_VER=$(grep -E 'resolvedVersionName|versionName' app/build.gradle.kts | sed -n 's/.*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' | head -n 1)
           BASE_VER="${BASE_VER:-1.1.0}"
+
+          semver_gt() {
+            local IFS=.
+            local a=($1) b=($2)
+            local i
+            for ((i=0; i<3; i++)); do
+              local va=${a[i]:-0}
+              local vb=${b[i]:-0}
+              if ((10#$va > 10#$vb)); then return 0; fi
+              if ((10#$va < 10#$vb)); then return 1; fi
+            done
+            return 1
+          }
+
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VER_FROM_REF="${GITHUB_REF#refs/tags/v}"
-            BASE_VER="${VER_FROM_REF:-$BASE_VER}"
+            VERSION_NAME="${VER_FROM_REF%%-*}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            INPUT_VER="${{ inputs.release_tag }}"
+            INPUT_VER="${INPUT_VER#v}"
+            VERSION_NAME="${INPUT_VER%%-*}"
+          else
+            LATEST_TAG_VER=$(git tag -l 'v*' \
+              | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*$/\1/; t; d' \
+              | sort -V \
+              | tail -n 1 || true)
+
+            if [ -z "$LATEST_TAG_VER" ] || semver_gt "$BASE_VER" "$LATEST_TAG_VER"; then
+              VERSION_NAME="$BASE_VER"
+            else
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$LATEST_TAG_VER"
+              MAJOR=$((10#${MAJOR:-1}))
+              MINOR=$((10#${MINOR:-0}))
+              PATCH=$((10#${PATCH:-0}))
+              if (( PATCH >= 9 )); then
+                MINOR=$((MINOR + 1))
+                PATCH=0
+              else
+                PATCH=$((PATCH + 1))
+              fi
+              VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+            fi
           fi
+
           NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
           echo "APP_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=${BASE_VER}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "version=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
 
-          KEYSTORE_B64="${ANDROID_KEYSTORE_BASE64:-$RELEASE_KEYSTORE_BASE64}"
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=${STORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
-            echo "signing_mode=secret" >> "$GITHUB_OUTPUT"
-          else
-            mkdir -p "${HOME}/.browson-ci-keystore"
-            CACHED_JKS="${HOME}/.browson-ci-keystore/my-upload-key.jks"
-            if [ ! -s "$CACHED_JKS" ]; then
-              echo "::notice::Release signing secrets not set; generating persistent CI upload keystore."
-              keytool -genkeypair -v \
-                -keystore "$CACHED_JKS" \
-                -storepass "browson-ci-release" \
-                -alias upload \
-                -keypass "browson-ci-release" \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 3650 \
-                -dname "CN=Browson, O=Browson, C=US"
-            else
-              echo "::notice::Reusing cached CI upload keystore so APKs update cleanly over previous builds."
-            fi
-            cp -f "$CACHED_JKS" "${GITHUB_WORKSPACE}/my-upload-key.jks"
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=browson-ci-release" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=browson-ci-release" >> "$GITHUB_ENV"
-            echo "signing_mode=ci-cached" >> "$GITHUB_OUTPUT"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEY_STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing required GitHub signing secrets (KEYSTORE_BASE64, KEY_STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)." >&2
+            exit 1
           fi
+
+          echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+          if [ "$KEY_ALIAS" != "upload" ]; then
+            keytool -changealias \
+              -noprompt \
+              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
+              -storepass "${KEY_STORE_PASSWORD}" \
+              -alias "${KEY_ALIAS}" \
+              -destalias "upload" \
+              -keypass "${KEY_PASSWORD}" || \
+            keytool -changealias \
+              -noprompt \
+              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
+              -storepass "${KEY_STORE_PASSWORD}" \
+              -alias "${KEY_ALIAS}" \
+              -destalias "upload"
+          fi
+          keytool -list -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "${KEY_STORE_PASSWORD}" -alias "upload" >/dev/null
+
+          echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=${KEY_STORE_PASSWORD}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
+          echo "signing_mode=github-secret" >> "$GITHUB_OUTPUT"
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
         run: ./gradlew :app:assembleRelease --build-cache --parallel --max-workers=4 --stacktrace --console=plain
@@ -175,14 +211,7 @@ jobs:
         id: collect_apks
         run: |
           VERSION_NAME="${APP_VERSION_NAME:-1.1.0}"
-
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          elif [ -n "${{ inputs.release_tag }}" ]; then
-            TAG="${{ inputs.release_tag }}"
-          else
-            TAG="v${VERSION_NAME}-b${GITHUB_RUN_NUMBER}"
-          fi
+          TAG="v${VERSION_NAME}"
 
           ARMV7_APK=$(find app/build/outputs/apk/release -type f -name '*armeabi-v7a*.apk' | head -n 1)
           ARMV8_APK=$(find app/build/outputs/apk/release -type f -name '*arm64-v8a*.apk' | head -n 1)
@@ -215,7 +244,7 @@ jobs:
         if: always() && (steps.collect_apks.outcome == 'success')
         uses: actions/upload-artifact@v6
         with:
-          name: browson-apks-${{ github.run_number }}
+          name: browson-apks-${{ steps.collect_apks.outputs.version }}
           path: |
             release-apks/*.apk
             release-apks/checksums.txt
@@ -246,7 +275,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: browson-build-reports-${{ github.run_number }}
+          name: browson-build-reports-${{ steps.keystore.outputs.version }}
           path: |
             app/build/reports/
             app/build/test-results/

@@ -22,6 +22,7 @@ import com.example.data.history.HistoryRepository
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsStore
 import com.example.dns.CustomDnsValidator
+import com.example.model.AnimationType
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
@@ -47,6 +48,7 @@ import com.example.ui.components.normalizeUrl
 import com.example.ui.components.resolveSearchOrUrl
 import com.example.webview.OfflinePageItem
 import com.example.webview.SystemWebViewEngine
+import com.example.webview.TabWebViewPool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,7 +114,9 @@ data class BrowserUiState(
     val activeToolbarToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
     val availableToolbarToolIds: List<String> = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
     val reduceAnimations: Boolean = false,
-    val animationScale: Float = 0.75f,
+    val animationScale: Float = 1f,
+    val lastActiveAnimationScale: Float = 1f,
+    val animationType: AnimationType = AnimationType.NORMAL,
     val defaultSearchEngine: String = "Google",
     val searchSuggestionsEnabled: Boolean = true,
     val searchSuggestions: List<String> = emptyList(),
@@ -181,7 +185,12 @@ data class BrowserUiState(
     val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     val pullToRefreshEnabled: Boolean = true,
     val swipeToolbarToSwitchTabsEnabled: Boolean = true,
-    val isPlayingWebVideo: Boolean = false
+    val isPlayingWebVideo: Boolean = false,
+    val smartTabControlEnabled: Boolean = true,
+    val runningTabLimitEnabled: Boolean = false,
+    val runningTabLimitCount: Int = 3,
+    val recentTabOrder: List<String> = listOf("tab-1"),
+    val frozenTabIds: Set<String> = emptySet()
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -282,7 +291,7 @@ class BrowserViewModel(
             }
 
             val restoredWebTabs = applied.tabs.filter { !it.isHome && it.url.isNotBlank() }
-            when (restoreMode) {
+            val restoredState = when (restoreMode) {
                 SessionRestoreMode.START_CLEAN_HOME -> {
                     val freshHome = BrowserTab("tab-1", "Home", "", isHome = true)
                     stashedRestoreTabs = emptyList()
@@ -327,6 +336,7 @@ class BrowserViewModel(
                     applied
                 }
             }
+            recomputeTabPolicy(restoredState, bumpedTabId = restoredState.activeTabId)
         }
 
         val db = BrowsonDatabase.getInstance(appContext)
@@ -386,6 +396,29 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveNormalTabs(
             tabs = state.tabs,
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
+        )
+    }
+
+    private fun recomputeTabPolicy(state: BrowserUiState, bumpedTabId: String? = null): BrowserUiState {
+        val allTabs = state.tabs + state.incognitoTabs
+        val allTabIds = allTabs.map { it.id }.toSet()
+        val nextOrder = if (bumpedTabId != null && bumpedTabId in allTabIds) {
+            (listOf(bumpedTabId) + state.recentTabOrder.filter { it != bumpedTabId && it in allTabIds })
+        } else {
+            state.recentTabOrder.filter { it in allTabIds }
+        }
+        val webTabIds = allTabs.filter { !it.isHome && it.url.isNotBlank() }.map { it.id }
+        val plan = TabWebViewPool.computeTabControlPolicy(
+            allWebTabIds = webTabIds,
+            activeTabId = state.activeTabId,
+            orderedMruTabIds = nextOrder,
+            smartTabControlEnabled = state.smartTabControlEnabled,
+            runningTabLimitEnabled = state.runningTabLimitEnabled,
+            runningTabLimitCount = state.runningTabLimitCount
+        )
+        return state.copy(
+            recentTabOrder = nextOrder,
+            frozenTabIds = plan.frozenTabIds
         )
     }
 
@@ -508,7 +541,7 @@ class BrowserViewModel(
                     tab
                 }
             }
-            state.copy(
+            val updated = state.copy(
                 currentUrl = url,
                 searchInput = url,
                 isViewingWeb = true,
@@ -523,6 +556,7 @@ class BrowserViewModel(
                 navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
+            recomputeTabPolicy(updated, bumpedTabId = state.activeTabId)
         }
         persistNormalTabs()
         if (shouldRecordHistory) {
@@ -588,7 +622,7 @@ class BrowserViewModel(
                     tab
                 }
             }
-            state.copy(
+            val updated = state.copy(
                 currentUrl = "",
                 searchInput = "",
                 isViewingWeb = false,
@@ -601,6 +635,7 @@ class BrowserViewModel(
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
+            recomputeTabPolicy(updated)
         }
         persistNormalTabs()
     }
@@ -1703,7 +1738,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val targetTabs = if (isIncognito) state.incognitoTabs else state.tabs
             val targetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
-            if (targetTab != null) {
+            val updated = if (targetTab != null) {
                 state.copy(
                     isIncognitoMode = isIncognito,
                     activeTabId = targetTab.id,
@@ -1717,6 +1752,7 @@ class BrowserViewModel(
             } else {
                 state.copy(isIncognitoMode = isIncognito)
             }
+            recomputeTabPolicy(updated, bumpedTabId = targetTab?.id)
         }
     }
 
@@ -1729,7 +1765,7 @@ class BrowserViewModel(
         } while (newId in existingIds)
         val newTab = BrowserTab(newId, "New Tab", "", isHome = true, isIncognito = isIncognito)
         _uiState.update { state ->
-            state.copy(
+            val updated = state.copy(
                 incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
                 tabs = if (isIncognito) state.tabs else state.tabs + newTab,
                 activeTabId = newId,
@@ -1741,6 +1777,7 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
+            recomputeTabPolicy(updated, bumpedTabId = newId)
         }
         if (!isIncognito) persistNormalTabs()
     }
@@ -1763,7 +1800,7 @@ class BrowserViewModel(
             navId = System.nanoTime()
         )
         _uiState.update { state ->
-            state.copy(
+            val updated = state.copy(
                 incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
                 tabs = if (isIncognito) state.tabs else state.tabs + newTab,
                 activeTabId = newId,
@@ -1780,6 +1817,7 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
+            recomputeTabPolicy(updated, bumpedTabId = newId)
         }
         if (!isIncognito) {
             SiteSettingsStore.recordVisitedDomain(normalized)
@@ -1800,7 +1838,7 @@ class BrowserViewModel(
             ?: state.incognitoTabs.firstOrNull { it.id == tabId }
             ?: return
         _uiState.update {
-            it.copy(
+            val updated = it.copy(
                 activeTabId = tabId,
                 isIncognitoMode = tab.isIncognito,
                 isViewingWeb = !tab.isHome,
@@ -1810,6 +1848,7 @@ class BrowserViewModel(
                 navigationTriggerId = it.navigationTriggerId + 1,
                 showTabsSheet = false
             )
+            recomputeTabPolicy(updated, bumpedTabId = tabId)
         }
         if (!tab.isIncognito) persistNormalTabs()
     }
@@ -1837,7 +1876,7 @@ class BrowserViewModel(
             tabUrlPreviewCache.keys.retainAll(keepIds)
             val prunedPreviews = state.tabPreviews.filterKeys { it in keepIds }
 
-            if (state.isIncognitoMode) {
+            val updated = if (state.isIncognitoMode) {
                 val remaining = state.incognitoTabs.filterNot { it.id == tabId }
                 if (remaining.isEmpty()) {
                     val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
@@ -1918,6 +1957,7 @@ class BrowserViewModel(
                     )
                 }
             }
+            recomputeTabPolicy(updated, bumpedTabId = updated.activeTabId)
         }
         persistNormalTabs()
     }
@@ -1934,7 +1974,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == closed.id }
             val reopenedTab = closed.copy(navId = closed.navId + 1L)
-            state.copy(
+            val updated = state.copy(
                 incognitoTabs = if (reopenedTab.isIncognito) (state.incognitoTabs.filterNot { it.id == reopenedTab.id } + reopenedTab) else state.incognitoTabs,
                 tabs = if (reopenedTab.isIncognito) state.tabs else (state.tabs.filterNot { it.id == reopenedTab.id } + reopenedTab),
                 activeTabId = reopenedTab.id,
@@ -1950,6 +1990,7 @@ class BrowserViewModel(
                 showClosedTabPopup = false,
                 showTabsSheet = false
             )
+            recomputeTabPolicy(updated, bumpedTabId = reopenedTab.id)
         }
         if (!closed.isIncognito) persistNormalTabs()
     }
@@ -2025,7 +2066,39 @@ class BrowserViewModel(
     }
 
     fun setAnimationScale(scale: Float) {
-        _uiState.update { it.copy(animationScale = scale) }
+        val clamped = scale.coerceIn(0f, 1f)
+        _uiState.update {
+            it.copy(
+                animationScale = clamped,
+                lastActiveAnimationScale = if (clamped > 0f) clamped else it.lastActiveAnimationScale,
+                reduceAnimations = clamped in 0.01f..0.74f
+            )
+        }
+        persistSettings()
+    }
+
+    fun setAnimationsEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            if (enabled) {
+                val restoredScale = state.lastActiveAnimationScale.takeIf { it > 0f } ?: 1f
+                state.copy(
+                    animationScale = restoredScale,
+                    reduceAnimations = restoredScale < 0.75f
+                )
+            } else {
+                val remembered = state.animationScale.takeIf { it > 0f } ?: state.lastActiveAnimationScale
+                state.copy(
+                    animationScale = 0f,
+                    lastActiveAnimationScale = remembered.takeIf { it > 0f } ?: 1f,
+                    reduceAnimations = false
+                )
+            }
+        }
+        persistSettings()
+    }
+
+    fun setAnimationType(type: AnimationType) {
+        _uiState.update { it.copy(animationType = type) }
         persistSettings()
     }
 
@@ -2550,7 +2623,9 @@ class BrowserViewModel(
                 amoledMode = false,
                 materialDesignUi = false,
                 reduceAnimations = false,
-                animationScale = 0.75f,
+                animationScale = 1f,
+                lastActiveAnimationScale = 1f,
+                animationType = AnimationType.NORMAL,
                 defaultSearchEngine = "Google",
                 searchSuggestionsEnabled = true,
                 searchSuggestions = emptyList(),
@@ -2599,8 +2674,13 @@ class BrowserViewModel(
                 readerSettings = ReaderAppearanceSettings(),
                 externalAppLinkMode = ExternalAppLinkMode.ASK,
                 pullToRefreshEnabled = true,
-                swipeToolbarToSwitchTabsEnabled = true
-            )
+                swipeToolbarToSwitchTabsEnabled = true,
+                smartTabControlEnabled = true,
+                runningTabLimitEnabled = false,
+                runningTabLimitCount = 3
+            ).let { resetState ->
+                recomputeTabPolicy(resetState, bumpedTabId = resetState.activeTabId)
+            }
         }
         SiteSettingsStore.setSessionRestoreMode(SessionRestoreMode.RESTORE_LAST)
         SiteSettingsStore.setSuggestionsPrivacyMode(SuggestionsPrivacyMode.SEARCH_ENGINE)
@@ -2774,7 +2854,7 @@ class BrowserViewModel(
                     list + clone
                 }
             }
-            current.copy(
+            val updated = current.copy(
                 tabs = if (source.isIncognito) current.tabs else insertClone(current.tabs),
                 incognitoTabs = if (source.isIncognito) insertClone(current.incognitoTabs) else current.incognitoTabs,
                 activeTabId = clone.id,
@@ -2787,6 +2867,7 @@ class BrowserViewModel(
                 navigationTriggerId = current.navigationTriggerId + 1L,
                 showTabsSheet = false
             )
+            recomputeTabPolicy(updated, bumpedTabId = clone.id)
         }
         if (!source.isIncognito) persistNormalTabs()
     }
@@ -2808,7 +2889,7 @@ class BrowserViewModel(
             val mergedClosed = (newEntries + state.closedTabsHistory)
                 .distinctBy { it.tab.id }
                 .take(30)
-            if (state.isIncognitoMode) {
+            val updated = if (state.isIncognitoMode) {
                 state.copy(
                     incognitoTabs = kept,
                     activeTabId = target.id,
@@ -2833,6 +2914,7 @@ class BrowserViewModel(
                     showClosedTabPopup = true
                 )
             }
+            recomputeTabPolicy(updated, bumpedTabId = target.id)
         }
         persistNormalTabs()
     }
@@ -2862,6 +2944,34 @@ class BrowserViewModel(
     fun setSwipeToolbarToSwitchTabsEnabled(enabled: Boolean) {
         _uiState.update { it.copy(swipeToolbarToSwitchTabsEnabled = enabled) }
         persistSettings()
+    }
+
+    fun setSmartTabControlEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            recomputeTabPolicy(state.copy(smartTabControlEnabled = enabled))
+        }
+        persistSettings()
+    }
+
+    fun setRunningTabLimitEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            recomputeTabPolicy(state.copy(runningTabLimitEnabled = enabled))
+        }
+        persistSettings()
+    }
+
+    fun setRunningTabLimitCount(count: Int) {
+        val clamped = count.coerceIn(TabWebViewPool.MIN_RUNNING_TABS, TabWebViewPool.MAX_RUNNING_TABS)
+        _uiState.update { state ->
+            recomputeTabPolicy(state.copy(runningTabLimitCount = clamped))
+        }
+        persistSettings()
+    }
+
+    fun updateFrozenTabIds(frozenIds: Set<String>) {
+        _uiState.update { state ->
+            if (state.frozenTabIds == frozenIds) state else state.copy(frozenTabIds = frozenIds)
+        }
     }
 
     fun exportEncryptedSavedLogins(passphrase: String): Result<String> {
@@ -2974,8 +3084,13 @@ class BrowserViewModel(
                 readerSettings = payload.readerSettings,
                 externalAppLinkMode = payload.externalAppLinkMode,
                 pullToRefreshEnabled = payload.pullToRefreshEnabled,
-                swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled
-            )
+                swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled,
+                smartTabControlEnabled = payload.smartTabControlEnabled,
+                runningTabLimitEnabled = payload.runningTabLimitEnabled,
+                runningTabLimitCount = payload.runningTabLimitCount.coerceIn(1, 20)
+            ).let { imported ->
+                recomputeTabPolicy(imported, bumpedTabId = imported.activeTabId)
+            }
         }
 
         val current = _uiState.value

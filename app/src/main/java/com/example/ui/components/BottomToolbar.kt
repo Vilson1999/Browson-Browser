@@ -253,8 +253,8 @@ fun BottomToolbar(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = showClosedTabPopup,
-                enter = fadeIn(tween(90)),
-                exit = fadeOut(tween(70)),
+                enter = appTheme.popupEnterTransition(160),
+                exit = appTheme.popupExitTransition(120),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 12.dp, vertical = 4.dp)

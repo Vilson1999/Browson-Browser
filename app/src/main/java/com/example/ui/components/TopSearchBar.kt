@@ -262,8 +262,8 @@ fun TopSearchBar(
 
         AnimatedVisibility(
             visible = validationError != null,
-            enter = fadeIn(tween(90)),
-            exit = fadeOut(tween(70))
+            enter = appTheme.panelEnterTransition(140),
+            exit = appTheme.panelExitTransition(100)
         ) {
             Text(
                 text = validationError.orEmpty(),

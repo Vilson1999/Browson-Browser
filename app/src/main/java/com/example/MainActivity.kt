@@ -24,11 +24,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -72,6 +75,7 @@ import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
 import com.example.media.WebMediaSessionController
 import com.example.network.SearchSettingsStore
+import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
@@ -463,15 +467,32 @@ class MainActivity : FragmentActivity() {
                 (uiState.tabs + uiState.incognitoTabs)
                     .filter { !it.isHome && it.url.isNotBlank() }
                     .map { it.id }
-                    .toSet()
             }
-            LaunchedEffect(activeWebTabIds) {
-                tabWebViewPool.retainOnlyTabs(activeWebTabIds)
+            val activeWebTabIdSet = remember(activeWebTabIds) { activeWebTabIds.toSet() }
+            LaunchedEffect(activeWebTabIdSet) {
+                tabWebViewPool.retainOnlyTabs(activeWebTabIdSet)
             }
-            LaunchedEffect(uiState.isViewingWeb, uiState.activeTabId, isSecondaryScreenOpen) {
-                tabWebViewPool.pauseOthers(
-                    if (uiState.isViewingWeb && !isSecondaryScreenOpen) uiState.activeTabId else null
+            LaunchedEffect(
+                activeWebTabIds,
+                uiState.isViewingWeb,
+                uiState.activeTabId,
+                uiState.recentTabOrder,
+                uiState.smartTabControlEnabled,
+                uiState.runningTabLimitEnabled,
+                uiState.runningTabLimitCount,
+                isSecondaryScreenOpen
+            ) {
+                val frozenIds = tabWebViewPool.applyTabControlPolicy(
+                    allWebTabIds = activeWebTabIds,
+                    activeTabId = uiState.activeTabId,
+                    orderedMruTabIds = uiState.recentTabOrder,
+                    smartTabControlEnabled = uiState.smartTabControlEnabled,
+                    runningTabLimitEnabled = uiState.runningTabLimitEnabled,
+                    runningTabLimitCount = uiState.runningTabLimitCount,
+                    isViewingWeb = uiState.isViewingWeb,
+                    isSecondaryScreenOpen = isSecondaryScreenOpen
                 )
+                viewModel.updateFrozenTabIds(frozenIds)
             }
 
             var isVideoFullscreen by remember { mutableStateOf(false) }
@@ -548,6 +569,7 @@ class MainActivity : FragmentActivity() {
                 materialDesignUi = uiState.materialDesignUi,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
+                animationType = uiState.animationType,
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 customIconBgHex = uiState.customIconBgHex,
@@ -563,11 +585,13 @@ class MainActivity : FragmentActivity() {
                         uiState.showMenuSheet ||
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
-                    val barAnimMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
-                    val switchAnimMs = if (appTheme.animationScale <= 0f) 0 else (110 * appTheme.animationScale).toInt().coerceAtLeast(40)
                     val bottomToolbarVisibility by animateFloatAsState(
                         targetValue = if (showBottomToolbar) 1f else 0f,
-                        animationSpec = tween(durationMillis = barAnimMs, easing = FastOutSlowInEasing),
+                        animationSpec = appTheme.motionSpec(
+                            baseMs = 240,
+                            dampingRatio = 0.72f,
+                            baseStiffness = 420f
+                        ),
                         label = "bottom_toolbar_visibility"
                     )
                     val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
@@ -625,7 +649,22 @@ class MainActivity : FragmentActivity() {
                             AnimatedContent(
                                 targetState = uiState.isViewingWeb,
                                 transitionSpec = {
-                                    fadeIn(tween(switchAnimMs)) togetherWith fadeOut(tween(switchAnimMs))
+                                    if (!appTheme.isAnimationEnabled) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (appTheme.animationType == AnimationType.LITE) {
+                                        val liteMs = appTheme.scaledDuration(110)
+                                        fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
+                                    } else {
+                                        val inMs = appTheme.scaledDuration(160)
+                                        val outMs = appTheme.scaledDuration(120)
+                                        (fadeIn(tween(inMs)) + scaleIn(
+                                            initialScale = 0.96f,
+                                            animationSpec = appTheme.motionSpec(baseMs = 200, dampingRatio = 0.72f, baseStiffness = 460f)
+                                        )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
+                                            targetScale = 0.98f,
+                                            animationSpec = tween(outMs)
+                                        ))
+                                    }
                                 },
                                 label = "home_web_transition"
                             ) { viewingWeb ->
@@ -825,6 +864,13 @@ class MainActivity : FragmentActivity() {
                                     onTogglePinTab = { viewModel.toggleTabPinned(it) },
                                     onDuplicateTab = { viewModel.duplicateTab(it) },
                                     onCloseOtherTabs = { viewModel.closeOtherTabs(it) },
+                                    frozenTabIds = uiState.frozenTabIds,
+                                    smartTabControlEnabled = uiState.smartTabControlEnabled,
+                                    onToggleSmartTabControl = { viewModel.setSmartTabControlEnabled(it) },
+                                    runningTabLimitEnabled = uiState.runningTabLimitEnabled,
+                                    onToggleRunningTabLimit = { viewModel.setRunningTabLimitEnabled(it) },
+                                    runningTabLimitCount = uiState.runningTabLimitCount,
+                                    onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
@@ -994,6 +1040,8 @@ class MainActivity : FragmentActivity() {
                             onToggleMaterialDesignUi = { viewModel.setMaterialDesignUi(it) },
                             onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
                             onAnimationScaleChange = { viewModel.setAnimationScale(it) },
+                            onToggleAnimationsEnabled = { viewModel.setAnimationsEnabled(it) },
+                            onAnimationTypeChange = { viewModel.setAnimationType(it) },
                             onDefaultSearchEngineChange = { viewModel.setDefaultSearchEngine(it) },
                             onToggleSearchSuggestions = { viewModel.setSearchSuggestionsEnabled(it) },
                             onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },

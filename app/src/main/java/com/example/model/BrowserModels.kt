@@ -112,6 +112,11 @@ enum class ExternalAppLinkMode(val label: String, val summary: String) {
     OPEN_APP("Open in app", "Allow supported links to open external apps directly")
 }
 
+enum class AnimationType(val label: String, val summary: String) {
+    LITE("Lite Mode", "Simple and lite animation for low-end devices"),
+    NORMAL("Normal Mode", "Smooth and bouncy animation for high-end devices")
+}
+
 data class ClosedTabEntry(
     val tab: BrowserTab,
     val closedAtMillis: Long = System.currentTimeMillis()

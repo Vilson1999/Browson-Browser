@@ -151,6 +151,12 @@ sealed interface WebViewCommand {
     data object ClearPrivateSession : WebViewCommand
 }
 
+data class TabControlPolicyPlan(
+    val activeTabIds: Set<String>,
+    val frozenTabIds: Set<String>,
+    val maxLivePoolSize: Int
+)
+
 class TabWebViewSession(
     val webView: WebView,
     var loadedNavId: Long = -1L,
@@ -170,6 +176,9 @@ class TabWebViewSession(
     @Volatile var pendingBackForwardPreviewUpdate: Boolean = false,
     @Volatile var previewCaptureGeneration: Long = 0L,
     @Volatile var isDestroyed: Boolean = false,
+    @Volatile var isFrozen: Boolean = false,
+    @Volatile var wasStoppedBeforeCommit: Boolean = false,
+    var lastTouchedAtMs: Long = System.currentTimeMillis(),
     var siteThemeColorArgb: Int? = null
 ) {
     fun markBackForwardNavigationPending() {
@@ -183,13 +192,21 @@ class TabWebViewPool(
     private val maxPoolSize: Int = 5
 ) {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
+    private var dynamicMaxPoolSize: Int = maxPoolSize.coerceAtLeast(1)
 
     val activeSessionCount: Int
         get() = sessions.count { !it.value.isDestroyed }
 
+    val runningSessionCount: Int
+        get() = sessions.count { !it.value.isDestroyed && !it.value.isFrozen }
+
+    val frozenSessionIds: Set<String>
+        get() = sessions.filterValues { !it.isDestroyed && it.isFrozen }.keys.toSet()
+
     fun get(tabId: String): TabWebViewSession? {
         val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return null
         // Touch entry in LRU order
+        session.lastTouchedAtMs = System.currentTimeMillis()
         sessions.remove(tabId)
         sessions[tabId] = session
         return session
@@ -198,6 +215,7 @@ class TabWebViewPool(
     fun getOrCreate(tabId: String, factory: () -> WebView): TabWebViewSession {
         val existing = sessions[tabId]
         if (existing != null && !existing.isDestroyed) {
+            existing.lastTouchedAtMs = System.currentTimeMillis()
             sessions.remove(tabId)
             sessions[tabId] = existing
             return existing
@@ -210,8 +228,12 @@ class TabWebViewPool(
     }
 
     private fun evictOldestIfNeeded(excludingTabId: String) {
-        while (sessions.size >= maxPoolSize) {
-            val candidateKey = sessions.keys.firstOrNull { it != excludingTabId } ?: break
+        val cap = dynamicMaxPoolSize.coerceAtLeast(1)
+        while (sessions.size >= cap) {
+            val candidateKey = sessions.entries
+                .firstOrNull { (id, s) -> id != excludingTabId && s.isFrozen }?.key
+                ?: sessions.keys.firstOrNull { it != excludingTabId }
+                ?: break
             sessions.remove(candidateKey)?.let { destroySessionSafely(it) }
         }
     }
@@ -257,6 +279,7 @@ class TabWebViewPool(
         sessions.forEach { (id, session) ->
             if (session.isDestroyed) return@forEach
             if (id == activeTabId) {
+                session.isFrozen = false
                 runCatching {
                     session.webView.onResume()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -275,6 +298,87 @@ class TabWebViewPool(
         }
     }
 
+    fun applyTabControlPolicy(
+        allWebTabIds: List<String>,
+        activeTabId: String?,
+        orderedMruTabIds: List<String>,
+        smartTabControlEnabled: Boolean,
+        runningTabLimitEnabled: Boolean,
+        runningTabLimitCount: Int,
+        isViewingWeb: Boolean,
+        isSecondaryScreenOpen: Boolean
+    ): Set<String> {
+        val plan = computeTabControlPolicy(
+            allWebTabIds = allWebTabIds,
+            activeTabId = activeTabId,
+            orderedMruTabIds = orderedMruTabIds,
+            smartTabControlEnabled = smartTabControlEnabled,
+            runningTabLimitEnabled = runningTabLimitEnabled,
+            runningTabLimitCount = runningTabLimitCount
+        )
+        dynamicMaxPoolSize = plan.maxLivePoolSize.coerceAtLeast(1)
+
+        sessions.forEach { (id, session) ->
+            if (session.isDestroyed) return@forEach
+            if (id in plan.frozenTabIds) {
+                freezeSession(session)
+            } else {
+                session.isFrozen = false
+                if (!isSecondaryScreenOpen && isViewingWeb && id == activeTabId) {
+                    runCatching {
+                        session.webView.onResume()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                        }
+                    }
+                } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
+                    runCatching {
+                        session.webView.keepScreenOn = false
+                        session.webView.onResume()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                        }
+                    }
+                } else {
+                    runCatching {
+                        session.webView.keepScreenOn = false
+                        session.webView.onPause()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                        }
+                    }
+                }
+            }
+        }
+
+        val maxLive = dynamicMaxPoolSize
+        while (sessions.size > maxLive) {
+            val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it in plan.frozenTabIds }
+                ?: sessions.keys.firstOrNull { it != activeTabId && it !in plan.activeTabIds }
+                ?: sessions.keys.firstOrNull { it != activeTabId }
+                ?: break
+            sessions.remove(candidateKey)?.let { destroySessionSafely(it) }
+        }
+
+        return plan.frozenTabIds
+    }
+
+    private fun freezeSession(session: TabWebViewSession) {
+        session.isFrozen = true
+        if (!session.hasPageCommitted && session.isLoading) {
+            session.wasStoppedBeforeCommit = true
+            session.isLoading = false
+        }
+        runCatching {
+            session.webView.keepScreenOn = false
+            session.webView.stopLoading()
+            session.webView.onPause()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+        }
+    }
+
     fun destroyAll() {
         val all = sessions.values.toList()
         sessions.clear()
@@ -289,6 +393,65 @@ class TabWebViewPool(
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
             wv.destroy()
+        }
+    }
+
+    companion object {
+        const val MIN_RUNNING_TABS = 1
+        const val MAX_RUNNING_TABS = 20
+
+        fun computeTabControlPolicy(
+            allWebTabIds: List<String>,
+            activeTabId: String?,
+            orderedMruTabIds: List<String>,
+            smartTabControlEnabled: Boolean,
+            runningTabLimitEnabled: Boolean,
+            runningTabLimitCount: Int
+        ): TabControlPolicyPlan {
+            val distinctWebIds = allWebTabIds.distinct()
+            val webSet = distinctWebIds.toSet()
+            val prioritized = buildList {
+                if (activeTabId != null && activeTabId in webSet) {
+                    add(activeTabId)
+                }
+                orderedMruTabIds.forEach { id ->
+                    if (id in webSet && id !in this) {
+                        add(id)
+                    }
+                }
+                distinctWebIds.asReversed().forEach { id ->
+                    if (id !in this) {
+                        add(id)
+                    }
+                }
+            }
+
+            val totalWebTabs = prioritized.size
+            val clampedRunningLimit = runningTabLimitCount.coerceIn(MIN_RUNNING_TABS, MAX_RUNNING_TABS)
+
+            val (allowedActiveCount, maxLivePoolSize) = when {
+                runningTabLimitEnabled -> {
+                    clampedRunningLimit to clampedRunningLimit
+                }
+                smartTabControlEnabled -> {
+                    when {
+                        totalWebTabs >= 20 -> 1 to 2
+                        totalWebTabs >= 10 -> 2 to 3
+                        else -> 3 to 4
+                    }
+                }
+                else -> {
+                    totalWebTabs.coerceAtLeast(1) to 20
+                }
+            }
+
+            val activeTabIds = prioritized.take(allowedActiveCount).toSet()
+            val frozenTabIds = prioritized.drop(allowedActiveCount).toSet()
+            return TabControlPolicyPlan(
+                activeTabIds = activeTabIds,
+                frozenTabIds = frozenTabIds,
+                maxLivePoolSize = maxLivePoolSize
+            )
         }
     }
 }
@@ -411,7 +574,6 @@ object SystemWebViewEngine {
 
     @androidx.annotation.OptIn(markerClass = [WebViewCompat.ExperimentalAsyncStartUp::class])
     fun warmUpSystemWebView(context: Context) {
-        installServiceWorkerBlocker()
         val appContext = context.applicationContext
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
         val pkgName = pkg?.packageName ?: "com.google.android.webview"
@@ -441,16 +603,18 @@ object SystemWebViewEngine {
         )
 
         runCatching {
-            val config = WebViewStartUpConfig.Builder(Executors.newSingleThreadExecutor()).build()
+            val config = WebViewStartUpConfig.Builder(backgroundIoExecutor).build()
             WebViewCompat.startUpWebView(
                 appContext,
                 config,
                 WebViewCompat.WebViewStartUpCallback { _ ->
                     _engineInfo.value = _engineInfo.value.copy(isWarmedUp = true)
+                    installServiceWorkerBlocker()
                 }
             )
         }.onFailure {
             Log.d(TAG, "startUpWebView not supported on host runtime: ${it.message}")
+            installServiceWorkerBlocker()
         }
     }
 

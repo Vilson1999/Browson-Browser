@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.model.AnimationType
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
 import com.example.model.ExternalAppLinkMode
@@ -21,6 +22,8 @@ object BrowserPreferencesStore {
     private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
+    private const val KEY_LAST_ACTIVE_ANIMATION_SCALE = "last_active_animation_scale"
+    private const val KEY_ANIMATION_TYPE = "animation_type"
     private const val KEY_DEFAULT_SEARCH_ENGINE = "default_search_engine"
     private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "search_suggestions_enabled"
     private const val KEY_UI_GRADIENT_ID = "ui_gradient_id"
@@ -66,6 +69,9 @@ object BrowserPreferencesStore {
     private const val KEY_EXTERNAL_APP_LINK_MODE = "external_app_link_mode"
     private const val KEY_PULL_TO_REFRESH_ENABLED = "pull_to_refresh_enabled"
     private const val KEY_SWIPE_TOOLBAR_TABS_ENABLED = "swipe_toolbar_tabs_enabled"
+    private const val KEY_SMART_TAB_CONTROL_ENABLED = "smart_tab_control_enabled"
+    private const val KEY_RUNNING_TAB_LIMIT_ENABLED = "running_tab_limit_enabled"
+    private const val KEY_RUNNING_TAB_LIMIT_COUNT = "running_tab_limit_count"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -166,7 +172,15 @@ object BrowserPreferencesStore {
             amoledMode = amoledMode,
             materialDesignUi = safeBoolean(p, KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
-            animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale),
+            animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).coerceIn(0f, 1f),
+            lastActiveAnimationScale = safeFloat(
+                p,
+                KEY_LAST_ACTIVE_ANIMATION_SCALE,
+                safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).takeIf { it > 0f } ?: current.lastActiveAnimationScale
+            ).takeIf { it > 0f } ?: 1f,
+            animationType = safeString(p, KEY_ANIMATION_TYPE, current.animationType.name)
+                ?.let { raw -> runCatching { AnimationType.valueOf(raw) }.getOrNull() }
+                ?: current.animationType,
             defaultSearchEngine = safeString(p, KEY_DEFAULT_SEARCH_ENGINE, current.defaultSearchEngine)
                 ?.takeIf { it.isNotBlank() } ?: current.defaultSearchEngine,
             searchSuggestionsEnabled = safeBoolean(p, KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
@@ -233,7 +247,22 @@ object BrowserPreferencesStore {
                 p,
                 KEY_SWIPE_TOOLBAR_TABS_ENABLED,
                 current.swipeToolbarToSwitchTabsEnabled
-            )
+            ),
+            smartTabControlEnabled = safeBoolean(
+                p,
+                KEY_SMART_TAB_CONTROL_ENABLED,
+                current.smartTabControlEnabled
+            ),
+            runningTabLimitEnabled = safeBoolean(
+                p,
+                KEY_RUNNING_TAB_LIMIT_ENABLED,
+                current.runningTabLimitEnabled
+            ),
+            runningTabLimitCount = safeInt(
+                p,
+                KEY_RUNNING_TAB_LIMIT_COUNT,
+                current.runningTabLimitCount
+            ).coerceIn(1, 20)
         )
     }
 
@@ -286,6 +315,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
+            putFloat(KEY_LAST_ACTIVE_ANIMATION_SCALE, state.lastActiveAnimationScale)
+            putString(KEY_ANIMATION_TYPE, state.animationType.name)
             putString(KEY_DEFAULT_SEARCH_ENGINE, state.defaultSearchEngine)
             putBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, state.searchSuggestionsEnabled)
             if (state.uiGradientId == null) remove(KEY_UI_GRADIENT_ID) else putString(KEY_UI_GRADIENT_ID, state.uiGradientId)
@@ -324,6 +355,9 @@ object BrowserPreferencesStore {
             putString(KEY_EXTERNAL_APP_LINK_MODE, state.externalAppLinkMode.name)
             putBoolean(KEY_PULL_TO_REFRESH_ENABLED, state.pullToRefreshEnabled)
             putBoolean(KEY_SWIPE_TOOLBAR_TABS_ENABLED, state.swipeToolbarToSwitchTabsEnabled)
+            putBoolean(KEY_SMART_TAB_CONTROL_ENABLED, state.smartTabControlEnabled)
+            putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, state.runningTabLimitEnabled)
+            putInt(KEY_RUNNING_TAB_LIMIT_COUNT, state.runningTabLimitCount.coerceIn(1, 20))
             if (sync) commit() else apply()
         }
     }

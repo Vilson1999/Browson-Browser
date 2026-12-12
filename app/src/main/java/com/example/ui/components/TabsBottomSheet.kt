@@ -37,12 +37,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -65,6 +70,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,6 +83,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -85,6 +93,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +101,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.BrowserTab
 import com.example.model.ClosedTabEntry
 import com.example.ui.theme.LocalAppTheme
@@ -120,7 +130,14 @@ fun TabsBottomSheet(
     onAssignTabGroup: (tabId: String, groupName: String?, groupColorHex: Long?) -> Unit = { _, _, _ -> },
     onTogglePinTab: (String) -> Unit = {},
     onDuplicateTab: (String) -> Unit = {},
-    onCloseOtherTabs: (String) -> Unit = {}
+    onCloseOtherTabs: (String) -> Unit = {},
+    frozenTabIds: Set<String> = emptySet(),
+    smartTabControlEnabled: Boolean = true,
+    onToggleSmartTabControl: (Boolean) -> Unit = {},
+    runningTabLimitEnabled: Boolean = false,
+    onToggleRunningTabLimit: (Boolean) -> Unit = {},
+    runningTabLimitCount: Int = 3,
+    onRunningTabLimitCountChange: (Int) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val activeList = remember(isIncognitoMode, incognitoTabs, tabs) {
@@ -129,6 +146,7 @@ fun TabsBottomSheet(
     val listState = rememberLazyListState()
     var showTabMenu by remember { mutableStateOf(false) }
     var showClosedTabsList by remember { mutableStateOf(false) }
+    var showTabSettingsPanel by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(false) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
     var groupAssignTargetTab by remember { mutableStateOf<BrowserTab?>(null) }
@@ -181,7 +199,11 @@ fun TabsBottomSheet(
     }
 
     BackHandler {
-        if (showClosedTabsList) showClosedTabsList = false else onDismiss()
+        when {
+            showTabSettingsPanel -> showTabSettingsPanel = false
+            showClosedTabsList -> showClosedTabsList = false
+            else -> onDismiss()
+        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -215,7 +237,11 @@ fun TabsBottomSheet(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {
-                    if (showClosedTabsList) showClosedTabsList = false else onDismiss()
+                    when {
+                        showTabSettingsPanel -> showTabSettingsPanel = false
+                        showClosedTabsList -> showClosedTabsList = false
+                        else -> onDismiss()
+                    }
                 }
         )
 
@@ -340,6 +366,7 @@ fun TabsBottomSheet(
                                     TabPosterView(
                                         tab = tab,
                                         isSelected = tab.id == activeTabId,
+                                        isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
                                         cardWidth = cardWidth,
                                         cardHeight = cardHeight,
                                         previewBitmap = tabPreviews[tab.id],
@@ -390,6 +417,7 @@ fun TabsBottomSheet(
                                     TabGridCard(
                                         tab = tab,
                                         isSelected = tab.id == activeTabId,
+                                        isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
                                         previewBitmap = tabPreviews[tab.id],
                                         onClick = { onSelectTab(tab.id) },
                                         onClose = { onCloseTab(tab.id) },
@@ -556,20 +584,42 @@ fun TabsBottomSheet(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(pillContainerBg)
-                                    .border(1.dp, pillContainerBorder, CircleShape)
-                                    .clickable { showTabMenu = true },
+                                    .background(if (showTabSettingsPanel) appTheme.primary.copy(alpha = 0.14f) else pillContainerBg)
+                                    .border(
+                                        1.dp,
+                                        if (showTabSettingsPanel) appTheme.primary else pillContainerBorder,
+                                        CircleShape
+                                    )
+                                    .clickable { showTabMenu = true }
+                                    .testTag("tab_menu_options_btn"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = "Options",
-                                    tint = actionBtnTint,
+                                    tint = if (showTabSettingsPanel) appTheme.primary else actionBtnTint,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
                             DropdownMenu(expanded = showTabMenu, onDismissRequest = { showTabMenu = false }) {
                                 val currentTab = activeList.firstOrNull { it.id == activeTabId }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tabs_settings_title)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_menu_settings"),
+                                    onClick = {
+                                        showTabMenu = false
+                                        showClosedTabsList = false
+                                        showTabSettingsPanel = true
+                                    }
+                                )
+                                HorizontalDivider(color = panelBorderColor)
                                 DropdownMenuItem(
                                     text = { Text(if (showTabSearchBar) "Hide Tab Search" else "Search Open Tabs") },
                                     modifier = Modifier.testTag("tab_menu_search_tabs"),
@@ -605,7 +655,11 @@ fun TabsBottomSheet(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Recently Closed Tabs (${sortedClosedTabs.size})") },
-                                    onClick = { showTabMenu = false; showClosedTabsList = true }
+                                    onClick = {
+                                        showTabMenu = false
+                                        showTabSettingsPanel = false
+                                        showClosedTabsList = true
+                                    }
                                 )
                                 if (activeList.size > 1) {
                                     DropdownMenuItem(
@@ -627,8 +681,8 @@ fun TabsBottomSheet(
         // All closed tabs overlay list (sorted recently closed at top)
         AnimatedVisibility(
             visible = showClosedTabsList,
-            enter = fadeIn(tween(100)),
-            exit = fadeOut(tween(80)),
+            enter = appTheme.panelEnterTransition(160),
+            exit = appTheme.panelExitTransition(120),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 14.dp)
@@ -735,6 +789,315 @@ fun TabsBottomSheet(
             }
         }
 
+        // Tabs Settings overlay (Smart Tab Control & Running Tab 1-20)
+        AnimatedVisibility(
+            visible = showTabSettingsPanel,
+            enter = appTheme.panelEnterTransition(160),
+            exit = appTheme.panelExitTransition(120),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp)
+                .padding(top = 12.dp, bottom = 64.dp)
+        ) {
+            val webTabsTotal = remember(tabs, incognitoTabs) {
+                (tabs + incognitoTabs).count { !it.isHome && it.url.isNotBlank() }
+            }
+            val frozenCount = remember(tabs, incognitoTabs, frozenTabIds) {
+                (tabs + incognitoTabs).count { !it.isHome && it.url.isNotBlank() && it.id in frozenTabIds }
+            }
+            val runningCount = (webTabsTotal - frozenCount).coerceAtLeast(0)
+            val clampedRunningLimit = runningTabLimitCount.coerceIn(1, 20)
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (maxHeight - 84.dp).coerceAtLeast(240.dp))
+                    .testTag("tab_settings_panel"),
+                shape = RoundedCornerShape(16.dp),
+                color = panelBgColor,
+                border = BorderStroke(1.dp, panelBorderColor),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.tabs_settings_title),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.onSurface
+                            )
+                            if (webTabsTotal > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = appTheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, panelBorderColor),
+                                    modifier = Modifier.testTag("tab_settings_summary_pill")
+                                ) {
+                                    Text(
+                                        text = "$runningCount active • $frozenCount frozen",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = { showTabSettingsPanel = false },
+                            modifier = Modifier.size(48.dp).testTag("tab_settings_close_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close Tabs Settings",
+                                tint = appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = panelBorderColor)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // 1. Smart Tab Control
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = appTheme.cardBg,
+                            border = BorderStroke(1.dp, appTheme.cardBorder),
+                            modifier = Modifier.fillMaxWidth().testTag("smart_tab_control_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(appTheme.primary.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Bolt,
+                                                contentDescription = null,
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.tabs_smart_control_title),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = appTheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.tabs_smart_control_desc),
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp,
+                                                color = appTheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = smartTabControlEnabled,
+                                        onCheckedChange = onToggleSmartTabControl,
+                                        colors = SwitchDefaults.colors(checkedTrackColor = appTheme.primary),
+                                        modifier = Modifier.testTag("toggle_smart_tab_control")
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        runningTabLimitEnabled -> "Running Tab limit ($clampedRunningLimit) is currently active."
+                                        smartTabControlEnabled -> "On by default — automatically freezes older tabs when 10–50+ tabs are open."
+                                        else -> "Off — background tabs stay in memory until closed."
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (smartTabControlEnabled && !runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // 2. Running Tab (1 to 20)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = appTheme.cardBg,
+                            border = BorderStroke(1.dp, appTheme.cardBorder),
+                            modifier = Modifier.fillMaxWidth().testTag("running_tab_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(appTheme.primary.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Tab,
+                                                contentDescription = null,
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.tabs_running_tab_title),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = appTheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.tabs_running_tab_desc),
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp,
+                                                color = appTheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = runningTabLimitEnabled,
+                                        onCheckedChange = onToggleRunningTabLimit,
+                                        colors = SwitchDefaults.colors(checkedTrackColor = appTheme.primary),
+                                        modifier = Modifier.testTag("toggle_running_tab")
+                                    )
+                                }
+
+                                HorizontalDivider(color = panelBorderColor)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Active tabs limit (1–20)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (runningTabLimitEnabled) appTheme.primary.copy(alpha = 0.14f) else appTheme.surfaceVariant,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (runningTabLimitEnabled) appTheme.primary.copy(alpha = 0.4f) else panelBorderColor
+                                        ),
+                                        modifier = Modifier.testTag("running_tab_status_pill")
+                                    ) {
+                                        Text(
+                                            text = if (runningTabLimitEnabled) {
+                                                "$clampedRunningLimit active"
+                                            } else {
+                                                "Off"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .alpha(if (runningTabLimitEnabled) 1f else 0.45f)
+                                        .testTag("running_tab_number_grid"),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    (1..20).chunked(5).forEach { rowNumbers ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            rowNumbers.forEach { num ->
+                                                val selected = runningTabLimitEnabled && clampedRunningLimit == num
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (selected) appTheme.primary.copy(alpha = 0.18f) else appTheme.surfaceVariant,
+                                                    border = BorderStroke(
+                                                        width = if (selected) 1.5.dp else 1.dp,
+                                                        color = if (selected) appTheme.primary else panelBorderColor
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(40.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable(enabled = runningTabLimitEnabled) {
+                                                            onRunningTabLimitCountChange(num)
+                                                        }
+                                                        .testTag("running_tab_count_$num")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = num.toString(),
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (selected) appTheme.primary else appTheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         groupAssignTargetTab?.let { target ->
             var draftGroupName by remember(target.id) { mutableStateOf(target.groupName ?: "") }
             val presetColors = listOf(0xFF6366F1L, 0xFF10B981L, 0xFFF59E0BL, 0xFFEF4444L, 0xFF3B82F6L)
@@ -800,6 +1163,7 @@ fun TabsBottomSheet(
 private fun TabGridCard(
     tab: BrowserTab,
     isSelected: Boolean,
+    isFrozen: Boolean = false,
     previewBitmap: Bitmap?,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -903,7 +1267,7 @@ private fun TabGridCard(
                 if (tab.isHome || tab.url.isBlank()) {
                     HomeScreenPreview()
                 } else {
-                    WebsitePreview(tab = tab, previewBitmap = previewBitmap)
+                    WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
                 }
             }
         }
@@ -1009,6 +1373,7 @@ private fun ClosedTabRowItem(
 private fun TabPosterView(
     tab: BrowserTab,
     isSelected: Boolean,
+    isFrozen: Boolean = false,
     cardWidth: Dp,
     cardHeight: Dp,
     previewBitmap: Bitmap?,
@@ -1038,15 +1403,40 @@ private fun TabPosterView(
                     onDragEnd = {
                         coroutineScope.launch {
                             if (offsetY.value < -80f) {
-                                offsetY.animateTo(-400f, tween(130))
+                                if (!appTheme.isAnimationEnabled) {
+                                    offsetY.snapTo(-400f)
+                                } else {
+                                    offsetY.animateTo(
+                                        -400f,
+                                        appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
+                                    )
+                                }
                                 isDismissed = true
                                 onClose()
                             } else {
-                                offsetY.animateTo(0f, tween(90))
+                                if (!appTheme.isAnimationEnabled) {
+                                    offsetY.snapTo(0f)
+                                } else {
+                                    offsetY.animateTo(
+                                        0f,
+                                        appTheme.motionSpec(baseMs = 150, dampingRatio = 0.62f, baseStiffness = 480f)
+                                    )
+                                }
                             }
                         }
                     },
-                    onDragCancel = { coroutineScope.launch { offsetY.animateTo(0f) } },
+                    onDragCancel = {
+                        coroutineScope.launch {
+                            if (!appTheme.isAnimationEnabled) {
+                                offsetY.snapTo(0f)
+                            } else {
+                                offsetY.animateTo(
+                                    0f,
+                                    appTheme.motionSpec(baseMs = 150, dampingRatio = 0.62f, baseStiffness = 480f)
+                                )
+                            }
+                        }
+                    },
                     onVerticalDrag = { _, dragAmount ->
                         if (dragAmount < 0 || offsetY.value < 0) coroutineScope.launch { offsetY.snapTo(offsetY.value + dragAmount) }
                     }
@@ -1119,7 +1509,14 @@ private fun TabPosterView(
                                 .background(appTheme.surface)
                                 .clickable {
                                     coroutineScope.launch {
-                                        offsetY.animateTo(-400f, tween(130))
+                                        if (!appTheme.isAnimationEnabled) {
+                                            offsetY.snapTo(-400f)
+                                        } else {
+                                            offsetY.animateTo(
+                                                -400f,
+                                                appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
+                                            )
+                                        }
                                         isDismissed = true
                                         onClose()
                                     }
@@ -1136,7 +1533,7 @@ private fun TabPosterView(
                     if (tab.isHome || tab.url.isBlank()) {
                         HomeScreenPreview()
                     } else {
-                        WebsitePreview(tab = tab, previewBitmap = previewBitmap)
+                        WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
                     }
                 }
             }
@@ -1198,7 +1595,8 @@ private fun HomeScreenPreview() {
 @Composable
 private fun WebsitePreview(
     tab: BrowserTab,
-    previewBitmap: Bitmap? = null
+    previewBitmap: Bitmap? = null,
+    isFrozen: Boolean = false
 ) {
     val appTheme = LocalAppTheme.current
     val domain = extractDomain(tab.url).ifBlank { tab.title }
@@ -1209,14 +1607,14 @@ private fun WebsitePreview(
             null
         }
     }
-    if (imageBitmap != null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(10.dp))
-                .background(appTheme.surface)
-                .testTag("tab_preview_page_${tab.id}")
-        ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(appTheme.surface)
+            .testTag("tab_preview_page_${tab.id}")
+    ) {
+        if (imageBitmap != null) {
             Image(
                 bitmap = imageBitmap,
                 contentDescription = "${tab.title.ifBlank { domain }} page preview",
@@ -1227,47 +1625,73 @@ private fun WebsitePreview(
                     .fillMaxSize()
                     .testTag("tab_preview_image_${tab.id}")
             )
-        }
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(10.dp))
-                .background(appTheme.surface)
-                .padding(8.dp)
-                .testTag("tab_preview_page_${tab.id}"),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                FaviconImage(
-                    url = faviconForUrl(tab.url),
-                    contentDescription = null,
-                    fallbackText = tab.title,
-                    fallbackColor = Color.Transparent,
-                    iconSize = 26.dp,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)),
-                    fallback = {
-                        Icon(
-                            Icons.Filled.Language,
-                            contentDescription = null,
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = tab.title.ifEmpty { domain },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appTheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    FaviconImage(
+                        url = faviconForUrl(tab.url),
+                        contentDescription = null,
+                        fallbackText = tab.title,
+                        fallbackColor = Color.Transparent,
+                        iconSize = 26.dp,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)),
+                        fallback = {
+                            Icon(
+                                Icons.Filled.Language,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = tab.title.ifEmpty { domain },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        if (isFrozen) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .testTag("tab_frozen_badge_${tab.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AcUnit,
+                        contentDescription = "Frozen tab",
+                        tint = Color(0xFF93C5FD),
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = "Frozen",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
             }
         }
     }

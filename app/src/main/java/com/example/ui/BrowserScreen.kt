@@ -893,10 +893,9 @@ fun BrowserScreen(
     val density = LocalDensity.current
     val defaultTopHeaderPx = remember(density) { with(density) { 51.dp.toPx() }.toInt() }
     var topHeaderHeightPx by remember { mutableIntStateOf(defaultTopHeaderPx) }
-    val barAnimDurationMs = if (appTheme.animationScale <= 0f) 0 else (200 * appTheme.animationScale).toInt().coerceAtLeast(80)
     val barBg by animateColorAsState(
         targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
-        animationSpec = tween(durationMillis = barAnimDurationMs),
+        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "address_bar_bg_color"
     )
     val hasSiteBarColor = activeSiteColorArgb != null
@@ -926,12 +925,10 @@ fun BrowserScreen(
     } else {
         appTheme.primary
     }
-    val barToggleDurationMs = if (appTheme.animationScale <= 0f) 0 else (240 * appTheme.animationScale).toInt().coerceAtLeast(100)
-
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
     val topBarVisibility by animateFloatAsState(
         targetValue = if (showTopAddressBar) 1f else 0f,
-        animationSpec = tween(durationMillis = barToggleDurationMs, easing = FastOutSlowInEasing),
+        animationSpec = appTheme.motionSpec(baseMs = 240, dampingRatio = 0.72f, baseStiffness = 420f),
         label = "top_address_bar_visibility"
     )
     val topHeaderHeightDp = with(density) { topHeaderHeightPx.toDp() }
@@ -1272,8 +1269,8 @@ fun BrowserScreen(
 
         AnimatedVisibility(
             visible = showFindInPage,
-            enter = fadeIn(tween(90)),
-            exit = fadeOut(tween(70))
+            enter = appTheme.panelEnterTransition(160),
+            exit = appTheme.panelExitTransition(120)
         ) {
             Column(modifier = Modifier.fillMaxWidth().background(barBg)) {
                 Row(
@@ -1319,8 +1316,8 @@ fun BrowserScreen(
 
         AnimatedVisibility(
             visible = showZoomBar,
-            enter = fadeIn(tween(90)),
-            exit = fadeOut(tween(70))
+            enter = appTheme.panelEnterTransition(160),
+            exit = appTheme.panelExitTransition(120)
         ) {
             Column(
                 modifier = Modifier
@@ -2729,9 +2726,11 @@ fun BrowserScreen(
                         }
                         val alreadyLoaded = session.loadedNavId == tabNavId &&
                             (this.url != null || session.loadedUrl.isNotBlank())
-                        if (alreadyLoaded) {
+                        if (alreadyLoaded && !session.wasStoppedBeforeCommit) {
                             val restoredUrl = session.currentDisplayUrl.ifBlank { this.url ?: startUrl }
                             val restoredTitle = session.pageTitle.ifBlank { this.title ?: restoredUrl }
+                            session.isFrozen = false
+                            session.lastTouchedAtMs = System.currentTimeMillis()
                             currentDisplayUrl = restoredUrl
                             pageTitle = restoredTitle
                             pageUrlHolder.set(restoredUrl)
@@ -2751,6 +2750,9 @@ fun BrowserScreen(
                                 onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
                             }
                         } else {
+                            session.isFrozen = false
+                            session.wasStoppedBeforeCommit = false
+                            session.lastTouchedAtMs = System.currentTimeMillis()
                             session.loadedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
                             navigateWebViewSafely(startUrl, this, session)

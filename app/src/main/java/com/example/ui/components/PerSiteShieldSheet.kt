@@ -251,7 +251,11 @@ fun PerSiteShieldSheet(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            AnimatedVisibility(visible = showCertificateDetails) {
+                            AnimatedVisibility(
+                                visible = showCertificateDetails,
+                                enter = appTheme.panelEnterTransition(160),
+                                exit = appTheme.panelExitTransition(120)
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()

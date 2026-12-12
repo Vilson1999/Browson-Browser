@@ -54,8 +54,8 @@ fun SearchSuggestionsDropdown(
 
     AnimatedVisibility(
         visible = suggestions.isNotEmpty(),
-        enter = fadeIn(tween(80)),
-        exit = fadeOut(tween(60)),
+        enter = appTheme.panelEnterTransition(140),
+        exit = appTheme.panelExitTransition(100),
         modifier = modifier
     ) {
         Surface(
@@ -141,8 +141,8 @@ fun RecentSearchesDropdown(
 
     AnimatedVisibility(
         visible = visible && recentSearches.isNotEmpty(),
-        enter = fadeIn(tween(80)),
-        exit = fadeOut(tween(60)),
+        enter = appTheme.panelEnterTransition(140),
+        exit = appTheme.panelExitTransition(100),
         modifier = modifier
     ) {
         Surface(

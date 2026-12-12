@@ -51,7 +51,10 @@ data class BackupPayload(
     val readerSettings: ReaderAppearanceSettings,
     val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     val pullToRefreshEnabled: Boolean = true,
-    val swipeToolbarToSwitchTabsEnabled: Boolean = true
+    val swipeToolbarToSwitchTabsEnabled: Boolean = true,
+    val smartTabControlEnabled: Boolean = true,
+    val runningTabLimitEnabled: Boolean = false,
+    val runningTabLimitCount: Int = 3
 )
 
 data class BackupRestoreSummary(
@@ -183,6 +186,9 @@ object BackupRestoreManager {
             put("externalAppLinkMode", uiState.externalAppLinkMode.name)
             put("pullToRefreshEnabled", uiState.pullToRefreshEnabled)
             put("swipeToolbarToSwitchTabsEnabled", uiState.swipeToolbarToSwitchTabsEnabled)
+            put("smartTabControlEnabled", uiState.smartTabControlEnabled)
+            put("runningTabLimitEnabled", uiState.runningTabLimitEnabled)
+            put("runningTabLimitCount", uiState.runningTabLimitCount.coerceIn(1, 20))
         })
 
         return root.toString(2)
@@ -351,7 +357,10 @@ object BackupRestoreManager {
                 ExternalAppLinkMode.valueOf(s.optString("externalAppLinkMode", ExternalAppLinkMode.ASK.name))
             }.getOrDefault(ExternalAppLinkMode.ASK),
             pullToRefreshEnabled = s.optBoolean("pullToRefreshEnabled", true),
-            swipeToolbarToSwitchTabsEnabled = s.optBoolean("swipeToolbarToSwitchTabsEnabled", true)
+            swipeToolbarToSwitchTabsEnabled = s.optBoolean("swipeToolbarToSwitchTabsEnabled", true),
+            smartTabControlEnabled = s.optBoolean("smartTabControlEnabled", true),
+            runningTabLimitEnabled = s.optBoolean("runningTabLimitEnabled", false),
+            runningTabLimitCount = s.optInt("runningTabLimitCount", 3).coerceIn(1, 20)
         )
     }
 

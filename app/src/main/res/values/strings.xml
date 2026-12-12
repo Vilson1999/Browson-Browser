@@ -46,8 +46,10 @@
     <string name="settings_ui_background_desc">Select from 10 gradient colors for the entire browser interface</string>
     <string name="settings_app_colour">Colour</string>
     <string name="settings_app_colour_desc">Choose 10 normal colors or 10 dual-tone themes</string>
-    <string name="settings_reduce_animations">Reduce Animations</string>
-    <string name="settings_reduce_animations_desc">Reduces transition and animation speed by 50% (Default: 0.75x)</string>
+    <string name="settings_animation_scale">Animation Scale</string>
+    <string name="settings_animation_scale_desc">Control browser animation speed (Default: 1x, Off disables all animations)</string>
+    <string name="settings_animation_type">Animation Type</string>
+    <string name="settings_animation_type_desc">Choose Lite Mode for low-end devices or Normal Mode for smooth bouncy animations</string>
     <string name="settings_tool_menu">Toolbar</string>
     <string name="settings_tool_menu_desc">Customize 3x3 menu items &amp; quick pills</string>
     <string name="settings_toolbar">Tool Menu</string>
@@ -148,4 +150,9 @@
     <string name="bookmark_copy_link">Copy Link</string>
     <string name="settings_saved_logins">Saved Logins &amp; Sessions</string>
     <string name="settings_saved_logins_desc">Saved passwords, autofill &amp; persistent sign-in</string>
+    <string name="tabs_settings_title">Tabs Settings</string>
+    <string name="tabs_smart_control_title">Smart Tab Control</string>
+    <string name="tabs_smart_control_desc">Run new &amp; active tabs while freezing older tabs to prevent lag or crashes</string>
+    <string name="tabs_running_tab_title">Running Tab</string>
+    <string name="tabs_running_tab_desc">Choose 1 to 20 active tabs; all other tabs freeze and stop</string>
 </resources>
