@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,18 +38,29 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
@@ -66,9 +78,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
 import com.example.dns.CustomDnsStore
@@ -341,7 +358,6 @@ class MainActivity : FragmentActivity() {
                 pendingDownloadConfirmName = null
                 if (queuedName != null) {
                     viewModel.confirmPendingDownload(queuedName)
-                    Toast.makeText(this@MainActivity, "Downloading $queuedName", Toast.LENGTH_SHORT).show()
                 }
             }
             val authenticateOrRun: (Boolean, String, () -> Unit) -> Unit = { requiresAuth, subtitle, action ->
@@ -360,8 +376,32 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            var toolStatusPillMessage by remember { mutableStateOf<String?>(null) }
+            var toolStatusPillSeq by remember { mutableIntStateOf(0) }
+            LaunchedEffect(toolStatusPillSeq) {
+                if (toolStatusPillMessage != null) {
+                    delay(2000L)
+                    toolStatusPillMessage = null
+                }
+            }
+            fun showToolStatusPill(message: String) {
+                toolStatusPillMessage = message
+                toolStatusPillSeq++
+            }
+
             fun handleToolAction(toolId: String) {
-                viewModel.closeMenuSheet()
+                val keepMenuOpen = toolId in setOf(
+                    "desktop",
+                    "ad_block",
+                    "dns",
+                    "dark_mode",
+                    "night_light",
+                    "cookie",
+                    "clear_data"
+                )
+                if (!keepMenuOpen) {
+                    viewModel.closeMenuSheet()
+                }
                 when (toolId) {
                     "history" -> viewModel.openHistoryScreen()
                     "downloads" -> viewModel.openDownloadScreen()
@@ -370,8 +410,9 @@ class MainActivity : FragmentActivity() {
                     "new_tab" -> viewModel.addNewTab()
                     "home" -> viewModel.goHome()
                     "desktop" -> {
+                        val next = !uiState.desktopMode
                         viewModel.toggleDesktopMode()
-                        Toast.makeText(this, if (!uiState.desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+                        showToolStatusPill(if (next) "Desktop site on" else "Mobile site on")
                     }
                     "incognito" -> {
                         val next = !uiState.isIncognitoMode
@@ -383,26 +424,22 @@ class MainActivity : FragmentActivity() {
                         val next = !uiState.adBlockEnabled
                         ContentBlockerEngine.setAdBlockerEnabled(next)
                         viewModel.setAdBlockEnabled(next)
-                        Toast.makeText(this, if (next) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
+                        showToolStatusPill(if (next) "Ad Blocker on" else "Ad Blocker off")
                     }
                     "dns" -> {
                         val next = !uiState.dnsEnabled
                         viewModel.setDnsEnabled(next)
-                        Toast.makeText(
-                            this,
-                            if (next) "DNS enabled (${uiState.activeDnsLabel})" else "DNS turned off",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        showToolStatusPill(if (next) "DNS on (${uiState.activeDnsLabel})" else "DNS off")
                     }
                     "privacy_dashboard" -> viewModel.openPrivacyDashboardScreen()
                     "full_screen" -> viewModel.toggleFullscreen()
                     "find" -> {
                         if (uiState.isViewingWeb) viewModel.requestFindInPage(true)
-                        else Toast.makeText(this, "Open a web page to find text", Toast.LENGTH_SHORT).show()
+                        else showToolStatusPill("Open a web page to find")
                     }
                     "clear_data" -> {
                         viewModel.clearBrowsingData()
-                        Toast.makeText(this, "Cache & browsing history cleared", Toast.LENGTH_SHORT).show()
+                        showToolStatusPill("Cache & history cleared")
                     }
                     "dark_mode" -> {
                         val nextMode = when (uiState.themeMode) {
@@ -411,15 +448,16 @@ class MainActivity : FragmentActivity() {
                             ThemeMode.SYSTEM -> if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
                         }
                         viewModel.setThemeMode(nextMode)
+                        showToolStatusPill(if (nextMode == ThemeMode.DARK) "Dark theme on" else "Light theme on")
                     }
                     "night_light" -> {
                         val nextDark = !uiState.forceDarkWeb
                         viewModel.setForceDarkWeb(nextDark)
-                        Toast.makeText(this, if (nextDark) "Force dark web enabled" else "Force dark web disabled", Toast.LENGTH_SHORT).show()
+                        showToolStatusPill(if (nextDark) "Force dark on" else "Force dark off")
                     }
                     "reader" -> {
                         if (uiState.isViewingWeb) viewModel.toggleReaderMode()
-                        else Toast.makeText(this, "Open an article to use Reader mode", Toast.LENGTH_SHORT).show()
+                        else showToolStatusPill("Open an article for Reader")
                     }
                     "zoom" -> {
                         if (uiState.isViewingWeb) {
@@ -429,8 +467,9 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     "cookie" -> {
-                        viewModel.setBlockThirdPartyCookies(!uiState.blockThirdPartyCookies)
-                        Toast.makeText(this, if (!uiState.blockThirdPartyCookies) "3rd-party cookies blocked" else "3rd-party cookies allowed", Toast.LENGTH_SHORT).show()
+                        val next = !uiState.blockThirdPartyCookies
+                        viewModel.setBlockThirdPartyCookies(next)
+                        showToolStatusPill(if (next) "3rd-party cookies blocked" else "3rd-party cookies allowed")
                     }
                     "share" -> {
                         SystemWebViewEngine.sharePageUrl(
@@ -444,18 +483,18 @@ class MainActivity : FragmentActivity() {
                         if (translated.isNotBlank()) {
                             viewModel.navigateToUrl(translated, "Translate")
                         } else {
-                            Toast.makeText(this, "Open a web page to translate", Toast.LENGTH_SHORT).show()
+                            showToolStatusPill("Open a web page to translate")
                         }
                     }
                     "print" -> {
                         if (uiState.isViewingWeb) viewModel.requestPrintPage()
-                        else Toast.makeText(this, "Open a web page to save as PDF", Toast.LENGTH_SHORT).show()
+                        else showToolStatusPill("Open a web page to save PDF")
                     }
                     "view_source" -> {
                         if (uiState.currentUrl.isNotBlank()) {
                             viewModel.navigateToUrl("view-source:${uiState.currentUrl}", "Page Source")
                         } else {
-                            Toast.makeText(this, "Open a web page to view source", Toast.LENGTH_SHORT).show()
+                            showToolStatusPill("Open a web page for source")
                         }
                     }
                 }
@@ -522,23 +561,28 @@ class MainActivity : FragmentActivity() {
                 WebMediaSessionController(
                     context = applicationContext,
                     onTogglePlayPause = { viewModel.requestToggleMediaPlayback() },
-                    onDismiss = { viewModel.setPlayingWebVideo(false) }
+                    onDismiss = { viewModel.setPlayingWebVideo(false) },
+                    onPrevious = { viewModel.requestMediaPrevious() },
+                    onNext = { viewModel.requestMediaNext() }
                 )
             }
             DisposableEffect(Unit) {
                 onDispose { mediaSessionController.release() }
             }
+            val activeTabPoster = uiState.tabPreviews[uiState.activeTabId]
             LaunchedEffect(
                 uiState.isPlayingWebVideo,
                 uiState.isViewingWeb,
                 uiState.webPageTitle,
                 uiState.currentUrl,
+                activeTabPoster,
                 isSecondaryScreenOpen
             ) {
                 mediaSessionController.updatePlayback(
                     isPlayingWebVideo = uiState.isPlayingWebVideo && uiState.isViewingWeb && !isSecondaryScreenOpen,
                     title = uiState.webPageTitle,
-                    subtitle = uiState.currentUrl
+                    subtitle = uiState.currentUrl,
+                    posterBitmap = activeTabPoster
                 )
             }
             DisposableEffect(activeVideoFullscreen) {
@@ -738,6 +782,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onClose = { viewModel.goHome() },
                                         onCloseTab = { viewModel.closeTab(uiState.activeTabId) },
+                                        onBackAtWebStart = { viewModel.handleBackAtWebStart() },
                                         onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                                         onAddToSpeedDial = { title, url ->
                                              viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
@@ -786,6 +831,12 @@ class MainActivity : FragmentActivity() {
                                         smartCacheEnabled = uiState.smartCacheEnabled
                                     )
                                 } else {
+                                    val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
+                                    BackHandler(
+                                        enabled = !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1
+                                    ) {
+                                        viewModel.closeTab(uiState.activeTabId)
+                                    }
                                     HomeScreen(
                                         searchQuery = uiState.searchInput,
                                         speedDials = uiState.speedDials,
@@ -1066,6 +1117,111 @@ class MainActivity : FragmentActivity() {
                                 onDismiss = { viewModel.closeMenuSheet() }
                             )
                         }
+
+                        LaunchedEffect(uiState.downloadNotificationPill?.id) {
+                            if (uiState.downloadNotificationPill != null) {
+                                delay(2000L)
+                                viewModel.dismissDownloadNotificationPill()
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                                .padding(bottom = if (uiState.isFullscreen) 16.dp else 64.dp, start = 16.dp, end = 16.dp)
+                                .zIndex(30f)
+                        ) {
+                            AnimatedVisibility(
+                                visible = uiState.downloadNotificationPill != null,
+                                enter = appTheme.popupEnterTransition(140),
+                                exit = appTheme.popupExitTransition(110)
+                            ) {
+                                uiState.downloadNotificationPill?.let { pill ->
+                                    Surface(
+                                        color = appTheme.surfaceVariant.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (pill.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                            else appTheme.cardBorder
+                                        ),
+                                        tonalElevation = 2.dp,
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier
+                                            .wrapContentWidth()
+                                            .heightIn(min = 28.dp)
+                                            .testTag("download_status_pill")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = pill.message,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (pill.isError) MaterialTheme.colorScheme.error else appTheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (pill.showViewButton) {
+                                                TextButton(
+                                                    onClick = {
+                                                        viewModel.dismissDownloadNotificationPill()
+                                                        viewModel.openDownloadScreen()
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .height(24.dp)
+                                                        .testTag("download_status_pill_view_btn")
+                                                ) {
+                                                    Text(
+                                                        text = "View",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = appTheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = toolStatusPillMessage != null,
+                                enter = appTheme.popupEnterTransition(140),
+                                exit = appTheme.popupExitTransition(110)
+                            ) {
+                                toolStatusPillMessage?.let { msg ->
+                                    Surface(
+                                        color = appTheme.surfaceVariant.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, appTheme.cardBorder),
+                                        tonalElevation = 2.dp,
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier
+                                            .wrapContentWidth()
+                                            .heightIn(min = 28.dp)
+                                            .testTag("tool_status_pill")
+                                    ) {
+                                        Text(
+                                            text = msg,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = appTheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     when {
@@ -1328,11 +1484,6 @@ class MainActivity : FragmentActivity() {
                                     downloadNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
                                     viewModel.confirmPendingDownload(editedName)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Downloading $editedName",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
                                 }
                             },
                             appSecurityEnabled = uiState.appSecurityEnabled,

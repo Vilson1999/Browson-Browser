@@ -195,7 +195,19 @@ object YouTubeAdBlocker {
 
     fun shouldInterceptRequest(request: WebResourceRequest, pageUrl: String): WebResourceResponse? {
         if (request.isForMainFrame) return null
-        val reqUrl = request.url?.toString() ?: return null
+        val reqUri = request.url ?: return null
+        val reqHost = reqUri.host?.lowercase(Locale.US).orEmpty()
+        val reqUrl = reqUri.toString()
+        if (reqHost == "googlevideo.com" || reqHost.endsWith(".googlevideo.com")) {
+            val lower = reqUrl.lowercase(Locale.US)
+            if (!lower.contains("adformat=") &&
+                !lower.contains("&oad=") &&
+                !lower.contains("?oad=") &&
+                !lower.contains("/pagead/")
+            ) {
+                return null
+            }
+        }
         if (!isYouTubePage(pageUrl)) return null
         if (!isAdRequest(reqUrl, pageUrl)) return null
         val resourceType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)

@@ -8,26 +8,32 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.R
 import java.lang.ref.WeakReference
 
 class WebMediaSessionController(
     context: Context,
     private val onTogglePlayPause: () -> Unit,
-    private val onDismiss: () -> Unit
+    private val onDismiss: () -> Unit,
+    private val onPrevious: () -> Unit = {},
+    private val onNext: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private var mediaSession: MediaSession? = null
     private var isCurrentlyShowing: Boolean = false
     private var lastTitle: String = ""
     private var lastSubtitle: String = ""
+    private var lastPosterBitmap: Bitmap? = null
     private var isPausedState: Boolean = false
 
     init {
@@ -37,7 +43,8 @@ class WebMediaSessionController(
     fun updatePlayback(
         isPlayingWebVideo: Boolean,
         title: String,
-        subtitle: String
+        subtitle: String,
+        posterBitmap: Bitmap? = null
     ) {
         if (!isPlayingWebVideo) {
             hide()
@@ -46,9 +53,10 @@ class WebMediaSessionController(
         isPausedState = false
         val cleanTitle = title.trim().ifBlank { "Web Video" }
         val cleanSubtitle = subtitle.trim().ifBlank { "Playing in Browson" }
+        lastPosterBitmap = posterBitmap?.takeIf { !it.isRecycled }
         ensureSession()
         updateSessionMetadataAndState(cleanTitle, cleanSubtitle, isPlaying = true)
-        postNotification(cleanTitle, cleanSubtitle, isPlaying = true)
+        postNotification(cleanTitle, cleanSubtitle, isPlaying = true, posterBitmap = lastPosterBitmap)
         lastTitle = cleanTitle
         lastSubtitle = cleanSubtitle
         isCurrentlyShowing = true
@@ -65,7 +73,8 @@ class WebMediaSessionController(
         postNotification(
             lastTitle.ifBlank { "Web Video" },
             lastSubtitle.ifBlank { "Paused in Browson" },
-            isPlaying = false
+            isPlaying = false,
+            posterBitmap = lastPosterBitmap?.takeIf { !it.isRecycled }
         )
     }
 
@@ -106,6 +115,14 @@ class WebMediaSessionController(
                         hide()
                         onDismiss()
                     }
+
+                    override fun onSkipToPrevious() {
+                        onPrevious()
+                    }
+
+                    override fun onSkipToNext() {
+                        onNext()
+                    }
                 })
                 isActive = true
             }
@@ -127,6 +144,8 @@ class WebMediaSessionController(
                     PlaybackState.ACTION_PLAY or
                         PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackState.ACTION_SKIP_TO_NEXT or
                         PlaybackState.ACTION_STOP
                 )
                 .setState(
@@ -140,7 +159,12 @@ class WebMediaSessionController(
     }
 
     @SuppressLint("MissingPermission", "NotificationPermission")
-    private fun postNotification(title: String, subtitle: String, isPlaying: Boolean) {
+    private fun postNotification(
+        title: String,
+        subtitle: String,
+        isPlaying: Boolean,
+        posterBitmap: Bitmap? = null
+    ) {
         if (!canPostNotifications(appContext)) return
         ensureChannel(appContext)
 
@@ -153,8 +177,27 @@ class WebMediaSessionController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val prevIntent = buildActionPendingIntent(ACTION_PREVIOUS, REQ_PREV)
         val toggleIntent = buildActionPendingIntent(ACTION_TOGGLE_PLAY, REQ_TOGGLE)
+        val nextIntent = buildActionPendingIntent(ACTION_NEXT, REQ_NEXT)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
+
+        val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_media_player).apply {
+            if (posterBitmap != null && !posterBitmap.isRecycled) {
+                setImageViewBitmap(R.id.media_notif_poster, posterBitmap)
+            } else {
+                setImageViewResource(R.id.media_notif_poster, R.mipmap.ic_launcher)
+            }
+            setImageViewResource(
+                R.id.media_notif_play_pause,
+                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            )
+            setOnClickPendingIntent(R.id.media_notif_poster, openIntent)
+            setOnClickPendingIntent(R.id.media_notif_prev, prevIntent)
+            setOnClickPendingIntent(R.id.media_notif_play_pause, toggleIntent)
+            setOnClickPendingIntent(R.id.media_notif_next, nextIntent)
+            setOnClickPendingIntent(R.id.media_notif_close, dismissIntent)
+        }
 
         val builder = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
@@ -165,16 +208,9 @@ class WebMediaSessionController(
             .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
             .setContentIntent(openIntent)
-            .addAction(
-                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                if (isPlaying) "Pause" else "Play",
-                toggleIntent
-            )
-        builder.addAction(
-            android.R.drawable.ic_menu_close_clear_cancel,
-            "Dismiss",
-            dismissIntent
-        )
+            .setCustomContentView(remoteViews)
+            .setCustomBigContentView(remoteViews)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
 
         runCatching {
             NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builder.build())
@@ -195,12 +231,16 @@ class WebMediaSessionController(
 
     companion object {
         const val CHANNEL_MEDIA_ID = "browson_media_playback"
+        const val ACTION_PREVIOUS = "com.example.MEDIA_ACTION_PREVIOUS"
         const val ACTION_TOGGLE_PLAY = "com.example.MEDIA_ACTION_TOGGLE_PLAY"
+        const val ACTION_NEXT = "com.example.MEDIA_ACTION_NEXT"
         const val ACTION_DISMISS = "com.example.MEDIA_ACTION_DISMISS"
         private const val NOTIFICATION_ID = 42081
         private const val REQ_OPEN = 4201
         private const val REQ_TOGGLE = 4202
         private const val REQ_DISMISS = 4204
+        private const val REQ_PREV = 4205
+        private const val REQ_NEXT = 4206
 
         @Volatile
         private var activeControllerRef: WeakReference<WebMediaSessionController>? = null
@@ -208,7 +248,9 @@ class WebMediaSessionController(
         fun dispatchBroadcastAction(action: String) {
             val controller = activeControllerRef?.get() ?: return
             when (action) {
+                ACTION_PREVIOUS -> controller.onPrevious()
                 ACTION_TOGGLE_PLAY -> controller.onTogglePlayPause()
+                ACTION_NEXT -> controller.onNext()
                 ACTION_DISMISS -> {
                     controller.hide()
                     controller.onDismiss()

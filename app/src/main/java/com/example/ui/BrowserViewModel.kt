@@ -72,6 +72,13 @@ val DEFAULT_BOOKMARK_FOLDERS = listOf(
     BookmarkFolder("folder-tools", "Work & Tools", 0xFFEC4899, isDefault = true)
 )
 
+data class DownloadNotificationPill(
+    val message: String,
+    val showViewButton: Boolean,
+    val isError: Boolean = false,
+    val id: Long = System.nanoTime()
+)
+
 data class BrowserUiState(
     val currentUrl: String = "",
     val searchInput: String = "",
@@ -167,6 +174,7 @@ data class BrowserUiState(
     val maxConcurrentDownloads: Int = BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     val multiThreadEnabled: Boolean = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
     val multiThreadCount: Int = BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
+    val downloadNotificationPill: DownloadNotificationPill? = null,
     val saveLoginDetailsEnabled: Boolean = true,
     val keepWebsitesLoggedIn: Boolean = true,
     val savedLogins: List<SavedLoginEntry> = emptyList(),
@@ -378,7 +386,11 @@ class BrowserViewModel(
             }
         }
 
-        val dlMgr = BrowserDownloadManager(appContext, dlRepo).apply {
+        val dlMgr = BrowserDownloadManager(
+            context = appContext,
+            repository = dlRepo,
+            onStatusNotice = { notice -> handleDownloadStatusNotice(notice) }
+        ).apply {
             wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
             setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
             multiThreadEnabled = _uiState.value.multiThreadEnabled
@@ -670,6 +682,16 @@ class BrowserViewModel(
         }
     }
 
+    fun handleBackAtWebStart() {
+        val state = _uiState.value
+        val currentTabs = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+        if (currentTabs.size > 1) {
+            closeTab(state.activeTabId)
+        } else {
+            goHome()
+        }
+    }
+
     fun goForward() {
         if (_uiState.value.isViewingWeb) {
             _uiState.update { it.copy(webCommand = System.nanoTime() to "forward") }
@@ -697,6 +719,18 @@ class BrowserViewModel(
     fun requestToggleMediaPlayback() {
         if (_uiState.value.isViewingWeb) {
             _uiState.update { it.copy(webCommand = System.nanoTime() to "media_toggle_play") }
+        }
+    }
+
+    fun requestMediaPrevious() {
+        if (_uiState.value.isViewingWeb) {
+            _uiState.update { it.copy(webCommand = System.nanoTime() to "media_previous") }
+        }
+    }
+
+    fun requestMediaNext() {
+        if (_uiState.value.isViewingWeb) {
+            _uiState.update { it.copy(webCommand = System.nanoTime() to "media_next") }
         }
     }
 
@@ -1489,6 +1523,25 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun dismissDownloadNotificationPill() {
+        _uiState.update { it.copy(downloadNotificationPill = null) }
+    }
+
+    internal fun handleDownloadStatusNotice(notice: String) {
+        val pill = when {
+            notice.startsWith("Downloading ", ignoreCase = true) ->
+                DownloadNotificationPill(message = "Download start", showViewButton = true)
+            notice.startsWith("Queued ", ignoreCase = true) ->
+                DownloadNotificationPill(message = "Download queue", showViewButton = true)
+            notice.startsWith("Downloaded ", ignoreCase = true) ->
+                DownloadNotificationPill(message = "Downloaded", showViewButton = true)
+            notice.startsWith("Download failed", ignoreCase = true) ->
+                DownloadNotificationPill(message = "Download failed", showViewButton = true, isError = true)
+            else -> return
+        }
+        _uiState.update { it.copy(downloadNotificationPill = pill) }
+    }
+
     fun setMaxConcurrentDownloads(limit: Int) {
         val sanitized = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(limit)
         downloadManager?.setMaxConcurrentDownloads(sanitized)
@@ -1974,7 +2027,9 @@ class BrowserViewModel(
                     )
                 } else {
                     val nextActiveTab = if (state.activeTabId == tabId) {
-                        remaining.last()
+                        val remainingIds = remaining.mapTo(HashSet()) { it.id }
+                        val prevId = state.recentTabOrder.firstOrNull { it != tabId && it in remainingIds }
+                        prevId?.let { id -> remaining.firstOrNull { it.id == id } } ?: remaining.last()
                     } else {
                         remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
                     }
@@ -2013,8 +2068,13 @@ class BrowserViewModel(
                         tabPreviews = prunedPreviews
                     )
                 } else {
-                    val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
-                    val activeTab = remaining.firstOrNull { it.id == nextActive } ?: remaining.last()
+                    val activeTab = if (state.activeTabId == tabId) {
+                        val remainingIds = remaining.mapTo(HashSet()) { it.id }
+                        val prevId = state.recentTabOrder.firstOrNull { it != tabId && it in remainingIds }
+                        prevId?.let { id -> remaining.firstOrNull { it.id == id } } ?: remaining.last()
+                    } else {
+                        remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    }
                     state.copy(
                         tabs = remaining,
                         activeTabId = activeTab.id,

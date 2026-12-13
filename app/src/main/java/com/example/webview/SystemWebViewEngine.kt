@@ -176,6 +176,7 @@ class TabWebViewSession(
     @Volatile var previewLockedForCurrentPage: Boolean = false,
     @Volatile var pendingBackForwardPreviewUpdate: Boolean = false,
     @Volatile var previewCaptureGeneration: Long = 0L,
+    @Volatile var lastPreviewProgressCaptured: Int = 0,
     @Volatile var isDestroyed: Boolean = false,
     @Volatile var isFrozen: Boolean = false,
     @Volatile var wasStoppedBeforeCommit: Boolean = false,
@@ -197,6 +198,7 @@ class TabWebViewSession(
         pendingBackForwardScrollY = savedScrollY.coerceAtLeast(0)
         forceSmartCacheServeOnce = false
         previewLockedForCurrentPage = false
+        lastPreviewProgressCaptured = 0
         previewCaptureGeneration++
     }
 
@@ -1045,16 +1047,31 @@ object SystemWebViewEngine {
         }.getOrDefault(raw)
     }
 
+    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 90
+
+    fun shouldCapturePreviewAtProgress(progressPercent: Int, lastCapturedProgress: Int): Boolean {
+        if (progressPercent !in PREVIEW_CAPTURE_MIN_PROGRESS..100) return false
+        return when {
+            lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS -> true
+            progressPercent >= 95 && lastCapturedProgress < 95 -> true
+            progressPercent == 100 && lastCapturedProgress < 100 -> true
+            else -> false
+        }
+    }
+
     fun isBitmapVisuallyBlank(bitmap: Bitmap): Boolean {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return true
         val w = bitmap.width
         val h = bitmap.height
         val stepX = (w / 12).coerceAtLeast(1)
         val stepY = (h / 16).coerceAtLeast(1)
+        // Skip the very top strip where a thin loading bar or hairline border can sit
+        // on an otherwise empty dark/white frame.
+        val startY = (h * 0.04f).toInt().coerceIn(0, (h - 1).coerceAtLeast(0))
         var refColor = 0
         var hasRef = false
         var nonUniformCount = 0
-        var y = 0
+        var y = startY
         while (y < h) {
             var x = 0
             while (x < w) {
@@ -1068,7 +1085,7 @@ object SystemWebViewEngine {
                     val db = abs(android.graphics.Color.blue(px) - android.graphics.Color.blue(refColor))
                     if (dr + dg + db > 18) {
                         nonUniformCount++
-                        if (nonUniformCount >= 3) return false
+                        if (nonUniformCount >= 6) return false
                     }
                 }
                 x += stepX
@@ -1602,7 +1619,15 @@ object SystemWebViewEngine {
                         '.shortsLockupViewModelHostThumbnailContainer, .reel-item-thumbnail-container { border-radius: 8px !important; overflow: hidden !important; }',
                         '.shortsLockupViewModelHost img, ytm-reel-item-renderer img, .reel-item-thumbnail-container img { object-fit: cover !important; }',
                         '/* Keep related playlist thumbnails crisp and aligned */',
-                        'ytm-playlist-panel-video-renderer .video-thumbnail-container-compact { border-radius: 6px !important; overflow: hidden !important; }'
+                        'ytm-playlist-panel-video-renderer .video-thumbnail-container-compact { border-radius: 6px !important; overflow: hidden !important; }',
+                        '/* Hide Open App button in mobile YouTube topbar without touching search or menu */',
+                        'ytm-mobile-topbar-renderer a[href^="intent:"], ytm-mobile-topbar-renderer a[href*="play.google.com"], ytm-mobile-topbar-renderer button[aria-label*="Open App" i], ytm-mobile-topbar-renderer a[aria-label*="Open App" i], ytm-mobile-topbar-renderer button[aria-label*="Get app" i], ytm-mobile-topbar-renderer a[aria-label*="Get app" i], ytm-header-bar .open-app-button, .mobile-topbar-header-endpoint[href^="intent:"], [data-browson-hidden-open-app="1"] { display: none !important; }',
+                        '/* Shrink related video posters by ~30% on watch pages for wider title area */',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytm-media-item-thumbnail-container, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .YtmCompactMediaItemThumbnailContainer, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupViewModelContentImage, html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-video-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-playlist-panel-video-renderer .video-thumbnail-container-compact { width: 112px !important; min-width: 112px !important; max-width: 112px !important; flex: 0 0 112px !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 6px !important; overflow: hidden !important; }',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-compact img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytm-media-item-thumbnail-container img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .YtmCompactMediaItemThumbnailContainer img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupViewModelContentImage img, html.browson-yt-watch ytm-playlist-panel-video-renderer .video-thumbnail-container-compact img { width: 100% !important; height: 100% !important; object-fit: cover !important; }',
+                        'html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-media-item .details, html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-video-renderer .details, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-info, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupMetadataViewModelHost { flex: 1 1 auto !important; min-width: 0 !important; }',
+                        '/* Ensure playlist panel overlay stays visible above below-player content */',
+                        'ytm-playlist-panel-renderer, .playlist-panel { visibility: visible !important; opacity: 1 !important; }'
                     ].join('\n');
 
                     var head = document.head || document.documentElement;
@@ -1713,7 +1738,7 @@ object SystemWebViewEngine {
                         var docPlayerBottom = Math.ceil(playerTopAtZero + boxHeight);
 
                         var flowCandidates = document.querySelectorAll(
-                            'ytm-playlist-panel-renderer, .playlist-panel, ytm-watch .watch-below-the-player, ytm-watch ytm-single-column-watch-next-results-renderer, .watch-below-the-player, ytm-single-column-watch-next-results-renderer'
+                            'ytm-watch .watch-below-the-player, ytm-watch ytm-single-column-watch-next-results-renderer, .watch-below-the-player, ytm-single-column-watch-next-results-renderer'
                         );
                         var belowTarget = null;
                         for (var c = 0; c < flowCandidates.length; c++) {
@@ -1746,43 +1771,46 @@ object SystemWebViewEngine {
                             }
                         }
 
-                        var engagementOpen = !!(document.body && document.body.hasAttribute('engagement-panel-open'));
-                        var overlaySelectors = engagementOpen
-                            ? 'ytm-engagement-panel:not(.force-fullscreen):not(.is-shorts-style), ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded, ytm-playlist-panel-renderer, .playlist-panel'
-                            : 'ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded, ytm-playlist-panel-renderer, .playlist-panel';
-                        var overlayPanels = document.querySelectorAll(overlaySelectors);
-                        var viewportBottomLimit = hostPos === 'fixed'
-                            ? Math.ceil(Math.max(playerRect.bottom, hostRect.bottom, (activeHeaderBottom || 0) + boxHeight))
-                            : Math.ceil(Math.max(playerRect.bottom, hostRect.bottom, activeHeaderBottom || 0));
-                        for (var k = 0; k < overlayPanels.length; k++) {
-                            var panel = overlayPanels[k];
-                            var parentEngagementPanel = panel.closest ? panel.closest('ytm-engagement-panel') : null;
-                            if (parentEngagementPanel && !engagementOpen) continue;
-                            if (parentEngagementPanel && (parentEngagementPanel.classList.contains('force-fullscreen') || parentEngagementPanel.classList.contains('is-shorts-style'))) continue;
-                            var overlayTarget = findOverlayContainer(panel);
-                            if (overlayTarget && isVisibleHost(overlayTarget)) {
-                                if (overlayTarget.classList && (overlayTarget.classList.contains('force-fullscreen') || overlayTarget.classList.contains('is-shorts-style'))) continue;
-                                var panelRect = overlayTarget.getBoundingClientRect();
-                                var alreadyOffset = overlayTarget.dataset.browsonPanelOffset === '1';
-                                if (panelRect.top < viewportBottomLimit - 2 || (alreadyOffset && Math.abs(panelRect.top - viewportBottomLimit) > 2)) {
-                                    var overlayStyle = getComputedStyle(overlayTarget);
-                                    var targetTop = viewportBottomLimit;
-                                    if (overlayStyle.position === 'absolute' && overlayTarget.offsetParent &&
-                                        overlayTarget.offsetParent !== document.body &&
-                                        overlayTarget.offsetParent !== document.documentElement) {
-                                        targetTop = Math.ceil(viewportBottomLimit - overlayTarget.offsetParent.getBoundingClientRect().top);
-                                    }
-                                    overlayTarget.dataset.browsonPanelOffset = '1';
-                                    overlayTarget.style.setProperty('top', targetTop + 'px', 'important');
-                                    overlayTarget.style.setProperty('bottom', '0px', 'important');
-                                    overlayTarget.style.setProperty('height', 'auto', 'important');
-                                    overlayTarget.style.setProperty('max-height', 'none', 'important');
-                                    overlayTarget.style.setProperty('transform', 'none', 'important');
-                                    overlayTarget.style.setProperty('z-index', '30', 'important');
-                                    overlayTarget.style.setProperty('overflow-y', 'auto', 'important');
-                                }
+                        // Leave YouTube's native playlist panel & engagement sheet positioning/transforms intact
+                        // so tapping the bottom "Next:" playlist pill renders its video list cleanly without blanking.
+                        var fixedPanels = document.querySelectorAll('[data-browson-panel-offset="1"]');
+                        for (var fp = 0; fp < fixedPanels.length; fp++) {
+                            var fEl = fixedPanels[fp];
+                            if (fEl.matches && fEl.matches('ytm-playlist-panel-renderer, .playlist-panel, ytm-engagement-panel')) {
+                                fEl.style.removeProperty('top');
+                                fEl.style.removeProperty('bottom');
+                                fEl.style.removeProperty('height');
+                                fEl.style.removeProperty('max-height');
+                                fEl.style.removeProperty('transform');
+                                fEl.style.removeProperty('z-index');
+                                fEl.style.removeProperty('overflow-y');
+                                delete fEl.dataset.browsonPanelOffset;
                             }
                         }
+                    }
+
+                    function hideOpenAppButtons() {
+                        try {
+                            var header = document.querySelector('ytm-mobile-topbar-renderer, #header-bar');
+                            if (!header) return;
+                            var nodes = header.querySelectorAll('a, button, ytm-button-renderer');
+                            for (var i = 0; i < nodes.length; i++) {
+                                var el = nodes[i];
+                                if (el.dataset && el.dataset.browsonHiddenOpenApp === '1') continue;
+                                var href = (el.getAttribute && el.getAttribute('href')) || '';
+                                var aria = (el.getAttribute && el.getAttribute('aria-label')) || '';
+                                var txt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                var isOpenApp = href.indexOf('intent:') === 0 ||
+                                    href.indexOf('play.google.com') !== -1 ||
+                                    txt === 'open app' ||
+                                    txt === 'get app' ||
+                                    /open app|get app/i.test(aria);
+                                if (isOpenApp) {
+                                    if (el.dataset) el.dataset.browsonHiddenOpenApp = '1';
+                                    el.style.setProperty('display', 'none', 'important');
+                                }
+                            }
+                        } catch (e) {}
                     }
 
                     var lastFitKey = '';
@@ -1854,7 +1882,7 @@ object SystemWebViewEngine {
                             }
                             if (!video.dataset.browsonBound) {
                                 video.dataset.browsonBound = '1';
-                                ['loadedmetadata', 'resize', 'playing', 'canplay'].forEach(function(evt) {
+                                ['loadedmetadata', 'resize'].forEach(function(evt) {
                                     video.addEventListener(evt, function() { applyPlayerFit(true); }, { passive: true });
                                 });
                             }
@@ -1907,6 +1935,7 @@ object SystemWebViewEngine {
                     }
 
                     function syncAll() {
+                        hideOpenAppButtons();
                         applyPlayerFit(false);
                     }
                     window.__browsonYtSync = syncAll;
@@ -1918,6 +1947,7 @@ object SystemWebViewEngine {
                         ['resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'hashchange'].forEach(function(evt) {
                             var fullSync = evt === 'yt-navigate-finish' || evt === 'yt-page-data-updated' || evt === 'popstate' || evt === 'hashchange';
                             var fn = function() {
+                                hideOpenAppButtons();
                                 applyPlayerFit(fullSync);
                             };
                             window.addEventListener(evt, fn, { passive: true });
@@ -1935,7 +1965,7 @@ object SystemWebViewEngine {
                                     var mut = mutations[m];
                                     var target = mut.target;
                                     if (target && target.closest &&
-                                        target.closest('.ytp-chrome-bottom, .ytp-progress-bar, .ytp-time-display, yt-live-chat-app')) {
+                                        target.closest('#movie_player, .html5-video-player, .ytp-chrome-bottom, .ytp-progress-bar, .ytp-time-display, yt-live-chat-app')) {
                                         continue;
                                     }
                                     relevant = true;
@@ -1944,8 +1974,9 @@ object SystemWebViewEngine {
                                 if (!relevant || timer) return;
                                 timer = setTimeout(function() {
                                     timer = null;
+                                    hideOpenAppButtons();
                                     applyPlayerFit(false);
-                                }, 350);
+                                }, 400);
                             });
                             mo.observe(document.documentElement || document.body, {
                                 childList: true,

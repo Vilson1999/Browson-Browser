@@ -95,21 +95,74 @@ fun BottomToolbar(
 
     val isExpressive = appTheme.isMaterialDesignUi
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (isExpressive) {
-                    Modifier
-                        .background(Color.Transparent)
-                        .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(appTheme.toolbarCornerRadius))
-                        .background(appTheme.toolbarBg)
-                        .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), RoundedCornerShape(appTheme.toolbarCornerRadius))
-                } else {
-                    Modifier.background(appTheme.toolbarBg)
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showClosedTabPopup,
+            enter = appTheme.popupEnterTransition(160),
+            exit = appTheme.popupExitTransition(120),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Surface(
+                color = appTheme.surfaceVariant,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .height(44.dp)
+                    .testTag("toolbar_closed_tab_undo_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .padding(start = 18.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Tab closed",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface,
+                        maxLines = 1
+                    )
+                    BouncyTextButton(
+                        onClick = onUndoCloseTab,
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("toolbar_closed_tab_undo_btn")
+                    ) {
+                        Text(
+                            text = "Undo",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appTheme.primary
+                        )
+                    }
                 }
-            )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isExpressive) {
+                        Modifier
+                            .background(Color.Transparent)
+                            .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(appTheme.toolbarCornerRadius))
+                            .background(appTheme.toolbarBg)
+                            .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), RoundedCornerShape(appTheme.toolbarCornerRadius))
+                    } else {
+                        Modifier.background(appTheme.toolbarBg)
+                    }
+                )
             .then(
                 if (swipeToSwitchTabsEnabled) {
                     Modifier.pointerInput(swipeThresholdPx) {
@@ -263,56 +316,7 @@ fun BottomToolbar(
                 }
             }
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showClosedTabPopup,
-                enter = appTheme.popupEnterTransition(160),
-                exit = appTheme.popupExitTransition(120),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-            ) {
-                Surface(
-                    color = appTheme.surfaceVariant,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, appTheme.cardBorder),
-                    tonalElevation = 2.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .wrapContentWidth()
-                        .height(44.dp)
-                        .testTag("toolbar_closed_tab_undo_pill")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .wrapContentWidth()
-                            .padding(start = 18.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Tab closed",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = appTheme.onSurface,
-                            maxLines = 1
-                        )
-                        BouncyTextButton(
-                            onClick = onUndoCloseTab,
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .testTag("toolbar_closed_tab_undo_btn")
-                        ) {
-                            Text(
-                                text = "Undo",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.primary
-                            )
-                        }
-                    }
-                }
-            }
+        }
         }
     }
 }

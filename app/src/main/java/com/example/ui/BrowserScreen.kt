@@ -314,6 +314,7 @@ fun BrowserScreen(
     onEnqueueDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long) -> Unit)? = null,
     onClose: () -> Unit,
     onCloseTab: () -> Unit = onClose,
+    onBackAtWebStart: () -> Unit = onClose,
     modifier: Modifier = Modifier,
     onAddToBookmarks: (String, String) -> Unit = { _, _ -> },
     onAddToSpeedDial: (String, String) -> Unit = { _, _ -> },
@@ -627,10 +628,11 @@ fun BrowserScreen(
         lockAfterSuccess: Boolean
     ) {
         val wv = view ?: return
-        if (isWebViewDestroyed || targetTabId.isBlank() || pageError != null || !hasPageCommitted) return
+        if (isWebViewDestroyed || targetTabId.isBlank()) return
         if (currentCommittedTabId.get() != targetTabId) return
         val poolSession = pool.get(targetTabId) ?: return
         if (poolSession.isDestroyed || poolSession.webView !== wv) return
+        if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
         if (wv.scrollY > 4) return
 
         val resolvedUrl = rawUrl?.takeIf { it.isNotBlank() }
@@ -680,6 +682,29 @@ fun BrowserScreen(
                     poolSession.previewLockedForCurrentPage = true
                 }
             }
+        }
+    }
+
+    LaunchedEffect(capturePreviewSignal) {
+        if (!capturePreviewSignal) return@LaunchedEffect
+        val tabId = latestActiveTabId.ifBlank { "default-single-tab" }
+        val session = pool.get(tabId) ?: return@LaunchedEffect
+        if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
+        val progressPercent = (session.progress * 100f).toInt()
+        if (progressPercent !in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100) return@LaunchedEffect
+        val wv = session.webView
+        if (wv.scrollY > 4) return@LaunchedEffect
+        val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }
+            ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+        val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
+        if (pageKey.isBlank()) return@LaunchedEffect
+        if (session.previewCapturedPageKey != pageKey || !session.previewLockedForCurrentPage) {
+            captureTopPreviewForPage(
+                targetTabId = tabId,
+                view = wv,
+                rawUrl = resolvedUrl,
+                lockAfterSuccess = false
+            )
         }
     }
 
@@ -766,6 +791,7 @@ fun BrowserScreen(
                 previewCapturedPageKey = null
                 previewLockedForCurrentPage = false
                 pendingBackForwardPreviewUpdate = false
+                lastPreviewProgressCaptured = 0
                 previewCaptureGeneration++
             }
             targetView?.settings?.cacheMode = if (isIncognitoMode) {
@@ -869,7 +895,7 @@ fun BrowserScreen(
                     prepareSmartBackForward(wv, session, -1)
                     wv.goBack()
                 } else {
-                    onClose()
+                    onBackAtWebStart()
                 }
                 "forward" -> if (wv?.canGoForward() == true) {
                     prepareSmartBackForward(wv, session, +1)
@@ -912,6 +938,18 @@ fun BrowserScreen(
                 "media_toggle_play" -> {
                     wv?.evaluateJavascript(
                         "(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}})()",
+                        null
+                    )
+                }
+                "media_previous" -> {
+                    wv?.evaluateJavascript(
+                        "(function(){var btn=document.querySelector('.ytp-prev-button,button[aria-label*=\"Previous\" i],a[aria-label*=\"Previous\" i]');if(btn){btn.click();return;}var m=document.querySelector('video,audio');if(m){m.currentTime=Math.max(0,(m.currentTime||0)-10);}})()",
+                        null
+                    )
+                }
+                "media_next" -> {
+                    wv?.evaluateJavascript(
+                        "(function(){var btn=document.querySelector('.ytp-next-button,button[aria-label*=\"Next\" i],a[aria-label*=\"Next\" i]');if(btn){btn.click();return;}var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){m.currentTime=Math.min(m.duration,(m.currentTime||0)+10);}else if(m){m.currentTime=(m.currentTime||0)+10;}})()",
                         null
                     )
                 }
@@ -1015,7 +1053,7 @@ fun BrowserScreen(
                     wv.goBack()
                 }
             }
-            else -> onClose()
+            else -> onBackAtWebStart()
         }
     }
 
@@ -1562,63 +1600,47 @@ fun BrowserScreen(
                 }
             }
 
-            if (!effectiveFullscreen) {
-                val idleTrackColor = if (appTheme.isDark || appTheme.isAmoled) Color.Black else Color.White
-                val isBarLoading = isLoading && progress < 1f
-                if (isBarLoading) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
-                    val shimmerShift by infiniteTransition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1200, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart
-                        ),
-                        label = "google_glowbar_shift"
+            if (!effectiveFullscreen && isLoading && progress < 1f) {
+                val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
+                val shimmerShift by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1200, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "google_glowbar_shift"
+                )
+                val glowColors = remember {
+                    listOf(
+                        Color(0xFF4285F4), // Google Blue
+                        Color(0xFFEA4335), // Google Red
+                        Color(0xFFFBBC05), // Google Yellow
+                        Color(0xFF34A853), // Google Green
+                        Color(0xFF4285F4)  // Loop back to Blue
                     )
-                    val glowColors = remember {
-                        listOf(
-                            Color(0xFF4285F4), // Google Blue
-                            Color(0xFFEA4335), // Google Red
-                            Color(0xFFFBBC05), // Google Yellow
-                            Color(0xFF34A853), // Google Green
-                            Color(0xFF4285F4)  // Loop back to Blue
-                        )
-                    }
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .align(Alignment.TopCenter)
-                            .offset { IntOffset(0, webViewTopOffsetPx) }
-                            .zIndex(5f)
-                            .testTag("browser_loading_progress_bar")
-                    ) {
-                        drawRect(color = idleTrackColor)
-                        val filledWidth = size.width * progress.coerceIn(0.04f, 1f)
-                        val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
-                        val startX = (shimmerShift * spanWidth) - spanWidth
-                        val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            colors = glowColors,
-                            startX = startX,
-                            endX = startX + spanWidth,
-                            tileMode = androidx.compose.ui.graphics.TileMode.Repeated
-                        )
-                        drawRect(
-                            brush = brush,
-                            size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .align(Alignment.TopCenter)
-                            .offset { IntOffset(0, webViewTopOffsetPx) }
-                            .zIndex(5f)
-                            .background(idleTrackColor)
-                            .testTag("browser_loading_progress_bar")
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .align(Alignment.TopCenter)
+                        .offset { IntOffset(0, webViewTopOffsetPx) }
+                        .zIndex(5f)
+                        .testTag("browser_loading_progress_bar")
+                ) {
+                    val filledWidth = size.width * progress.coerceIn(0.04f, 1f)
+                    val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
+                    val startX = (shimmerShift * spanWidth) - spanWidth
+                    val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        colors = glowColors,
+                        startX = startX,
+                        endX = startX + spanWidth,
+                        tileMode = androidx.compose.ui.graphics.TileMode.Repeated
+                    )
+                    drawRect(
+                        brush = brush,
+                        size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
                     )
                 }
             }
@@ -2153,6 +2175,16 @@ fun BrowserScreen(
                                 if (scheme != "http" && scheme != "https") return super.shouldInterceptRequest(view, request)
 
                                 val host = reqUri.host?.lowercase()
+                                if (host != null && (host == "googlevideo.com" || host.endsWith(".googlevideo.com"))) {
+                                    val lowerReqUrl = reqUrl.lowercase()
+                                    if (!lowerReqUrl.contains("adformat=") &&
+                                        !lowerReqUrl.contains("&oad=") &&
+                                        !lowerReqUrl.contains("?oad=") &&
+                                        !lowerReqUrl.contains("/pagead/")
+                                    ) {
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+                                }
                                 val pageHost = pageHostHolder.get()
                                 val pageUrl = pageUrlHolder.get().orEmpty()
                                 val effectivePageUrl = ContentBlockerEngine.resolveEffectivePageUrl(pageUrl, request.requestHeaders)
@@ -2361,6 +2393,7 @@ fun BrowserScreen(
                                     (startedPageKey != session.previewCapturedPageKey || session.pendingBackForwardPreviewUpdate)
                                 ) {
                                     session.previewCaptureGeneration++
+                                    session.lastPreviewProgressCaptured = 0
                                     if (latestOnRestoreCachedTabPreview(tabKeyForClient, startedPageKey)) {
                                         session.previewCapturedPageKey = startedPageKey
                                         session.previewLockedForCurrentPage = true
@@ -2510,21 +2543,6 @@ fun BrowserScreen(
                                     session.previewLockedForCurrentPage = true
                                     session.pendingBackForwardPreviewUpdate = false
                                     session.previewCaptureGeneration++
-                                } else if (!session.previewLockedForCurrentPage || session.previewCapturedPageKey != commitPageKey) {
-                                    val gen = session.previewCaptureGeneration
-                                    view?.postDelayed({
-                                        if (!session.isDestroyed && !isWebViewDestroyed &&
-                                            session.previewCaptureGeneration == gen &&
-                                            view.scrollY <= 4
-                                        ) {
-                                            captureTopPreviewForPage(
-                                                targetTabId = tabKeyForClient,
-                                                view = view,
-                                                rawUrl = targetUrl,
-                                                lockAfterSuccess = false
-                                            )
-                                        }
-                                    }, 250L)
                                 }
                             }
 
@@ -2717,6 +2735,7 @@ fun BrowserScreen(
                                     injectLoginScriptsAndDetectAutofill(view, targetUrl)
                                 }
                                 val finishPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
+                                session.lastPreviewProgressCaptured = 100
                                 if ((session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != finishPageKey) &&
                                     finishPageKey.isNotBlank() &&
                                     latestOnRestoreCachedTabPreview(tabKeyForClient, finishPageKey)
@@ -3108,6 +3127,41 @@ fun BrowserScreen(
                                     if (newProgress == 100) {
                                         isLoading = false
                                         hasPageCommitted = true
+                                    }
+                                }
+                                if (newProgress in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100 &&
+                                    session.hasPageCommitted &&
+                                    session.pageError == null &&
+                                    view != null &&
+                                    view.scrollY <= 4 &&
+                                    SystemWebViewEngine.shouldCapturePreviewAtProgress(
+                                        progressPercent = newProgress,
+                                        lastCapturedProgress = session.lastPreviewProgressCaptured
+                                    )
+                                ) {
+                                    val progressUrl = view.url?.takeIf { it.isNotBlank() }
+                                        ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+                                    val progressPageKey = SystemWebViewEngine.normalizePreviewPageKey(progressUrl)
+                                    if (progressPageKey.isNotBlank() &&
+                                        (!session.previewLockedForCurrentPage ||
+                                            session.previewCapturedPageKey != progressPageKey ||
+                                            session.pendingBackForwardPreviewUpdate)
+                                    ) {
+                                        session.lastPreviewProgressCaptured = newProgress
+                                        val gen = session.previewCaptureGeneration
+                                        view.postDelayed({
+                                            if (!session.isDestroyed && !isWebViewDestroyed &&
+                                                session.previewCaptureGeneration == gen &&
+                                                view.scrollY <= 4
+                                            ) {
+                                                captureTopPreviewForPage(
+                                                    targetTabId = tabKeyForClient,
+                                                    view = view,
+                                                    rawUrl = progressUrl,
+                                                    lockAfterSuccess = false
+                                                )
+                                            }
+                                        }, 150L)
                                     }
                                 }
                             }

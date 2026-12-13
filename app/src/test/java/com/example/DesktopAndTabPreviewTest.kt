@@ -528,4 +528,28 @@ class DesktopAndTabPreviewTest {
         assertFalse(viewModel.restoreTabPreviewIfCached(tabId, "https://site-c.com"))
         assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
     }
+
+    @Test
+    fun `shouldCapturePreviewAtProgress only triggers between 90 and 100 percent`() {
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(89, 0))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(90, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(92, 90))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(95, 90))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 95))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 95))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
+    }
+
+    @Test
+    fun `blank bitmap detector rejects dark frame with only a thin top progress strip`() {
+        val hairlineFrame = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.rgb(18, 22, 26))
+            val c = android.graphics.Canvas(this)
+            val paint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(0, 168, 120) }
+            c.drawRect(0f, 0f, 200f, 4f, paint)
+        }
+        assertTrue(SystemWebViewEngine.isBitmapVisuallyBlank(hairlineFrame))
+    }
 }

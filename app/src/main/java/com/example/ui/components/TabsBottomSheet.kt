@@ -4,9 +4,11 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -106,6 +108,24 @@ internal enum class DragHoverZone {
     LEFT_15,
     CENTER_70,
     RIGHT_15
+}
+
+internal fun resolveDirectionalDragHoverZone(
+    relativePos: Float,
+    isHoveredOnLeft: Boolean,
+    isHoveredOnRight: Boolean,
+    allowCenterGrouping: Boolean
+): DragHoverZone? {
+    val pos = relativePos.coerceIn(0f, 1f)
+    return when {
+        pos < 0.15f -> if (isHoveredOnLeft) null else DragHoverZone.LEFT_15
+        pos > 0.85f -> if (isHoveredOnRight) null else DragHoverZone.RIGHT_15
+        allowCenterGrouping -> DragHoverZone.CENTER_70
+        isHoveredOnLeft -> DragHoverZone.LEFT_15
+        isHoveredOnRight -> DragHoverZone.RIGHT_15
+        pos < 0.5f -> DragHoverZone.LEFT_15
+        else -> DragHoverZone.RIGHT_15
+    }
 }
 
 @Composable
@@ -320,23 +340,32 @@ fun TabsBottomSheet(
             if (hovered != null) {
                 val hoveredKey = hovered.key as? String ?: return
                 val relativePos = ((draggedCenterX - hovered.offset) / hovered.size.toFloat()).coerceIn(0f, 1f)
-                hoverTargetKey = hoveredKey
-                hoverZone = when {
-                    relativePos < 0.15f -> DragHoverZone.LEFT_15
-                    relativePos > 0.85f -> DragHoverZone.RIGHT_15
-                    allowCenterGrouping -> DragHoverZone.CENTER_70
-                    relativePos < 0.5f -> DragHoverZone.LEFT_15
-                    else -> DragHoverZone.RIGHT_15
+                val nextZone = resolveDirectionalDragHoverZone(
+                    relativePos = relativePos,
+                    isHoveredOnLeft = hovered.offset < draggedInfo.offset,
+                    isHoveredOnRight = hovered.offset > draggedInfo.offset,
+                    allowCenterGrouping = allowCenterGrouping
+                )
+                if (nextZone != null) {
+                    hoverTargetKey = hoveredKey
+                    hoverZone = nextZone
+                } else {
+                    hoverTargetKey = null
+                    hoverZone = null
                 }
             } else {
                 val firstOther = otherItems.minByOrNull { it.offset }
                 val lastOther = otherItems.maxByOrNull { it.offset + it.size }
                 when {
-                    firstOther != null && draggedCenterX < firstOther.offset - halfGap -> {
+                    firstOther != null &&
+                        draggedCenterX < firstOther.offset - halfGap &&
+                        firstOther.offset >= draggedInfo.offset -> {
                         hoverTargetKey = firstOther.key as? String
                         hoverZone = DragHoverZone.LEFT_15
                     }
-                    lastOther != null && draggedCenterX > lastOther.offset + lastOther.size + halfGap -> {
+                    lastOther != null &&
+                        draggedCenterX > lastOther.offset + lastOther.size + halfGap &&
+                        lastOther.offset <= draggedInfo.offset -> {
                         hoverTargetKey = lastOther.key as? String
                         hoverZone = DragHoverZone.RIGHT_15
                     }
@@ -1640,10 +1669,16 @@ private fun TabPosterView(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val swipeOffsetY = remember { Animatable(0f) }
+    var activeSwipeY by remember { mutableFloatStateOf(0f) }
+    var isSwipingVertically by remember { mutableStateOf(false) }
     var isDismissed by remember { mutableStateOf(false) }
     var showPosterMenu by remember { mutableStateOf(false) }
+    val cardHeightPx = with(density) { cardHeight.toPx() }.coerceAtLeast(1f)
+    val dismissThresholdPx = (cardHeightPx * 0.16f).coerceIn(80f, 140f)
+    val dismissTargetPx = (cardHeightPx * 1.35f).coerceAtLeast(600f)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
@@ -1684,49 +1719,72 @@ private fun TabPosterView(
                     onDragCancel = { currentOnDragCancel() }
                 )
             }
-            .pointerInput(tab.id, isDragging) {
+            .pointerInput(tab.id, isDragging, dismissThresholdPx, dismissTargetPx) {
                 if (!isDragging) {
                     detectVerticalDragGestures(
+                        onDragStart = {
+                            isSwipingVertically = true
+                            activeSwipeY = swipeOffsetY.value
+                        },
                         onDragEnd = {
+                            val releaseY = activeSwipeY
+                            isSwipingVertically = false
                             coroutineScope.launch {
-                                if (swipeOffsetY.value < -80f) {
+                                swipeOffsetY.snapTo(releaseY)
+                                if (releaseY < -dismissThresholdPx) {
                                     if (!appTheme.isAnimationEnabled) {
-                                        swipeOffsetY.snapTo(-400f)
+                                        swipeOffsetY.snapTo(-dismissTargetPx)
                                     } else {
                                         swipeOffsetY.animateTo(
-                                            -400f,
-                                            appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
+                                            targetValue = -dismissTargetPx,
+                                            animationSpec = tween(
+                                                durationMillis = 190,
+                                                easing = FastOutLinearInEasing
+                                            )
                                         )
                                     }
                                     isDismissed = true
                                     onClose()
                                 } else {
+                                    activeSwipeY = 0f
                                     if (!appTheme.isAnimationEnabled) {
                                         swipeOffsetY.snapTo(0f)
                                     } else {
                                         swipeOffsetY.animateTo(
-                                            0f,
-                                            appTheme.motionSpec(baseMs = 150, dampingRatio = 0.62f, baseStiffness = 480f)
+                                            targetValue = 0f,
+                                            animationSpec = appTheme.motionSpec(
+                                                baseMs = 150,
+                                                dampingRatio = 0.72f,
+                                                baseStiffness = 500f
+                                            )
                                         )
                                     }
                                 }
                             }
                         },
                         onDragCancel = {
+                            val releaseY = activeSwipeY
+                            isSwipingVertically = false
+                            activeSwipeY = 0f
                             coroutineScope.launch {
+                                swipeOffsetY.snapTo(releaseY)
                                 if (!appTheme.isAnimationEnabled) {
                                     swipeOffsetY.snapTo(0f)
                                 } else {
                                     swipeOffsetY.animateTo(
-                                        0f,
-                                        appTheme.motionSpec(baseMs = 150, dampingRatio = 0.62f, baseStiffness = 480f)
+                                        targetValue = 0f,
+                                        animationSpec = appTheme.motionSpec(
+                                            baseMs = 150,
+                                            dampingRatio = 0.72f,
+                                            baseStiffness = 500f
+                                        )
                                     )
                                 }
                             }
                         },
                         onVerticalDrag = { _, dragAmount ->
-                            if (dragAmount < 0 || swipeOffsetY.value < 0) {
-                                coroutineScope.launch { swipeOffsetY.snapTo(swipeOffsetY.value + dragAmount) }
+                            if (dragAmount < 0f || activeSwipeY < 0f) {
+                                activeSwipeY = (activeSwipeY + dragAmount).coerceAtMost(0f)
                             }
                         }
                     )
@@ -1749,12 +1807,18 @@ private fun TabPosterView(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val currentSwipeY = if (isSwipingVertically) activeSwipeY else swipeOffsetY.value
+                    val swipeProgress = if (!isDragging) {
+                        ((-currentSwipeY) / dismissTargetPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
                     translationX = dragOffsetX
-                    translationY = if (isDragging) dragOffsetY else swipeOffsetY.value
+                    translationY = if (isDragging) dragOffsetY else currentSwipeY
                     val scale = if (isDragging) 1.06f else if (isGroupDropTarget) 0.96f else 1f
                     scaleX = scale
                     scaleY = scale
-                    alpha = if (isDragging) 0.94f else 1f
+                    alpha = if (isDragging) 0.94f else (1f - swipeProgress * 0.92f).coerceIn(0f, 1f)
                 }
         ) {
             Surface(

@@ -22,7 +22,9 @@ import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import com.example.R
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -1719,17 +1721,29 @@ class BrowserDownloadManager(
             0
         }
         val indeterminate = item.totalBytes <= 0L
-        val statusText = buildString {
-            if (!indeterminate) {
-                append("$percent% • ")
-                append("${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}")
-            } else {
-                append("Downloading • ${formatBytes(item.downloadedBytes)}")
-            }
-            if (item.speedBytesPerSec > 0L) {
-                append(" • ${formatSpeed(item.speedBytesPerSec)}")
-            }
+        val sizeText = if (!indeterminate) {
+            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
+        } else {
+            formatBytes(item.downloadedBytes)
         }
+        val etaSeconds = if (!indeterminate && item.speedBytesPerSec > 0L) {
+            (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBytesPerSec
+        } else {
+            0L
+        }
+        val etaText = if (etaSeconds > 0L) {
+            val hours = etaSeconds / 3600L
+            val minutes = (etaSeconds % 3600L) / 60L
+            val seconds = etaSeconds % 60L
+            when {
+                hours > 0L -> "${hours}h ${minutes}m"
+                minutes > 0L -> "${minutes}m ${seconds}s"
+                else -> "${seconds}s"
+            }
+        } else {
+            ""
+        }
+        val statusText = if (etaText.isNotEmpty()) "$sizeText • $etaText" else sizeText
 
         val pauseIntent = buildNotificationActionPendingIntent(
             context = appContext,
@@ -1744,6 +1758,12 @@ class BrowserDownloadManager(
             requestCode = progressNotificationId(item.id) xor 0x2222
         )
 
+        val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_download_progress).apply {
+            setTextViewText(R.id.dl_notif_filename, item.fileName)
+            setTextViewText(R.id.dl_notif_size, sizeText)
+            setTextViewText(R.id.dl_notif_eta, etaText)
+        }
+
         val notification = NotificationCompat.Builder(appContext, CHANNEL_PROGRESS_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(item.fileName)
@@ -1751,7 +1771,9 @@ class BrowserDownloadManager(
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(100, percent, indeterminate)
+            .setCustomContentView(remoteViews)
+            .setCustomBigContentView(remoteViews)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setContentIntent(buildOpenDownloadsPendingIntent(appContext, item.id.hashCode()))
             .addAction(android.R.drawable.ic_media_pause, "Pause", pauseIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
