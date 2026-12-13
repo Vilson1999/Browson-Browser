@@ -1,0 +1,310 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.ui.BrowserUiState
+import com.example.ui.SettingsMenuPage
+import com.example.ui.SettingsScreen
+import com.example.ui.ThemeMode
+import com.example.ui.theme.BrowsonTheme
+import com.example.webview.SmartCacheManager
+import com.example.webview.SmartCacheSlot
+import com.example.webview.SmartCacheStats
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class SmartCacheManagerTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        SmartCacheManager.clearAllSmartCache(context)
+    }
+
+    @After
+    fun tearDown() {
+        SmartCacheManager.clearAllSmartCache(context)
+    }
+
+    private fun saveFakeJsPage(
+        tabId: String,
+        url: String,
+        title: String,
+        scrollY: Int,
+        historyUrls: List<String>,
+        currentIndex: Int,
+        isIncognito: Boolean = false,
+        enabled: Boolean = true
+    ) {
+        val json = JSONObject()
+            .put("url", url)
+            .put("title", title)
+            .put("scrollY", scrollY)
+            .put("noStoreHint", true)
+            .put("html", "<html><head><title>$title</title></head><body><h1>$title</h1></body></html>")
+            .toString()
+        val quoted = JSONObject.quote(json)
+        SmartCacheManager.saveSnapshotFromJsResult(
+            context = context,
+            tabId = tabId,
+            jsResult = quoted,
+            historyUrls = historyUrls,
+            currentIndex = currentIndex,
+            isIncognito = isIncognito,
+            smartCacheEnabled = enabled
+        )
+    }
+
+    @Test
+    fun `rolling window caches Current plus 2 Previous and auto-prunes 3rd oldest page`() {
+        val tabId = "tab-rolling"
+        val p1 = "https://example.com/page1"
+        val p2 = "https://example.com/page2"
+        val p3 = "https://example.com/page3"
+        val p4 = "https://example.com/page4"
+
+        saveFakeJsPage(tabId, p1, "Page 1", 100, listOf(p1), 0)
+        saveFakeJsPage(tabId, p2, "Page 2", 200, listOf(p1, p2), 1)
+        saveFakeJsPage(tabId, p3, "Page 3", 300, listOf(p1, p2, p3), 2)
+
+        assertEquals(3, SmartCacheManager.getTabEntries(context, tabId).size)
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p1))
+
+        // Navigate to 4th page -> P1 is now outside [Current=P4, Prev1=P3, Prev2=P2] and must be pruned
+        saveFakeJsPage(tabId, p4, "Page 4", 400, listOf(p1, p2, p3, p4), 3)
+
+        val entriesAfterP4 = SmartCacheManager.getTabEntries(context, tabId)
+        assertEquals(3, entriesAfterP4.size)
+        assertNull("Oldest page beyond 2 previous must be cleaned", SmartCacheManager.getEntryForUrl(context, tabId, p1))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p2))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p3))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p4))
+    }
+
+    @Test
+    fun `back navigation keeps 1 forward page and prunes stale forward pages cleanly`() {
+        val tabId = "tab-bf"
+        val p1 = "https://news.example/1"
+        val p2 = "https://news.example/2"
+        val p3 = "https://news.example/3"
+        val p4 = "https://news.example/4"
+        val history = listOf(p1, p2, p3, p4)
+
+        saveFakeJsPage(tabId, p2, "Story 2", 180, history.take(2), 1)
+        saveFakeJsPage(tabId, p3, "Story 3", 420, history.take(3), 2)
+        saveFakeJsPage(tabId, p4, "Story 4", 50, history, 3)
+
+        // Go back once: current = P3 (idx 2) -> Forward1 = P4 must remain cached!
+        val backOnceWindow = SmartCacheManager.computeSmartWindow(history, 2)
+        assertEquals(SmartCacheSlot.FORWARD_1, backOnceWindow.slotFor(p4))
+        assertEquals(SmartCacheSlot.CURRENT, backOnceWindow.slotFor(p3))
+        assertEquals(SmartCacheSlot.PREVIOUS_1, backOnceWindow.slotFor(p2))
+        SmartCacheManager.pruneTabWindow(context, tabId, backOnceWindow)
+
+        val respP3 = SmartCacheManager.openCachedWebResourceResponse(context, tabId, p3)
+        val respP4 = SmartCacheManager.openCachedWebResourceResponse(context, tabId, p4)
+        assertNotNull(respP3)
+        assertEquals(200, respP3!!.statusCode)
+        assertTrue(respP3.data.bufferedReader().readText().contains("Story 3"))
+        assertNotNull("Forward1 page must be retained for forward nav without reload", respP4)
+        assertEquals(420, SmartCacheManager.getEntryForUrl(context, tabId, p3)?.scrollY)
+
+        // Go back a second time: current = P2 (idx 1) -> Forward1 becomes P3, so P4 is now pruned
+        val backTwiceWindow = SmartCacheManager.computeSmartWindow(history, 1)
+        assertEquals(SmartCacheSlot.FORWARD_1, backTwiceWindow.slotFor(p3))
+        assertNull(backTwiceWindow.slotFor(p4))
+        SmartCacheManager.pruneTabWindow(context, tabId, backTwiceWindow)
+
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p3))
+        assertNull("2nd forward page must be pruned", SmartCacheManager.getEntryForUrl(context, tabId, p4))
+    }
+
+    @Test
+    fun `navigating to a new branch drops previous forward cache immediately`() {
+        val tabId = "tab-branch"
+        val p1 = "https://shop.example/a"
+        val p2 = "https://shop.example/b"
+        val p3 = "https://shop.example/c"
+        val p4 = "https://shop.example/d"
+
+        saveFakeJsPage(tabId, p1, "A", 0, listOf(p1), 0)
+        saveFakeJsPage(tabId, p2, "B", 0, listOf(p1, p2), 1)
+        saveFakeJsPage(tabId, p3, "C", 0, listOf(p1, p2, p3), 2)
+
+        // User went back from P3 to P2, then opened P4 directly
+        saveFakeJsPage(tabId, p4, "D", 0, listOf(p1, p2, p4), 2)
+
+        assertNull(SmartCacheManager.getEntryForUrl(context, tabId, p3))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p1))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p2))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p4))
+    }
+
+    @Test
+    fun `incognito or disabled smart cache never stores snapshots`() {
+        val url = "https://private.example/secret"
+        saveFakeJsPage("incog-1", url, "Secret", 0, listOf(url), 0, isIncognito = true, enabled = true)
+        saveFakeJsPage("tab-off", url, "Off", 0, listOf(url), 0, isIncognito = false, enabled = false)
+
+        assertTrue(SmartCacheManager.getTabEntries(context, "incog-1").isEmpty())
+        assertTrue(SmartCacheManager.getTabEntries(context, "tab-off").isEmpty())
+    }
+
+    @Test
+    fun `cleanUnnecessaryCacheOnExit removes closed tabs and bloat while keeping logins offline pages and active window`() {
+        val activeTab = "tab-open-1"
+        val closedTab = "tab-closed-99"
+        val activeUrl = "https://docs.example/guide"
+        val closedUrl = "https://old.example/page"
+
+        saveFakeJsPage(activeTab, activeUrl, "Guide", 90, listOf(activeUrl), 0)
+        saveFakeJsPage(closedTab, closedUrl, "Old", 0, listOf(closedUrl), 0)
+
+        // Create unnecessary cache artifacts
+        val tempScreenshots = File(context.cacheDir, "screenshots").apply { mkdirs() }
+        val shotFile = File(tempScreenshots, "share_preview.png").apply { writeText("png-temp") }
+        val tmpCache = File(context.cacheDir, "stale_download.tmp").apply { writeText("stale") }
+        val webViewDataDir = File(context.dataDir, "app_webview/Default").apply { mkdirs() }
+        val gpuCacheFile = File(webViewDataDir, "GPUCache/shader.bin").apply {
+            parentFile?.mkdirs()
+            writeText("shader-blob")
+        }
+        val cookiesFile = File(webViewDataDir, "Cookies").apply { writeText("session=keep-me") }
+        val offlinePageFile = File(context.filesDir, "offline_pages/saved.mhtml").apply {
+            parentFile?.mkdirs()
+            writeText("saved-offline-page")
+        }
+
+        val statsBefore = SmartCacheManager.inspectStats(context, setOf(activeTab))
+        assertEquals(1, statsBefore.cachedTabsCount)
+        assertTrue(statsBefore.unnecessaryCacheBytes > 0L)
+
+        val report = SmartCacheManager.cleanUnnecessaryCacheOnExit(
+            context = context,
+            activeNormalTabIds = setOf(activeTab),
+            retainActiveSmartCache = true,
+            clearUnnecessarySystemCache = true
+        )
+
+        assertTrue(report.deletedFiles >= 4)
+        assertEquals(1, report.retainedPages)
+        assertNotNull("Active tab smart cache must survive exit", SmartCacheManager.getEntryForUrl(context, activeTab, activeUrl))
+        assertNull("Closed tab smart cache must be cleaned", SmartCacheManager.getEntryForUrl(context, closedTab, closedUrl))
+        assertFalse(shotFile.exists())
+        assertFalse(tmpCache.exists())
+        assertFalse(gpuCacheFile.exists())
+        assertTrue("Cookies / saved logins must NOT be deleted on exit", cookiesFile.exists())
+        assertTrue("Saved offline pages must NOT be deleted on exit", offlinePageFile.exists())
+
+        // Verify retainActiveSmartCache = false clears active smart cache as well (e.g. START_CLEAN_HOME)
+        SmartCacheManager.cleanUnnecessaryCacheOnExit(
+            context = context,
+            activeNormalTabIds = setOf(activeTab),
+            retainActiveSmartCache = false,
+            clearUnnecessarySystemCache = true
+        )
+        assertNull(SmartCacheManager.getEntryForUrl(context, activeTab, activeUrl))
+    }
+
+    @Test
+    fun `privacy settings exposes Smart Cache Builder and Cleaner controls`() {
+        var smartToggleValue: Boolean? = null
+        var exitCleanValue: Boolean? = null
+        var cleanNowClicks = 0
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = BrowserUiState(
+                        smartCacheEnabled = true,
+                        clearUnnecessaryCacheOnExit = true,
+                        smartCacheStats = SmartCacheStats(
+                            cachedTabsCount = 2,
+                            cachedPagesCount = 5,
+                            smartCacheBytes = 42_000L,
+                            unnecessaryCacheBytes = 128_000L
+                        )
+                    ),
+                    initialSubPage = SettingsMenuPage.PRIVACY_SECURITY,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onSelectDualColor = { _, _ -> },
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {},
+                    onToggleSmartCache = { smartToggleValue = it },
+                    onToggleClearUnnecessaryCacheOnExit = { exitCleanValue = it },
+                    onCleanUnnecessaryCacheNow = { cleanNowClicks++ }
+                )
+            }
+        }
+
+        val listNode = composeRule.onNodeWithTag("settings_subpage_list")
+        listNode.performScrollToNode(hasTestTag("toggle_smart_cache"))
+        composeRule.onNodeWithTag("toggle_smart_cache").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("toggle_clear_cache_on_exit"))
+        composeRule.onNodeWithTag("toggle_clear_cache_on_exit").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("smart_cache_stats_text"))
+        composeRule.onNodeWithTag("smart_cache_stats_text").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("clean_unnecessary_cache_now_btn"))
+        composeRule.onNodeWithTag("clean_unnecessary_cache_now_btn").assertIsDisplayed().performClick()
+
+        assertEquals(false, smartToggleValue)
+        assertEquals(false, exitCleanValue)
+        assertEquals(1, cleanNowClicks)
+    }
+}

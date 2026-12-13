@@ -37,6 +37,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.WebViewStartUpResult
+import com.example.blocker.BlockDecision
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.YouTubeAdBlocker
 import com.example.network.WebViewAdBlocker
@@ -179,12 +180,31 @@ class TabWebViewSession(
     @Volatile var isFrozen: Boolean = false,
     @Volatile var wasStoppedBeforeCommit: Boolean = false,
     var lastTouchedAtMs: Long = System.currentTimeMillis(),
-    var siteThemeColorArgb: Int? = null
+    var siteThemeColorArgb: Int? = null,
+    var blockedSecurityTarget: Pair<String, BlockDecision>? = null,
+    @Volatile var pendingBackForwardNav: Boolean = false,
+    @Volatile var pendingBackForwardTargetKey: String? = null,
+    @Volatile var pendingBackForwardScrollY: Int = 0,
+    @Volatile var forceSmartCacheServeOnce: Boolean = false
 ) {
-    fun markBackForwardNavigationPending() {
+    fun markBackForwardNavigationPending(
+        targetUrlKey: String? = null,
+        savedScrollY: Int = 0
+    ) {
         pendingBackForwardPreviewUpdate = true
+        pendingBackForwardNav = true
+        pendingBackForwardTargetKey = targetUrlKey
+        pendingBackForwardScrollY = savedScrollY.coerceAtLeast(0)
+        forceSmartCacheServeOnce = false
         previewLockedForCurrentPage = false
         previewCaptureGeneration++
+    }
+
+    fun clearBackForwardPending() {
+        pendingBackForwardNav = false
+        pendingBackForwardTargetKey = null
+        pendingBackForwardScrollY = 0
+        forceSmartCacheServeOnce = false
     }
 }
 
@@ -471,6 +491,9 @@ object SystemWebViewEngine {
     private val lastYouTubeDnsWarmupMs = AtomicLong(0L)
     private val activeServiceWorkerPageUrl = AtomicReference("")
     private val serviceWorkerHookInstalled = AtomicBoolean(false)
+    private val webViewStartUpInProgress = AtomicBoolean(false)
+    @Volatile
+    private var pendingPersistentCookiesAccept: Boolean? = null
     private val documentStartScriptWebViews = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     )
@@ -602,19 +625,41 @@ object SystemWebViewEngine {
             supportsRenderProcessClient = supportsRender
         )
 
+        if (webViewStartUpInProgress.get() || _engineInfo.value.isWarmedUp) {
+            return
+        }
+
+        // Remove empty 0-byte seed files left behind by interrupted emulator/WebView writes
+        runCatching {
+            val webViewDataDir = File(appContext.dataDir, "app_webview")
+            if (webViewDataDir.isDirectory) {
+                listOf("variations_seed", "variations_seed_new").forEach { name ->
+                    val seedFile = File(webViewDataDir, name)
+                    if (seedFile.isFile && seedFile.length() == 0L) {
+                        seedFile.delete()
+                    }
+                }
+            }
+        }
+
+        webViewStartUpInProgress.set(true)
         runCatching {
             val config = WebViewStartUpConfig.Builder(backgroundIoExecutor).build()
             WebViewCompat.startUpWebView(
                 appContext,
                 config,
                 WebViewCompat.WebViewStartUpCallback { _ ->
+                    webViewStartUpInProgress.set(false)
                     _engineInfo.value = _engineInfo.value.copy(isWarmedUp = true)
                     installServiceWorkerBlocker()
+                    ensurePersistentCookiesEnabled(pendingPersistentCookiesAccept ?: true)
                 }
             )
         }.onFailure {
+            webViewStartUpInProgress.set(false)
             Log.d(TAG, "startUpWebView not supported on host runtime: ${it.message}")
             installServiceWorkerBlocker()
+            ensurePersistentCookiesEnabled(pendingPersistentCookiesAccept ?: true)
         }
     }
 
@@ -1390,6 +1435,10 @@ object SystemWebViewEngine {
     }
 
     fun ensurePersistentCookiesEnabled(acceptCookies: Boolean = true) {
+        pendingPersistentCookiesAccept = acceptCookies
+        if (webViewStartUpInProgress.get()) {
+            return
+        }
         runCatching {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(acceptCookies)

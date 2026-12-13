@@ -390,6 +390,139 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun `pauseOrResumeById pauses mid-stream without failing or reverting to running and resumes to completion`(): Unit = runBlocking {
+        val payload = ByteArray(128 * 1024) { (it % 239).toByte() }
+        val splitPoint = 32 * 1024
+        val serverSocket = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val firstChunkSentLatch = java.util.concurrent.CountDownLatch(1)
+        val allowRemainingServer = java.util.concurrent.atomic.AtomicBoolean(false)
+        val requestCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val resumeRangeObserved = java.util.concurrent.atomic.AtomicLong(-1L)
+
+        val serverThread = thread(start = true) {
+            while (!serverSocket.isClosed) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true) {
+                    runCatching {
+                        client.use { sock ->
+                            val reader = sock.getInputStream().bufferedReader()
+                            var rangeStart = 0L
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.startsWith("Range:", ignoreCase = true)) {
+                                    val value = line.substringAfter("bytes=", "").substringBefore('-').trim().toLongOrNull()
+                                    if (value != null) rangeStart = value
+                                }
+                                if (line.isEmpty()) break
+                            }
+                            val reqIdx = requestCount.incrementAndGet()
+                            val out = sock.getOutputStream()
+                            if (rangeStart > 0L) {
+                                resumeRangeObserved.set(rangeStart)
+                                val start = rangeStart.toInt().coerceIn(0, payload.size)
+                                val remaining = payload.size - start
+                                val header = (
+                                    "HTTP/1.1 206 Partial Content\r\n" +
+                                        "Content-Type: application/octet-stream\r\n" +
+                                        "Content-Range: bytes $start-${payload.size - 1}/${payload.size}\r\n" +
+                                        "Content-Length: $remaining\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray(Charsets.US_ASCII)
+                                out.write(header)
+                                out.write(payload, start, remaining)
+                                out.flush()
+                            } else {
+                                val header = (
+                                    "HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: application/octet-stream\r\n" +
+                                        "Content-Disposition: attachment; filename=\"pause-resume.bin\"\r\n" +
+                                        "Content-Length: ${payload.size}\r\n" +
+                                        "Accept-Ranges: bytes\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray(Charsets.US_ASCII)
+                                out.write(header)
+                                out.write(payload, 0, splitPoint)
+                                out.flush()
+                                if (reqIdx == 1) {
+                                    firstChunkSentLatch.countDown()
+                                    while (!allowRemainingServer.get() && !serverSocket.isClosed) {
+                                        Thread.sleep(25L)
+                                    }
+                                    if (allowRemainingServer.get()) {
+                                        out.write(payload, splitPoint, payload.size - splitPoint)
+                                        out.flush()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/pause-resume.bin",
+                contentDisposition = "attachment; filename=\"pause-resume.bin\"",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong()
+            )
+
+            assertTrue(firstChunkSentLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.RUNNING
+                }
+            }
+            kotlinx.coroutines.delay(350L)
+
+            // Pause immediately while the socket is open and stalled
+            manager.pauseOrResumeById(queued.id)
+
+            val paused = withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    val item = list.firstOrNull { it.id == queued.id }
+                    item?.status == DownloadStatus.PAUSED && !item.isDownloading
+                }.first { it.id == queued.id }
+            }
+            assertEquals(DownloadStatus.PAUSED, paused.status)
+            assertFalse(paused.isDownloading)
+            assertEquals(0L, paused.speedBytesPerSec)
+
+            // Wait briefly and verify no zombie progress ticks revert PAUSED back to RUNNING or FAILED
+            kotlinx.coroutines.delay(450L)
+            val stillPaused = repository.getById(queued.id)!!
+            assertEquals(DownloadStatus.PAUSED, stillPaused.status)
+            assertFalse(stillPaused.isDownloading)
+
+            // Now resume and allow remaining bytes
+            allowRemainingServer.set(true)
+            manager.pauseOrResumeById(queued.id)
+
+            val completed = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    val st = list.firstOrNull { it.id == queued.id }?.status
+                    st == DownloadStatus.COMPLETED || st == DownloadStatus.FAILED
+                }.first { it.id == queued.id }
+            }
+
+            assertEquals("Expected completed but got ${completed.status} (${completed.errorReason})", DownloadStatus.COMPLETED, completed.status)
+            assertFalse(completed.isDownloading)
+            assertTrue("Expected HTTP Range resume > 0, got ${resumeRangeObserved.get()}", resumeRangeObserved.get() > 0L)
+            val savedBytes = readDownloadedBytes(completed)
+            assertNotNull(savedBytes)
+            assertTrue(payload.contentEquals(savedBytes))
+            cleanupDownloadedItem(completed)
+        } finally {
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

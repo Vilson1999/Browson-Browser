@@ -72,6 +72,8 @@ object BrowserPreferencesStore {
     private const val KEY_SMART_TAB_CONTROL_ENABLED = "smart_tab_control_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_ENABLED = "running_tab_limit_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_COUNT = "running_tab_limit_count"
+    private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
+    private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -269,7 +271,17 @@ object BrowserPreferencesStore {
                 p,
                 KEY_RUNNING_TAB_LIMIT_COUNT,
                 current.runningTabLimitCount
-            ).coerceIn(1, 20)
+            ).coerceIn(1, 20),
+            smartCacheEnabled = safeBoolean(
+                p,
+                KEY_SMART_CACHE_ENABLED,
+                current.smartCacheEnabled
+            ),
+            clearUnnecessaryCacheOnExit = safeBoolean(
+                p,
+                KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT,
+                current.clearUnnecessaryCacheOnExit
+            )
         )
     }
 
@@ -365,6 +377,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SMART_TAB_CONTROL_ENABLED, state.smartTabControlEnabled)
             putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, state.runningTabLimitEnabled)
             putInt(KEY_RUNNING_TAB_LIMIT_COUNT, state.runningTabLimitCount.coerceIn(1, 20))
+            putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
+            putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
             if (sync) commit() else apply()
         }
     }

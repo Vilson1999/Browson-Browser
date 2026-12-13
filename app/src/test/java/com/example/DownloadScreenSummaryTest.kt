@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -64,7 +67,7 @@ class DownloadScreenSummaryTest {
         composeRule.onNodeWithContentDescription("Download speed").assertIsDisplayed()
         composeRule.onNodeWithText("0 KB/s").assertIsDisplayed()
 
-        // Columns arranged horizontally left-to-right on a single row
+        // Columns arranged horizontally left-to-right on a single row with equal gaps
         val countBounds = composeRule.onNodeWithTag("download_summary_count").fetchSemanticsNode().boundsInRoot
         val timeBounds = composeRule.onNodeWithTag("download_summary_remaining_time").fetchSemanticsNode().boundsInRoot
         val sizeBounds = composeRule.onNodeWithTag("download_summary_size").fetchSemanticsNode().boundsInRoot
@@ -73,6 +76,12 @@ class DownloadScreenSummaryTest {
         assertTrue(countBounds.left < sizeBounds.left)
         assertTrue(sizeBounds.left < timeBounds.left)
         assertTrue(timeBounds.left < speedBounds.left)
+
+        val gap1 = sizeBounds.left - countBounds.right
+        val gap2 = timeBounds.left - sizeBounds.right
+        val gap3 = speedBounds.left - timeBounds.right
+        assertTrue("Expected equal gaps, got gap1=$gap1 gap2=$gap2 gap3=$gap3", kotlin.math.abs(gap1 - gap2) <= 2f)
+        assertTrue("Expected equal gaps, got gap1=$gap1 gap2=$gap2 gap3=$gap3", kotlin.math.abs(gap2 - gap3) <= 2f)
     }
 
     @Test
@@ -133,7 +142,9 @@ class DownloadScreenSummaryTest {
 
         // 1 queued/running out of 3 total -> "1/3", remaining 8MB @ 512KB/s = 16s, "2.0 MB/10.0 MB", "512 KB/s"
         composeRule.onNodeWithText("1/3").assertIsDisplayed()
-        composeRule.onNodeWithText("16s").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("16s") and hasAnyAncestor(hasTestTag("download_summary_remaining_time"))
+        ).assertIsDisplayed()
         composeRule.onNodeWithText("2.0 MB/10.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText("512 KB/s").assertIsDisplayed()
 
@@ -171,8 +182,61 @@ class DownloadScreenSummaryTest {
         items = items + newQueued
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1/4").assertIsDisplayed()
-        composeRule.onNodeWithText("3s").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("3s") and hasAnyAncestor(hasTestTag("download_summary_remaining_time"))
+        ).assertIsDisplayed()
         composeRule.onNodeWithText("1.0 MB/4.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText("1.0 MB/s").assertIsDisplayed()
+    }
+
+    @Test
+    fun `download item card omits percentage and speed below bar and keeps action buttons close on right`() {
+        val active = DownloadItem(
+            id = "dl-card-ui",
+            fileName = "episode.mkv",
+            url = "https://example.com/episode.mkv",
+            totalBytes = 10L * 1024L * 1024L,
+            downloadedBytes = 2L * 1024L * 1024L,
+            speedBytesPerSec = 512L * 1024L,
+            isDownloading = true,
+            extension = "mkv",
+            timestamp = 100L,
+            status = DownloadStatus.RUNNING
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                DownloadScreen(
+                    downloadItems = listOf(active),
+                    onPauseOrResume = {},
+                    onDeleteDownload = {},
+                    onPauseAll = {},
+                    onResumeAll = {},
+                    onClearCompleted = {},
+                    onOpenSettings = {},
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No percentage or speed inside the card footer below the progress bar
+        composeRule.onNodeWithText("20%", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("512 KB/s •", substring = true).assertDoesNotExist()
+
+        // Summary pill appears above the file-type filter row, which appears above the download card
+        val summaryBounds = composeRule.onNodeWithTag("downloads_summary_card").fetchSemanticsNode().boundsInRoot
+        val categoryRowBounds = composeRule.onNodeWithTag("downloads_category_filters").fetchSemanticsNode().boundsInRoot
+        val cardBounds = composeRule.onNodeWithTag("download_card_dl-card-ui").fetchSemanticsNode().boundsInRoot
+        assertTrue(summaryBounds.bottom <= categoryRowBounds.top)
+        assertTrue(categoryRowBounds.bottom <= cardBounds.top)
+
+        // Play/pause and 3-dot menu buttons sit tightly together near the right edge of the card
+        val pauseBounds = composeRule.onNodeWithTag("download_pause_resume_dl-card-ui").fetchSemanticsNode().boundsInRoot
+        val menuBounds = composeRule.onNodeWithTag("download_item_menu_dl-card-ui").fetchSemanticsNode().boundsInRoot
+
+        assertTrue(pauseBounds.right <= menuBounds.left + 1f)
+        assertTrue(menuBounds.left - pauseBounds.right <= 8f)
+        assertTrue(cardBounds.right - menuBounds.right < 30f)
     }
 }

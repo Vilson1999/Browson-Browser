@@ -145,7 +145,6 @@ class MainActivity : FragmentActivity() {
         ContentBlockerEngine.init(applicationContext)
         CustomDnsStore.init(applicationContext)
         SearchSettingsStore.init(applicationContext)
-        SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
         viewModel.attachPersistence(applicationContext)
         viewModel.loadPersistedDnsSettings()
         viewModel.loadPersistedSearchSettings()
@@ -738,6 +737,7 @@ class MainActivity : FragmentActivity() {
                                             )
                                         },
                                         onClose = { viewModel.goHome() },
+                                        onCloseTab = { viewModel.closeTab(uiState.activeTabId) },
                                         onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                                         onAddToSpeedDial = { title, url ->
                                              viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
@@ -778,7 +778,8 @@ class MainActivity : FragmentActivity() {
                                         onVideoPlaybackChanged = { viewModel.setPlayingWebVideo(it) },
                                         onQrScanClick = { showQrScanner = true },
                                         externalAppLinkMode = uiState.externalAppLinkMode,
-                                        pullToRefreshEnabled = uiState.pullToRefreshEnabled
+                                        pullToRefreshEnabled = uiState.pullToRefreshEnabled,
+                                        smartCacheEnabled = uiState.smartCacheEnabled
                                     )
                                 } else {
                                     HomeScreen(
@@ -1037,7 +1038,7 @@ class MainActivity : FragmentActivity() {
                                 onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                 onCloseApp = {
                                     viewModel.closeMenuSheet()
-                                    viewModel.saveAllStateOnExit(sync = true)
+                                    viewModel.cleanupCacheOnExit(sync = true)
                                     tabWebViewPool.destroyAll()
                                     runCatching { CookieManager.getInstance().flush() }
                                     finishAndRemoveTask()
@@ -1183,7 +1184,11 @@ class MainActivity : FragmentActivity() {
                                     "Reset download folder to ${DownloadFolderPreset.DOWNLOADS.label}",
                                     Toast.LENGTH_SHORT
                                 ).show()
-                            }
+                            },
+                            onToggleSmartCache = { viewModel.setSmartCacheEnabled(it) },
+                            onToggleClearUnnecessaryCacheOnExit = { viewModel.setClearUnnecessaryCacheOnExit(it) },
+                            onCleanUnnecessaryCacheNow = { viewModel.cleanUnnecessaryCacheNow() },
+                            onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() }
                         )
 
                         uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
@@ -1400,12 +1405,16 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        viewModel.saveAllStateOnExit(sync = true)
+        if (isFinishing) {
+            viewModel.cleanupCacheOnExit(sync = true)
+        } else {
+            viewModel.saveAllStateOnExit(sync = true)
+        }
         SystemWebViewEngine.flushCookies()
     }
 
     override fun onDestroy() {
-        viewModel.saveAllStateOnExit(sync = true)
+        viewModel.cleanupCacheOnExit(sync = true)
         SystemWebViewEngine.flushCookies()
         tabWebViewPool.destroyAll()
         super.onDestroy()

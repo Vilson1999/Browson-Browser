@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -173,38 +174,42 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_webpage_zoom").assertIsDisplayed()
 
-        // Numeric zoom badges, +/- buttons, and percentage chips must not exist
-        composeRule.onNodeWithTag("settings_web_zoom_value").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_text_zoom_value").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_zoom_in_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_zoom_out_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_text_zoom_in_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_text_zoom_out_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_zoom_chip_70").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_zoom_chip_150").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_text_zoom_chip_70").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_text_zoom_chip_150").assertDoesNotExist()
-        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
+        // Both bars display 70% on left and 150% on right below the bar, plus active percent above toggle
+        composeRule.onNodeWithTag("settings_zoom_min_label").assertIsDisplayed().assertTextEquals("70%")
+        composeRule.onNodeWithTag("settings_zoom_max_label").assertIsDisplayed().assertTextEquals("150%")
+        composeRule.onNodeWithTag("settings_zoom_percent_label").assertIsDisplayed().assertTextEquals("100%")
 
-        // Webpage zoom slider adjusts zoom cleanly
+        // Webpage zoom slider adjusts zoom and updates percent badge above toggle (90%, 110%, etc.)
         composeRule.onNodeWithTag("settings_zoom_slider")
             .assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(135f) }
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(90f) }
         composeRule.waitForIdle()
-        assertEquals(135, currentZoom)
+        assertEquals(90, currentZoom)
+        composeRule.onNodeWithTag("settings_zoom_percent_label").assertIsDisplayed().assertTextEquals("90%")
+
+        composeRule.onNodeWithTag("settings_zoom_slider")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(110f) }
+        composeRule.waitForIdle()
+        assertEquals(110, currentZoom)
+        composeRule.onNodeWithTag("settings_zoom_percent_label").assertIsDisplayed().assertTextEquals("110%")
 
         composeRule.onNodeWithTag("settings_zoom_reset_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(100, currentZoom)
+        composeRule.onNodeWithTag("settings_zoom_percent_label").assertIsDisplayed().assertTextEquals("100%")
 
-        // Text-only scaling slider adjusts text zoom cleanly without numbers
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_slider"))
+        // Text-only scaling slider adjusts text zoom cleanly with 70%/150% bounds and active percent above toggle
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_text_zoom_max_label"))
+        composeRule.onNodeWithTag("settings_text_zoom_min_label").assertIsDisplayed().assertTextEquals("70%")
+        composeRule.onNodeWithTag("settings_text_zoom_max_label").assertIsDisplayed().assertTextEquals("150%")
+        composeRule.onNodeWithTag("settings_text_zoom_percent_label").assertIsDisplayed().assertTextEquals("100%")
+
         composeRule.onNodeWithTag("settings_text_zoom_slider")
             .assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
         composeRule.waitForIdle()
         assertEquals(120, currentTextZoom)
-        composeRule.onNodeWithText("120%", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_text_zoom_percent_label").assertIsDisplayed().assertTextEquals("120%")
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_pinch_to_zoom"))
         composeRule.onNodeWithTag("toggle_pinch_to_zoom").performScrollTo().performClick()

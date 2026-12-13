@@ -1,7 +1,14 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.SafeBrowsingResponse
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,8 +21,10 @@ import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.BrowserPreferencesStore
 import com.example.model.PendingDownloadRequest
+import com.example.network.DnsProvider
 import com.example.security.AppSecurityGuard
 import com.example.security.DownloadRiskLevel
+import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsScreen
@@ -23,6 +32,7 @@ import com.example.ui.ThemeMode
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.theme.BrowsonTheme
 import org.junit.After
+import org.robolectric.Shadows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -240,5 +250,150 @@ class AppSecurityGuardTest {
 
         val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
         assertFalse(restored.appSecurityEnabled)
+    }
+
+    private fun findWebView(view: View?): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findWebView(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun fakeMainRequest(url: String): WebResourceRequest {
+        val uri = Uri.parse(url)
+        return object : WebResourceRequest {
+            override fun getUrl(): Uri = uri
+            override fun isForMainFrame(): Boolean = true
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = false
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+        }
+    }
+
+    @Test
+    fun `blocked privacy website shows warning on webpage with Close and Open Anyway buttons and closes tab`() {
+        var closeTabCalled = false
+        var closeHomeCalled = false
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://phishing.example.invalid/login",
+                    navigationTriggerId = 1L,
+                    dnsProvider = DnsProvider.SYSTEM,
+                    adBlockEnabled = true,
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = { closeHomeCalled = true },
+                    onCloseTab = { closeTabCalled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("security_blocked_overlay").assertIsDisplayed()
+        composeRule.onNodeWithText("Privacy & Security Warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("security_close_tab_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithTag("security_proceed_anyway_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("Open Anyway").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("security_close_tab_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(closeTabCalled)
+        assertFalse(closeHomeCalled)
+        composeRule.onNodeWithTag("security_blocked_overlay").assertDoesNotExist()
+    }
+
+    @Test
+    fun `tapping Open Anyway allows blocked privacy host for session and opens website`() {
+        ContentBlockerEngine.resetToDefaults()
+        var rootView: View? = null
+
+        composeRule.setContent {
+            rootView = LocalView.current
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://phishing.example.invalid/login",
+                    navigationTriggerId = 2L,
+                    dnsProvider = DnsProvider.SYSTEM,
+                    adBlockEnabled = true,
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val webView = findWebView(rootView)
+        assertNotNull(webView)
+        val shadowWebView = Shadows.shadowOf(webView!!)
+        assertNull("Blocked website should not load before user clicks Open Anyway", shadowWebView.lastLoadedUrl)
+
+        composeRule.onNodeWithTag("security_blocked_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("security_proceed_anyway_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("security_blocked_overlay").assertDoesNotExist()
+        assertTrue(ContentBlockerEngine.isUnsafeHostAllowedForSession("phishing.example.invalid"))
+        assertNull(
+            ContentBlockerEngine.shouldBlockNavigation(
+                "https://phishing.example.invalid/login",
+                "https://news.example.com"
+            )
+        )
+        assertEquals("https://phishing.example.invalid/login", shadowWebView.lastLoadedUrl)
+    }
+
+    @Test
+    fun `safe browsing hit shows webpage privacy warning and Close or Open Anyway works`() {
+        var rootView: View? = null
+        var backToSafetyCalled = false
+
+        composeRule.setContent {
+            rootView = LocalView.current
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://example.com",
+                    navigationTriggerId = 3L,
+                    dnsProvider = DnsProvider.SYSTEM,
+                    adBlockEnabled = true,
+                    safeBrowsingEnabled = true,
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val webView = findWebView(rootView)!!
+        val client = Shadows.shadowOf(webView).webViewClient
+        val callback = object : SafeBrowsingResponse() {
+            override fun showInterstitial(allowReporting: Boolean) {}
+            override fun proceed(report: Boolean) {}
+            override fun backToSafety(report: Boolean) {
+                backToSafetyCalled = true
+            }
+        }
+
+        composeRule.runOnUiThread {
+            client.onSafeBrowsingHit(webView, fakeMainRequest("https://unsafe-privacy.example/page"), 1, callback)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(backToSafetyCalled)
+        composeRule.onNodeWithTag("security_blocked_overlay").assertIsDisplayed()
+        composeRule.onNodeWithText("Privacy & Security Warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("security_close_tab_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("security_proceed_anyway_btn").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("security_proceed_anyway_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(ContentBlockerEngine.isUnsafeHostAllowedForSession("unsafe-privacy.example"))
+        assertEquals("https://unsafe-privacy.example/page", Shadows.shadowOf(webView).lastLoadedUrl)
     }
 }

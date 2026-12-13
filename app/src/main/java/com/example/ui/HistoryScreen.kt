@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -71,7 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -91,7 +89,6 @@ import com.example.ui.components.SquareIconButton
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.bouncyCombinedClickable
 import com.example.ui.components.bouncyScale
-import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
@@ -258,34 +255,6 @@ fun HistoryScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Recent Activity", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelectionMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .bouncyClickable {
-                                isSelectionMode = !isSelectionMode
-                                if (!isSelectionMode) selectedIds.clear()
-                            }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isSelectionMode) "Done" else "Select", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
             if (filteredItems.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -317,13 +286,13 @@ fun HistoryScreen(
                 val grouped = remember(filteredItems) { filteredItems.groupBy { getHistoryTimeGroup(it.timestamp) } }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("history_list"),
-                    contentPadding = PaddingValues(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 8.dp + navBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 8.dp + navBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     grouped.forEach { (timeGroup, itemsInGroup) ->
                         item(key = "header_${timeGroup.name}") {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -504,23 +473,30 @@ private fun HistoryItemRow(
 ) {
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
-    val domain = remember(item.url) { extractDomain(item.url) }
     val formattedTime = remember(item.timestamp) { formatHistoryTime(item.timestamp) }
+    val hasDistinctTitle = remember(item.title, item.url) {
+        item.title.isNotBlank() && !item.title.equals(item.url, ignoreCase = true)
+    }
     var showRowMenu by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .bouncyCombinedClickable(pressedScale = 0.96f, onClick = onClick, onLongClick = onLongClick)
+            .clip(RoundedCornerShape(12.dp))
+            .bouncyCombinedClickable(pressedScale = 0.97f, onClick = onClick, onLongClick = onLongClick)
             .testTag("history_item_${item.id}"),
         color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) appTheme.primary else appTheme.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (isSelectionMode) {
                 Checkbox(
                     checked = isSelected,
@@ -530,71 +506,157 @@ private fun HistoryItemRow(
                 )
             } else {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(9.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.size(44.dp)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         FaviconImage(
                             url = faviconForUrl(item.url),
-                            contentDescription = "${item.title} icon",
-                            fallbackText = item.title.ifBlank { domain },
+                            contentDescription = "${item.title.ifBlank { item.url }} icon",
+                            fallbackText = item.title.ifBlank { item.url },
                             fallbackColor = MaterialTheme.colorScheme.primaryContainer,
                             fallbackContentColor = MaterialTheme.colorScheme.primary,
-                            iconSize = 24.dp,
-                            fallbackCornerRadius = 6.dp
+                            iconSize = 18.dp,
+                            fallbackCornerRadius = 5.dp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
             }
 
-            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                Text(item.title.ifBlank { item.url }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) {
-                        Text(domain, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp, horizontal = 2.dp)) {
+                if (hasDistinctTitle) {
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.url,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("history_item_url_${item.id}")
+                        )
+                        Text(
+                            text = " • $formattedTime",
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                    Text(formattedTime, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(
+                        text = item.url,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("history_item_url_${item.id}")
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = formattedTime,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
             if (!isSelectionMode) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SquareIconButton(Icons.Filled.Share, "Share", onShareClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f), iconTint = MaterialTheme.colorScheme.primary)
-                    SquareIconButton(Icons.Filled.BookmarkAdd, "Bookmark", onBookmarkClick, size = 32.dp, iconSize = 16.dp, bgColor = Color(0xFFD1FAE5), iconTint = Color(0xFF059669))
-                    SquareIconButton(Icons.Filled.DeleteOutline, "Delete", onDeleteClick, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f), iconTint = MaterialTheme.colorScheme.error)
-                    Box {
-                        SquareIconButton(Icons.Filled.MoreVert, "History item options", { showRowMenu = true }, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f), iconTint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.history_copy_link)) },
-                                leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
-                                onClick = {
-                                    showRowMenu = false
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
-                                    Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.history_add_speed_dial)) },
-                                leadingIcon = { Icon(Icons.Filled.Speed, null, Modifier.size(18.dp)) },
-                                onClick = { showRowMenu = false; onSpeedDialClick() }
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.history_share)) },
-                                leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
-                                onClick = { showRowMenu = false; onShareClick() }
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.history_add_bookmark)) },
-                                leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null, Modifier.size(18.dp)) },
-                                onClick = { showRowMenu = false; onBookmarkClick() }
-                            )
+                Box {
+                    BouncyIconButton(
+                        onClick = { showRowMenu = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("history_item_menu_${item.id}")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "History item options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
+                    }
+                    DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                        BouncyDropdownMenuItem(
+                            text = { Text(stringResource(R.string.history_copy_link)) },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                showRowMenu = false
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
+                                Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("history_menu_copy_${item.id}")
+                        )
+                        BouncyDropdownMenuItem(
+                            text = { Text(stringResource(R.string.history_add_speed_dial)) },
+                            leadingIcon = { Icon(Icons.Filled.Speed, null, Modifier.size(18.dp)) },
+                            onClick = { showRowMenu = false; onSpeedDialClick() },
+                            modifier = Modifier.testTag("history_menu_speed_dial_${item.id}")
+                        )
+                        BouncyDropdownMenuItem(
+                            text = { Text(stringResource(R.string.history_share)) },
+                            leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                            onClick = { showRowMenu = false; onShareClick() },
+                            modifier = Modifier.testTag("history_menu_share_${item.id}")
+                        )
+                        BouncyDropdownMenuItem(
+                            text = { Text(stringResource(R.string.history_add_bookmark)) },
+                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null, Modifier.size(18.dp)) },
+                            onClick = { showRowMenu = false; onBookmarkClick() },
+                            modifier = Modifier.testTag("history_menu_bookmark_${item.id}")
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        BouncyDropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.action_delete),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showRowMenu = false
+                                onDeleteClick()
+                            },
+                            modifier = Modifier.testTag("history_menu_delete_${item.id}")
+                        )
                     }
                 }
             }

@@ -54,7 +54,9 @@ data class BackupPayload(
     val swipeToolbarToSwitchTabsEnabled: Boolean = true,
     val smartTabControlEnabled: Boolean = true,
     val runningTabLimitEnabled: Boolean = false,
-    val runningTabLimitCount: Int = 3
+    val runningTabLimitCount: Int = 3,
+    val smartCacheEnabled: Boolean = true,
+    val clearUnnecessaryCacheOnExit: Boolean = true
 )
 
 data class BackupRestoreSummary(
@@ -189,6 +191,8 @@ object BackupRestoreManager {
             put("smartTabControlEnabled", uiState.smartTabControlEnabled)
             put("runningTabLimitEnabled", uiState.runningTabLimitEnabled)
             put("runningTabLimitCount", uiState.runningTabLimitCount.coerceIn(1, 20))
+            put("smartCacheEnabled", uiState.smartCacheEnabled)
+            put("clearUnnecessaryCacheOnExit", uiState.clearUnnecessaryCacheOnExit)
         })
 
         return root.toString(2)
@@ -360,7 +364,9 @@ object BackupRestoreManager {
             swipeToolbarToSwitchTabsEnabled = s.optBoolean("swipeToolbarToSwitchTabsEnabled", true),
             smartTabControlEnabled = s.optBoolean("smartTabControlEnabled", true),
             runningTabLimitEnabled = s.optBoolean("runningTabLimitEnabled", false),
-            runningTabLimitCount = s.optInt("runningTabLimitCount", 3).coerceIn(1, 20)
+            runningTabLimitCount = s.optInt("runningTabLimitCount", 3).coerceIn(1, 20),
+            smartCacheEnabled = s.optBoolean("smartCacheEnabled", true),
+            clearUnnecessaryCacheOnExit = s.optBoolean("clearUnnecessaryCacheOnExit", true)
         )
     }
 

@@ -7,6 +7,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +29,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -38,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -127,8 +132,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -143,7 +150,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -297,7 +306,11 @@ fun SettingsScreen(
     onImportEncryptedLoginsWithPassphrase: ((String) -> Unit)? = null,
     onSelectDownloadPresetLocation: (DownloadFolderPreset) -> Unit = {},
     onChooseCustomDownloadFolder: () -> Unit = {},
-    onResetDefaultDownloadFolder: () -> Unit = {}
+    onResetDefaultDownloadFolder: () -> Unit = {},
+    onToggleSmartCache: (Boolean) -> Unit = {},
+    onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit = {},
+    onCleanUnnecessaryCacheNow: () -> Unit = {},
+    onRefreshSmartCacheStats: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -1424,6 +1437,82 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            item {
+                                LaunchedEffect(targetPage) {
+                                    onRefreshSmartCacheStats()
+                                }
+                                val stats = uiState.smartCacheStats
+                                fun formatCacheSize(bytes: Long): String {
+                                    val b = bytes.coerceAtLeast(0L)
+                                    return when {
+                                        b >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
+                                        b >= 1024L -> "${b / 1024L} KB"
+                                        else -> "$b B"
+                                    }
+                                }
+                                SettingsOptionCard(
+                                    title = stringResource(R.string.smart_cache_section_title),
+                                    icon = Icons.Filled.Bolt,
+                                    iconTint = Color(0xFF0D9488)
+                                ) {
+                                    SettingsIconToggleRow(
+                                        title = stringResource(R.string.smart_cache_enabled_title),
+                                        subtitle = stringResource(R.string.smart_cache_enabled_desc),
+                                        checked = uiState.smartCacheEnabled,
+                                        onCheckedChange = onToggleSmartCache,
+                                        icon = Icons.Filled.Speed,
+                                        iconTint = Color(0xFF0D9488),
+                                        modifier = Modifier.testTag("toggle_smart_cache")
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    SettingsIconToggleRow(
+                                        title = stringResource(R.string.smart_cache_exit_clean_title),
+                                        subtitle = stringResource(R.string.smart_cache_exit_clean_desc),
+                                        checked = uiState.clearUnnecessaryCacheOnExit,
+                                        onCheckedChange = onToggleClearUnnecessaryCacheOnExit,
+                                        icon = Icons.Filled.DeleteSweep,
+                                        iconTint = Color(0xFF2563EB),
+                                        modifier = Modifier.testTag("toggle_clear_cache_on_exit")
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "Smart Window: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appTheme.onSurface,
+                                        modifier = Modifier.testTag("smart_cache_stats_text")
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Unnecessary cache detected: ${formatCacheSize(stats.unnecessaryCacheBytes)}",
+                                        fontSize = 11.5.sp,
+                                        color = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("unnecessary_cache_stats_text")
+                                    )
+                                    uiState.lastCacheCleanupMessage?.let { cleanupMsg ->
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = cleanupMsg,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = appTheme.primary,
+                                            modifier = Modifier.testTag("smart_cache_cleanup_status")
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    BouncyOutlinedButton(
+                                        onClick = { onCleanUnnecessaryCacheNow() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("clean_unnecessary_cache_now_btn")
+                                    ) {
+                                        Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(stringResource(R.string.smart_cache_clean_now), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
 
                         SettingsMenuPage.SAVED_LOGINS -> {
@@ -1554,22 +1643,14 @@ fun SettingsScreen(
                                 ) {
                                     Text("Default Page Zoom", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    Slider(
-                                        value = ((uiState.webZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
-                                        onValueChange = { raw ->
-                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
-                                            onWebZoomChange(snapped)
-                                        },
-                                        valueRange = 70f..150f,
-                                        steps = 15,
-                                        modifier = Modifier.fillMaxWidth().testTag("settings_zoom_slider"),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = appTheme.primary,
-                                            activeTrackColor = appTheme.primary,
-                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f),
-                                            activeTickColor = Color.White.copy(alpha = 0.85f),
-                                            inactiveTickColor = appTheme.primary.copy(alpha = 0.6f)
-                                        )
+                                    ZoomPercentSliderControl(
+                                        percent = uiState.webZoomPercent,
+                                        onPercentChange = onWebZoomChange,
+                                        sliderTag = "settings_zoom_slider",
+                                        percentBadgeTag = "settings_zoom_percent_label",
+                                        minLabelTag = "settings_zoom_min_label",
+                                        maxLabelTag = "settings_zoom_max_label",
+                                        accentColor = appTheme.primary
                                     )
                                     if (uiState.webZoomPercent != 100) {
                                         Spacer(modifier = Modifier.height(8.dp))
@@ -1647,23 +1728,15 @@ fun SettingsScreen(
                                     iconTint = Color(0xFFF59E0B)
                                 ) {
                                     Text("Text Font Size", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Slider(
-                                        value = ((uiState.textZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
-                                        onValueChange = { raw ->
-                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
-                                            onTextZoomChange(snapped)
-                                        },
-                                        valueRange = 70f..150f,
-                                        steps = 15,
-                                        modifier = Modifier.fillMaxWidth().testTag("settings_text_zoom_slider"),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = appTheme.primary,
-                                            activeTrackColor = appTheme.primary,
-                                            inactiveTrackColor = appTheme.primary.copy(alpha = 0.2f),
-                                            activeTickColor = Color.White.copy(alpha = 0.85f),
-                                            inactiveTickColor = appTheme.primary.copy(alpha = 0.6f)
-                                        )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    ZoomPercentSliderControl(
+                                        percent = uiState.textZoomPercent,
+                                        onPercentChange = onTextZoomChange,
+                                        sliderTag = "settings_text_zoom_slider",
+                                        percentBadgeTag = "settings_text_zoom_percent_label",
+                                        minLabelTag = "settings_text_zoom_min_label",
+                                        maxLabelTag = "settings_text_zoom_max_label",
+                                        accentColor = appTheme.primary
                                     )
                                     if (uiState.textZoomPercent != 100) {
                                         Spacer(modifier = Modifier.height(8.dp))
@@ -2051,6 +2124,105 @@ private fun ReorderableToolGrid(
                 }
                 repeat((3 - rowIds.size).coerceAtLeast(0)) { Spacer(modifier = Modifier.weight(1f)) }
             }
+        }
+    }
+}
+
+@Composable
+private fun ZoomPercentSliderControl(
+    percent: Int,
+    onPercentChange: (Int) -> Unit,
+    sliderTag: String,
+    percentBadgeTag: String,
+    minLabelTag: String,
+    maxLabelTag: String,
+    accentColor: Color
+) {
+    val appTheme = LocalAppTheme.current
+    val snapped = ((percent / 5f).roundToInt() * 5).coerceIn(70, 150)
+    val fraction = ((snapped - 70) / 80f).coerceIn(0f, 1f)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val containerWidthPx = constraints.maxWidth
+            var badgeWidthPx by remember {
+                mutableIntStateOf(with(density) { 46.dp.toPx().roundToInt() })
+            }
+            val thumbInsetPx = with(density) { 10.dp.toPx() }
+            val usableWidthPx = (containerWidthPx - 2f * thumbInsetPx).coerceAtLeast(0f)
+            val thumbCenterXPx = thumbInsetPx + usableWidthPx * fraction
+            val targetOffsetX = (thumbCenterXPx - badgeWidthPx / 2f)
+                .coerceIn(0f, (containerWidthPx - badgeWidthPx).toFloat().coerceAtLeast(0f))
+                .roundToInt()
+            val animatedOffsetX by animateIntAsState(
+                targetValue = targetOffsetX,
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMedium,
+                    dampingRatio = Spring.DampingRatioNoBouncy
+                ),
+                label = "${sliderTag}_badge_offset"
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accentColor.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .offset { IntOffset(animatedOffsetX, 0) }
+                    .onSizeChanged { badgeWidthPx = it.width }
+                    .semantics(mergeDescendants = true) {}
+                    .testTag(percentBadgeTag)
+            ) {
+                Text(
+                    text = "$snapped%",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Slider(
+            value = snapped.toFloat(),
+            onValueChange = { raw ->
+                val updated = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
+                onPercentChange(updated)
+            },
+            valueRange = 70f..150f,
+            steps = 15,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(sliderTag),
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = accentColor.copy(alpha = 0.2f),
+                activeTickColor = Color.White.copy(alpha = 0.85f),
+                inactiveTickColor = accentColor.copy(alpha = 0.6f)
+            )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "70%",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.testTag(minLabelTag)
+            )
+            Text(
+                text = "150%",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.testTag(maxLabelTag)
+            )
         }
     }
 }

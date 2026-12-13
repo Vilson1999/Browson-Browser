@@ -858,8 +858,8 @@ object ContentBlockerEngine {
             <style>body{font-family:sans-serif;background:#1a1114;color:#f8e8ea;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0;padding:24px;}
             .card{max-width:420px;background:#2a171c;border:1px solid #dc2626;border-radius:16px;padding:24px;text-align:center;}
             h2{color:#f87171;margin:0 0 8px;}p{font-size:14px;line-height:1.5;color:#e5d0d4;}</style></head>
-            <body><div class="card"><h2>Blocked Unsafe Site</h2>
-            <p>Browson Security blocked <strong>$safeHost</strong> because it matched a Malware &amp; Phishing rule ($safeRule).</p>
+            <body><div class="card"><h2>Privacy &amp; Security Warning</h2>
+            <p>Browson blocked <strong>$safeHost</strong> because of a privacy or security issue ($safeRule).</p>
             </div></body></html>
         """.trimIndent()
         return WebResourceResponse(
@@ -1091,7 +1091,7 @@ object ContentBlockerEngine {
         }
 
         // 2. Pop-ups filter main-frame / redirect protection
-        if (current.popupBlockerEnabled && isThirdParty) {
+        if (current.popupBlockerEnabled && isThirdParty && !isUnsafeHostAllowedForSession(reqHost)) {
             snap.popupBucket.matches(
                 requestHost = reqHost,
                 requestUrlLower = lowerUrl,
@@ -1112,7 +1112,7 @@ object ContentBlockerEngine {
         }
 
         // 3. Ad-click & tracker redirect main-frame protection (3rd-party click redirects only)
-        if (current.adBlockerEnabled && isThirdParty) {
+        if (current.adBlockerEnabled && isThirdParty && !isUnsafeHostAllowedForSession(reqHost)) {
             snap.adsBucket.matches(
                 requestHost = reqHost,
                 requestUrlLower = lowerUrl,

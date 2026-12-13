@@ -7,9 +7,11 @@ import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.TestWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -339,5 +341,49 @@ class FullBrowserCapabilityTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Page could not be loaded").assertIsDisplayed()
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        assertEquals(View.INVISIBLE, webView.visibility)
+    }
+
+    @Test
+    fun `offline or unreachable page hides raw webview error and shows clean error screen`() {
+        var rootView: View? = null
+
+        composeRule.setContent {
+            rootView = LocalView.current
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://unreachable.example.test/",
+                    navigationTriggerId = 10L,
+                    dnsProvider = DnsProvider.SYSTEM,
+                    adBlockEnabled = true,
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val webView = findWebView(rootView)!!
+        val client = Shadows.shadowOf(webView).webViewClient
+        assertEquals(View.VISIBLE, webView.visibility)
+
+        val offlineError = TestWebResourceError(
+            WebViewClient.ERROR_CONNECT,
+            "net::ERR_INTERNET_DISCONNECTED"
+        )
+        composeRule.runOnUiThread {
+            client.onReceivedError(webView, fakeRequest("https://unreachable.example.test/", isMainFrame = true), offlineError)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(View.INVISIBLE, webView.visibility)
+        composeRule.onNodeWithTag("page_error_overlay").assertIsDisplayed()
+        composeRule.onNodeWithText("Page could not be loaded").assertIsDisplayed()
+        composeRule.onNodeWithText("No internet connection. Turn on mobile data or Wi-Fi and try again.").assertIsDisplayed()
+
+        // Ensure Retry clears error and makes WebView visible again
+        composeRule.onNodeWithTag("page_error_retry_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(View.VISIBLE, webView.visibility)
     }
 }

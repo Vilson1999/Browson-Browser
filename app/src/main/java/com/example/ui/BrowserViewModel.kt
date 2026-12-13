@@ -191,7 +191,11 @@ data class BrowserUiState(
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
     val recentTabOrder: List<String> = listOf("tab-1"),
-    val frozenTabIds: Set<String> = emptySet()
+    val frozenTabIds: Set<String> = emptySet(),
+    val smartCacheEnabled: Boolean = true,
+    val clearUnnecessaryCacheOnExit: Boolean = true,
+    val smartCacheStats: com.example.webview.SmartCacheStats = com.example.webview.SmartCacheStats(),
+    val lastCacheCleanupMessage: String? = null
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -637,6 +641,12 @@ class BrowserViewModel(
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
             recomputeTabPolicy(updated)
+        }
+        appContextRef?.let { ctx ->
+            val currentTabId = _uiState.value.activeTabId
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.webview.SmartCacheManager.removeTabCache(ctx, currentTabId)
+            }
         }
         persistNormalTabs()
     }
@@ -1334,19 +1344,22 @@ class BrowserViewModel(
     }
 
     fun pauseOrResumeDownload(id: String) {
-        val target = _uiState.value.downloadItems.firstOrNull { it.id == id } ?: return
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id }
         val mgr = downloadManager
         if (mgr != null) {
-            viewModelScope.launch(Dispatchers.IO) { mgr.pauseOrResume(target) }
+            viewModelScope.launch(Dispatchers.IO) { mgr.pauseOrResumeById(id, target) }
             return
         }
+        if (target == null) return
         var updatedItem: DownloadItem? = null
         _uiState.update { state ->
             state.copy(downloadItems = state.downloadItems.map {
                 if (it.id == id) {
+                    val isCurrentlyActive = it.isDownloading || it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
                     val next = it.copy(
-                        isDownloading = !it.isDownloading,
-                        status = if (!it.isDownloading) DownloadStatus.RUNNING else DownloadStatus.PAUSED
+                        isDownloading = !isCurrentlyActive,
+                        speedBytesPerSec = if (isCurrentlyActive) 0L else it.speedBytesPerSec,
+                        status = if (isCurrentlyActive) DownloadStatus.PAUSED else DownloadStatus.RUNNING
                     )
                     updatedItem = next
                     next
@@ -1377,8 +1390,8 @@ class BrowserViewModel(
         val updated = mutableListOf<DownloadItem>()
         _uiState.update { state ->
             val list = state.downloadItems.map {
-                if (it.isDownloading) {
-                    it.copy(isDownloading = false, status = DownloadStatus.PAUSED).also { u -> updated.add(u) }
+                if (!it.isCompleted && (it.isDownloading || it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED)) {
+                    it.copy(isDownloading = false, speedBytesPerSec = 0L, status = DownloadStatus.PAUSED).also { u -> updated.add(u) }
                 } else it
             }
             state.copy(downloadItems = list)
@@ -1397,7 +1410,7 @@ class BrowserViewModel(
         val updated = mutableListOf<DownloadItem>()
         _uiState.update { state ->
             val list = state.downloadItems.map {
-                if (it.downloadedBytes < it.totalBytes && !it.isDownloading) {
+                if (!it.isCompleted && !it.isDownloading && (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED)) {
                     it.copy(isDownloading = true, status = DownloadStatus.RUNNING).also { u -> updated.add(u) }
                 } else it
             }
@@ -1960,6 +1973,11 @@ class BrowserViewModel(
             }
             recomputeTabPolicy(updated, bumpedTabId = updated.activeTabId)
         }
+        appContextRef?.let { ctx ->
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.webview.SmartCacheManager.removeTabCache(ctx, tabId)
+            }
+        }
         persistNormalTabs()
     }
 
@@ -2459,6 +2477,115 @@ class BrowserViewModel(
         }
     }
 
+    fun setSmartCacheEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                smartCacheEnabled = enabled,
+                lastCacheCleanupMessage = null
+            )
+        }
+        if (!enabled) {
+            appContextRef?.let { ctx ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                    refreshSmartCacheStatsInternal(ctx)
+                }
+            }
+        } else {
+            refreshSmartCacheStats()
+        }
+        persistSettings()
+    }
+
+    fun setClearUnnecessaryCacheOnExit(enabled: Boolean) {
+        _uiState.update { it.copy(clearUnnecessaryCacheOnExit = enabled) }
+        persistSettings()
+    }
+
+    fun refreshSmartCacheStats() {
+        val ctx = appContextRef ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshSmartCacheStatsInternal(ctx)
+        }
+    }
+
+    private fun activeNormalWebTabIds(state: BrowserUiState = _uiState.value): Set<String> =
+        state.tabs
+            .asSequence()
+            .filter { !it.isHome && !it.isIncognito && it.url.isNotBlank() }
+            .map { it.id }
+            .toSet()
+
+    private fun refreshSmartCacheStatsInternal(ctx: Context) {
+        val stats = com.example.webview.SmartCacheManager.inspectStats(
+            context = ctx,
+            activeNormalTabIds = activeNormalWebTabIds()
+        )
+        _uiState.update { it.copy(smartCacheStats = stats) }
+    }
+
+    fun cleanUnnecessaryCacheNow() {
+        val ctx = appContextRef ?: return
+        val state = _uiState.value
+        val activeIds = activeNormalWebTabIds(state)
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = com.example.webview.SmartCacheManager.cleanUnnecessaryCacheOnExit(
+                context = ctx,
+                activeNormalTabIds = activeIds,
+                retainActiveSmartCache = state.smartCacheEnabled,
+                clearUnnecessarySystemCache = true
+            )
+            val stats = com.example.webview.SmartCacheManager.inspectStats(ctx, activeIds)
+            val freedLabel = formatSmartBytes(report.freedBytes)
+            val msg = if (report.deletedFiles > 0) {
+                "Cleaned ${report.deletedFiles} cached files ($freedLabel) • Kept ${report.retainedPages} smart pages"
+            } else {
+                "Cache already clean • Keeping ${report.retainedPages} smart pages"
+            }
+            _uiState.update {
+                it.copy(
+                    smartCacheStats = stats,
+                    lastCacheCleanupMessage = msg
+                )
+            }
+        }
+    }
+
+    fun cleanupCacheOnExit(sync: Boolean = true) {
+        saveAllStateOnExit(sync = sync)
+        val ctx = appContextRef ?: return
+        val state = _uiState.value
+        if (!state.clearUnnecessaryCacheOnExit && state.smartCacheEnabled) return
+        val activeIds = activeNormalWebTabIds(state)
+        val retainSmart = state.smartCacheEnabled &&
+            state.sessionRestoreMode != SessionRestoreMode.START_CLEAN_HOME
+        val action = {
+            runCatching {
+                com.example.webview.SmartCacheManager.cleanUnnecessaryCacheOnExit(
+                    context = ctx,
+                    activeNormalTabIds = activeIds,
+                    retainActiveSmartCache = retainSmart,
+                    clearUnnecessarySystemCache = state.clearUnnecessaryCacheOnExit
+                )
+            }
+            Unit
+        }
+        if (sync) {
+            action()
+        } else {
+            viewModelScope.launch(Dispatchers.IO) { action() }
+        }
+    }
+
+    private fun formatSmartBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L)
+        return when {
+            b >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
+            b >= 1024L -> "${b / 1024L} KB"
+            else -> "$b B"
+        }
+    }
+
     fun toggleFullscreen() {
         _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
         persistSettings()
@@ -2612,6 +2739,12 @@ class BrowserViewModel(
             )
         }
         persistSettings()
+        appContextRef?.let { ctx ->
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                refreshSmartCacheStatsInternal(ctx)
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             historyRepository?.clearAll()
         }
@@ -2711,7 +2844,10 @@ class BrowserViewModel(
                 swipeToolbarToSwitchTabsEnabled = true,
                 smartTabControlEnabled = true,
                 runningTabLimitEnabled = false,
-                runningTabLimitCount = 3
+                runningTabLimitCount = 3,
+                smartCacheEnabled = true,
+                clearUnnecessaryCacheOnExit = true,
+                lastCacheCleanupMessage = null
             ).let { resetState ->
                 recomputeTabPolicy(resetState, bumpedTabId = resetState.activeTabId)
             }
@@ -3018,6 +3154,14 @@ class BrowserViewModel(
             }
             recomputeTabPolicy(updated, bumpedTabId = target.id)
         }
+        appContextRef?.let { ctx ->
+            val closedIds = _uiState.value.closedTabsHistory.map { it.tab.id }.toSet()
+            viewModelScope.launch(Dispatchers.IO) {
+                closedIds.forEach { closedId ->
+                    com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                }
+            }
+        }
         persistNormalTabs()
     }
 
@@ -3189,7 +3333,9 @@ class BrowserViewModel(
                 swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled,
                 smartTabControlEnabled = payload.smartTabControlEnabled,
                 runningTabLimitEnabled = payload.runningTabLimitEnabled,
-                runningTabLimitCount = payload.runningTabLimitCount.coerceIn(1, 20)
+                runningTabLimitCount = payload.runningTabLimitCount.coerceIn(1, 20),
+                smartCacheEnabled = payload.smartCacheEnabled,
+                clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit
             ).let { imported ->
                 recomputeTabPolicy(imported, bumpedTabId = imported.activeTabId)
             }

@@ -167,4 +167,13 @@
     <string name="popup_blocked_label">Popup blocked</string>
     <string name="popup_blocked_open">Open</string>
     <string name="popup_blocked_dismiss">Dismiss popup notice</string>
+    <string name="privacy_warning_title">Privacy &amp; Security Warning</string>
+    <string name="privacy_warning_close">Close</string>
+    <string name="privacy_warning_open_anyway">Open Anyway</string>
+    <string name="smart_cache_section_title">Smart Cache Builder &amp; Cleaner</string>
+    <string name="smart_cache_enabled_title">Smart Page Cache (Back &amp; Forward)</string>
+    <string name="smart_cache_enabled_desc">Caches Current, 2 Previous, and 1 Forward webpage for instant no-reload navigation</string>
+    <string name="smart_cache_exit_clean_title">Clear Unnecessary Cache on Exit</string>
+    <string name="smart_cache_exit_clean_desc">Cleans closed tabs, temp screenshots, and shader cache on exit while keeping logins</string>
+    <string name="smart_cache_clean_now">Clean Unnecessary Cache Now</string>
 </resources>

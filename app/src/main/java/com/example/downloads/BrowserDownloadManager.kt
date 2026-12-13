@@ -37,13 +37,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -59,6 +64,8 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class BrowserDownloadManager(
     private val context: Context,
@@ -71,11 +78,27 @@ class BrowserDownloadManager(
 
     private data class SpeedSample(val bytes: Long, val timestampMs: Long, val speedBytesPerSec: Long)
     private data class DownloadDestination(val directoryType: String? = null, val treeUri: String? = null)
+    private class ActiveDownloadHandle(
+        val id: String,
+        val token: String = UUID.randomUUID().toString(),
+        val cancelledByControl: AtomicBoolean = AtomicBoolean(false),
+        val activeCall: AtomicReference<Call?> = AtomicReference(null),
+        val activeResponse: AtomicReference<Response?> = AtomicReference(null)
+    ) {
+        @Volatile
+        var job: Job? = null
+    }
+
     private val speedTracker = ConcurrentHashMap<String, SpeedSample>()
     private val destinationsById = ConcurrentHashMap<String, DownloadDestination>()
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeHandles = ConcurrentHashMap<String, ActiveDownloadHandle>()
+    private val controlMutexes = ConcurrentHashMap<String, Mutex>()
+    private val progressMutexes = ConcurrentHashMap<String, Mutex>()
     private val jobLock = Any()
-    private val userTouchedIds = HashSet<String>()
+    private val userTouchedIds = ConcurrentHashMap.newKeySet<String>()
+
+    private fun controlMutexFor(id: String): Mutex = controlMutexes.getOrPut(id) { Mutex() }
+    private fun progressMutexFor(id: String): Mutex = progressMutexes.getOrPut(id) { Mutex() }
 
     @Volatile
     var wifiOnlyDownloads: Boolean = false
@@ -93,13 +116,48 @@ class BrowserDownloadManager(
         if (activeManagerRef?.get() === this) {
             activeManagerRef = null
         }
-        synchronized(jobLock) {
-            activeJobs.values.forEach { it.cancel() }
-            activeJobs.clear()
+        val handlesToCancel = synchronized(jobLock) {
             userTouchedIds.clear()
+            activeHandles.values.toList().also { activeHandles.clear() }
         }
+        handlesToCancel.forEach { abortHandleAsync(it) }
         speedTracker.clear()
         scope.cancel()
+    }
+
+    private fun abortHandleAsync(handle: ActiveDownloadHandle) {
+        handle.cancelledByControl.set(true)
+        runCatching { handle.activeCall.getAndSet(null)?.cancel() }
+        runCatching { handle.activeResponse.getAndSet(null)?.close() }
+        runCatching { handle.job?.cancel() }
+    }
+
+    private suspend fun stopActiveHandle(id: String, awaitCompletionMs: Long = 500L) {
+        val handle = synchronized(jobLock) { activeHandles.remove(id) } ?: return
+        handle.cancelledByControl.set(true)
+        runCatching { handle.activeCall.getAndSet(null)?.cancel() }
+        runCatching { handle.activeResponse.getAndSet(null)?.close() }
+        val activeJob = handle.job
+        activeJob?.cancel()
+        if (awaitCompletionMs > 0L && activeJob != null && currentCoroutineContext()[Job] !== activeJob) {
+            withTimeoutOrNull(awaitCompletionMs) { activeJob.join() }
+        }
+    }
+
+    private fun isHandleStillValid(handle: ActiveDownloadHandle): Boolean {
+        return !handle.cancelledByControl.get() && activeHandles[handle.id] === handle
+    }
+
+    private suspend inline fun runIfHandleActive(
+        handle: ActiveDownloadHandle,
+        crossinline block: suspend () -> Unit
+    ): Boolean {
+        if (!isHandleStillValid(handle)) return false
+        return progressMutexFor(handle.id).withLock {
+            if (!isHandleStillValid(handle)) return@withLock false
+            block()
+            true
+        }
     }
 
     private fun resumeTrackingIfNeeded() {
@@ -107,7 +165,7 @@ class BrowserDownloadManager(
             val active = runCatching { repository.getActiveOnce() }.getOrDefault(emptyList())
             for (item in active) {
                 val alreadyManaged = synchronized(jobLock) {
-                    item.id in userTouchedIds || activeJobs.containsKey(item.id)
+                    item.id in userTouchedIds || activeHandles.containsKey(item.id)
                 }
                 if (alreadyManaged) continue
 
@@ -127,7 +185,7 @@ class BrowserDownloadManager(
                     )
                 } else {
                     val stillUnmanaged = synchronized(jobLock) {
-                        item.id !in userTouchedIds && !activeJobs.containsKey(item.id)
+                        item.id !in userTouchedIds && !activeHandles.containsKey(item.id)
                     }
                     if (!stillUnmanaged) continue
                     repository.updateProgress(
@@ -260,29 +318,33 @@ class BrowserDownloadManager(
         referer: String?,
         onlyIfNotUserTouched: Boolean = false
     ) {
+        val handleToAbort: ActiveDownloadHandle?
+        val newHandle = ActiveDownloadHandle(id = item.id)
+        val job: Job
         synchronized(jobLock) {
             if (onlyIfNotUserTouched) {
-                if (item.id in userTouchedIds || activeJobs.containsKey(item.id)) return
+                if (item.id in userTouchedIds || activeHandles.containsKey(item.id)) return
             } else {
                 userTouchedIds.add(item.id)
-                activeJobs.remove(item.id)?.cancel()
             }
-            lateinit var job: Job
+            handleToAbort = activeHandles.put(item.id, newHandle)
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    executeHttpDownload(item, userAgent, contentDisposition, referer)
+                    executeHttpDownload(newHandle, item, userAgent, contentDisposition, referer)
                 } finally {
                     synchronized(jobLock) {
-                        activeJobs.remove(item.id, job)
+                        activeHandles.remove(item.id, newHandle)
                     }
                 }
             }
-            activeJobs[item.id] = job
-            job.start()
+            newHandle.job = job
         }
+        handleToAbort?.let { abortHandleAsync(it) }
+        job.start()
     }
 
     private suspend fun executeHttpDownload(
+        handle: ActiveDownloadHandle,
         initialItem: DownloadItem,
         userAgent: String,
         contentDisposition: String?,
@@ -294,6 +356,7 @@ class BrowserDownloadManager(
 
         if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
             currentCoroutineContext().ensureActive()
+            if (!isHandleStillValid(handle)) return
             val waiting = currentItem.copy(
                 isDownloading = true,
                 status = DownloadStatus.QUEUED,
@@ -301,14 +364,18 @@ class BrowserDownloadManager(
                 errorReason = "Waiting for Wi-Fi"
             )
             currentItem = waiting
-            repository.upsert(waiting)
-            postProgressNotification(waiting)
-            awaitUnmeteredWifiConnected(appContext) { wifiOnlyDownloads }
+            if (!runIfHandleActive(handle) {
+                    repository.upsert(waiting)
+                    postProgressNotification(waiting)
+                }
+            ) return
+            awaitUnmeteredWifiConnected(appContext) { wifiOnlyDownloads && isHandleStillValid(handle) }
         }
 
+        if (!isHandleStillValid(handle)) return
         if (currentItem.errorReason == "Waiting for Wi-Fi") {
             currentItem = currentItem.copy(errorReason = null)
-            repository.upsert(currentItem)
+            if (!runIfHandleActive(handle) { repository.upsert(currentItem) }) return
         }
 
         val initialPartFile = partFileFor(downloadsDir, currentItem.fileName)
@@ -323,137 +390,167 @@ class BrowserDownloadManager(
 
         var response: Response? = null
         try {
+            if (!isHandleStillValid(handle)) return
             debugStage = "openHttpCall"
-            response = openHttpCall(currentItem.url, userAgent, referer, existingBytes)
+            response = openHttpCall(handle, currentItem.url, userAgent, referer, existingBytes)
+            handle.activeResponse.set(response)
+            if (!isHandleStillValid(handle)) return
             debugStage = "gotResponse:${response.code}"
+            var alreadyCompleteOnDisk = false
             if (response.code == 416 && existingBytes > 0L) {
                 response.close()
-                initialPartFile.delete()
-                existingBytes = 0L
-                response = openHttpCall(currentItem.url, userAgent, referer, 0L)
-            }
-
-            if (!response.isSuccessful && response.code != 206) {
-                val msg = when (response.code) {
-                    401, 403 -> "Access denied (HTTP ${response.code})"
-                    404 -> "File not found (HTTP 404)"
-                    else -> "HTTP ${response.code}"
+                handle.activeResponse.compareAndSet(response, null)
+                response = null
+                if (currentItem.totalBytes > 0L && existingBytes == currentItem.totalBytes && initialPartFile.exists()) {
+                    alreadyCompleteOnDisk = true
+                } else {
+                    initialPartFile.delete()
+                    existingBytes = 0L
+                    response = openHttpCall(handle, currentItem.url, userAgent, referer, 0L)
+                    handle.activeResponse.set(response)
+                    if (!isHandleStillValid(handle)) return
                 }
-                markFailed(currentItem, existingBytes, msg)
-                return
             }
-
-            val isResumed = response.code == 206 && existingBytes > 0L
-            if (!isResumed) {
-                existingBytes = 0L
-            }
-
-            val respDisposition = response.header("Content-Disposition") ?: contentDisposition
-            val respMimeHeader = response.header("Content-Type")?.substringBefore(';')?.trim()
-            val finalMime = resolveMimeType(currentItem.fileName, respMimeHeader ?: currentItem.mimeType)
 
             var resolvedFileName = currentItem.fileName
             var resolvedExt = currentItem.extension
-            if (!isResumed && (resolvedFileName.startsWith("download_") || resolvedFileName.endsWith(".bin"))) {
-                val refinedRaw = guessSafeFileName(
-                    response.request.url.toString(),
-                    respDisposition,
-                    finalMime
-                )
-                if (refinedRaw.isNotBlank() && !refinedRaw.endsWith(".bin")) {
-                    val uniqueRefined = deduplicateFileName(appContext, refinedRaw)
-                    if (uniqueRefined != resolvedFileName) {
-                        val oldPart = partFileFor(downloadsDir, resolvedFileName)
-                        resolvedFileName = uniqueRefined
-                        resolvedExt = uniqueRefined.substringAfterLast('.', "").lowercase(Locale.US)
-                        val newPart = partFileFor(downloadsDir, resolvedFileName)
-                        if (oldPart.exists()) oldPart.renameTo(newPart)
-                    }
-                }
-            }
-
-            val body = response.body ?: run {
-                markFailed(currentItem, existingBytes, "Empty server response")
-                return
-            }
-
-            val contentLength = body.contentLength()
-            val totalFromRange = parseContentRangeTotal(response.header("Content-Range"))
-            val resolvedTotalBytes = when {
-                totalFromRange > 0L -> totalFromRange
-                contentLength > 0L -> existingBytes + contentLength
-                currentItem.totalBytes > 0L -> currentItem.totalBytes
-                else -> 0L
-            }
-
-            val partFile = partFileFor(downloadsDir, resolvedFileName)
-            val targetFile = File(downloadsDir, resolvedFileName)
-
-            currentItem = currentItem.copy(
-                fileName = resolvedFileName,
-                extension = resolvedExt,
-                mimeType = finalMime,
-                totalBytes = resolvedTotalBytes,
-                downloadedBytes = existingBytes,
-                isDownloading = true,
-                status = DownloadStatus.RUNNING,
-                errorReason = null
-            )
-            debugStage = "upsertRunning"
-            repository.upsert(currentItem)
-            debugStage = "postProgressNotification"
-            postProgressNotification(currentItem)
-
+            var finalMime = currentItem.mimeType
+            var resolvedTotalBytes = currentItem.totalBytes
             var downloaded = existingBytes
-            var lastReportTimeMs = System.currentTimeMillis()
-            var lastReportedBytes = downloaded
 
-            debugStage = "openStreams"
-            body.byteStream().use { input ->
-                debugStage = "openFileOutputStream:${partFile.absolutePath}"
-                FileOutputStream(partFile, isResumed).use { output ->
-                    debugStage = "readingLoop"
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        if (read > 0) {
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportTimeMs >= 300L || downloaded - lastReportedBytes >= 256 * 1024L) {
-                                val speed = computeSpeed(currentItem.id, downloaded, now)
-                                val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
-                                repository.updateProgress(
-                                    id = currentItem.id,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = updatedTotal,
-                                    speedBytesPerSec = speed,
-                                    isDownloading = true,
-                                    status = DownloadStatus.RUNNING,
-                                    localUri = null,
-                                    errorReason = null
-                                )
-                                postProgressNotification(
-                                    currentItem.copy(
-                                        downloadedBytes = downloaded,
-                                        totalBytes = updatedTotal,
-                                        speedBytesPerSec = speed,
-                                        isDownloading = true,
-                                        status = DownloadStatus.RUNNING
-                                    )
-                                )
-                                lastReportTimeMs = now
-                                lastReportedBytes = downloaded
-                            }
+            if (!alreadyCompleteOnDisk) {
+                val activeResp = response!!
+                if (!activeResp.isSuccessful && activeResp.code != 206) {
+                    val msg = when (activeResp.code) {
+                        401, 403 -> "Access denied (HTTP ${activeResp.code})"
+                        404 -> "File not found (HTTP 404)"
+                        else -> "HTTP ${activeResp.code}"
+                    }
+                    markFailedIfActive(handle, currentItem, existingBytes, msg)
+                    return
+                }
+
+                val isResumed = activeResp.code == 206 && existingBytes > 0L
+                if (!isResumed) {
+                    existingBytes = 0L
+                }
+
+                val respDisposition = activeResp.header("Content-Disposition") ?: contentDisposition
+                val respMimeHeader = activeResp.header("Content-Type")?.substringBefore(';')?.trim()
+                finalMime = resolveMimeType(currentItem.fileName, respMimeHeader ?: currentItem.mimeType)
+
+                if (!isResumed && (resolvedFileName.startsWith("download_") || resolvedFileName.endsWith(".bin"))) {
+                    val refinedRaw = guessSafeFileName(
+                        activeResp.request.url.toString(),
+                        respDisposition,
+                        finalMime
+                    )
+                    if (refinedRaw.isNotBlank() && !refinedRaw.endsWith(".bin")) {
+                        val uniqueRefined = deduplicateFileName(appContext, refinedRaw)
+                        if (uniqueRefined != resolvedFileName) {
+                            val oldPart = partFileFor(downloadsDir, resolvedFileName)
+                            resolvedFileName = uniqueRefined
+                            resolvedExt = uniqueRefined.substringAfterLast('.', "").lowercase(Locale.US)
+                            val newPart = partFileFor(downloadsDir, resolvedFileName)
+                            if (oldPart.exists()) oldPart.renameTo(newPart)
                         }
                     }
-                    output.flush()
+                }
+
+                val body = activeResp.body ?: run {
+                    markFailedIfActive(handle, currentItem, existingBytes, "Empty server response")
+                    return
+                }
+
+                val contentLength = body.contentLength()
+                val totalFromRange = parseContentRangeTotal(activeResp.header("Content-Range"))
+                resolvedTotalBytes = when {
+                    totalFromRange > 0L -> totalFromRange
+                    contentLength > 0L -> existingBytes + contentLength
+                    currentItem.totalBytes > 0L -> currentItem.totalBytes
+                    else -> 0L
+                }
+
+                val partFile = partFileFor(downloadsDir, resolvedFileName)
+                currentItem = currentItem.copy(
+                    fileName = resolvedFileName,
+                    extension = resolvedExt,
+                    mimeType = finalMime,
+                    totalBytes = resolvedTotalBytes,
+                    downloadedBytes = existingBytes,
+                    isDownloading = true,
+                    status = DownloadStatus.RUNNING,
+                    errorReason = null
+                )
+                debugStage = "upsertRunning"
+                if (!runIfHandleActive(handle) {
+                        repository.upsert(currentItem)
+                        debugStage = "postProgressNotification"
+                        postProgressNotification(currentItem)
+                    }
+                ) return
+
+                downloaded = existingBytes
+                var lastReportTimeMs = System.currentTimeMillis()
+                var lastReportedBytes = downloaded
+                speedTracker[currentItem.id] = SpeedSample(downloaded, lastReportTimeMs, 0L)
+
+                debugStage = "openStreams"
+                body.byteStream().use { input ->
+                    debugStage = "openFileOutputStream:${partFile.absolutePath}"
+                    FileOutputStream(partFile, isResumed).use { output ->
+                        debugStage = "readingLoop"
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            if (!isHandleStillValid(handle)) return
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            if (!isHandleStillValid(handle)) return
+                            if (read > 0) {
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportTimeMs >= 300L || downloaded - lastReportedBytes >= 256 * 1024L) {
+                                    output.flush()
+                                    val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
+                                    val wrote = runIfHandleActive(handle) {
+                                        val speed = computeSpeed(currentItem.id, downloaded, now)
+                                        repository.updateProgress(
+                                            id = currentItem.id,
+                                            downloadedBytes = downloaded,
+                                            totalBytes = updatedTotal,
+                                            speedBytesPerSec = speed,
+                                            isDownloading = true,
+                                            status = DownloadStatus.RUNNING,
+                                            localUri = null,
+                                            errorReason = null
+                                        )
+                                        postProgressNotification(
+                                            currentItem.copy(
+                                                downloadedBytes = downloaded,
+                                                totalBytes = updatedTotal,
+                                                speedBytesPerSec = speed,
+                                                isDownloading = true,
+                                                status = DownloadStatus.RUNNING
+                                            )
+                                        )
+                                    }
+                                    if (!wrote) return
+                                    lastReportTimeMs = now
+                                    lastReportedBytes = downloaded
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
                 }
             }
 
             currentCoroutineContext().ensureActive()
+            if (!isHandleStillValid(handle)) return
+            val partFile = partFileFor(downloadsDir, resolvedFileName)
+            val targetFile = File(downloadsDir, resolvedFileName)
             val safTreeUri = destination?.treeUri?.takeIf { it.isNotBlank() }
             var finalSize = partFile.length().coerceAtLeast(downloaded)
             val localUri: String = if (safTreeUri != null) {
@@ -499,10 +596,7 @@ class BrowserDownloadManager(
                 }
             }
 
-            destinationsById.remove(currentItem.id)
-            speedTracker.remove(currentItem.id)
             val finalTotal = maxOf(resolvedTotalBytes, finalSize)
-
             val completed = currentItem.copy(
                 fileName = resolvedFileName,
                 extension = resolvedFileName.substringAfterLast('.', resolvedExt).lowercase(Locale.US),
@@ -515,24 +609,42 @@ class BrowserDownloadManager(
                 errorReason = null
             )
             debugStage = "upsertCompleted"
-            repository.upsert(completed)
-            cancelProgressNotification(completed.id)
-            postCompletionNotification(completed)
-            notifyUser("Downloaded ${completed.fileName}")
-            debugStage = "done"
+            val completedOk = runIfHandleActive(handle) {
+                destinationsById.remove(currentItem.id)
+                speedTracker.remove(currentItem.id)
+                repository.upsert(completed)
+                cancelProgressNotification(completed.id)
+                postCompletionNotification(completed)
+            }
+            if (completedOk) {
+                notifyUser("Downloaded ${completed.fileName}")
+                debugStage = "done"
+            }
         } catch (ce: CancellationException) {
             debugStage = "cancelled:$debugStage:${ce.message}"
             throw ce
         } catch (t: Throwable) {
+            if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
+                debugStage = "cancelledByControl:$debugStage:${t::class.simpleName}:${t.message}"
+                return
+            }
             debugStage = "error:$debugStage:${t::class.simpleName}:${t.message}"
             val err = (t as? Exception) ?: IOException(t.message ?: t::class.simpleName ?: "Download error", t)
-            markFailed(currentItem, partFileFor(downloadsDir, currentItem.fileName).takeIf { it.exists() }?.length() ?: existingBytes, friendlyNetworkError(err))
+            markFailedIfActive(
+                handle,
+                currentItem,
+                partFileFor(downloadsDir, currentItem.fileName).takeIf { it.exists() }?.length() ?: existingBytes,
+                friendlyNetworkError(err)
+            )
         } finally {
+            handle.activeCall.set(null)
+            handle.activeResponse.set(null)
             runCatching { response?.close() }
         }
     }
 
     private suspend fun openHttpCall(
+        handle: ActiveDownloadHandle,
         url: String,
         userAgent: String,
         referer: String?,
@@ -553,14 +665,53 @@ class BrowserDownloadManager(
             builder.header("Range", "bytes=$rangeStart-")
         }
         val call = httpClient.newCall(builder.build())
+        handle.activeCall.set(call)
+        if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
+            runCatching { call.cancel() }
+            handle.activeCall.compareAndSet(call, null)
+            throw CancellationException("Download paused or cancelled")
+        }
         val job = currentCoroutineContext()[Job]
-        val handle = job?.invokeOnCompletion { cause ->
+        val cancelWatcher = job?.invokeOnCompletion { cause ->
             if (cause != null) runCatching { call.cancel() }
         }
         return try {
             call.execute()
         } finally {
-            handle?.dispose()
+            cancelWatcher?.dispose()
+        }
+    }
+
+    private suspend fun markFailedIfActive(
+        handle: ActiveDownloadHandle,
+        item: DownloadItem,
+        downloadedBytes: Long,
+        reason: String
+    ) {
+        val wrote = runIfHandleActive(handle) {
+            speedTracker.remove(item.id)
+            val failed = item.copy(
+                downloadedBytes = downloadedBytes,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                status = DownloadStatus.FAILED,
+                errorReason = reason
+            )
+            repository.updateProgress(
+                id = item.id,
+                downloadedBytes = downloadedBytes,
+                totalBytes = item.totalBytes,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                status = DownloadStatus.FAILED,
+                localUri = item.localUri,
+                errorReason = reason
+            )
+            cancelProgressNotification(item.id)
+            postCompletionNotification(failed)
+        }
+        if (wrote) {
+            notifyUser("Download failed: $reason")
         }
     }
 
@@ -685,7 +836,7 @@ class BrowserDownloadManager(
 
     suspend fun syncActiveDownloads(): Boolean {
         val active = repository.getActiveOnce()
-        return active.isNotEmpty() || activeJobs.isNotEmpty()
+        return active.isNotEmpty() || activeHandles.isNotEmpty()
     }
 
     private fun computeSpeed(id: String, downloadedBytes: Long, nowMs: Long): Long {
@@ -708,43 +859,71 @@ class BrowserDownloadManager(
     }
 
     suspend fun pauseOrResume(item: DownloadItem) {
-        if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED) {
-            synchronized(jobLock) {
-                userTouchedIds.add(item.id)
-                activeJobs.remove(item.id)?.cancel()
+        pauseOrResumeById(item.id, item)
+    }
+
+    suspend fun pauseOrResumeById(downloadId: String, fallbackItem: DownloadItem? = null) {
+        userTouchedIds.add(downloadId)
+        controlMutexFor(downloadId).withLock {
+            val current = repository.getById(downloadId) ?: fallbackItem ?: return
+            if (current.isCompleted) return
+            val hasActiveHandle = synchronized(jobLock) { activeHandles.containsKey(downloadId) }
+            val shouldPause = hasActiveHandle ||
+                current.status == DownloadStatus.RUNNING ||
+                current.status == DownloadStatus.QUEUED ||
+                current.isDownloading
+            if (shouldPause) {
+                pauseLocked(current)
+            } else {
+                resumeLocked(current)
             }
-            if (item.systemDownloadId > 0L) {
-                val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-                runCatching { dm?.remove(item.systemDownloadId) }
-            }
-            speedTracker.remove(item.id)
-            cancelProgressNotification(item.id)
-            val dir = getDownloadsDirectoryForType(appContext, destinationsById[item.id]?.directoryType)
-            val partLen = partFileFor(dir, item.fileName)
-                .takeIf { it.exists() }?.length() ?: 0L
-            val savedBytes = maxOf(item.downloadedBytes, partLen)
+        }
+    }
+
+    private suspend fun pauseLocked(item: DownloadItem) {
+        userTouchedIds.add(item.id)
+        stopActiveHandle(item.id, awaitCompletionMs = 600L)
+        if (item.systemDownloadId > 0L) {
+            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            runCatching { dm?.remove(item.systemDownloadId) }
+        }
+        speedTracker.remove(item.id)
+        cancelProgressNotification(item.id)
+        val dir = getDownloadsDirectoryForType(appContext, destinationsById[item.id]?.directoryType)
+        val partLen = partFileFor(dir, item.fileName)
+            .takeIf { it.exists() }?.length() ?: 0L
+        progressMutexFor(item.id).withLock {
+            val latest = repository.getById(item.id) ?: item
+            if (latest.isCompleted) return
+            val savedBytes = maxOf(latest.downloadedBytes, item.downloadedBytes, partLen)
+            val savedTotal = maxOf(latest.totalBytes, item.totalBytes)
             repository.updateProgress(
                 id = item.id,
                 downloadedBytes = savedBytes,
-                totalBytes = item.totalBytes,
+                totalBytes = savedTotal,
                 speedBytesPerSec = 0L,
                 isDownloading = false,
                 status = DownloadStatus.PAUSED,
-                localUri = item.localUri,
+                localUri = latest.localUri,
                 errorReason = null
             )
             repository.updateSystemDownloadId(item.id, -1L, DownloadStatus.PAUSED, false)
-        } else if (!item.isCompleted) {
-            retryOrResume(item)
         }
     }
 
     suspend fun retryOrResume(item: DownloadItem) {
-        if (item.isCompleted) return
-        synchronized(jobLock) {
-            userTouchedIds.add(item.id)
-            activeJobs.remove(item.id)?.cancel()
+        userTouchedIds.add(item.id)
+        controlMutexFor(item.id).withLock {
+            val current = repository.getById(item.id) ?: item
+            if (current.isCompleted) return
+            resumeLocked(current)
         }
+    }
+
+    private suspend fun resumeLocked(item: DownloadItem) {
+        if (item.isCompleted) return
+        userTouchedIds.add(item.id)
+        stopActiveHandle(item.id, awaitCompletionMs = 600L)
         speedTracker.remove(item.id)
 
         if (item.url.startsWith("data:", ignoreCase = true)) {
@@ -758,21 +937,38 @@ class BrowserDownloadManager(
             return
         }
 
+        val dir = getDownloadsDirectoryForType(appContext, destinationsById[item.id]?.directoryType)
+        val partLen = partFileFor(dir, item.fileName).takeIf { it.exists() }?.length() ?: 0L
+        val resumedBytes = maxOf(item.downloadedBytes, partLen)
         val queued = item.copy(
+            downloadedBytes = resumedBytes,
             systemDownloadId = -1L,
             isDownloading = true,
             status = DownloadStatus.QUEUED,
             speedBytesPerSec = 0L,
             errorReason = null
         )
-        repository.upsert(queued)
-        postProgressNotification(queued)
+        progressMutexFor(item.id).withLock {
+            repository.upsert(queued)
+            postProgressNotification(queued)
+        }
         startHttpDownloadJob(queued, "", null, null)
     }
 
     suspend fun pauseAll() {
-        val items = repository.getActiveOnce()
-        items.forEach { pauseOrResume(it) }
+        val activeIds = buildSet {
+            repository.getAllOnce()
+                .filter {
+                    !it.isCompleted && (
+                        it.status == DownloadStatus.RUNNING ||
+                            it.status == DownloadStatus.QUEUED ||
+                            it.isDownloading
+                        )
+                }
+                .forEach { add(it.id) }
+            addAll(activeHandles.keys)
+        }
+        activeIds.forEach { pauseById(it) }
     }
 
     suspend fun resumeAll() {
@@ -782,30 +978,37 @@ class BrowserDownloadManager(
     }
 
     suspend fun pauseById(downloadId: String) {
-        val current = repository.getAllOnce().firstOrNull { it.id == downloadId } ?: return
-        if (current.isDownloading || current.status == DownloadStatus.RUNNING || current.status == DownloadStatus.QUEUED) {
-            pauseOrResume(current)
+        userTouchedIds.add(downloadId)
+        controlMutexFor(downloadId).withLock {
+            val current = repository.getById(downloadId) ?: return
+            if (current.isCompleted) return
+            val hasActiveHandle = synchronized(jobLock) { activeHandles.containsKey(downloadId) }
+            if (hasActiveHandle || current.isDownloading || current.status == DownloadStatus.RUNNING || current.status == DownloadStatus.QUEUED) {
+                pauseLocked(current)
+            }
         }
     }
 
     suspend fun cancelDownloadById(downloadId: String) {
-        val current = repository.getAllOnce().firstOrNull { it.id == downloadId } ?: return
+        val current = repository.getById(downloadId) ?: return
         deleteDownload(current)
     }
 
     suspend fun deleteDownload(item: DownloadItem) {
-        synchronized(jobLock) {
-            userTouchedIds.add(item.id)
-            activeJobs.remove(item.id)?.cancel()
+        userTouchedIds.add(item.id)
+        controlMutexFor(item.id).withLock {
+            stopActiveHandle(item.id, awaitCompletionMs = 600L)
+            if (item.systemDownloadId > 0L) {
+                val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                runCatching { dm?.remove(item.systemDownloadId) }
+            }
+            speedTracker.remove(item.id)
+            cancelAllNotificationsForItem(item.id)
+            deleteLocalFileIfOwned(item)
+            progressMutexFor(item.id).withLock {
+                repository.deleteById(item.id)
+            }
         }
-        if (item.systemDownloadId > 0L) {
-            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-            runCatching { dm?.remove(item.systemDownloadId) }
-        }
-        speedTracker.remove(item.id)
-        cancelAllNotificationsForItem(item.id)
-        deleteLocalFileIfOwned(item)
-        repository.deleteById(item.id)
     }
 
     suspend fun clearCompleted() {
@@ -818,17 +1021,17 @@ class BrowserDownloadManager(
         val all = repository.getAllOnce()
         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         all.forEach { item ->
-            synchronized(jobLock) {
-                userTouchedIds.add(item.id)
-                activeJobs.remove(item.id)?.cancel()
-            }
-            if (item.systemDownloadId > 0L) {
-                runCatching { dm?.remove(item.systemDownloadId) }
-            }
-            speedTracker.remove(item.id)
-            cancelAllNotificationsForItem(item.id)
-            if (!item.isCompleted) {
-                deleteLocalFileIfOwned(item)
+            userTouchedIds.add(item.id)
+            controlMutexFor(item.id).withLock {
+                stopActiveHandle(item.id, awaitCompletionMs = 300L)
+                if (item.systemDownloadId > 0L) {
+                    runCatching { dm?.remove(item.systemDownloadId) }
+                }
+                speedTracker.remove(item.id)
+                cancelAllNotificationsForItem(item.id)
+                if (!item.isCompleted) {
+                    deleteLocalFileIfOwned(item)
+                }
             }
         }
         repository.deleteAll()

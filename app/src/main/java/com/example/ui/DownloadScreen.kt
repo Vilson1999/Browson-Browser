@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -221,28 +222,10 @@ fun DownloadScreen(
                 }
             )
 
-            if (existingCategories.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ExtensionPill("all", selectedCategory == null, { selectedCategory = null }, "pill_all")
-                    existingCategories.forEach { category ->
-                        val isSelected = selectedCategory == category
-                        ExtensionPill(category.label, isSelected, { selectedCategory = if (isSelected) null else category }, "pill_${category.label}")
-                    }
-                }
-            }
-
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp)
                     .testTag("downloads_summary_card"),
                 color = appTheme.cardBg,
                 shape = RoundedCornerShape(14.dp),
@@ -253,15 +236,13 @@ fun DownloadScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Column 1: Queue / downloaded count (no label)
+                    // Item 1: Queue / downloaded count
                     Box(
-                        modifier = Modifier
-                            .weight(0.65f)
-                            .testTag("download_summary_count"),
+                        modifier = Modifier.testTag("download_summary_count"),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
@@ -275,11 +256,9 @@ fun DownloadScreen(
                         )
                     }
 
-                    // Column 2: Downloaded / total size (no "Total Downloading" label)
+                    // Item 2: Downloaded / total size
                     Box(
-                        modifier = Modifier
-                            .weight(1.45f)
-                            .testTag("download_summary_size"),
+                        modifier = Modifier.testTag("download_summary_size"),
                         contentAlignment = Alignment.Center
                     ) {
                         val sizeText = if (activeDownloads.isNotEmpty()) {
@@ -299,13 +278,10 @@ fun DownloadScreen(
                         )
                     }
 
-                    // Column 3: Remaining time (icon + remaining time, replaces idle icon)
+                    // Item 3: Remaining time
                     Row(
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .testTag("download_summary_remaining_time"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                        modifier = Modifier.testTag("download_summary_remaining_time"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Timer,
@@ -325,13 +301,10 @@ fun DownloadScreen(
                         )
                     }
 
-                    // Column 4: Downloading speed (right side: icon + speed only)
+                    // Item 4: Downloading speed
                     Row(
-                        modifier = Modifier
-                            .weight(1.0f)
-                            .testTag("download_summary_speed"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End
+                        modifier = Modifier.testTag("download_summary_speed"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Speed,
@@ -353,6 +326,25 @@ fun DownloadScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            if (existingCategories.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 8.dp)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp)
+                        .testTag("downloads_category_filters"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExtensionPill("all", selectedCategory == null, { selectedCategory = null }, "pill_all")
+                    existingCategories.forEach { category ->
+                        val isSelected = selectedCategory == category
+                        ExtensionPill(category.label, isSelected, { selectedCategory = if (isSelected) null else category }, "pill_${category.label}")
                     }
                 }
             }
@@ -485,8 +477,14 @@ private fun DownloadItemCard(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(iconTint.copy(alpha = 0.15f)).testTag("download_file_icon_${item.id}"),
                     contentAlignment = Alignment.Center
@@ -524,91 +522,135 @@ private fun DownloadItemCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!isComplete) {
-                    BouncyIconButton(
-                        onClick = if (isFailed) onRetry else onTogglePause,
-                        modifier = Modifier.size(40.dp).testTag("download_pause_resume_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isFailed -> Icons.Filled.Refresh
-                                isActive -> Icons.Filled.Pause
-                                else -> Icons.Filled.PlayArrow
-                            },
-                            contentDescription = when {
-                                isFailed -> stringResource(R.string.download_retry)
-                                isActive -> "Pause"
-                                else -> "Resume"
-                            },
-                            tint = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                } else {
-                    BouncyIconButton(onClick = onOpenFile, modifier = Modifier.size(40.dp).testTag("download_open_${item.id}")) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.download_open_file), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Box {
-                    BouncyIconButton(onClick = { showItemMenu = true }, modifier = Modifier.size(40.dp).testTag("download_item_menu_${item.id}")) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Download options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    }
-                    DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
-                        if (isComplete) {
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.download_open_file)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
-                                onClick = { showItemMenu = false; onOpenFile() }
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Verify SHA-256") },
-                                leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
-                                modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
-                                onClick = {
-                                    showItemMenu = false
-                                    scope.launch {
-                                        isHashingSha256 = true
-                                        val digest = BrowserDownloadManager.computeFileSha256(context, item)
-                                        isHashingSha256 = false
-                                        if (digest != null) {
-                                            sha256Checksum = digest
-                                        } else {
-                                            Toast.makeText(context, "Unable to read downloaded file", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                            )
-                        } else {
-                            BouncyDropdownMenuItem(
-                                text = { Text(if (isActive) "Pause" else stringResource(R.string.download_retry)) },
-                                leadingIcon = { Icon(if (isActive) Icons.Filled.Pause else Icons.Filled.Refresh, null, Modifier.size(18.dp)) },
-                                onClick = {
-                                    showItemMenu = false
-                                    if (isActive) onTogglePause() else onRetry()
-                                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    if (!isComplete) {
+                        CompactBouncyActionIcon(
+                            onClick = if (isFailed) onRetry else onTogglePause,
+                            modifier = Modifier.width(34.dp).height(44.dp).testTag("download_pause_resume_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    isFailed -> Icons.Filled.Refresh
+                                    isActive -> Icons.Filled.Pause
+                                    else -> Icons.Filled.PlayArrow
+                                },
+                                contentDescription = when {
+                                    isFailed -> stringResource(R.string.download_retry)
+                                    isActive -> "Pause"
+                                    else -> "Resume"
+                                },
+                                tint = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        BouncyDropdownMenuItem(
-                            text = { Text(stringResource(R.string.download_copy_link)) },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
-                            onClick = { showItemMenu = false; onCopyLink() }
-                        )
-                        BouncyDropdownMenuItem(
-                            text = { Text(stringResource(R.string.download_share_link)) },
-                            leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
-                            onClick = { showItemMenu = false; onShareLink() }
-                        )
-                        BouncyDropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                            onClick = { showItemMenu = false; onDelete() }
-                        )
+                    } else {
+                        CompactBouncyActionIcon(
+                            onClick = onOpenFile,
+                            modifier = Modifier.width(34.dp).height(44.dp).testTag("download_open_${item.id}")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.download_open_file), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Box {
+                        CompactBouncyActionIcon(
+                            onClick = { showItemMenu = true },
+                            modifier = Modifier.width(32.dp).height(44.dp).testTag("download_item_menu_${item.id}")
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Download options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        }
+                        DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                            if (isComplete) {
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_open_file)) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
+                                    onClick = { showItemMenu = false; onOpenFile() }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = { Text("Verify SHA-256") },
+                                    leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
+                                    modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
+                                    onClick = {
+                                        showItemMenu = false
+                                        scope.launch {
+                                            isHashingSha256 = true
+                                            val digest = BrowserDownloadManager.computeFileSha256(context, item)
+                                            isHashingSha256 = false
+                                            if (digest != null) {
+                                                sha256Checksum = digest
+                                            } else {
+                                                Toast.makeText(context, "Unable to read downloaded file", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                )
+                            } else {
+                                val isPaused = item.status == DownloadStatus.PAUSED
+                                BouncyDropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            when {
+                                                isActive -> "Pause"
+                                                isPaused -> "Resume"
+                                                else -> stringResource(R.string.download_retry)
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            when {
+                                                isActive -> Icons.Filled.Pause
+                                                isPaused -> Icons.Filled.PlayArrow
+                                                else -> Icons.Filled.Refresh
+                                            },
+                                            null,
+                                            Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showItemMenu = false
+                                        if (isActive || isPaused) onTogglePause() else onRetry()
+                                    }
+                                )
+                            }
+                            BouncyDropdownMenuItem(
+                                text = { Text(stringResource(R.string.download_copy_link)) },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
+                                onClick = { showItemMenu = false; onCopyLink() }
+                            )
+                            BouncyDropdownMenuItem(
+                                text = { Text(stringResource(R.string.download_share_link)) },
+                                leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                                onClick = { showItemMenu = false; onShareLink() }
+                            )
+                            BouncyDropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                                onClick = { showItemMenu = false; onDelete() }
+                            )
+                        }
                     }
                 }
             }
 
             if (!isComplete) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val itemRemainingSec = if (item.speedBytesPerSec > 0 && item.totalBytes > 0L) {
+                    (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBytesPerSec
+                } else 0L
+                val statusFooterText = when {
+                    isFailed -> item.errorReason ?: "Tap retry"
+                    item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
+                        item.errorReason ?: "Connecting..."
+                    isActive -> if (itemRemainingSec > 0L) formatTime(itemRemainingSec) else null
+                    else -> "Paused"
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (item.totalBytes > 0L) {
                         LinearProgressIndicator(
                             progress = { progress },
@@ -623,34 +665,34 @@ private fun DownloadItemCard(
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            text = if (item.totalBytes > 0L) "${(progress * 100).toInt()}%" else if (isFailed) "Failed" else "--",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        )
-                        val itemRemainingSec = if (item.speedBytesPerSec > 0 && item.totalBytes > 0L) {
-                            (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBytesPerSec
-                        } else 0L
-                        Text(
-                            text = when {
-                                isFailed -> item.errorReason ?: "Tap retry"
-                                item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
-                                    item.errorReason ?: "Connecting..."
-                                isActive -> "${BrowserDownloadManager.formatSpeed(item.speedBytesPerSec)} • ${formatTime(itemRemainingSec)}"
-                                else -> "Paused"
-                            },
-                            fontSize = 11.sp,
-                            color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    if (isFailed || statusFooterText != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().testTag("download_bar_footer_${item.id}"),
+                            horizontalArrangement = if (isFailed) Arrangement.SpaceBetween else Arrangement.End
+                        ) {
+                            if (isFailed) {
+                                Text(
+                                    text = "Failed",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (statusFooterText != null) {
+                                Text(
+                                    text = statusFooterText,
+                                    fontSize = 11.sp,
+                                    color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             } else if (isHashingSha256 || sha256Checksum != null) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -694,6 +736,22 @@ private fun DownloadItemCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactBouncyActionIcon(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .bouncyClickable(role = Role.Button, pressedScale = 0.84f, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
     }
 }
 
