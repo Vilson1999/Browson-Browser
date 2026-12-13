@@ -36,6 +36,7 @@ import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractSslCertificateSummary
 import com.example.ui.theme.BrowsonTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -322,7 +323,15 @@ class BrowserSuggestionsAndDownloadFolderTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_download_location_text").assertTextContains("Downloads/Browson", substring = true)
+        composeRule.onNodeWithTag("settings_download_location_text").assertTextContains("internal/download/browson", substring = true)
+        assertFalse(
+            BrowserDownloadManager.formatStorageLocationDisplay(
+                context = context,
+                directoryType = Environment.DIRECTORY_DOWNLOADS,
+                treeUri = null,
+                locationLabel = "Downloads/Browson"
+            ).contains("/storage/")
+        )
 
         composeRule.onNodeWithTag("settings_choose_download_folder_btn").performClick()
         assertTrue(chooseCustomTriggered)

@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.network.SearchSettingsStore
 import com.example.network.SearchSuggestionService
@@ -377,12 +381,112 @@ class SearchSuggestionTest {
         composeRule.onNodeWithTag("recent_search_remove_1").performClick()
         assertEquals("kotlin coroutines", removed)
 
+        val lastItemBounds = composeRule.onNodeWithTag("recent_search_item_1").getUnclippedBoundsInRoot()
+        val clearBtnBounds = composeRule.onNodeWithTag("recent_searches_clear_btn").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Clear All button (${clearBtnBounds.top}) at bottom below last search item (${lastItemBounds.bottom})",
+            clearBtnBounds.top >= lastItemBounds.bottom - 1.dp
+        )
+
         composeRule.onNodeWithTag("recent_searches_clear_btn").performClick()
         assertTrue(cleared)
 
         composeRule.onNodeWithTag("recent_search_item_0").performClick()
         composeRule.waitForIdle()
         assertEquals("jetpack compose", submitted)
+        composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
+    }
+
+    @Test
+    fun `home screen shows copy url below address bar and recent searches below copy url`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Copied URL", "https://kotlinlang.org/docs"))
+
+        var query by mutableStateOf("")
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    searchQuery = query,
+                    speedDials = emptyList(),
+                    bookmarks = emptyList(),
+                    onSearchQueryChange = { query = it },
+                    onSearchSubmit = {},
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = {},
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {},
+                    recentSearches = listOf("android compose", "material 3")
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("address_bar_input").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_paste_and_go_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("recent_searches_container").assertIsDisplayed()
+
+        val addressBounds = composeRule.onNodeWithTag("home_top_address_bar").getUnclippedBoundsInRoot()
+        val copyUrlBounds = composeRule.onNodeWithTag("home_paste_and_go_btn").getUnclippedBoundsInRoot()
+        val recentBounds = composeRule.onNodeWithTag("recent_searches_container").getUnclippedBoundsInRoot()
+
+        assertTrue(copyUrlBounds.top >= addressBounds.bottom)
+        assertTrue(recentBounds.top >= copyUrlBounds.bottom)
+
+        composeRule.onNodeWithTag("home_paste_insert_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://kotlinlang.org/docs", query)
+    }
+
+    @Test
+    fun `browser screen shows copy url and recent searches with bottom clear all when clicking address bar`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Copied URL", "https://developer.android.com"))
+
+        var recent by mutableStateOf(listOf("jetpack compose", "kotlin flow"))
+        var recorded: String? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "https://example.com",
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {},
+                    recentSearches = recent,
+                    onRemoveRecentSearch = { q -> recent = recent.filterNot { it == q } },
+                    onClearRecentSearches = { recent = emptyList() },
+                    onRecordRecentSearch = { recorded = it }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("browser_address_display").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("browser_paste_and_go_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("recent_searches_container").assertIsDisplayed()
+        composeRule.onNodeWithTag("recent_searches_clear_btn").assertIsDisplayed()
+
+        val copyUrlBounds = composeRule.onNodeWithTag("browser_paste_and_go_bar").getUnclippedBoundsInRoot()
+        val recentBounds = composeRule.onNodeWithTag("recent_searches_container").getUnclippedBoundsInRoot()
+        val lastItemBounds = composeRule.onNodeWithTag("recent_search_item_1").getUnclippedBoundsInRoot()
+        val clearBtnBounds = composeRule.onNodeWithTag("recent_searches_clear_btn").getUnclippedBoundsInRoot()
+
+        assertTrue(recentBounds.top >= copyUrlBounds.bottom)
+        assertTrue(clearBtnBounds.top >= lastItemBounds.bottom - 1.dp)
+
+        composeRule.onNodeWithTag("recent_searches_clear_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(recent.isEmpty())
         composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
     }
 

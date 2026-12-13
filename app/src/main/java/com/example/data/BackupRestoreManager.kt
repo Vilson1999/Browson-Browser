@@ -56,7 +56,10 @@ data class BackupPayload(
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
     val smartCacheEnabled: Boolean = true,
-    val clearUnnecessaryCacheOnExit: Boolean = true
+    val clearUnnecessaryCacheOnExit: Boolean = true,
+    val maxConcurrentDownloads: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+    val multiThreadEnabled: Boolean = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
+    val multiThreadCount: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT
 )
 
 data class BackupRestoreSummary(
@@ -182,6 +185,15 @@ object BackupRestoreManager {
             put("hideToolbarOnScroll", uiState.hideToolbarOnScroll)
             put("siteThemeColorBarEnabled", uiState.siteThemeColorBarEnabled)
             put("wifiOnlyDownloads", uiState.wifiOnlyDownloads)
+            put(
+                "maxConcurrentDownloads",
+                com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
+            )
+            put("multiThreadEnabled", uiState.multiThreadEnabled)
+            put(
+                "multiThreadCount",
+                com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
+            )
             put("readerTheme", uiState.readerSettings.theme)
             put("readerFontFamily", uiState.readerSettings.fontFamily)
             put("readerFontSizePx", uiState.readerSettings.fontSizePx)
@@ -366,7 +378,23 @@ object BackupRestoreManager {
             runningTabLimitEnabled = s.optBoolean("runningTabLimitEnabled", false),
             runningTabLimitCount = s.optInt("runningTabLimitCount", 3).coerceIn(1, 20),
             smartCacheEnabled = s.optBoolean("smartCacheEnabled", true),
-            clearUnnecessaryCacheOnExit = s.optBoolean("clearUnnecessaryCacheOnExit", true)
+            clearUnnecessaryCacheOnExit = s.optBoolean("clearUnnecessaryCacheOnExit", true),
+            maxConcurrentDownloads = com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(
+                s.optInt(
+                    "maxConcurrentDownloads",
+                    com.example.downloads.BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS
+                )
+            ),
+            multiThreadEnabled = s.optBoolean(
+                "multiThreadEnabled",
+                com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
+            ),
+            multiThreadCount = com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(
+                s.optInt(
+                    "multiThreadCount",
+                    com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT
+                )
+            )
         )
     }
 

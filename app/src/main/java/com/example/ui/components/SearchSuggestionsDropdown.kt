@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Public
@@ -157,7 +158,7 @@ fun RecentSearchesDropdown(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -167,23 +168,12 @@ fun RecentSearchesDropdown(
                         fontWeight = FontWeight.Bold,
                         color = appTheme.onSurfaceVariant
                     )
-                    BouncyTextButton(
-                        onClick = onClearAll,
-                        modifier = Modifier.testTag("recent_searches_clear_btn")
-                    ) {
-                        Text(
-                            text = "Clear All",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.primary
-                        )
-                    }
                 }
                 HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.6f))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp)
+                        .heightIn(max = 280.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     recentSearches.forEachIndexed { index, query ->
@@ -216,7 +206,7 @@ fun RecentSearchesDropdown(
                             BouncyIconButton(
                                 onClick = { onInsertSearch(query) },
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("recent_search_insert_$index")
                             ) {
                                 Icon(
@@ -229,7 +219,7 @@ fun RecentSearchesDropdown(
                             BouncyIconButton(
                                 onClick = { onRemoveSearch(query) },
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("recent_search_remove_$index")
                             ) {
                                 Icon(
@@ -247,6 +237,31 @@ fun RecentSearchesDropdown(
                             )
                         }
                     }
+                }
+                HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .bouncyClickable(pressedScale = 0.98f) { onClearAll() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("recent_searches_clear_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteSweep,
+                        contentDescription = null,
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.recent_searches_clear_all),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.primary
+                    )
                 }
             }
         }

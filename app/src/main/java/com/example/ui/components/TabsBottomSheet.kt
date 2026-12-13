@@ -4,9 +4,9 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,37 +36,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,20 +74,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,8 +96,17 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.model.BrowserTab
 import com.example.model.ClosedTabEntry
+import com.example.model.MAX_TABS_PER_GROUP
+import com.example.model.TabMenuEntry
+import com.example.model.buildTabMenuEntries
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
+
+internal enum class DragHoverZone {
+    LEFT_15,
+    CENTER_70,
+    RIGHT_15
+}
 
 @Composable
 fun TabsBottomSheet(
@@ -131,6 +134,12 @@ fun TabsBottomSheet(
     onTogglePinTab: (String) -> Unit = {},
     onDuplicateTab: (String) -> Unit = {},
     onCloseOtherTabs: (String) -> Unit = {},
+    onCloseAllTabs: () -> Unit = {},
+    onReorderTabEntry: ((sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit)? = null,
+    onGroupTabEntries: ((sourceKey: String, targetKey: String) -> Unit)? = null,
+    onRenameTabGroup: (oldName: String, newName: String, colorHex: Long?) -> Unit = { _, _, _ -> },
+    onUngroupTabGroup: (groupName: String) -> Unit = {},
+    onCloseTabGroup: (groupName: String) -> Unit = {},
     frozenTabIds: Set<String> = emptySet(),
     smartTabControlEnabled: Boolean = true,
     onToggleSmartTabControl: (Boolean) -> Unit = {},
@@ -141,53 +150,46 @@ fun TabsBottomSheet(
 ) {
     val appTheme = LocalAppTheme.current
     val hapticFeedback = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
     val activeList = remember(isIncognitoMode, incognitoTabs, tabs) {
         (if (isIncognitoMode) incognitoTabs else tabs).distinctBy { it.id }
     }
+    val mainEntries = remember(activeList) { buildTabMenuEntries(activeList) }
+
+    var openedGroupName by remember { mutableStateOf<String?>(null) }
+    val openedFolder = remember(mainEntries, openedGroupName) {
+        openedGroupName?.let { targetName ->
+            mainEntries.filterIsInstance<TabMenuEntry.GroupFolder>()
+                .firstOrNull { it.groupName == targetName }
+        }
+    }
+
+    LaunchedEffect(openedGroupName, openedFolder) {
+        if (openedGroupName != null && openedFolder == null) {
+            openedGroupName = null
+        }
+    }
+
     val listState = rememberLazyListState()
+    val folderListState = rememberLazyListState()
     var showTabMenu by remember { mutableStateOf(false) }
     var showClosedTabsList by remember { mutableStateOf(false) }
-    var showTabSettingsPanel by remember { mutableStateOf(false) }
-    var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
-    var groupAssignTargetTab by remember { mutableStateOf<BrowserTab?>(null) }
-    var tabSearchQuery by remember { mutableStateOf("") }
-    var showTabSearchBar by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<TabMenuEntry.GroupFolder?>(null) }
 
-    // Drag-to-reposition / drag-over-to-group state
-    var draggedTabId by remember { mutableStateOf<String?>(null) }
+    // Drag-to-reposition (15% left/right) & drag-to-group (70% center) state
+    var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var hoverTargetTabId by remember { mutableStateOf<String?>(null) }
-    var isGroupDropCandidate by remember { mutableStateOf(false) }
+    var hoverTargetKey by remember { mutableStateOf<String?>(null) }
+    var hoverZone by remember { mutableStateOf<DragHoverZone?>(null) }
+
     val currentOnReorderTab by rememberUpdatedState(onReorderTab)
     val currentOnGroupTabs by rememberUpdatedState(onGroupTabs)
-
-    val availableGroups = remember(activeList) {
-        activeList.mapNotNull { it.groupName?.takeIf(String::isNotBlank) }.distinct()
-    }
-    LaunchedEffect(availableGroups) {
-        if (selectedGroupFilter != null && selectedGroupFilter !in availableGroups) {
-            selectedGroupFilter = null
-        }
-    }
-    val displayedTabs = remember(activeList, selectedGroupFilter, tabSearchQuery) {
-        val groupFiltered = if (selectedGroupFilter != null) {
-            activeList.filter { it.groupName == selectedGroupFilter }
-        } else {
-            activeList
-        }
-        val query = tabSearchQuery.trim()
-        if (query.isEmpty()) {
-            groupFiltered
-        } else {
-            groupFiltered.filter { tab ->
-                tab.title.contains(query, ignoreCase = true) ||
-                    tab.url.contains(query, ignoreCase = true) ||
-                    (tab.groupName?.contains(query, ignoreCase = true) == true)
-            }
-        }
-    }
-    val currentDisplayedTabs by rememberUpdatedState(displayedTabs)
+    val currentOnReorderTabEntry by rememberUpdatedState(onReorderTabEntry)
+    val currentOnGroupTabEntries by rememberUpdatedState(onGroupTabEntries)
+    val currentOpenedFolder by rememberUpdatedState(openedFolder)
+    val currentMainEntries by rememberUpdatedState(mainEntries)
 
     val sortedClosedTabs = remember(closedTabs) {
         closedTabs.distinctBy { "${it.tab.id}_${it.closedAtMillis}" }.sortedByDescending { it.closedAtMillis }
@@ -203,45 +205,161 @@ fun TabsBottomSheet(
     val iconTintInactive = appTheme.onSurfaceVariant
     val actionBtnTint = appTheme.onSurface
 
-    LaunchedEffect(activeTabId, isIncognitoMode, activeList.size) {
-        val selectedIndex = activeList.indexOfFirst { it.id == activeTabId }
+    LaunchedEffect(activeTabId, isIncognitoMode, mainEntries.size) {
+        val selectedIndex = mainEntries.indexOfFirst { entry ->
+            when (entry) {
+                is TabMenuEntry.SingleTab -> entry.tab.id == activeTabId
+                is TabMenuEntry.GroupFolder -> entry.tabs.any { it.id == activeTabId }
+            }
+        }
         if (selectedIndex >= 0) listState.scrollToItem(selectedIndex)
+    }
+
+    LaunchedEffect(openedGroupName, activeTabId) {
+        val folder = openedFolder ?: return@LaunchedEffect
+        val idx = folder.tabs.indexOfFirst { it.id == activeTabId }
+        if (idx >= 0) folderListState.scrollToItem(idx)
     }
 
     BackHandler {
         when {
-            showTabSettingsPanel -> showTabSettingsPanel = false
+            renamingFolder != null -> renamingFolder = null
             showClosedTabsList -> showClosedTabsList = false
+            openedGroupName != null -> openedGroupName = null
             else -> onDismiss()
+        }
+    }
+
+    fun clearDragState() {
+        draggedKey = null
+        dragOffsetX = 0f
+        dragOffsetY = 0f
+        hoverTargetKey = null
+        hoverZone = null
+    }
+
+    fun entryTabCount(key: String): Int {
+        val entry = currentMainEntries.firstOrNull { it.key == key } ?: return 1
+        return when (entry) {
+            is TabMenuEntry.SingleTab -> 1
+            is TabMenuEntry.GroupFolder -> entry.tabs.size
+        }
+    }
+
+    fun canGroupPair(sourceKey: String, targetKey: String): Boolean {
+        if (currentOpenedFolder != null || sourceKey == targetKey) return false
+        return entryTabCount(sourceKey) + entryTabCount(targetKey) <= MAX_TABS_PER_GROUP
+    }
+
+    fun handleReorder(sourceKey: String, targetKey: String, placeAfter: Boolean) {
+        val handler = currentOnReorderTabEntry
+        if (handler != null) {
+            handler(sourceKey, targetKey, placeAfter)
+        } else if (sourceKey.startsWith("tab:") && targetKey.startsWith("tab:")) {
+            currentOnReorderTab(sourceKey.removePrefix("tab:"), targetKey.removePrefix("tab:"))
+        }
+    }
+
+    fun handleGroup(sourceKey: String, targetKey: String) {
+        if (!canGroupPair(sourceKey, targetKey)) return
+        val handler = currentOnGroupTabEntries
+        if (handler != null) {
+            handler(sourceKey, targetKey)
+        } else if (sourceKey.startsWith("tab:") && targetKey.startsWith("tab:")) {
+            currentOnGroupTabs(sourceKey.removePrefix("tab:"), targetKey.removePrefix("tab:"))
         }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val spacing = 10.dp
         val baseSidePadding = 14.dp
-        // Increase tab poster size by 20% over the previous 2.5-per-width baseline
         val basePosterWidth = ((maxWidth - (baseSidePadding + spacing * 2)) / 2.5f)
             .coerceIn(104.dp, 196.dp)
         val enlargedPosterWidth = (basePosterWidth * 1.2f)
             .coerceIn(124.dp, 236.dp)
-        val isSearchBarVisible = showTabSearchBar || tabSearchQuery.isNotEmpty()
-        val hasGroupChips = availableGroups.isNotEmpty()
-        val chromeHeight = 80.dp +
-            (if (isSearchBarVisible) 44.dp else 0.dp) +
-            (if (hasGroupChips) 42.dp else 0.dp)
+        val folderBarHeight = if (openedFolder != null) 44.dp else 0.dp
+        val chromeHeight = 80.dp + folderBarHeight
         val maxAllowedPanelHeight = (maxHeight * 0.80f).coerceAtLeast(320.dp)
         val maxCardHeight = (maxAllowedPanelHeight - chromeHeight).coerceAtLeast(180.dp)
         val rawCardHeight = enlargedPosterWidth * (16f / 9f)
         val cardHeight = rawCardHeight.coerceAtMost(maxCardHeight)
         val cardWidth = cardHeight * (9f / 16f)
         val panelHeight = cardHeight + chromeHeight
-        val effectivePanelHeight = panelHeight
 
-        // Center 1 or 2 posters; when 3+ tabs exist use baseSidePadding
-        val horizontalContentPadding = when (displayedTabs.size.coerceAtLeast(1)) {
+        val activeItemCount = (openedFolder?.tabs?.size ?: mainEntries.size).coerceAtLeast(1)
+        val horizontalContentPadding = when (activeItemCount) {
             1 -> ((maxWidth - cardWidth) / 2f).coerceAtLeast(baseSidePadding)
             2 -> ((maxWidth - (cardWidth * 2 + spacing)) / 2f).coerceAtLeast(baseSidePadding)
             else -> baseSidePadding
+        }
+
+        val shiftDistancePx = with(density) { (cardWidth * 0.36f).toPx() }
+        val spacingPx = with(density) { spacing.toPx() }
+
+        fun updateDragHover(
+            currentKey: String,
+            dx: Float,
+            dy: Float,
+            activeListState: androidx.compose.foundation.lazy.LazyListState,
+            allowCenterGrouping: Boolean
+        ) {
+            dragOffsetX += dx
+            dragOffsetY += dy
+
+            val visibleItems = activeListState.layoutInfo.visibleItemsInfo
+            val draggedInfo = visibleItems.firstOrNull { it.key == currentKey } ?: return
+            val draggedCenterX = draggedInfo.offset + (draggedInfo.size / 2f) + dragOffsetX
+
+            val halfGap = spacingPx * 0.5f
+            val otherItems = visibleItems.filter { it.key != currentKey }
+            val hovered = otherItems.firstOrNull { item ->
+                draggedCenterX >= item.offset - halfGap &&
+                    draggedCenterX <= item.offset + item.size + halfGap
+            }
+
+            if (hovered != null) {
+                val hoveredKey = hovered.key as? String ?: return
+                val relativePos = ((draggedCenterX - hovered.offset) / hovered.size.toFloat()).coerceIn(0f, 1f)
+                hoverTargetKey = hoveredKey
+                hoverZone = when {
+                    relativePos < 0.15f -> DragHoverZone.LEFT_15
+                    relativePos > 0.85f -> DragHoverZone.RIGHT_15
+                    allowCenterGrouping -> DragHoverZone.CENTER_70
+                    relativePos < 0.5f -> DragHoverZone.LEFT_15
+                    else -> DragHoverZone.RIGHT_15
+                }
+            } else {
+                val firstOther = otherItems.minByOrNull { it.offset }
+                val lastOther = otherItems.maxByOrNull { it.offset + it.size }
+                when {
+                    firstOther != null && draggedCenterX < firstOther.offset - halfGap -> {
+                        hoverTargetKey = firstOther.key as? String
+                        hoverZone = DragHoverZone.LEFT_15
+                    }
+                    lastOther != null && draggedCenterX > lastOther.offset + lastOther.size + halfGap -> {
+                        hoverTargetKey = lastOther.key as? String
+                        hoverZone = DragHoverZone.RIGHT_15
+                    }
+                    else -> {
+                        hoverTargetKey = null
+                        hoverZone = null
+                    }
+                }
+            }
+        }
+
+        fun finishDrag(allowCenterGrouping: Boolean) {
+            val src = draggedKey
+            val tgt = hoverTargetKey
+            val zone = hoverZone
+            clearDragState()
+            if (src != null && tgt != null && src != tgt && zone != null) {
+                when (zone) {
+                    DragHoverZone.LEFT_15 -> handleReorder(src, tgt, placeAfter = false)
+                    DragHoverZone.RIGHT_15 -> handleReorder(src, tgt, placeAfter = true)
+                    DragHoverZone.CENTER_70 -> if (allowCenterGrouping) handleGroup(src, tgt)
+                }
+            }
         }
 
         Box(
@@ -253,8 +371,8 @@ fun TabsBottomSheet(
                     indication = null
                 ) {
                     when {
-                        showTabSettingsPanel -> showTabSettingsPanel = false
                         showClosedTabsList -> showClosedTabsList = false
+                        openedGroupName != null -> openedGroupName = null
                         else -> onDismiss()
                     }
                 }
@@ -264,7 +382,7 @@ fun TabsBottomSheet(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(effectivePanelHeight)
+                .height(panelHeight)
                 .align(Alignment.BottomCenter)
                 .clip(panelShape)
                 .pointerInput(Unit) {
@@ -296,92 +414,105 @@ fun TabsBottomSheet(
                     )
                 }
 
-                if (isSearchBarVisible) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = pillContainerBg,
-                        border = BorderStroke(1.dp, pillContainerBorder),
+                if (openedFolder != null) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .height(36.dp)
+                            .height(44.dp)
+                            .padding(horizontal = 8.dp)
+                            .testTag("tab_folder_header_${openedFolder.groupName}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search tabs",
-                                tint = iconTintInactive,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            BasicTextField(
-                                value = tabSearchQuery,
-                                onValueChange = { tabSearchQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = appTheme.onSurface, fontSize = 13.sp),
-                                cursorBrush = SolidColor(appTheme.primary),
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tab_search_input"),
-                                decorationBox = { inner ->
-                                    if (tabSearchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search open tabs...",
-                                            fontSize = 13.sp,
-                                            color = iconTintInactive,
-                                            maxLines = 1
-                                        )
+                                    .size(width = 48.dp, height = 42.dp)
+                                    .clip(CircleShape)
+                                    .bouncyClickable(pressedScale = 0.86f) {
+                                        clearDragState()
+                                        openedGroupName = null
                                     }
-                                    inner()
-                                }
-                            )
-                            if (tabSearchQuery.isNotEmpty()) {
+                                    .testTag("tab_folder_back_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Clear tab search",
-                                    tint = iconTintInactive,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .bouncyClickable(pressedScale = 0.84f) { tabSearchQuery = "" }
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to all tabs",
+                                    tint = appTheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                tint = Color(openedFolder.colorHex),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = openedFolder.groupName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { renamingFolder = openedFolder }
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(openedFolder.colorHex).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "${openedFolder.tabs.size}/$MAX_TABS_PER_GROUP",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(openedFolder.colorHex),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                    }
-                }
 
-                if (hasGroupChips) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            val allChipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
-                            FilterChip(
-                                selected = selectedGroupFilter == null,
-                                onClick = allChipBounce.wrap { selectedGroupFilter = null },
-                                interactionSource = allChipBounce.interactionSource,
-                                modifier = Modifier.bouncyScale(allChipBounce),
-                                label = { Text("All (${activeList.size})", fontSize = 12.sp) }
-                            )
-                        }
-                        items(availableGroups, key = { it }) { group ->
-                            val count = activeList.count { it.groupName == group }
-                            val groupChipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
-                            FilterChip(
-                                selected = selectedGroupFilter == group,
-                                onClick = groupChipBounce.wrap {
-                                    selectedGroupFilter = if (selectedGroupFilter == group) null else group
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .bouncyClickable(pressedScale = 0.86f) { renamingFolder = openedFolder }
+                                    .testTag("tab_folder_rename_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = stringResource(R.string.tab_group_rename),
+                                    tint = appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            BouncyTextButton(
+                                onClick = {
+                                    val name = openedFolder.groupName
+                                    openedGroupName = null
+                                    onUngroupTabGroup(name)
                                 },
-                                interactionSource = groupChipBounce.interactionSource,
-                                label = { Text("$group ($count)", fontSize = 12.sp) },
-                                modifier = Modifier.bouncyScale(groupChipBounce).testTag("tab_group_chip_$group")
-                            )
+                                modifier = Modifier.testTag("tab_folder_ungroup_btn")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.tab_group_ungroup),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -390,140 +521,225 @@ fun TabsBottomSheet(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (displayedTabs.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No matching tabs",
-                                fontSize = 13.sp,
-                                color = iconTintInactive
-                            )
-                        }
-                    } else {
+                    if (openedFolder != null) {
                         LazyRow(
-                            state = listState,
-                            userScrollEnabled = draggedTabId == null,
-                            modifier = Modifier.fillMaxWidth(),
+                            state = folderListState,
+                            userScrollEnabled = draggedKey == null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tab_folder_tabs_row_${openedFolder.groupName}"),
                             horizontalArrangement = Arrangement.spacedBy(spacing),
                             contentPadding = PaddingValues(horizontal = horizontalContentPadding)
                         ) {
-                            items(displayedTabs, key = { it.id }) { tab ->
-                                val isBeingDragged = draggedTabId == tab.id
-                                val isGroupTarget = isGroupDropCandidate && hoverTargetTabId == tab.id && draggedTabId != tab.id
+                            items(openedFolder.tabs, key = { "tab:${it.id}" }) { tab ->
+                                val itemKey = "tab:${tab.id}"
+                                val isBeingDragged = draggedKey == itemKey
+                                val targetShiftX = when {
+                                    isBeingDragged -> 0f
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_15 -> shiftDistancePx
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_15 -> -shiftDistancePx
+                                    else -> 0f
+                                }
+                                val animatedShiftX by animateFloatAsState(
+                                    targetValue = targetShiftX,
+                                    animationSpec = if (appTheme.isAnimationEnabled) {
+                                        spring(dampingRatio = 0.78f, stiffness = 480f)
+                                    } else {
+                                        snap()
+                                    },
+                                    label = "folder_tab_shift"
+                                )
+                                val dropEdgeSide = when {
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_15 -> DragHoverZone.LEFT_15
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_15 -> DragHoverZone.RIGHT_15
+                                    else -> null
+                                }
 
                                 TabPosterView(
                                     tab = tab,
                                     isSelected = tab.id == activeTabId,
                                     isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
+                                    isInGroupFolder = true,
                                     cardWidth = cardWidth,
                                     cardHeight = cardHeight,
                                     previewBitmap = tabPreviews[tab.id],
                                     isDragging = isBeingDragged,
-                                    dragOffsetX = if (isBeingDragged) dragOffsetX else 0f,
+                                    dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
                                     dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
-                                    isGroupDropTarget = isGroupTarget,
-                                    canCloseOthers = activeList.size > 1,
-                                    isSearchBarVisible = showTabSearchBar,
-                                    closedTabsCount = sortedClosedTabs.size,
+                                    isGroupDropTarget = false,
+                                    canGroupDrop = false,
+                                    groupDropHint = "",
+                                    dropSpaceEdge = dropEdgeSide,
                                     onClick = { onSelectTab(tab.id) },
                                     onClose = { onCloseTab(tab.id) },
                                     onTogglePin = { onTogglePinTab(tab.id) },
                                     onDuplicate = { onDuplicateTab(tab.id) },
-                                    onOpenGroupDialog = { groupAssignTargetTab = tab },
                                     onUngroup = { onAssignTabGroup(tab.id, null, null) },
-                                    onCloseOthers = { onCloseOtherTabs(tab.id) },
-                                    onNewNormalTab = { onNewTab(false) },
-                                    onNewIncognitoTab = { onNewTab(true) },
-                                    onToggleSearch = {
-                                        val next = !showTabSearchBar
-                                        showTabSearchBar = next
-                                        if (!next) tabSearchQuery = ""
-                                    },
-                                    onOpenClosedTabs = {
-                                        showTabSettingsPanel = false
-                                        showClosedTabsList = true
-                                    },
-                                    onOpenTabSettings = {
-                                        showClosedTabsList = false
-                                        showTabSettingsPanel = true
-                                    },
                                     onDragStart = {
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        draggedTabId = tab.id
+                                        draggedKey = itemKey
                                         dragOffsetX = 0f
                                         dragOffsetY = 0f
-                                        hoverTargetTabId = null
-                                        isGroupDropCandidate = false
+                                        hoverTargetKey = null
+                                        hoverZone = null
                                     },
                                     onDragDelta = { dx, dy ->
-                                        val currentId = draggedTabId ?: return@TabPosterView
-                                        dragOffsetX += dx
-                                        dragOffsetY += dy
-
-                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
-                                        val draggedInfo = visibleItems.firstOrNull { it.key == currentId }
-                                            ?: return@TabPosterView
-                                        val draggedCenterX = draggedInfo.offset + (draggedInfo.size / 2f) + dragOffsetX
-
-                                        val hovered = visibleItems.firstOrNull { item ->
-                                            item.key != currentId &&
-                                                draggedCenterX >= item.offset &&
-                                                draggedCenterX <= item.offset + item.size
-                                        }
-
-                                        if (hovered != null) {
-                                            val hoveredId = hovered.key as? String
-                                            if (hoveredId != null) {
-                                                val relativePos = (draggedCenterX - hovered.offset) / hovered.size.toFloat()
-                                                if (relativePos in 0.22f..0.78f) {
-                                                    // Dropped/held directly over the other tab poster -> Group
-                                                    hoverTargetTabId = hoveredId
-                                                    isGroupDropCandidate = true
-                                                } else {
-                                                    // Moved past the outer left/right edge -> Reposition
-                                                    isGroupDropCandidate = false
-                                                    hoverTargetTabId = null
-                                                    val currentTabs = currentDisplayedTabs
-                                                    val fromIdx = currentTabs.indexOfFirst { it.id == currentId }
-                                                    val toIdx = currentTabs.indexOfFirst { it.id == hoveredId }
-                                                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                                        val shift = hovered.offset - draggedInfo.offset
-                                                        currentOnReorderTab(currentId, hoveredId)
-                                                        dragOffsetX -= shift
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            hoverTargetTabId = null
-                                            isGroupDropCandidate = false
-                                        }
+                                        val activeKey = draggedKey ?: return@TabPosterView
+                                        updateDragHover(
+                                            currentKey = activeKey,
+                                            dx = dx,
+                                            dy = dy,
+                                            activeListState = folderListState,
+                                            allowCenterGrouping = false
+                                        )
                                     },
-                                    onDragEnd = {
-                                        val src = draggedTabId
-                                        val tgt = hoverTargetTabId
-                                        val shouldGroup = isGroupDropCandidate && src != null && tgt != null && src != tgt
-                                        draggedTabId = null
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        hoverTargetTabId = null
-                                        isGroupDropCandidate = false
-                                        if (shouldGroup && src != null && tgt != null) {
-                                            currentOnGroupTabs(src, tgt)
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        draggedTabId = null
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        hoverTargetTabId = null
-                                        isGroupDropCandidate = false
-                                    },
+                                    onDragEnd = { finishDrag(allowCenterGrouping = false) },
+                                    onDragCancel = { clearDragState() },
                                     modifier = Modifier
                                         .zIndex(if (isBeingDragged) 10f else 0f)
                                         .testTag("tab_poster_${tab.id}")
                                 )
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            state = listState,
+                            userScrollEnabled = draggedKey == null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tabs_main_row"),
+                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                            contentPadding = PaddingValues(horizontal = horizontalContentPadding)
+                        ) {
+                            items(mainEntries, key = { it.key }) { entry ->
+                                val itemKey = entry.key
+                                val isBeingDragged = draggedKey == itemKey
+                                val isHoverTarget = !isBeingDragged && hoverTargetKey == itemKey
+                                val isGroupTarget = isHoverTarget && hoverZone == DragHoverZone.CENTER_70
+                                val canDropGroup = isGroupTarget && draggedKey?.let { canGroupPair(it, itemKey) } == true
+                                val dropEdgeSide = when {
+                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_15 -> DragHoverZone.LEFT_15
+                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_15 -> DragHoverZone.RIGHT_15
+                                    else -> null
+                                }
+                                val targetShiftX = when {
+                                    isBeingDragged -> 0f
+                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_15 -> shiftDistancePx
+                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_15 -> -shiftDistancePx
+                                    else -> 0f
+                                }
+                                val animatedShiftX by animateFloatAsState(
+                                    targetValue = targetShiftX,
+                                    animationSpec = if (appTheme.isAnimationEnabled) {
+                                        spring(dampingRatio = 0.78f, stiffness = 480f)
+                                    } else {
+                                        snap()
+                                    },
+                                    label = "main_tab_shift"
+                                )
+
+                                when (entry) {
+                                    is TabMenuEntry.SingleTab -> {
+                                        val tab = entry.tab
+                                        val dropHint = if (!canDropGroup) {
+                                            stringResource(R.string.tab_group_full_hint)
+                                        } else {
+                                            stringResource(R.string.tab_group_drop_hint)
+                                        }
+                                        TabPosterView(
+                                            tab = tab,
+                                            isSelected = tab.id == activeTabId,
+                                            isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
+                                            cardWidth = cardWidth,
+                                            cardHeight = cardHeight,
+                                            previewBitmap = tabPreviews[tab.id],
+                                            isDragging = isBeingDragged,
+                                            dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
+                                            dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
+                                            isGroupDropTarget = isGroupTarget,
+                                            canGroupDrop = canDropGroup,
+                                            groupDropHint = dropHint,
+                                            dropSpaceEdge = dropEdgeSide,
+                                            onClick = { onSelectTab(tab.id) },
+                                            onClose = { onCloseTab(tab.id) },
+                                            onTogglePin = { onTogglePinTab(tab.id) },
+                                            onDuplicate = { onDuplicateTab(tab.id) },
+                                            onUngroup = { onAssignTabGroup(tab.id, null, null) },
+                                            onDragStart = {
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggedKey = itemKey
+                                                dragOffsetX = 0f
+                                                dragOffsetY = 0f
+                                                hoverTargetKey = null
+                                                hoverZone = null
+                                            },
+                                            onDragDelta = { dx, dy ->
+                                                val activeKey = draggedKey ?: return@TabPosterView
+                                                updateDragHover(
+                                                    currentKey = activeKey,
+                                                    dx = dx,
+                                                    dy = dy,
+                                                    activeListState = listState,
+                                                    allowCenterGrouping = true
+                                                )
+                                            },
+                                            onDragEnd = { finishDrag(allowCenterGrouping = true) },
+                                            onDragCancel = { clearDragState() },
+                                            modifier = Modifier
+                                                .zIndex(if (isBeingDragged) 10f else 0f)
+                                                .testTag("tab_poster_${tab.id}")
+                                        )
+                                    }
+
+                                    is TabMenuEntry.GroupFolder -> {
+                                        val dropHint = if (!canDropGroup) {
+                                            stringResource(R.string.tab_group_full_hint)
+                                        } else {
+                                            "Add (${entry.tabs.size}/$MAX_TABS_PER_GROUP)"
+                                        }
+                                        TabGroupFolderCard(
+                                            folder = entry,
+                                            isSelected = entry.tabs.any { it.id == activeTabId },
+                                            cardWidth = cardWidth,
+                                            cardHeight = cardHeight,
+                                            tabPreviews = tabPreviews,
+                                            isDragging = isBeingDragged,
+                                            dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
+                                            dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
+                                            isGroupDropTarget = isGroupTarget,
+                                            canGroupDrop = canDropGroup,
+                                            groupDropHint = dropHint,
+                                            dropSpaceEdge = dropEdgeSide,
+                                            onOpenFolder = { openedGroupName = entry.groupName },
+                                            onRenameFolder = { renamingFolder = entry },
+                                            onUngroupFolder = { onUngroupTabGroup(entry.groupName) },
+                                            onCloseFolder = { onCloseTabGroup(entry.groupName) },
+                                            onDragStart = {
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggedKey = itemKey
+                                                dragOffsetX = 0f
+                                                dragOffsetY = 0f
+                                                hoverTargetKey = null
+                                                hoverZone = null
+                                            },
+                                            onDragDelta = { dx, dy ->
+                                                val activeKey = draggedKey ?: return@TabGroupFolderCard
+                                                updateDragHover(
+                                                    currentKey = activeKey,
+                                                    dx = dx,
+                                                    dy = dy,
+                                                    activeListState = listState,
+                                                    allowCenterGrouping = true
+                                                )
+                                            },
+                                            onDragEnd = { finishDrag(allowCenterGrouping = true) },
+                                            onDragCancel = { clearDragState() },
+                                            modifier = Modifier
+                                                .zIndex(if (isBeingDragged) 10f else 0f)
+                                                .testTag("tab_folder_card_${entry.groupName}")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -554,7 +770,10 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (!isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .bouncyClickable(pressedScale = 0.84f) { onToggleIncognito(false) },
+                                .bouncyClickable(pressedScale = 0.84f) {
+                                    openedGroupName = null
+                                    onToggleIncognito(false)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -570,7 +789,10 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .bouncyClickable(pressedScale = 0.84f) { onToggleIncognito(true) },
+                                .bouncyClickable(pressedScale = 0.84f) {
+                                    openedGroupName = null
+                                    onToggleIncognito(true)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -634,9 +856,7 @@ fun TabsBottomSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (showTabSettingsPanel || showTabMenu) pillActiveBg else Color.Transparent
-                                    )
+                                    .background(if (showTabMenu) pillActiveBg else Color.Transparent)
                                     .bouncyClickable(pressedScale = 0.84f) { showTabMenu = true }
                                     .testTag("tab_menu_options_btn"),
                                 contentAlignment = Alignment.Center
@@ -644,79 +864,66 @@ fun TabsBottomSheet(
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = "Options",
-                                    tint = if (showTabSettingsPanel || showTabMenu) iconTintActive else actionBtnTint,
+                                    tint = if (showTabMenu) iconTintActive else actionBtnTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            DropdownMenu(expanded = showTabMenu, onDismissRequest = { showTabMenu = false }) {
-                                val currentTab = activeList.firstOrNull { it.id == activeTabId }
+                            DropdownMenu(
+                                expanded = showTabMenu,
+                                onDismissRequest = { showTabMenu = false }
+                            ) {
                                 BouncyDropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tabs_settings_title)) },
+                                    text = { Text(stringResource(R.string.tabs_new_normal)) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Tune,
+                                            imageVector = Icons.Filled.Tab,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
-                                    modifier = Modifier.testTag("tab_menu_settings"),
+                                    modifier = Modifier.testTag("tab_menu_new_normal_tab"),
                                     onClick = {
                                         showTabMenu = false
-                                        showClosedTabsList = false
-                                        showTabSettingsPanel = true
+                                        onNewTab(false)
+                                    }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tabs_new_incognito)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.VisibilityOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_menu_new_incognito_tab"),
+                                    onClick = {
+                                        showTabMenu = false
+                                        onNewTab(true)
                                     }
                                 )
                                 HorizontalDivider(color = panelBorderColor)
                                 BouncyDropdownMenuItem(
-                                    text = { Text(if (showTabSearchBar) "Hide Tab Search" else "Search Open Tabs") },
-                                    modifier = Modifier.testTag("tab_menu_search_tabs"),
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.tabs_close_all),
+                                            color = Color(0xFFEF4444)
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteSweep,
+                                            contentDescription = null,
+                                            tint = Color(0xFFEF4444),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_menu_close_all_tabs"),
                                     onClick = {
                                         showTabMenu = false
-                                        val next = !showTabSearchBar
-                                        showTabSearchBar = next
-                                        if (!next) tabSearchQuery = ""
+                                        openedGroupName = null
+                                        onCloseAllTabs()
                                     }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("New Normal Tab") },
-                                    onClick = { showTabMenu = false; onNewTab(false) }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("New Incognito Tab") },
-                                    onClick = { showTabMenu = false; onNewTab(true) }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text(if (currentTab?.isPinned == true) "Unpin Current Tab" else "Pin Current Tab") },
-                                    onClick = { showTabMenu = false; onTogglePinTab(activeTabId) }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Duplicate Current Tab") },
-                                    onClick = { showTabMenu = false; onDuplicateTab(activeTabId) }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Group Current Tab") },
-                                    onClick = {
-                                        showTabMenu = false
-                                        groupAssignTargetTab = currentTab
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Recently Closed Tabs (${sortedClosedTabs.size})") },
-                                    onClick = {
-                                        showTabMenu = false
-                                        showTabSettingsPanel = false
-                                        showClosedTabsList = true
-                                    }
-                                )
-                                if (activeList.size > 1) {
-                                    BouncyDropdownMenuItem(
-                                        text = { Text("Close Other Tabs") },
-                                        onClick = { showTabMenu = false; onCloseOtherTabs(activeTabId) }
-                                    )
-                                }
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Close Current Tab") },
-                                    onClick = { showTabMenu = false; onCloseTab(activeTabId) }
                                 )
                             }
                         }
@@ -836,322 +1043,13 @@ fun TabsBottomSheet(
             }
         }
 
-        // Tabs Settings overlay (Smart Tab Control & Running Tab 1-20)
-        AnimatedVisibility(
-            visible = showTabSettingsPanel,
-            enter = appTheme.panelEnterTransition(160),
-            exit = appTheme.panelExitTransition(120),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp)
-                .padding(top = 12.dp, bottom = 64.dp)
-        ) {
-            val webTabsTotal = remember(tabs, incognitoTabs) {
-                (tabs + incognitoTabs).count { !it.isHome && it.url.isNotBlank() }
-            }
-            val frozenCount = remember(tabs, incognitoTabs, frozenTabIds) {
-                (tabs + incognitoTabs).count { !it.isHome && it.url.isNotBlank() && it.id in frozenTabIds }
-            }
-            val runningCount = (webTabsTotal - frozenCount).coerceAtLeast(0)
-            val clampedRunningLimit = runningTabLimitCount.coerceIn(1, 20)
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = (maxHeight - 84.dp).coerceAtLeast(240.dp))
-                    .testTag("tab_settings_panel"),
-                shape = RoundedCornerShape(16.dp),
-                color = panelBgColor,
-                border = BorderStroke(1.dp, panelBorderColor),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.tabs_settings_title),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.onSurface
-                            )
-                            if (webTabsTotal > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = appTheme.surfaceVariant,
-                                    border = BorderStroke(1.dp, panelBorderColor),
-                                    modifier = Modifier.testTag("tab_settings_summary_pill")
-                                ) {
-                                    Text(
-                                        text = "$runningCount active • $frozenCount frozen",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                        BouncyIconButton(
-                            onClick = { showTabSettingsPanel = false },
-                            modifier = Modifier.size(48.dp).testTag("tab_settings_close_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close Tabs Settings",
-                                tint = appTheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = panelBorderColor)
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // 1. Smart Tab Control
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = appTheme.cardBg,
-                            border = BorderStroke(1.dp, appTheme.cardBorder),
-                            modifier = Modifier.fillMaxWidth().testTag("smart_tab_control_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(appTheme.primary.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Bolt,
-                                                contentDescription = null,
-                                                tint = appTheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Column {
-                                            Text(
-                                                text = stringResource(R.string.tabs_smart_control_title),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = appTheme.onSurface
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.tabs_smart_control_desc),
-                                                fontSize = 11.sp,
-                                                lineHeight = 14.sp,
-                                                color = appTheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Switch(
-                                        checked = smartTabControlEnabled,
-                                        onCheckedChange = onToggleSmartTabControl,
-                                        colors = SwitchDefaults.colors(checkedTrackColor = appTheme.primary),
-                                        modifier = Modifier.testTag("toggle_smart_tab_control")
-                                    )
-                                }
-                                Text(
-                                    text = when {
-                                        runningTabLimitEnabled -> "Running Tab limit ($clampedRunningLimit) is currently active."
-                                        smartTabControlEnabled -> "On by default — automatically freezes older tabs when 10–50+ tabs are open."
-                                        else -> "Off — background tabs stay in memory until closed."
-                                    },
-                                    fontSize = 11.sp,
-                                    color = if (smartTabControlEnabled && !runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // 2. Running Tab (1 to 20)
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = appTheme.cardBg,
-                            border = BorderStroke(1.dp, appTheme.cardBorder),
-                            modifier = Modifier.fillMaxWidth().testTag("running_tab_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(appTheme.primary.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Tab,
-                                                contentDescription = null,
-                                                tint = appTheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Column {
-                                            Text(
-                                                text = stringResource(R.string.tabs_running_tab_title),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = appTheme.onSurface
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.tabs_running_tab_desc),
-                                                fontSize = 11.sp,
-                                                lineHeight = 14.sp,
-                                                color = appTheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Switch(
-                                        checked = runningTabLimitEnabled,
-                                        onCheckedChange = onToggleRunningTabLimit,
-                                        colors = SwitchDefaults.colors(checkedTrackColor = appTheme.primary),
-                                        modifier = Modifier.testTag("toggle_running_tab")
-                                    )
-                                }
-
-                                HorizontalDivider(color = panelBorderColor)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Active tabs limit (1–20)",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (runningTabLimitEnabled) appTheme.primary.copy(alpha = 0.14f) else appTheme.surfaceVariant,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (runningTabLimitEnabled) appTheme.primary.copy(alpha = 0.4f) else panelBorderColor
-                                        ),
-                                        modifier = Modifier.testTag("running_tab_status_pill")
-                                    ) {
-                                        Text(
-                                            text = if (runningTabLimitEnabled) {
-                                                "$clampedRunningLimit active"
-                                            } else {
-                                                "Off"
-                                            },
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .alpha(if (runningTabLimitEnabled) 1f else 0.45f)
-                                        .testTag("running_tab_number_grid"),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    (1..20).chunked(5).forEach { rowNumbers ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            rowNumbers.forEach { num ->
-                                                val selected = runningTabLimitEnabled && clampedRunningLimit == num
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (selected) appTheme.primary.copy(alpha = 0.18f) else appTheme.surfaceVariant,
-                                                    border = BorderStroke(
-                                                        width = if (selected) 1.5.dp else 1.dp,
-                                                        color = if (selected) appTheme.primary else panelBorderColor
-                                                    ),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(40.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .bouncyClickable(enabled = runningTabLimitEnabled) {
-                                                            onRunningTabLimitCountChange(num)
-                                                        }
-                                                        .testTag("running_tab_count_$num")
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            text = num.toString(),
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                            color = if (selected) appTheme.primary else appTheme.onSurface
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        groupAssignTargetTab?.let { target ->
-            var draftGroupName by remember(target.id) { mutableStateOf(target.groupName ?: "") }
+        renamingFolder?.let { targetFolder ->
+            var draftGroupName by remember(targetFolder.groupName) { mutableStateOf(targetFolder.groupName) }
             val presetColors = listOf(0xFF6366F1L, 0xFF10B981L, 0xFFF59E0BL, 0xFFEF4444L, 0xFF3B82F6L)
-            var selectedColorHex by remember(target.id) { mutableStateOf(target.groupColorHex ?: presetColors.first()) }
+            var selectedColorHex by remember(targetFolder.groupName) { mutableStateOf(targetFolder.colorHex) }
             AlertDialog(
-                onDismissRequest = { groupAssignTargetTab = null },
-                title = { Text("Tab Group") },
+                onDismissRequest = { renamingFolder = null },
+                title = { Text(stringResource(R.string.tab_group_rename)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
@@ -1182,26 +1080,439 @@ fun TabsBottomSheet(
                 confirmButton = {
                     BouncyTextButton(
                         onClick = {
-                            onAssignTabGroup(target.id, draftGroupName.trim().ifBlank { null }, selectedColorHex)
-                            groupAssignTargetTab = null
+                            val trimmed = draftGroupName.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val oldName = targetFolder.groupName
+                                onRenameTabGroup(oldName, trimmed, selectedColorHex)
+                                if (openedGroupName == oldName) {
+                                    openedGroupName = trimmed
+                                }
+                            }
+                            renamingFolder = null
                         },
                         modifier = Modifier.testTag("tab_group_save_btn")
-                    ) { Text("Save") }
+                    ) { Text(stringResource(R.string.dialog_save)) }
                 },
                 dismissButton = {
-                    Row {
-                        if (!target.groupName.isNullOrBlank()) {
-                            BouncyTextButton(
-                                onClick = {
-                                    onAssignTabGroup(target.id, null, null)
-                                    groupAssignTargetTab = null
-                                }
-                            ) { Text("Ungroup") }
-                        }
-                        BouncyTextButton(onClick = { groupAssignTargetTab = null }) { Text("Cancel") }
+                    BouncyTextButton(onClick = { renamingFolder = null }) {
+                        Text(stringResource(R.string.dialog_cancel))
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun TabGroupFolderCard(
+    folder: TabMenuEntry.GroupFolder,
+    isSelected: Boolean,
+    cardWidth: Dp,
+    cardHeight: Dp,
+    tabPreviews: Map<String, Bitmap>,
+    isDragging: Boolean = false,
+    dragOffsetX: Float = 0f,
+    dragOffsetY: Float = 0f,
+    isGroupDropTarget: Boolean = false,
+    canGroupDrop: Boolean = false,
+    groupDropHint: String = "",
+    dropSpaceEdge: DragHoverZone? = null,
+    onOpenFolder: () -> Unit,
+    onRenameFolder: () -> Unit,
+    onUngroupFolder: () -> Unit,
+    onCloseFolder: () -> Unit,
+    onDragStart: () -> Unit = {},
+    onDragDelta: (dx: Float, dy: Float) -> Unit = { _, _ -> },
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    var showFolderMenu by remember { mutableStateOf(false) }
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    val cardShape = RoundedCornerShape(14.dp)
+    val verticalInset = cardHeight * 0.04f
+    val folderAccent = Color(folder.colorHex)
+
+    val borderColor = when {
+        isGroupDropTarget -> if (canGroupDrop) appTheme.primary else Color(0xFFEF4444)
+        isDragging -> appTheme.primary
+        isSelected -> appTheme.primary
+        else -> folderAccent.copy(alpha = 0.65f)
+    }
+    val borderWidth = when {
+        isGroupDropTarget -> 3.dp
+        isDragging -> 2.5.dp
+        isSelected -> 2.dp
+        else -> 1.5.dp
+    }
+
+    Box(
+        modifier = modifier
+            .width(cardWidth)
+            .height(cardHeight)
+            .aspectRatio(9f / 16f)
+            .pointerInput(folder.groupName) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { currentOnDragStart() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnDragDelta(dragAmount.x, dragAmount.y)
+                    },
+                    onDragEnd = { currentOnDragEnd() },
+                    onDragCancel = { currentOnDragCancel() }
+                )
+            }
+    ) {
+        if (dropSpaceEdge != null) {
+            Box(
+                modifier = Modifier
+                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_15) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(vertical = verticalInset + 10.dp)
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(appTheme.primary)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = dragOffsetX
+                    translationY = dragOffsetY
+                    val scale = if (isDragging) 1.06f else if (isGroupDropTarget) 0.96f else 1f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (isDragging) 0.94f else 1f
+                }
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = verticalInset, bottom = verticalInset)
+                    .clip(cardShape)
+                    .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onOpenFolder)
+                    .testTag("tab_folder_surface_${folder.groupName}"),
+                color = appTheme.surfaceVariant,
+                shape = cardShape,
+                border = BorderStroke(width = borderWidth, color = borderColor),
+                shadowElevation = if (isDragging) 8.dp else 0.dp,
+                tonalElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, top = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Folder,
+                                    contentDescription = null,
+                                    tint = folderAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = folder.groupName,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = folderAccent.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "${folder.tabs.size}/$MAX_TABS_PER_GROUP",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = folderAccent,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(appTheme.surface)
+                                        .bouncyClickable(pressedScale = 0.84f) { showFolderMenu = true }
+                                        .testTag("tab_folder_menu_${folder.groupName}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Folder options",
+                                        tint = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = showFolderMenu,
+                                    onDismissRequest = { showFolderMenu = false }
+                                ) {
+                                    BouncyDropdownMenuItem(
+                                        text = { Text(stringResource(R.string.tab_group_open_folder)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.FolderOpen,
+                                                contentDescription = null,
+                                                tint = folderAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showFolderMenu = false
+                                            onOpenFolder()
+                                        }
+                                    )
+                                    BouncyDropdownMenuItem(
+                                        text = { Text(stringResource(R.string.tab_group_rename)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Edit,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showFolderMenu = false
+                                            onRenameFolder()
+                                        }
+                                    )
+                                    BouncyDropdownMenuItem(
+                                        text = { Text(stringResource(R.string.tab_group_ungroup)) },
+                                        onClick = {
+                                            showFolderMenu = false
+                                            onUngroupFolder()
+                                        }
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.tab_group_close_all),
+                                                color = Color(0xFFEF4444)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = null,
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showFolderMenu = false
+                                            onCloseFolder()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2x2 mini-tab grid inside folder (max 4 slots)
+                        val folderPreviewTabs = folder.tabs.take(MAX_TABS_PER_GROUP)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            for (rowIndex in 0..1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    for (colIndex in 0..1) {
+                                        val miniTab = folderPreviewTabs.getOrNull(rowIndex * 2 + colIndex)
+                                        FolderMiniTabSlot(
+                                            tab = miniTab,
+                                            previewBitmap = miniTab?.let { tabPreviews[it.id] },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isGroupDropTarget) {
+                        val badgeColor = if (canGroupDrop) appTheme.primary else Color(0xFFEF4444)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(badgeColor.copy(alpha = 0.18f))
+                                .testTag("tab_folder_drop_overlay_${folder.groupName}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = badgeColor
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = groupDropHint,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderMiniTabSlot(
+    tab: BrowserTab?,
+    previewBitmap: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    val slotShape = RoundedCornerShape(8.dp)
+
+    if (tab == null) {
+        Box(
+            modifier = modifier
+                .clip(slotShape)
+                .background(appTheme.surface.copy(alpha = 0.42f))
+                .border(1.dp, appTheme.cardBorder.copy(alpha = 0.55f), slotShape)
+        )
+        return
+    }
+
+    val imageBitmap = remember(previewBitmap) {
+        if (previewBitmap != null && !previewBitmap.isRecycled) {
+            runCatching { previewBitmap.asImageBitmap() }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val domain = extractDomain(tab.url).ifBlank { tab.title }
+    val label = if (tab.isHome || tab.url.isBlank()) "New Tab" else domain
+
+    Surface(
+        modifier = modifier.clip(slotShape),
+        shape = slotShape,
+        color = appTheme.surface,
+        border = BorderStroke(1.dp, appTheme.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        if (imageBitmap != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.50f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (tab.isHome || tab.url.isBlank()) {
+                    Icon(
+                        imageVector = Icons.Filled.Tab,
+                        contentDescription = null,
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    FaviconImage(
+                        url = faviconForUrl(tab.url),
+                        contentDescription = null,
+                        fallbackText = tab.title,
+                        fallbackColor = Color.Transparent,
+                        iconSize = 18.dp,
+                        modifier = Modifier.clip(RoundedCornerShape(4.dp)),
+                        fallback = {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = label,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -1306,6 +1617,7 @@ private fun TabPosterView(
     tab: BrowserTab,
     isSelected: Boolean,
     isFrozen: Boolean = false,
+    isInGroupFolder: Boolean = false,
     cardWidth: Dp,
     cardHeight: Dp,
     previewBitmap: Bitmap?,
@@ -1313,21 +1625,14 @@ private fun TabPosterView(
     dragOffsetX: Float = 0f,
     dragOffsetY: Float = 0f,
     isGroupDropTarget: Boolean = false,
-    canCloseOthers: Boolean = false,
-    isSearchBarVisible: Boolean = false,
-    closedTabsCount: Int = 0,
+    canGroupDrop: Boolean = false,
+    groupDropHint: String = "",
+    dropSpaceEdge: DragHoverZone? = null,
     onClick: () -> Unit,
     onClose: () -> Unit,
     onTogglePin: () -> Unit = {},
     onDuplicate: () -> Unit = {},
-    onOpenGroupDialog: () -> Unit = {},
     onUngroup: () -> Unit = {},
-    onCloseOthers: () -> Unit = {},
-    onNewNormalTab: () -> Unit = {},
-    onNewIncognitoTab: () -> Unit = {},
-    onToggleSearch: () -> Unit = {},
-    onOpenClosedTabs: () -> Unit = {},
-    onOpenTabSettings: () -> Unit = {},
     onDragStart: () -> Unit = {},
     onDragDelta: (dx: Float, dy: Float) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
@@ -1351,7 +1656,7 @@ private fun TabPosterView(
     val verticalInset = cardHeight * 0.04f
 
     val borderColor = when {
-        isGroupDropTarget -> appTheme.primary
+        isGroupDropTarget -> if (canGroupDrop) appTheme.primary else Color(0xFFEF4444)
         isDragging -> appTheme.primary
         isSelected -> appTheme.primary
         else -> appTheme.cardBorder
@@ -1368,14 +1673,6 @@ private fun TabPosterView(
             .width(cardWidth)
             .height(cardHeight)
             .aspectRatio(9f / 16f)
-            .graphicsLayer {
-                translationX = dragOffsetX
-                translationY = if (isDragging) dragOffsetY else swipeOffsetY.value
-                val scale = if (isDragging) 1.06f else if (isGroupDropTarget) 0.96f else 1f
-                scaleX = scale
-                scaleY = scale
-                alpha = if (isDragging) 0.94f else 1f
-            }
             .pointerInput(tab.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { currentOnDragStart() },
@@ -1436,298 +1733,248 @@ private fun TabPosterView(
                 }
             }
     ) {
-        Surface(
+        if (dropSpaceEdge != null) {
+            Box(
+                modifier = Modifier
+                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_15) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(vertical = verticalInset + 10.dp)
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(appTheme.primary)
+            )
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = verticalInset, bottom = verticalInset)
-                .clip(cardShape)
-                .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onClick)
-                .testTag("tab_poster_card_${tab.id}"),
-            color = appTheme.surfaceVariant,
-            shape = cardShape,
-            border = BorderStroke(width = borderWidth, color = borderColor),
-            shadowElevation = if (isDragging) 8.dp else 0.dp,
-            tonalElevation = 0.dp
+                .graphicsLayer {
+                    translationX = dragOffsetX
+                    translationY = if (isDragging) dragOffsetY else swipeOffsetY.value
+                    val scale = if (isDragging) 1.06f else if (isGroupDropTarget) 0.96f else 1f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (isDragging) 0.94f else 1f
+                }
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = verticalInset, bottom = verticalInset)
+                    .clip(cardShape)
+                    .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onClick)
+                    .testTag("tab_poster_card_${tab.id}"),
+                color = appTheme.surfaceVariant,
+                shape = cardShape,
+                border = BorderStroke(width = borderWidth, color = borderColor),
+                shadowElevation = if (isDragging) 8.dp else 0.dp,
+                tonalElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            FaviconImage(
-                                url = faviconUrl,
-                                contentDescription = "${tab.title} Icon",
-                                fallbackText = tab.title,
-                                fallbackColor = Color.Transparent,
-                                iconSize = 15.dp,
-                                modifier = Modifier.clip(RoundedCornerShape(4.dp)),
-                                fallback = {
-                                    Icon(
-                                        Icons.Filled.Language,
-                                        contentDescription = null,
-                                        tint = appTheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            if (tab.isPinned) {
-                                Icon(
-                                    imageVector = Icons.Filled.PushPin,
-                                    contentDescription = "Pinned",
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                            }
-                            val displayName = if (tab.isHome || tab.url.isBlank()) "New Tab" else extractDomain(tab.url).ifBlank { tab.title }
-                            Text(
-                                text = displayName,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(appTheme.surface)
-                                    .bouncyClickable(pressedScale = 0.84f) { showPosterMenu = true }
-                                    .testTag("tab_poster_menu_${tab.id}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "Tab options",
-                                    tint = appTheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = showPosterMenu,
-                                onDismissRequest = { showPosterMenu = false }
-                            ) {
-                                BouncyDropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tabs_settings_title)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Tune,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("tab_poster_menu_settings_${tab.id}"),
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onOpenTabSettings()
-                                    }
-                                )
-                                HorizontalDivider(color = appTheme.cardBorder)
-                                BouncyDropdownMenuItem(
-                                    text = { Text(if (tab.isPinned) "Unpin Tab" else "Pin Tab") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.PushPin,
-                                            contentDescription = null,
-                                            tint = if (tab.isPinned) appTheme.primary else appTheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("tab_poster_menu_pin_${tab.id}"),
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onTogglePin()
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Duplicate Tab") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.ContentCopy,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onDuplicate()
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text(if (tab.groupName.isNullOrBlank()) "Add to Tab Group" else "Edit Tab Group") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Folder,
-                                            contentDescription = null,
-                                            tint = tab.groupColorHex?.let { Color(it) } ?: appTheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onOpenGroupDialog()
-                                    }
-                                )
-                                if (!tab.groupName.isNullOrBlank()) {
-                                    BouncyDropdownMenuItem(
-                                        text = { Text("Remove from Group") },
-                                        onClick = {
-                                            showPosterMenu = false
-                                            onUngroup()
-                                        }
-                                    )
-                                }
-                                HorizontalDivider(color = appTheme.cardBorder)
-                                BouncyDropdownMenuItem(
-                                    text = { Text(if (isSearchBarVisible) "Hide Tab Search" else "Search Open Tabs") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Search,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onToggleSearch()
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("New Normal Tab") },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onNewNormalTab()
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("New Incognito Tab") },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onNewIncognitoTab()
-                                    }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Recently Closed ($closedTabsCount)") },
-                                    onClick = {
-                                        showPosterMenu = false
-                                        onOpenClosedTabs()
-                                    }
-                                )
-                                HorizontalDivider(color = appTheme.cardBorder)
-                                if (canCloseOthers) {
-                                    BouncyDropdownMenuItem(
-                                        text = { Text("Close Other Tabs") },
-                                        onClick = {
-                                            showPosterMenu = false
-                                            onCloseOthers()
-                                        }
-                                    )
-                                }
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Close Tab", color = Color(0xFFEF4444)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = null,
-                                            tint = Color(0xFFEF4444),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("tab_poster_menu_close_${tab.id}"),
-                                    onClick = {
-                                        showPosterMenu = false
-                                        coroutineScope.launch {
-                                            if (!appTheme.isAnimationEnabled) {
-                                                swipeOffsetY.snapTo(-400f)
-                                            } else {
-                                                swipeOffsetY.animateTo(
-                                                    -400f,
-                                                    appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
-                                                )
-                                            }
-                                            isDismissed = true
-                                            onClose()
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    if (!tab.groupName.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(tab.groupColorHex ?: 0xFF6366F1).copy(alpha = 0.16f),
-                            modifier = Modifier
-                                .padding(start = 4.dp, bottom = 3.dp)
-                                .testTag("tab_poster_group_badge_${tab.id}")
-                        ) {
-                            Text(
-                                text = tab.groupName,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(tab.groupColorHex ?: 0xFF6366F1),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        if (tab.isHome || tab.url.isBlank()) {
-                            HomeScreenPreview()
-                        } else {
-                            WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
-                        }
-                    }
-                }
-
-                if (isGroupDropTarget) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(appTheme.primary.copy(alpha = 0.18f))
-                            .testTag("tab_group_drop_overlay_${tab.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = appTheme.primary
+                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Folder,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
+                                FaviconImage(
+                                    url = faviconUrl,
+                                    contentDescription = "${tab.title} Icon",
+                                    fallbackText = tab.title,
+                                    fallbackColor = Color.Transparent,
+                                    iconSize = 15.dp,
+                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)),
+                                    fallback = {
+                                        Icon(
+                                            Icons.Filled.Language,
+                                            contentDescription = null,
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                if (tab.isPinned) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = "Pinned",
+                                        tint = appTheme.primary,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                }
+                                val displayName = if (tab.isHome || tab.url.isBlank()) "New Tab" else extractDomain(tab.url).ifBlank { tab.title }
                                 Text(
-                                    text = "Drop to group",
+                                    text = displayName,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(appTheme.surface)
+                                        .bouncyClickable(pressedScale = 0.84f) { showPosterMenu = true }
+                                        .testTag("tab_poster_menu_${tab.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Tab options",
+                                        tint = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = showPosterMenu,
+                                    onDismissRequest = { showPosterMenu = false }
+                                ) {
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (tab.isPinned) stringResource(R.string.tab_unpin)
+                                                else stringResource(R.string.tab_pin)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.PushPin,
+                                                contentDescription = null,
+                                                tint = if (tab.isPinned) appTheme.primary else appTheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("tab_poster_menu_pin_${tab.id}"),
+                                        onClick = {
+                                            showPosterMenu = false
+                                            onTogglePin()
+                                        }
+                                    )
+                                    BouncyDropdownMenuItem(
+                                        text = { Text(stringResource(R.string.tab_duplicate)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("tab_poster_menu_duplicate_${tab.id}"),
+                                        onClick = {
+                                            showPosterMenu = false
+                                            onDuplicate()
+                                        }
+                                    )
+                                    if (isInGroupFolder && !tab.groupName.isNullOrBlank()) {
+                                        BouncyDropdownMenuItem(
+                                            text = { Text(stringResource(R.string.tab_remove_from_group)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Folder,
+                                                    contentDescription = null,
+                                                    tint = tab.groupColorHex?.let { Color(it) } ?: appTheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("tab_poster_menu_ungroup_${tab.id}"),
+                                            onClick = {
+                                                showPosterMenu = false
+                                                onUngroup()
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.tab_close),
+                                                color = Color(0xFFEF4444)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = null,
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("tab_poster_menu_close_${tab.id}"),
+                                        onClick = {
+                                            showPosterMenu = false
+                                            coroutineScope.launch {
+                                                if (!appTheme.isAnimationEnabled) {
+                                                    swipeOffsetY.snapTo(-400f)
+                                                } else {
+                                                    swipeOffsetY.animateTo(
+                                                        -400f,
+                                                        appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
+                                                    )
+                                                }
+                                                isDismissed = true
+                                                onClose()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            if (tab.isHome || tab.url.isBlank()) {
+                                HomeScreenPreview()
+                            } else {
+                                WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
+                            }
+                        }
+                    }
+
+                    if (isGroupDropTarget) {
+                        val badgeColor = if (canGroupDrop) appTheme.primary else Color(0xFFEF4444)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(badgeColor.copy(alpha = 0.18f))
+                                .testTag("tab_group_drop_overlay_${tab.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = badgeColor
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = groupDropHint.ifBlank { stringResource(R.string.tab_group_drop_hint) },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }

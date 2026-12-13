@@ -62,6 +62,9 @@ object BrowserPreferencesStore {
     private const val KEY_DOWNLOAD_DIRECTORY_TYPE = "download_directory_type"
     private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
     private const val KEY_DOWNLOAD_LOCATION_LABEL = "download_location_label"
+    private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
+    private const val KEY_MULTI_THREAD_ENABLED = "multi_thread_enabled"
+    private const val KEY_MULTI_THREAD_COUNT = "multi_thread_count"
     private const val KEY_SAVE_LOGIN_DETAILS_ENABLED = "save_login_details_enabled"
     private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
     private const val KEY_SITE_THEME_COLOR_BAR_ENABLED = "site_theme_color_bar_enabled"
@@ -244,6 +247,13 @@ object BrowserPreferencesStore {
                     rawLabel
                 }
             },
+            maxConcurrentDownloads = com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(
+                safeInt(p, KEY_MAX_CONCURRENT_DOWNLOADS, current.maxConcurrentDownloads)
+            ),
+            multiThreadEnabled = safeBoolean(p, KEY_MULTI_THREAD_ENABLED, current.multiThreadEnabled),
+            multiThreadCount = com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(
+                safeInt(p, KEY_MULTI_THREAD_COUNT, current.multiThreadCount)
+            ),
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
             keepWebsitesLoggedIn = true,
             siteThemeColorBarEnabled = safeBoolean(p, KEY_SITE_THEME_COLOR_BAR_ENABLED, current.siteThemeColorBarEnabled),
@@ -367,6 +377,15 @@ object BrowserPreferencesStore {
             putString(KEY_DOWNLOAD_DIRECTORY_TYPE, state.downloadDirectoryType)
             if (state.downloadTreeUri.isNullOrBlank()) remove(KEY_DOWNLOAD_TREE_URI) else putString(KEY_DOWNLOAD_TREE_URI, state.downloadTreeUri)
             putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)
+            putInt(
+                KEY_MAX_CONCURRENT_DOWNLOADS,
+                com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(state.maxConcurrentDownloads)
+            )
+            putBoolean(KEY_MULTI_THREAD_ENABLED, state.multiThreadEnabled)
+            putInt(
+                KEY_MULTI_THREAD_COUNT,
+                com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(state.multiThreadCount)
+            )
             putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
             putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, true)
             putBoolean(KEY_SITE_THEME_COLOR_BAR_ENABLED, state.siteThemeColorBarEnabled)

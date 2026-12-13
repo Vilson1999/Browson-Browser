@@ -754,6 +754,10 @@ class MainActivity : FragmentActivity() {
                                         searchSuggestions = uiState.searchSuggestions,
                                         onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
                                         onClearSuggestions = { viewModel.clearSearchSuggestions() },
+                                        recentSearches = uiState.recentSearches,
+                                        onRemoveRecentSearch = { viewModel.removeRecentSearch(it) },
+                                        onClearRecentSearches = { viewModel.clearRecentSearches() },
+                                        onRecordRecentSearch = { viewModel.recordRecentSearch(it) },
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
@@ -877,6 +881,22 @@ class MainActivity : FragmentActivity() {
                                     onTogglePinTab = { viewModel.toggleTabPinned(it) },
                                     onDuplicateTab = { viewModel.duplicateTab(it) },
                                     onCloseOtherTabs = { viewModel.closeOtherTabs(it) },
+                                    onCloseAllTabs = { viewModel.closeAllTabs() },
+                                    onReorderTabEntry = { sourceKey, targetKey, placeAfter ->
+                                        viewModel.reorderTabMenuEntry(sourceKey, targetKey, placeAfter)
+                                    },
+                                    onGroupTabEntries = { sourceKey, targetKey ->
+                                        viewModel.groupTabMenuEntries(sourceKey, targetKey)
+                                    },
+                                    onRenameTabGroup = { oldName, newName, colorHex ->
+                                        viewModel.renameTabGroup(oldName, newName, colorHex)
+                                    },
+                                    onUngroupTabGroup = { groupName ->
+                                        viewModel.ungroupTabGroup(groupName)
+                                    },
+                                    onCloseTabGroup = { groupName ->
+                                        viewModel.closeTabGroup(groupName)
+                                    },
                                     frozenTabIds = uiState.frozenTabIds,
                                     smartTabControlEnabled = uiState.smartTabControlEnabled,
                                     onToggleSmartTabControl = { viewModel.setSmartTabControlEnabled(it) },
@@ -1115,6 +1135,9 @@ class MainActivity : FragmentActivity() {
                             },
                             onResetPrivacyStats = { viewModel.resetPrivacyStats() },
                             onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },
+                            onMaxConcurrentDownloadsChange = { viewModel.setMaxConcurrentDownloads(it) },
+                            onToggleMultiThreadDownloads = { viewModel.setMultiThreadEnabled(it) },
+                            onMultiThreadCountChange = { viewModel.setMultiThreadCount(it) },
                             onToggleSaveLoginDetails = { viewModel.setSaveLoginDetailsEnabled(it) },
                             onToggleKeepWebsitesLoggedIn = { viewModel.setKeepWebsitesLoggedIn(it) },
                             onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
@@ -1225,6 +1248,7 @@ class MainActivity : FragmentActivity() {
                         uiState.showDownloadScreen -> DownloadScreen(
                             downloadItems = uiState.downloadItems,
                             onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
+                            onStartNow = { viewModel.startDownloadNow(it) },
                             onRetryDownload = { viewModel.retryDownload(it) },
                             onDeleteDownload = { viewModel.deleteDownload(it) },
                             onPauseAll = { viewModel.pauseAllDownloads() },

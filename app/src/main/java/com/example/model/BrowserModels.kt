@@ -106,6 +106,56 @@ data class BrowserTab(
     val isPinned: Boolean = false
 )
 
+const val MAX_TABS_PER_GROUP = 4
+
+sealed class TabMenuEntry {
+    abstract val key: String
+
+    data class SingleTab(val tab: BrowserTab) : TabMenuEntry() {
+        override val key: String = "tab:${tab.id}"
+    }
+
+    data class GroupFolder(
+        val groupName: String,
+        val colorHex: Long,
+        val tabs: List<BrowserTab>
+    ) : TabMenuEntry() {
+        override val key: String = "group:$groupName"
+    }
+}
+
+fun buildTabMenuEntries(tabs: List<BrowserTab>): List<TabMenuEntry> {
+    if (tabs.isEmpty()) return emptyList()
+    val groupedByName = linkedMapOf<String, MutableList<BrowserTab>>()
+    tabs.forEach { tab ->
+        val normalizedName = tab.groupName?.trim()?.takeIf { it.isNotBlank() }
+        if (normalizedName != null) {
+            val bucket = groupedByName.getOrPut(normalizedName) { mutableListOf() }
+            if (bucket.size < MAX_TABS_PER_GROUP) {
+                bucket.add(tab)
+            }
+        }
+    }
+    val validGroups = groupedByName.filterValues { it.size >= 2 }
+    val assignedTabIds = validGroups.values.flatten().map { it.id }.toSet()
+    val emittedGroups = mutableSetOf<String>()
+
+    return buildList {
+        tabs.forEach { tab ->
+            val normalizedName = tab.groupName?.trim()?.takeIf { it.isNotBlank() }
+            if (normalizedName != null && normalizedName in validGroups && tab.id in assignedTabIds) {
+                if (emittedGroups.add(normalizedName)) {
+                    val folderTabs = validGroups.getValue(normalizedName)
+                    val colorHex = folderTabs.firstNotNullOfOrNull { it.groupColorHex } ?: 0xFF6366F1L
+                    add(TabMenuEntry.GroupFolder(groupName = normalizedName, colorHex = colorHex, tabs = folderTabs))
+                }
+            } else {
+                add(TabMenuEntry.SingleTab(tab))
+            }
+        }
+    }
+}
+
 enum class ExternalAppLinkMode(val label: String, val summary: String) {
     ASK("Ask before opening", "Prompt before launching external apps from links"),
     BROWSER_ONLY("Keep in browser", "Stay in Browson and block external app intents"),

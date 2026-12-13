@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -115,7 +116,8 @@ fun DownloadScreen(
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onRetryDownload: (String) -> Unit = onPauseOrResume
+    onRetryDownload: (String) -> Unit = onPauseOrResume,
+    onStartNow: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -371,6 +373,7 @@ fun DownloadScreen(
                         DownloadItemCard(
                             item = item,
                             onTogglePause = { onPauseOrResume(item.id) },
+                            onStartNow = { onStartNow(item.id) },
                             onRetry = { onRetryDownload(item.id) },
                             onOpenFile = {
                                 if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
@@ -430,6 +433,7 @@ private fun ExtensionPill(text: String, isSelected: Boolean, onClick: () -> Unit
 private fun DownloadItemCard(
     item: DownloadItem,
     onTogglePause: () -> Unit,
+    onStartNow: () -> Unit,
     onRetry: () -> Unit,
     onOpenFile: () -> Unit,
     onCopyLink: () -> Unit,
@@ -512,7 +516,7 @@ private fun DownloadItemCard(
                             item.status == DownloadStatus.PAUSED -> "Paused • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
                                 if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
                             item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
-                                item.errorReason ?: "Starting download..."
+                                item.errorReason ?: "Waiting in queue..."
                             item.totalBytes > 0 -> "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${BrowserDownloadManager.formatBytes(item.totalBytes)}"
                             else -> "Downloading • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                         },
@@ -588,7 +592,32 @@ private fun DownloadItemCard(
                                     }
                                 )
                             } else {
+                                val isQueued = item.status == DownloadStatus.QUEUED
                                 val isPaused = item.status == DownloadStatus.PAUSED
+                                if (isQueued) {
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.download_start_now),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Bolt,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("download_start_now_${item.id}"),
+                                        onClick = {
+                                            showItemMenu = false
+                                            onStartNow()
+                                        }
+                                    )
+                                }
                                 BouncyDropdownMenuItem(
                                     text = {
                                         Text(
@@ -642,8 +671,8 @@ private fun DownloadItemCard(
                 } else 0L
                 val statusFooterText = when {
                     isFailed -> item.errorReason ?: "Tap retry"
-                    item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
-                        item.errorReason ?: "Connecting..."
+                    item.status == DownloadStatus.QUEUED && item.speedBytesPerSec == 0L ->
+                        item.errorReason ?: "Queued"
                     isActive -> if (itemRemainingSec > 0L) formatTime(itemRemainingSec) else null
                     else -> "Paused"
                 }

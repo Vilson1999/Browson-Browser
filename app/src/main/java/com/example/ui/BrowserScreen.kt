@@ -95,6 +95,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
@@ -199,10 +200,12 @@ import com.example.ui.components.BlockedPopupPill
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.ReaderModeBar
 import com.example.ui.components.ReaderModeJsBuilder
+import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.WebPermissionKind
 import com.example.ui.components.WebPermissionPromptDialog
 import com.example.ui.components.WebpageLongPressSheet
+import com.example.ui.components.bouncyClickable
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.OfflinePageItem
@@ -328,6 +331,10 @@ fun BrowserScreen(
     searchSuggestions: List<String> = emptyList(),
     onSuggestionQueryChange: (String) -> Unit = {},
     onClearSuggestions: () -> Unit = {},
+    recentSearches: List<String> = emptyList(),
+    onRemoveRecentSearch: (String) -> Unit = {},
+    onClearRecentSearches: () -> Unit = {},
+    onRecordRecentSearch: (String) -> Unit = {},
     onOpenPrivacyDashboard: () -> Unit = {},
     bottomOverlayHeightPx: Int = 0,
     onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
@@ -817,7 +824,7 @@ fun BrowserScreen(
         if (isEditingUrl) {
             clipboardPasteUrl = com.example.ui.components.extractClipboardNavigableUrl(
                 clipboardManager.getText()?.text
-            )?.takeUnless { it == currentDisplayUrl }
+            )
             runCatching { addressFocusRequester.requestFocus() }
         } else {
             clipboardPasteUrl = null
@@ -1145,6 +1152,7 @@ fun BrowserScreen(
                             onClearSuggestions()
                             val target = rawInput.trim()
                             if (target.isNotEmpty()) {
+                                onRecordRecentSearch(target)
                                 val resolved = SystemWebViewEngine.formatAddressOrSearch(
                                     input = target,
                                     engineName = defaultSearchEngine,
@@ -1174,7 +1182,19 @@ fun BrowserScreen(
                                     onGo = { submitAddressInput(editedUrlText) },
                                     onSearch = { submitAddressInput(editedUrlText) },
                                     onDone = { submitAddressInput(editedUrlText) }
-                                )
+                                ),
+                                decorationBox = { innerTextField ->
+                                    if (editedUrlText.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.search_hint),
+                                            color = barSecondaryContentColor,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    innerTextField()
+                                }
                             )
                             if (editedUrlText.isNotEmpty()) {
                                 BouncyIconButton(
@@ -1358,11 +1378,13 @@ fun BrowserScreen(
                     border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable {
+                        .bouncyClickable(pressedScale = 0.96f) {
                             keyboardController?.hide()
                             isEditingUrl = false
                             onClearSuggestions()
+                            onRecordRecentSearch(clipPasteTarget)
                             val resolved = SystemWebViewEngine.formatAddressOrSearch(
                                 input = clipPasteTarget,
                                 engineName = defaultSearchEngine,
@@ -1374,7 +1396,7 @@ fun BrowserScreen(
                         .testTag("browser_paste_and_go_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -1398,6 +1420,22 @@ fun BrowserScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        BouncyIconButton(
+                            onClick = {
+                                editedUrlText = clipPasteTarget
+                                onSuggestionQueryChange(clipPasteTarget)
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("browser_paste_insert_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NorthWest,
+                                contentDescription = stringResource(R.string.action_paste_into_address_bar),
+                                tint = barSecondaryContentColor,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3883,11 +3921,52 @@ fun BrowserScreen(
 
             }
 
-            val visibleBrowserSuggestions = if (isEditingUrl && searchSuggestionsEnabled && editedUrlText.isNotBlank()) {
+            val visibleBrowserSuggestions = if (
+                isEditingUrl &&
+                searchSuggestionsEnabled &&
+                editedUrlText.isNotBlank() &&
+                editedUrlText != currentDisplayUrl
+            ) {
                 searchSuggestions
             } else {
                 emptyList()
             }
+            val showBrowserRecentSearches = isEditingUrl &&
+                recentSearches.isNotEmpty() &&
+                visibleBrowserSuggestions.isEmpty() &&
+                (editedUrlText.isBlank() || editedUrlText == currentDisplayUrl)
+
+            RecentSearchesDropdown(
+                visible = showBrowserRecentSearches,
+                recentSearches = recentSearches,
+                onSearchClick = { query ->
+                    keyboardController?.hide()
+                    isEditingUrl = false
+                    onClearSuggestions()
+                    val target = query.trim()
+                    if (target.isNotEmpty()) {
+                        onRecordRecentSearch(target)
+                        val resolved = SystemWebViewEngine.formatAddressOrSearch(
+                            input = target,
+                            engineName = defaultSearchEngine,
+                            httpsOnly = latestHttpsOnly,
+                            customEngines = customSearchEngines
+                        )
+                        navigateWebViewSafely(resolved, webViewInstance)
+                    }
+                },
+                onInsertSearch = { query ->
+                    editedUrlText = query
+                    onSuggestionQueryChange(query)
+                },
+                onRemoveSearch = onRemoveRecentSearch,
+                onClearAll = onClearRecentSearches,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topHeaderHeightDp + 6.dp, start = 12.dp, end = 12.dp)
+                    .zIndex(20f)
+            )
+
             SearchSuggestionsDropdown(
                 suggestions = visibleBrowserSuggestions,
                 onSuggestionClick = { suggestion ->
@@ -3896,6 +3975,7 @@ fun BrowserScreen(
                     onClearSuggestions()
                     val target = suggestion.trim()
                     if (target.isNotEmpty()) {
+                        onRecordRecentSearch(target)
                         val resolved = SystemWebViewEngine.formatAddressOrSearch(
                             input = target,
                             engineName = defaultSearchEngine,

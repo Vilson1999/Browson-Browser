@@ -164,6 +164,9 @@ data class BrowserUiState(
     val downloadDirectoryType: String = "Download",
     val downloadTreeUri: String? = null,
     val downloadLocationLabel: String = "Downloads/Browson",
+    val maxConcurrentDownloads: Int = BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+    val multiThreadEnabled: Boolean = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
+    val multiThreadCount: Int = BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
     val saveLoginDetailsEnabled: Boolean = true,
     val keepWebsitesLoggedIn: Boolean = true,
     val savedLogins: List<SavedLoginEntry> = emptyList(),
@@ -377,6 +380,9 @@ class BrowserViewModel(
 
         val dlMgr = BrowserDownloadManager(appContext, dlRepo).apply {
             wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
+            setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
+            multiThreadEnabled = _uiState.value.multiThreadEnabled
+            setMultiThreadCount(_uiState.value.multiThreadCount)
         }
         downloadManager = dlMgr
 
@@ -494,16 +500,23 @@ class BrowserViewModel(
         _uiState.update { it.copy(searchSuggestions = emptyList(), isLoadingSuggestions = false) }
     }
 
-    fun submitSearch(query: String = _uiState.value.searchInput) {
+    fun recordRecentSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
-        clearSearchSuggestions()
         val state = _uiState.value
         if (!state.isIncognitoMode) {
             val updatedRecent = (listOf(trimmed) + state.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) }).take(30)
             _uiState.update { it.copy(recentSearches = updatedRecent) }
             persistSettings()
         }
+    }
+
+    fun submitSearch(query: String = _uiState.value.searchInput) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        clearSearchSuggestions()
+        recordRecentSearch(trimmed)
+        val state = _uiState.value
         val targetUrl = SystemWebViewEngine.formatAddressOrSearch(
             input = trimmed,
             engineName = state.defaultSearchEngine,
@@ -1381,6 +1394,33 @@ class BrowserViewModel(
         }
     }
 
+    fun startDownloadNow(id: String) {
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id }
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.startNowById(id, target) }
+            return
+        }
+        if (target == null || target.isCompleted) return
+        var updatedItem: DownloadItem? = null
+        _uiState.update { state ->
+            state.copy(downloadItems = state.downloadItems.map {
+                if (it.id == id && !it.isCompleted) {
+                    it.copy(
+                        isDownloading = true,
+                        status = DownloadStatus.RUNNING,
+                        errorReason = null
+                    ).also { next -> updatedItem = next }
+                } else {
+                    it
+                }
+            })
+        }
+        updatedItem?.let { item ->
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
+        }
+    }
+
     fun pauseAllDownloads() {
         val mgr = downloadManager
         if (mgr != null) {
@@ -1446,6 +1486,26 @@ class BrowserViewModel(
     fun setWifiOnlyDownloads(enabled: Boolean) {
         downloadManager?.wifiOnlyDownloads = enabled
         _uiState.update { it.copy(wifiOnlyDownloads = enabled) }
+        persistSettings()
+    }
+
+    fun setMaxConcurrentDownloads(limit: Int) {
+        val sanitized = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(limit)
+        downloadManager?.setMaxConcurrentDownloads(sanitized)
+        _uiState.update { it.copy(maxConcurrentDownloads = sanitized) }
+        persistSettings()
+    }
+
+    fun setMultiThreadEnabled(enabled: Boolean) {
+        downloadManager?.multiThreadEnabled = enabled
+        _uiState.update { it.copy(multiThreadEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setMultiThreadCount(count: Int) {
+        val sanitized = BrowserDownloadManager.sanitizeMultiThreadCount(count)
+        downloadManager?.setMultiThreadCount(sanitized)
+        _uiState.update { it.copy(multiThreadCount = sanitized) }
         persistSettings()
     }
 
@@ -1891,7 +1951,7 @@ class BrowserViewModel(
             val prunedPreviews = state.tabPreviews.filterKeys { it in keepIds }
 
             val updated = if (state.isIncognitoMode) {
-                val remaining = state.incognitoTabs.filterNot { it.id == tabId }
+                val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
                 if (remaining.isEmpty()) {
                     val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
                     val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
@@ -1935,7 +1995,7 @@ class BrowserViewModel(
                     )
                 }
             } else {
-                val remaining = state.tabs.filterNot { it.id == tabId }
+                val remaining = dissolveSingleTabGroups(state.tabs.filterNot { it.id == tabId })
                 if (remaining.isEmpty()) {
                     val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
                     val freshTab = BrowserTab(freshTabId, "Home", "", isHome = true)
@@ -2829,6 +2889,9 @@ class BrowserViewModel(
                 downloadDirectoryType = "Download",
                 downloadTreeUri = null,
                 downloadLocationLabel = "Downloads/Browson",
+                maxConcurrentDownloads = BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+                multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
+                multiThreadCount = BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
                 saveLoginDetailsEnabled = true,
                 keepWebsitesLoggedIn = true,
                 pendingSaveLoginPrompt = null,
@@ -2858,6 +2921,9 @@ class BrowserViewModel(
         SiteSettingsStore.setLockSavedLoginsEnabled(false)
         SiteSettingsStore.setReaderAppearance(ReaderAppearanceSettings())
         CustomDnsStore.saveDnsEnabled(true)
+        downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+        downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
+        downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)
         persistSettings()
     }
 
@@ -2965,23 +3031,97 @@ class BrowserViewModel(
         _uiState.update { it.copy(siteRulesVersion = it.siteRulesVersion + 1) }
     }
 
+    private fun dissolveSingleTabGroups(list: List<BrowserTab>): List<BrowserTab> {
+        if (list.isEmpty()) return list
+        val counts = mutableMapOf<String, Int>()
+        list.forEach { tab ->
+            val g = tab.groupName?.trim()?.takeIf { it.isNotBlank() }
+            if (g != null) {
+                counts[g] = (counts[g] ?: 0) + 1
+            }
+        }
+        return list.map { tab ->
+            val g = tab.groupName?.trim()?.takeIf { it.isNotBlank() }
+            if (g != null && (counts[g] ?: 0) < 2) {
+                tab.copy(groupName = null, groupColorHex = null)
+            } else {
+                tab
+            }
+        }
+    }
+
     fun setTabGroup(tabId: String, groupName: String?, groupColorHex: Long? = null) {
         val normalizedName = groupName?.trim()?.takeIf { it.isNotBlank() }
-        val resolvedColor = if (normalizedName != null) groupColorHex ?: 0xFF6366F1 else null
+        val resolvedColor = if (normalizedName != null) groupColorHex ?: 0xFF6366F1L else null
         _uiState.update { state ->
-            state.copy(
-                tabs = state.tabs.map {
-                    if (it.id == tabId) it.copy(groupName = normalizedName, groupColorHex = resolvedColor) else it
-                },
-                incognitoTabs = state.incognitoTabs.map {
+            fun applyGroup(list: List<BrowserTab>): List<BrowserTab> {
+                if (normalizedName != null) {
+                    val existingCount = list.count { it.id != tabId && it.groupName == normalizedName }
+                    if (existingCount >= com.example.model.MAX_TABS_PER_GROUP) return list
+                }
+                val updated = list.map {
                     if (it.id == tabId) it.copy(groupName = normalizedName, groupColorHex = resolvedColor) else it
                 }
+                return dissolveSingleTabGroups(updated)
+            }
+            state.copy(
+                tabs = applyGroup(state.tabs),
+                incognitoTabs = applyGroup(state.incognitoTabs)
             )
         }
         persistNormalTabs()
     }
 
     fun clearTabGroup(tabId: String) = setTabGroup(tabId, null, null)
+
+    fun renameTabGroup(oldName: String, newName: String, newColorHex: Long? = null) {
+        val trimmedOld = oldName.trim()
+        val trimmedNew = newName.trim()
+        if (trimmedOld.isBlank() || trimmedNew.isBlank()) return
+        _uiState.update { state ->
+            fun renameInList(list: List<BrowserTab>): List<BrowserTab> {
+                val oldTabs = list.filter { it.groupName == trimmedOld }
+                if (oldTabs.isEmpty()) return list
+                if (trimmedNew != trimmedOld) {
+                    val existingTargetCount = list.count { it.groupName == trimmedNew }
+                    if (existingTargetCount + oldTabs.size > com.example.model.MAX_TABS_PER_GROUP) {
+                        return list
+                    }
+                }
+                val resolvedColor = newColorHex ?: oldTabs.firstNotNullOfOrNull { it.groupColorHex } ?: 0xFF6366F1L
+                return list.map { tab ->
+                    if (tab.groupName == trimmedOld) {
+                        tab.copy(groupName = trimmedNew, groupColorHex = resolvedColor)
+                    } else {
+                        tab
+                    }
+                }
+            }
+            if (state.isIncognitoMode) {
+                state.copy(incognitoTabs = renameInList(state.incognitoTabs))
+            } else {
+                state.copy(tabs = renameInList(state.tabs))
+            }
+        }
+        persistNormalTabs()
+    }
+
+    fun ungroupTabGroup(groupName: String) {
+        val trimmed = groupName.trim()
+        if (trimmed.isBlank()) return
+        _uiState.update { state ->
+            fun ungroupInList(list: List<BrowserTab>): List<BrowserTab> =
+                list.map { tab ->
+                    if (tab.groupName == trimmed) tab.copy(groupName = null, groupColorHex = null) else tab
+                }
+            if (state.isIncognitoMode) {
+                state.copy(incognitoTabs = ungroupInList(state.incognitoTabs))
+            } else {
+                state.copy(tabs = ungroupInList(state.tabs))
+            }
+        }
+        persistNormalTabs()
+    }
 
     fun reorderTab(fromTabId: String, toTabId: String) {
         if (fromTabId == toTabId) return
@@ -3004,50 +3144,134 @@ class BrowserViewModel(
         persistNormalTabs()
     }
 
-    fun groupTabs(sourceTabId: String, targetTabId: String) {
-        if (sourceTabId == targetTabId) return
+    fun reorderTabMenuEntry(sourceKey: String, targetKey: String, placeAfter: Boolean) {
+        if (sourceKey == targetKey) return
+        _uiState.update { state ->
+            fun reorderEntries(list: List<BrowserTab>): List<BrowserTab> {
+                val sourceBlock: List<BrowserTab> = when {
+                    sourceKey.startsWith("group:") -> {
+                        val g = sourceKey.removePrefix("group:")
+                        list.filter { it.groupName == g }
+                    }
+                    sourceKey.startsWith("tab:") -> {
+                        val id = sourceKey.removePrefix("tab:")
+                        list.filter { it.id == id }
+                    }
+                    else -> emptyList()
+                }
+                if (sourceBlock.isEmpty()) return list
+                val sourceIds = sourceBlock.map { it.id }.toSet()
+                val remaining = list.filterNot { it.id in sourceIds }.toMutableList()
+
+                val insertIdx = when {
+                    targetKey.startsWith("group:") -> {
+                        val tg = targetKey.removePrefix("group:")
+                        if (placeAfter) {
+                            remaining.indexOfLast { it.groupName == tg }.let { if (it >= 0) it + 1 else -1 }
+                        } else {
+                            remaining.indexOfFirst { it.groupName == tg }
+                        }
+                    }
+                    targetKey.startsWith("tab:") -> {
+                        val tid = targetKey.removePrefix("tab:")
+                        val idx = remaining.indexOfFirst { it.id == tid }
+                        if (idx >= 0 && placeAfter) idx + 1 else idx
+                    }
+                    else -> -1
+                }
+                if (insertIdx < 0) return list
+                remaining.addAll(insertIdx.coerceIn(0, remaining.size), sourceBlock)
+                return remaining
+            }
+            if (state.isIncognitoMode) {
+                state.copy(incognitoTabs = reorderEntries(state.incognitoTabs))
+            } else {
+                state.copy(tabs = reorderEntries(state.tabs))
+            }
+        }
+        persistNormalTabs()
+    }
+
+    fun groupTabMenuEntries(sourceKey: String, targetKey: String) {
+        if (sourceKey == targetKey) return
         val presetColors = listOf(0xFF6366F1L, 0xFF10B981L, 0xFFF59E0BL, 0xFFEF4444L, 0xFF3B82F6L)
         _uiState.update { state ->
-            fun groupInList(list: List<BrowserTab>): List<BrowserTab> {
-                val source = list.firstOrNull { it.id == sourceTabId } ?: return list
-                val target = list.firstOrNull { it.id == targetTabId } ?: return list
-                val existingGroupName = target.groupName?.takeIf { it.isNotBlank() }
-                    ?: source.groupName?.takeIf { it.isNotBlank() }
-                val resolvedName = existingGroupName ?: run {
+            fun groupEntriesInList(list: List<BrowserTab>): List<BrowserTab> {
+                fun resolveTabs(key: String): List<BrowserTab> = when {
+                    key.startsWith("group:") -> {
+                        val g = key.removePrefix("group:")
+                        list.filter { it.groupName == g }
+                    }
+                    key.startsWith("tab:") -> {
+                        val id = key.removePrefix("tab:")
+                        list.filter { it.id == id }
+                    }
+                    else -> emptyList()
+                }
+                val sourceTabs = resolveTabs(sourceKey)
+                val targetTabs = resolveTabs(targetKey)
+                if (sourceTabs.isEmpty() || targetTabs.isEmpty()) return list
+                val sourceIds = sourceTabs.map { it.id }.toSet()
+                val targetIds = targetTabs.map { it.id }.toSet()
+                if ((sourceIds intersect targetIds).isNotEmpty()) return list
+
+                val totalSize = sourceTabs.size + targetTabs.size
+                if (totalSize > com.example.model.MAX_TABS_PER_GROUP) return list
+
+                val targetGroup = targetTabs.firstNotNullOfOrNull { it.groupName?.takeIf(String::isNotBlank) }
+                val sourceGroup = sourceTabs.firstNotNullOfOrNull { it.groupName?.takeIf(String::isNotBlank) }
+                val resolvedName = targetGroup ?: sourceGroup ?: run {
                     val usedNames = list.mapNotNull { it.groupName?.takeIf(String::isNotBlank) }.toSet()
                     var idx = 1
                     while ("Group $idx" in usedNames) idx++
                     "Group $idx"
                 }
-                val resolvedColor = target.groupColorHex
-                    ?: source.groupColorHex
+                val resolvedColor = targetTabs.firstNotNullOfOrNull { it.groupColorHex }
+                    ?: sourceTabs.firstNotNullOfOrNull { it.groupColorHex }
                     ?: presetColors[(resolvedName.hashCode().and(Int.MAX_VALUE)) % presetColors.size]
 
-                val updated = list.map { tab ->
-                    if (tab.id == source.id || tab.id == target.id) {
+                val updatedAll = list.map { tab ->
+                    if (tab.id in sourceIds || tab.id in targetIds) {
                         tab.copy(groupName = resolvedName, groupColorHex = resolvedColor)
                     } else {
                         tab
                     }
-                }.toMutableList()
-
-                val fromIdx = updated.indexOfFirst { it.id == source.id }
-                val targetIdx = updated.indexOfFirst { it.id == target.id }
-                if (fromIdx >= 0 && targetIdx >= 0 && fromIdx != targetIdx) {
-                    val moved = updated.removeAt(fromIdx)
-                    val insertIdx = updated.indexOfFirst { it.id == target.id }
-                        .let { if (it >= 0) (it + 1).coerceAtMost(updated.size) else updated.size }
-                    updated.add(insertIdx, moved)
                 }
-                return updated
+                val movingTabs = updatedAll.filter { it.id in sourceIds }
+                val remaining = updatedAll.filterNot { it.id in sourceIds }.toMutableList()
+                val insertIdx = remaining.indexOfLast { it.id in targetIds }
+                    .let { if (it >= 0) (it + 1).coerceAtMost(remaining.size) else remaining.size }
+                remaining.addAll(insertIdx, movingTabs)
+                return dissolveSingleTabGroups(remaining)
             }
             if (state.isIncognitoMode) {
-                state.copy(incognitoTabs = groupInList(state.incognitoTabs))
+                state.copy(incognitoTabs = groupEntriesInList(state.incognitoTabs))
             } else {
-                state.copy(tabs = groupInList(state.tabs))
+                state.copy(tabs = groupEntriesInList(state.tabs))
             }
         }
         persistNormalTabs()
+    }
+
+    fun groupTabs(sourceTabId: String, targetTabId: String) {
+        if (sourceTabId == targetTabId) return
+        val state = _uiState.value
+        val activeList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+        val sourceTab = activeList.firstOrNull { it.id == sourceTabId } ?: return
+        val targetTab = activeList.firstOrNull { it.id == targetTabId } ?: return
+        val sourceGroupCount = sourceTab.groupName?.let { g -> activeList.count { it.groupName == g } } ?: 0
+        val targetGroupCount = targetTab.groupName?.let { g -> activeList.count { it.groupName == g } } ?: 0
+        val sourceKey = if (!sourceTab.groupName.isNullOrBlank() && sourceGroupCount >= 2) {
+            "group:${sourceTab.groupName}"
+        } else {
+            "tab:$sourceTabId"
+        }
+        val targetKey = if (!targetTab.groupName.isNullOrBlank() && targetGroupCount >= 2) {
+            "group:${targetTab.groupName}"
+        } else {
+            "tab:$targetTabId"
+        }
+        groupTabMenuEntries(sourceKey, targetKey)
     }
 
     fun toggleTabPinned(tabId: String) {
@@ -3078,10 +3302,16 @@ class BrowserViewModel(
         do {
             newId = "$prefix-${UUID.randomUUID().toString().take(8)}"
         } while (newId in existingIds)
+        val sameModeList = if (source.isIncognito) state.incognitoTabs else state.tabs
+        val sourceGroupName = source.groupName?.takeIf { it.isNotBlank() }
+        val canStayInGroup = sourceGroupName != null &&
+            sameModeList.count { it.groupName == sourceGroupName } < com.example.model.MAX_TABS_PER_GROUP
         val clone = source.copy(
             id = newId,
             navId = System.nanoTime(),
-            isPinned = false
+            isPinned = false,
+            groupName = if (canStayInGroup) source.groupName else null,
+            groupColorHex = if (canStayInGroup) source.groupColorHex else null
         )
         _uiState.update { current ->
             fun insertClone(list: List<BrowserTab>): List<BrowserTab> {
@@ -3114,7 +3344,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
             val target = currentList.firstOrNull { it.id == keepTabId } ?: return@update state
-            val kept = currentList.filter { it.id == target.id || it.isPinned }
+            val kept = dissolveSingleTabGroups(currentList.filter { it.id == target.id || it.isPinned })
             val toClose = currentList.filterNot { it.id == target.id || it.isPinned }
             if (toClose.isEmpty()) return@update state
             val baseMillis = maxOf(
@@ -3159,6 +3389,193 @@ class BrowserViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 closedIds.forEach { closedId ->
                     com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                }
+            }
+        }
+        persistNormalTabs()
+    }
+
+    fun closeTabGroup(groupName: String) {
+        val trimmed = groupName.trim()
+        if (trimmed.isBlank()) return
+        val closedIdsForCache = mutableListOf<String>()
+        _uiState.update { state ->
+            val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+            val toClose = currentList.filter { it.groupName == trimmed }
+            if (toClose.isEmpty()) return@update state
+            closedIdsForCache.addAll(toClose.map { it.id })
+            val remaining = dissolveSingleTabGroups(currentList.filterNot { it.groupName == trimmed })
+            val baseMillis = maxOf(
+                System.currentTimeMillis(),
+                (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
+            )
+            val newEntries = toClose.mapIndexed { idx, tab ->
+                ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
+            }.reversed()
+            val mergedClosed = (newEntries + state.closedTabsHistory)
+                .distinctBy { it.tab.id }
+                .take(30)
+
+            val updated = if (state.isIncognitoMode) {
+                if (remaining.isEmpty()) {
+                    val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
+                    val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
+                    state.copy(
+                        tabs = ensuredTabs,
+                        incognitoTabs = emptyList(),
+                        activeTabId = ensuredTab.id,
+                        isIncognitoMode = false,
+                        isViewingWeb = !ensuredTab.isHome,
+                        currentUrl = ensuredTab.url,
+                        searchInput = ensuredTab.url,
+                        webPageTitle = ensuredTab.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = state.navigationTriggerId + 1,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true
+                    )
+                } else {
+                    val nextActive = remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    state.copy(
+                        incognitoTabs = remaining,
+                        activeTabId = nextActive.id,
+                        isViewingWeb = !nextActive.isHome,
+                        currentUrl = nextActive.url,
+                        searchInput = nextActive.url,
+                        webPageTitle = nextActive.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true
+                    )
+                }
+            } else {
+                if (remaining.isEmpty()) {
+                    val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "Home", "", isHome = true)
+                    state.copy(
+                        tabs = listOf(freshTab),
+                        activeTabId = freshTabId,
+                        isViewingWeb = false,
+                        currentUrl = "",
+                        searchInput = "",
+                        webPageTitle = "New Tab",
+                        areWebBarsVisible = true,
+                        navigationTriggerId = state.navigationTriggerId + 1,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true
+                    )
+                } else {
+                    val nextActive = remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    state.copy(
+                        tabs = remaining,
+                        activeTabId = nextActive.id,
+                        isViewingWeb = !nextActive.isHome,
+                        currentUrl = nextActive.url,
+                        searchInput = nextActive.url,
+                        webPageTitle = nextActive.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true
+                    )
+                }
+            }
+            val openIds = (updated.tabs.map { it.id } + updated.incognitoTabs.map { it.id }).toSet()
+            val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
+            val keepIds = openIds + closedIds
+            tabUrlPreviewCache.keys.retainAll(keepIds)
+            recomputeTabPolicy(
+                updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
+                bumpedTabId = updated.activeTabId
+            )
+        }
+        appContextRef?.let { ctx ->
+            if (closedIdsForCache.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    closedIdsForCache.forEach { closedId ->
+                        com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                    }
+                }
+            }
+        }
+        persistNormalTabs()
+    }
+
+    fun closeAllTabs() {
+        val closedIdsForCache = mutableListOf<String>()
+        _uiState.update { state ->
+            val toClose = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+            closedIdsForCache.addAll(toClose.map { it.id })
+            val baseMillis = maxOf(
+                System.currentTimeMillis(),
+                (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
+            )
+            val newEntries = toClose.mapIndexed { idx, tab ->
+                ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
+            }.reversed()
+            val mergedClosed = (newEntries + state.closedTabsHistory)
+                .distinctBy { it.tab.id }
+                .take(30)
+
+            val updated = if (state.isIncognitoMode) {
+                val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
+                val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
+                state.copy(
+                    tabs = ensuredTabs,
+                    incognitoTabs = emptyList(),
+                    activeTabId = ensuredTab.id,
+                    isIncognitoMode = false,
+                    isViewingWeb = !ensuredTab.isHome,
+                    currentUrl = ensuredTab.url,
+                    searchInput = ensuredTab.url,
+                    webPageTitle = ensuredTab.title,
+                    areWebBarsVisible = true,
+                    navigationTriggerId = state.navigationTriggerId + 1,
+                    lastClosedTab = toClose.lastOrNull(),
+                    closedTabsHistory = mergedClosed,
+                    showClosedTabPopup = toClose.isNotEmpty(),
+                    showTabsSheet = false
+                )
+            } else {
+                val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
+                val freshTab = BrowserTab(freshTabId, "Home", "", isHome = true)
+                state.copy(
+                    tabs = listOf(freshTab),
+                    activeTabId = freshTabId,
+                    isViewingWeb = false,
+                    currentUrl = "",
+                    searchInput = "",
+                    webPageTitle = "New Tab",
+                    areWebBarsVisible = true,
+                    navigationTriggerId = state.navigationTriggerId + 1,
+                    lastClosedTab = toClose.lastOrNull(),
+                    closedTabsHistory = mergedClosed,
+                    showClosedTabPopup = toClose.isNotEmpty(),
+                    showTabsSheet = false
+                )
+            }
+            val openIds = (updated.tabs.map { it.id } + updated.incognitoTabs.map { it.id }).toSet()
+            val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
+            val keepIds = openIds + closedIds
+            tabUrlPreviewCache.keys.retainAll(keepIds)
+            recomputeTabPolicy(
+                updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
+                bumpedTabId = updated.activeTabId
+            )
+        }
+        appContextRef?.let { ctx ->
+            if (closedIdsForCache.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    closedIdsForCache.forEach { closedId ->
+                        com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                    }
                 }
             }
         }
@@ -3327,6 +3744,9 @@ class BrowserViewModel(
                 hideToolbarOnScroll = payload.hideToolbarOnScroll,
                 siteThemeColorBarEnabled = payload.siteThemeColorBarEnabled,
                 wifiOnlyDownloads = payload.wifiOnlyDownloads,
+                maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(payload.maxConcurrentDownloads),
+                multiThreadEnabled = payload.multiThreadEnabled,
+                multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(payload.multiThreadCount),
                 readerSettings = payload.readerSettings,
                 externalAppLinkMode = payload.externalAppLinkMode,
                 pullToRefreshEnabled = payload.pullToRefreshEnabled,
@@ -3342,6 +3762,9 @@ class BrowserViewModel(
         }
 
         val current = _uiState.value
+        downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
+        downloadManager?.multiThreadEnabled = current.multiThreadEnabled
+        downloadManager?.setMultiThreadCount(current.multiThreadCount)
         BrowserPreferencesStore.saveSettings(current, sync = true)
         BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
         BrowserPreferencesStore.saveHomeFolders(

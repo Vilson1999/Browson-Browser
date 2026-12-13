@@ -159,10 +159,8 @@ class TabControlSettingsTest {
     }
 
     @Test
-    fun `tabs menu settings displays smart control default on, running tab default off, and 1 to 20 picker`() {
-        var smartEnabled by mutableStateOf(true)
-        var runningEnabled by mutableStateOf(false)
-        var runningCount by mutableIntStateOf(3)
+    fun `tabs menu displays frozen badge and cleaned options menu with close all tabs`() {
+        var closeAllClicked = false
 
         val tabs = listOf(
             BrowserTab("tab-1", "One", "https://one.example.com", isHome = false),
@@ -182,13 +180,8 @@ class TabControlSettingsTest {
                     onToggleIncognito = {},
                     onUndoCloseTab = {},
                     onDismiss = {},
-                    frozenTabIds = setOf("tab-1"),
-                    smartTabControlEnabled = smartEnabled,
-                    onToggleSmartTabControl = { smartEnabled = it },
-                    runningTabLimitEnabled = runningEnabled,
-                    onToggleRunningTabLimit = { runningEnabled = it },
-                    runningTabLimitCount = runningCount,
-                    onRunningTabLimitCountChange = { runningCount = it }
+                    onCloseAllTabs = { closeAllClicked = true },
+                    frozenTabIds = setOf("tab-1")
                 )
             }
         }
@@ -197,32 +190,14 @@ class TabControlSettingsTest {
         // Frozen badge renders on frozen tab card
         composeTestRule.onNodeWithTag("tab_frozen_badge_tab-1", useUnmergedTree = true).assertIsDisplayed()
 
-        // Open Tabs options menu -> Tabs Settings
+        // Open Tabs options menu -> removed items must not exist, Close All Tabs triggers callback
         composeTestRule.onNodeWithTag("tab_menu_options_btn").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tab_menu_settings").performClick()
+        composeTestRule.onNodeWithTag("tab_menu_settings").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tab_menu_new_normal_tab").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_menu_new_incognito_tab").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_menu_close_all_tabs").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("tab_settings_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("toggle_smart_tab_control").assertIsOn()
-        composeTestRule.onNodeWithTag("toggle_running_tab").assertIsOff()
-
-        // Toggle Running Tab ON and choose 1 (with 1..20 visible)
-        composeTestRule.onNodeWithTag("toggle_running_tab").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("toggle_running_tab").assertIsOn()
-
-        composeTestRule.onNodeWithTag("running_tab_count_1").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("running_tab_count_20").performScrollTo().assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("running_tab_count_1").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(1, runningCount)
-        assertTrue(runningEnabled)
-
-        // Toggle Smart Tab Control OFF
-        composeTestRule.onNodeWithTag("toggle_smart_tab_control").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        assertFalse(smartEnabled)
+        assertTrue(closeAllClicked)
     }
 }

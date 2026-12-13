@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
@@ -56,12 +58,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.R
 import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
@@ -69,6 +73,7 @@ import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.ui.components.BookmarkSection
+import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.HomeFolderPopupDialog
 import com.example.ui.components.HomeSectionHeader
@@ -154,7 +159,7 @@ fun HomeScreen(
 
     val visibleSuggestions = if (searchSuggestionsEnabled && searchQuery.isNotBlank()) searchSuggestions else emptyList()
     val showRecentSearchesList = isAddressBarFocused && searchQuery.isBlank() && recentSearches.isNotEmpty()
-    BackHandler(enabled = visibleSuggestions.isNotEmpty() || showRecentSearchesList) {
+    BackHandler(enabled = visibleSuggestions.isNotEmpty() || showRecentSearchesList || isAddressBarFocused) {
         if (visibleSuggestions.isNotEmpty()) {
             onClearSuggestions()
         }
@@ -199,7 +204,14 @@ fun HomeScreen(
                         onClearSuggestions()
                         onSearchSubmit(it)
                     },
-                    onFocusChange = { focused -> isAddressBarFocused = focused },
+                    onFocusChange = { focused ->
+                        isAddressBarFocused = focused
+                        clipboardUrlHint = if (focused) {
+                            extractClipboardNavigableUrl(clipboardManager.getText()?.text)
+                        } else {
+                            null
+                        }
+                    },
                     onQrScanClick = onQrScanClick,
                     onVoiceSearchClick = onVoiceSearchClick,
                     modifier = Modifier.testTag("home_top_address_bar")
@@ -214,6 +226,7 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .bouncyClickable(pressedScale = 0.96f) {
                                 isAddressBarFocused = false
@@ -224,7 +237,7 @@ fun HomeScreen(
                             .testTag("home_paste_and_go_btn")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -248,6 +261,19 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            BouncyIconButton(
+                                onClick = { onSearchQueryChange(clipHint) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("home_paste_insert_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NorthWest,
+                                    contentDescription = stringResource(R.string.action_paste_into_address_bar),
+                                    tint = appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -275,9 +275,13 @@ class BrowserUpgradesAndFeaturesTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tab_poster_tab-2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_folder_card_Work").assertIsDisplayed()
         composeTestRule.onNodeWithTag("tab_view_mode_toggle").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tab_grid_container").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("tab_folder_surface_Work", useUnmergedTree = true).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("tab_poster_tab-2").assertIsDisplayed()
     }
 
     @Test

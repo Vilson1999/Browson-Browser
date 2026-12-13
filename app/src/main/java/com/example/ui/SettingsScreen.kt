@@ -41,11 +41,13 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -81,6 +83,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -114,6 +117,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -179,6 +183,7 @@ import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
 import com.example.network.DnsProvider
 import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
@@ -279,6 +284,9 @@ fun SettingsScreen(
     onOpenPrivacyDashboard: () -> Unit = {},
     onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
     onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
+    onMaxConcurrentDownloadsChange: (Int) -> Unit = {},
+    onToggleMultiThreadDownloads: (Boolean) -> Unit = {},
+    onMultiThreadCountChange: (Int) -> Unit = {},
     onToggleSaveLoginDetails: (Boolean) -> Unit = {},
     onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
     onDeleteSavedLogin: (String) -> Unit = {},
@@ -1082,7 +1090,11 @@ fun SettingsScreen(
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
                                 val resolvedLocationDisplay by produceState(
-                                    initialValue = uiState.downloadLocationLabel,
+                                    initialValue = BrowserDownloadManager.formatStorageLocationPreview(
+                                        directoryType = uiState.downloadDirectoryType,
+                                        treeUri = uiState.downloadTreeUri,
+                                        locationLabel = uiState.downloadLocationLabel
+                                    ),
                                     context,
                                     uiState.downloadDirectoryType,
                                     uiState.downloadTreeUri,
@@ -1100,6 +1112,13 @@ fun SettingsScreen(
                                 val isCustomFolder = !uiState.downloadTreeUri.isNullOrBlank()
                                 val isDefaultBrowson = !isCustomFolder &&
                                     uiState.downloadDirectoryType == DownloadFolderPreset.DOWNLOADS.directoryType
+                                val concurrentLimit = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
+                                val concurrentLabel = if (concurrentLimit == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
+                                    stringResource(R.string.download_concurrent_unlimited)
+                                } else {
+                                    concurrentLimit.toString()
+                                }
+                                var showConcurrentDropdown by remember { mutableStateOf(false) }
 
                                 SettingsOptionCard(
                                     title = "Download Preferences",
@@ -1114,6 +1133,106 @@ fun SettingsScreen(
                                         iconTint = Color(0xFF0284C7),
                                         modifier = Modifier.testTag("toggle_wifi_only_downloads")
                                     )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SettingsIconBadge(
+                                            icon = Icons.Filled.Speed,
+                                            tint = Color(0xFF10B981),
+                                            size = 34.dp,
+                                            iconSize = 18.dp,
+                                            cornerRadius = 10.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.download_concurrent_title),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = appTheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.download_concurrent_desc),
+                                                fontSize = 11.sp,
+                                                color = appTheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Box {
+                                            BouncyOutlinedButton(
+                                                onClick = { showConcurrentDropdown = true },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("settings_concurrent_downloads_btn")
+                                            ) {
+                                                Text(
+                                                    text = concurrentLabel,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = appTheme.onSurface
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                                    contentDescription = stringResource(R.string.download_concurrent_title),
+                                                    tint = appTheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showConcurrentDropdown,
+                                                onDismissRequest = { showConcurrentDropdown = false }
+                                            ) {
+                                                BrowserDownloadManager.CONCURRENT_DOWNLOAD_OPTIONS.forEach { option ->
+                                                    val optionLabel = if (option == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
+                                                        stringResource(R.string.download_concurrent_unlimited)
+                                                    } else {
+                                                        option.toString()
+                                                    }
+                                                    val isSelected = concurrentLimit == option
+                                                    BouncyDropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = optionLabel,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                                color = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                        },
+                                                        trailingIcon = if (isSelected) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Check,
+                                                                    contentDescription = null,
+                                                                    tint = appTheme.primary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            null
+                                                        },
+                                                        onClick = {
+                                                            showConcurrentDropdown = false
+                                                            onMaxConcurrentDownloadsChange(option)
+                                                        },
+                                                        modifier = Modifier.testTag(
+                                                            "concurrent_download_option_${optionLabel.lowercase()}"
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     HorizontalDivider(color = appTheme.cardBorder)
                                     Spacer(modifier = Modifier.height(10.dp))
@@ -1178,6 +1297,150 @@ fun SettingsScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text("Default", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                val threadCount = BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
+                                val multiEnabled = uiState.multiThreadEnabled
+                                SettingsOptionCard(
+                                    title = stringResource(R.string.download_multi_thread_title),
+                                    icon = Icons.Filled.Bolt,
+                                    iconTint = Color(0xFF8B5CF6)
+                                ) {
+                                    SettingsIconToggleRow(
+                                        title = stringResource(R.string.download_multi_thread_title),
+                                        checked = multiEnabled,
+                                        onCheckedChange = onToggleMultiThreadDownloads,
+                                        icon = Icons.Filled.Bolt,
+                                        iconTint = Color(0xFF8B5CF6),
+                                        modifier = Modifier.testTag("toggle_multi_thread_downloads")
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.download_multi_thread_desc),
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 46.dp, bottom = 6.dp)
+                                    )
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (multiEnabled) 1f else 0.5f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.download_multi_thread_threads_label),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = appTheme.onSurface
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (multiEnabled) {
+                                                    appTheme.primary.copy(alpha = 0.14f)
+                                                } else {
+                                                    appTheme.onSurfaceVariant.copy(alpha = 0.12f)
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (multiEnabled) {
+                                                        appTheme.primary.copy(alpha = 0.35f)
+                                                    } else {
+                                                        appTheme.cardBorder
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .semantics(mergeDescendants = true) {}
+                                                    .testTag("multi_thread_count_badge")
+                                            ) {
+                                                Text(
+                                                    text = if (multiEnabled) {
+                                                        if (threadCount == 1) "1 thread" else "$threadCount threads"
+                                                    } else {
+                                                        stringResource(R.string.download_multi_thread_off)
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (multiEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Slider(
+                                            value = threadCount.toFloat(),
+                                            onValueChange = { raw ->
+                                                onMultiThreadCountChange(
+                                                    BrowserDownloadManager.sanitizeMultiThreadCount(raw.roundToInt())
+                                                )
+                                            },
+                                            valueRange = BrowserDownloadManager.MIN_MULTI_THREAD_COUNT.toFloat()..
+                                                BrowserDownloadManager.MAX_MULTI_THREAD_COUNT.toFloat(),
+                                            steps = BrowserDownloadManager.MAX_MULTI_THREAD_COUNT -
+                                                BrowserDownloadManager.MIN_MULTI_THREAD_COUNT - 1,
+                                            enabled = multiEnabled,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("multi_thread_slider"),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = appTheme.primary,
+                                                activeTrackColor = appTheme.primary,
+                                                inactiveTrackColor = appTheme.primary.copy(alpha = 0.22f),
+                                                activeTickColor = Color.White.copy(alpha = 0.9f),
+                                                inactiveTickColor = appTheme.primary.copy(alpha = 0.7f),
+                                                disabledThumbColor = appTheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                                disabledActiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                                disabledInactiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.14f)
+                                            )
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            (BrowserDownloadManager.MIN_MULTI_THREAD_COUNT..BrowserDownloadManager.MAX_MULTI_THREAD_COUNT).forEach { step ->
+                                                val isActiveDot = multiEnabled && step <= threadCount
+                                                val isSelectedDot = multiEnabled && step == threadCount
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .widthIn(min = 48.dp)
+                                                        .heightIn(min = 48.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = multiEnabled) {
+                                                            onMultiThreadCountChange(step)
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        .testTag("multi_thread_dot_$step")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(if (isSelectedDot) 10.dp else 7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (isActiveDot) appTheme.primary
+                                                                else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                            )
+                                                    )
+                                                    Spacer(modifier = Modifier.height(3.dp))
+                                                    Text(
+                                                        text = step.toString(),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (isSelectedDot) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSelectedDot) appTheme.primary else appTheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
