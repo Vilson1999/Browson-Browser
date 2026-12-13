@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -172,7 +171,7 @@ fun LazyListScope.dnsSettingsItems(
                                 .clip(RoundedCornerShape(12.dp))
                                 .bouncyClickable(enabled = dnsEnabled, pressedScale = 0.96f) {
                                     onSelectProvider(provider)
-                                    Toast.makeText(context, "DNS set to ${provider.label}", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("DNS set to ${provider.label}")
                                 }
                                 .testTag("dns_provider_${provider.id}")
                         ) {
@@ -456,7 +455,7 @@ fun LazyListScope.dnsSettingsItems(
                                                     showRowMenu = false
                                                     customCheckStates.remove(server.id)
                                                     onRemoveCustomDns(server.id)
-                                                    Toast.makeText(context, "Deleted ${server.name}", Toast.LENGTH_SHORT).show()
+                                                    AppNotificationBus.show("Deleted ${server.name}")
                                                 }
                                             )
                                         }
@@ -532,9 +531,9 @@ fun LazyListScope.dnsSettingsItems(
                                     editingServer = null
                                     if (target != null) {
                                         customCheckStates.remove(target.id)
-                                        Toast.makeText(context, "Updated ${saved.name}", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Updated ${saved.name}")
                                     } else {
-                                        Toast.makeText(context, "Added ${saved.name}", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Added ${saved.name}")
                                     }
                                 }
                                 .onFailure { err ->

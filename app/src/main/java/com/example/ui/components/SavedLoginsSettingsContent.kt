@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -476,7 +475,7 @@ private fun SavedLoginCardItem(
                 BouncyIconButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(entry.username))
-                        Toast.makeText(context, "Username copied", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Username copied")
                     },
                     modifier = Modifier
                         .size(48.dp)
@@ -537,7 +536,7 @@ private fun SavedLoginCardItem(
                     onClick = {
                         val copyAction = {
                             clipboard.setText(AnnotatedString(entry.password))
-                            Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show("Password copied")
                         }
                         if (onRequireAuth != null) onRequireAuth(copyAction) else copyAction()
                     },

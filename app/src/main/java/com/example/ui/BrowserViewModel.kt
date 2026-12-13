@@ -2712,6 +2712,12 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setFullscreen(enabled: Boolean) {
+        if (_uiState.value.isFullscreen == enabled) return
+        _uiState.update { it.copy(isFullscreen = enabled) }
+        persistSettings()
+    }
+
     fun requestFindInPage(show: Boolean = true) = _uiState.update { it.copy(findInPageRequested = show) }
     fun toggleReaderMode() = _uiState.update { it.copy(readerModeActive = !it.readerModeActive) }
     fun loadPersistedDnsSettings() {

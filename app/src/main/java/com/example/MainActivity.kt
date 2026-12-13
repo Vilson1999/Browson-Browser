@@ -12,7 +12,6 @@ import android.speech.RecognizerIntent
 import android.util.Rational
 import android.view.WindowManager
 import android.webkit.CookieManager
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -109,10 +108,13 @@ import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
+import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
+import com.example.ui.components.GlobalStatusNotificationPill
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.SaveLoginPromptOverlay
@@ -205,7 +207,7 @@ class MainActivity : FragmentActivity() {
                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
                 }
                 runCatching { voiceSearchLauncher.launch(speechIntent) }.onFailure {
-                    Toast.makeText(this@MainActivity, "Voice search unavailable on this device", Toast.LENGTH_SHORT).show()
+                    AppNotificationBus.show("Voice search unavailable on this device", isError = true)
                 }
             }
             val backupExportLauncher = rememberLauncherForActivityResult(
@@ -217,9 +219,9 @@ class MainActivity : FragmentActivity() {
                             out.write(viewModel.exportFullBackupJson().toByteArray(Charsets.UTF_8))
                         }
                     }.onSuccess {
-                        Toast.makeText(this@MainActivity, "Backup exported successfully", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Backup exported successfully")
                     }.onFailure { err ->
-                        Toast.makeText(this@MainActivity, err.message ?: "Backup export failed", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show(err.message ?: "Backup export failed", isError = true)
                     }
                 }
             }
@@ -231,18 +233,16 @@ class MainActivity : FragmentActivity() {
                         contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.getOrNull()
                     if (raw.isNullOrBlank()) {
-                        Toast.makeText(this@MainActivity, "Could not read backup file", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Could not read backup file", isError = true)
                     } else {
                         viewModel.importFullBackupJson(raw)
                             .onSuccess { summary ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                AppNotificationBus.show(
+                                    "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials"
+                                )
                             }
                             .onFailure { err ->
-                                Toast.makeText(this@MainActivity, err.message ?: "Invalid backup JSON", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(err.message ?: "Invalid backup JSON", isError = true)
                             }
                     }
                 }
@@ -262,13 +262,13 @@ class MainActivity : FragmentActivity() {
                                     out.write(encryptedPayload.toByteArray(Charsets.UTF_8))
                                 }
                             }.onSuccess {
-                                Toast.makeText(this@MainActivity, "Encrypted logins exported", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show("Encrypted logins exported")
                             }.onFailure { err ->
-                                Toast.makeText(this@MainActivity, err.message ?: "Export failed", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(err.message ?: "Export failed", isError = true)
                             }
                         }
                         .onFailure { err ->
-                            Toast.makeText(this@MainActivity, err.message ?: "Encryption failed", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show(err.message ?: "Encryption failed", isError = true)
                         }
                 }
             }
@@ -282,18 +282,16 @@ class MainActivity : FragmentActivity() {
                         contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.getOrNull()
                     if (raw.isNullOrBlank()) {
-                        Toast.makeText(this@MainActivity, "Could not read encrypted logins file", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Could not read encrypted logins file", isError = true)
                     } else {
                         viewModel.importEncryptedSavedLogins(raw, passphrase)
                             .onSuccess { count ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Imported $count saved ${if (count == 1) "login" else "logins"}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                AppNotificationBus.show(
+                                    "Imported $count saved ${if (count == 1) "login" else "logins"}"
+                                )
                             }
                             .onFailure { err ->
-                                Toast.makeText(this@MainActivity, err.message ?: "Decryption failed", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(err.message ?: "Decryption failed", isError = true)
                             }
                     }
                 }
@@ -308,9 +306,9 @@ class MainActivity : FragmentActivity() {
                             out.write(viewModel.exportBookmarksAsJson().toByteArray(Charsets.UTF_8))
                         }
                     }.onSuccess {
-                        Toast.makeText(this@MainActivity, "Bookmarks JSON saved", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Bookmarks JSON saved")
                     }.onFailure { err ->
-                        Toast.makeText(this@MainActivity, err.message ?: "Bookmark export failed", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
                     }
                 }
             }
@@ -323,9 +321,9 @@ class MainActivity : FragmentActivity() {
                             out.write(viewModel.exportBookmarksAsHtml().toByteArray(Charsets.UTF_8))
                         }
                     }.onSuccess {
-                        Toast.makeText(this@MainActivity, "Bookmarks HTML saved", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Bookmarks HTML saved")
                     }.onFailure { err ->
-                        Toast.makeText(this@MainActivity, err.message ?: "Bookmark export failed", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
                     }
                 }
             }
@@ -337,7 +335,7 @@ class MainActivity : FragmentActivity() {
                         contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.getOrNull()
                     if (raw.isNullOrBlank()) {
-                        Toast.makeText(this@MainActivity, "Could not read bookmarks file", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Could not read bookmarks file", isError = true)
                     } else {
                         val (targetId, targetName) = pendingBookmarkImportTarget
                         val count = viewModel.importBookmarks(raw, targetId, targetName)
@@ -346,7 +344,7 @@ class MainActivity : FragmentActivity() {
                         } else {
                             "No bookmarks found in selected file"
                         }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        AppNotificationBus.show(msg, isError = count <= 0, durationMs = 2800L)
                     }
                 }
             }
@@ -370,7 +368,7 @@ class MainActivity : FragmentActivity() {
                         subtitle = subtitle,
                         onSuccess = action,
                         onError = { msg ->
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show(msg, isError = true)
                         }
                     )
                 }
@@ -653,6 +651,7 @@ class MainActivity : FragmentActivity() {
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density) { with(density) { 49.dp.toPx() }.toInt() }
                     var overlayToolbarContentHeightPx by remember { mutableIntStateOf(defaultToolbarContentPx) }
+                    var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
                     val overlayToolbarVisiblePx = if (useOverlayBottomToolbar) {
                         (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
@@ -684,13 +683,16 @@ class MainActivity : FragmentActivity() {
                                     onMenuClick = { viewModel.openMenuSheet() },
                                     toolbarToolIds = uiState.activeToolbarToolIds,
                                     onToolAction = ::handleToolAction,
-                                    showClosedTabPopup = uiState.showClosedTabPopup,
+                                    showClosedTabPopup = false,
                                     closedTabTitle = uiState.lastClosedTab?.title,
                                     closedTabId = uiState.lastClosedTab?.id,
                                     onUndoCloseTab = { viewModel.undoCloseTab() },
                                     onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                     swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
-                                    onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) }
+                                    onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
+                                    modifier = Modifier.onSizeChanged {
+                                        if (it.height > 0) scaffoldToolbarTotalHeightPx = it.height
+                                    }
                                 )
                             }
                         }
@@ -745,6 +747,8 @@ class MainActivity : FragmentActivity() {
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
                                         onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
                                         isFullscreen = uiState.isFullscreen || isInPipMode,
+                                        isInPipMode = isInPipMode,
+                                        onExitFullscreen = { viewModel.setFullscreen(false) },
                                         findInPageRequested = uiState.findInPageRequested,
                                         onFindInPageHandled = { viewModel.requestFindInPage(false) },
                                         clearCacheTrigger = uiState.clearCacheTrigger,
@@ -983,7 +987,7 @@ class MainActivity : FragmentActivity() {
                                         onMenuClick = { viewModel.openMenuSheet() },
                                         toolbarToolIds = uiState.activeToolbarToolIds,
                                         onToolAction = ::handleToolAction,
-                                        showClosedTabPopup = uiState.showClosedTabPopup,
+                                        showClosedTabPopup = false,
                                         closedTabTitle = uiState.lastClosedTab?.title,
                                         closedTabId = uiState.lastClosedTab?.id,
                                         onUndoCloseTab = { viewModel.undoCloseTab() },
@@ -1048,181 +1052,74 @@ class MainActivity : FragmentActivity() {
                                 onConfirm = { name, website -> viewModel.updateBookmark(editing.id, name, website) }
                             )
                         }
-                        if (uiState.showMenuSheet) {
-                            MenuBottomSheet(
-                                themeMode = uiState.themeMode,
-                                onThemeModeChange = { viewModel.setThemeMode(it) },
-                                onAddBookmark = {
-                                    viewModel.closeMenuSheet()
-                                    val targetUrl = uiState.currentUrl.trim()
-                                    if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
-                                        val added = viewModel.addCurrentPageToBookmarks(
-                                            title = uiState.webPageTitle.ifBlank { targetUrl },
-                                            url = targetUrl
-                                        )
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            if (added) "Added to Bookmarks" else "Already in Bookmarks",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        viewModel.openAddBookmarkDialog()
-                                    }
-                                },
-                                onAddSpeedDial = {
-                                    viewModel.closeMenuSheet()
-                                    val targetUrl = uiState.currentUrl.trim()
-                                    if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
-                                        val added = viewModel.addCurrentPageToSpeedDial(
-                                            title = uiState.webPageTitle.ifBlank { targetUrl },
-                                            url = targetUrl
-                                        )
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            if (added) "Added to Speed Dial" else "Already in Speed Dial",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        viewModel.openAddSpeedDialDialog()
-                                    }
-                                },
-                                onOpenSettings = { viewModel.openSettingsScreen() },
-                                onOpenBookmarks = { viewModel.openBookmarkScreen() },
-                                onToolSelected = ::handleToolAction,
-                                onToolLongPress = { toolId ->
-                                    BrowserToolCatalog.settingsPageForTool(toolId)?.let { page ->
-                                        viewModel.closeMenuSheet()
-                                        viewModel.openSettingsScreen(page)
-                                    }
-                                },
-                                activeToolIds = uiState.activeToolMenuIds,
-                                desktopMode = uiState.desktopMode,
-                                isIncognito = uiState.isIncognitoMode,
-                                adBlockEnabled = uiState.adBlockEnabled,
-                                dnsEnabled = uiState.dnsEnabled,
-                                readerModeActive = uiState.readerModeActive,
-                                isFullscreen = uiState.isFullscreen,
-                                blockThirdPartyCookies = uiState.blockThirdPartyCookies,
-                                forceDarkWeb = uiState.forceDarkWeb,
-                                blockedAdsCount = blockerState.blockedAdsCount,
-                                blockedTrackersCount = blockerState.blockedTrackersCount,
-                                blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,
-                                onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
-                                onCloseApp = {
-                                    viewModel.closeMenuSheet()
-                                    viewModel.cleanupCacheOnExit(sync = true)
-                                    tabWebViewPool.destroyAll()
-                                    runCatching { CookieManager.getInstance().flush() }
-                                    finishAndRemoveTask()
-                                },
-                                onDismiss = { viewModel.closeMenuSheet() }
-                            )
-                        }
+                    }
 
-                        LaunchedEffect(uiState.downloadNotificationPill?.id) {
-                            if (uiState.downloadNotificationPill != null) {
-                                delay(2000L)
-                                viewModel.dismissDownloadNotificationPill()
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                                .padding(bottom = if (uiState.isFullscreen) 16.dp else 64.dp, start = 16.dp, end = 16.dp)
-                                .zIndex(30f)
-                        ) {
-                            AnimatedVisibility(
-                                visible = uiState.downloadNotificationPill != null,
-                                enter = appTheme.popupEnterTransition(140),
-                                exit = appTheme.popupExitTransition(110)
-                            ) {
-                                uiState.downloadNotificationPill?.let { pill ->
-                                    Surface(
-                                        color = appTheme.surfaceVariant.copy(alpha = 0.96f),
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (pill.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                                            else appTheme.cardBorder
-                                        ),
-                                        tonalElevation = 2.dp,
-                                        shadowElevation = 4.dp,
-                                        modifier = Modifier
-                                            .wrapContentWidth()
-                                            .heightIn(min = 28.dp)
-                                            .testTag("download_status_pill")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = pill.message,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (pill.isError) MaterialTheme.colorScheme.error else appTheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (pill.showViewButton) {
-                                                TextButton(
-                                                    onClick = {
-                                                        viewModel.dismissDownloadNotificationPill()
-                                                        viewModel.openDownloadScreen()
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .height(24.dp)
-                                                        .testTag("download_status_pill_view_btn")
-                                                ) {
-                                                    Text(
-                                                        text = "View",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = appTheme.primary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                    if (uiState.showMenuSheet) {
+                        MenuBottomSheet(
+                            themeMode = uiState.themeMode,
+                            onThemeModeChange = { viewModel.setThemeMode(it) },
+                            onAddBookmark = {
+                                viewModel.closeMenuSheet()
+                                val targetUrl = uiState.currentUrl.trim()
+                                if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
+                                    val added = viewModel.addCurrentPageToBookmarks(
+                                        title = uiState.webPageTitle.ifBlank { targetUrl },
+                                        url = targetUrl
+                                    )
+                                    AppNotificationBus.show(
+                                        if (added) "Added to Bookmarks" else "Already in Bookmarks"
+                                    )
+                                } else {
+                                    viewModel.openAddBookmarkDialog()
                                 }
-                            }
-
-                            AnimatedVisibility(
-                                visible = toolStatusPillMessage != null,
-                                enter = appTheme.popupEnterTransition(140),
-                                exit = appTheme.popupExitTransition(110)
-                            ) {
-                                toolStatusPillMessage?.let { msg ->
-                                    Surface(
-                                        color = appTheme.surfaceVariant.copy(alpha = 0.96f),
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, appTheme.cardBorder),
-                                        tonalElevation = 2.dp,
-                                        shadowElevation = 4.dp,
-                                        modifier = Modifier
-                                            .wrapContentWidth()
-                                            .heightIn(min = 28.dp)
-                                            .testTag("tool_status_pill")
-                                    ) {
-                                        Text(
-                                            text = msg,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = appTheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                        )
-                                    }
+                            },
+                            onAddSpeedDial = {
+                                viewModel.closeMenuSheet()
+                                val targetUrl = uiState.currentUrl.trim()
+                                if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
+                                    val added = viewModel.addCurrentPageToSpeedDial(
+                                        title = uiState.webPageTitle.ifBlank { targetUrl },
+                                        url = targetUrl
+                                    )
+                                    AppNotificationBus.show(
+                                        if (added) "Added to Speed Dial" else "Already in Speed Dial"
+                                    )
+                                } else {
+                                    viewModel.openAddSpeedDialDialog()
                                 }
-                            }
-                        }
+                            },
+                            onOpenSettings = { viewModel.openSettingsScreen() },
+                            onOpenBookmarks = { viewModel.openBookmarkScreen() },
+                            onToolSelected = ::handleToolAction,
+                            onToolLongPress = { toolId ->
+                                BrowserToolCatalog.settingsPageForTool(toolId)?.let { page ->
+                                    viewModel.closeMenuSheet()
+                                    viewModel.openSettingsScreen(page)
+                                }
+                            },
+                            activeToolIds = uiState.activeToolMenuIds,
+                            desktopMode = uiState.desktopMode,
+                            isIncognito = uiState.isIncognitoMode,
+                            adBlockEnabled = uiState.adBlockEnabled,
+                            dnsEnabled = uiState.dnsEnabled,
+                            readerModeActive = uiState.readerModeActive,
+                            isFullscreen = uiState.isFullscreen,
+                            blockThirdPartyCookies = uiState.blockThirdPartyCookies,
+                            forceDarkWeb = uiState.forceDarkWeb,
+                            blockedAdsCount = blockerState.blockedAdsCount,
+                            blockedTrackersCount = blockerState.blockedTrackersCount,
+                            blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,
+                            onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
+                            onCloseApp = {
+                                viewModel.closeMenuSheet()
+                                viewModel.cleanupCacheOnExit(sync = true)
+                                tabWebViewPool.destroyAll()
+                                runCatching { CookieManager.getInstance().flush() }
+                                finishAndRemoveTask()
+                            },
+                            onDismiss = { viewModel.closeMenuSheet() },
+                            modifier = Modifier.zIndex(20f)
+                        )
                     }
 
                     when {
@@ -1321,12 +1218,12 @@ class MainActivity : FragmentActivity() {
                             onExportBackup = {
                                 val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.json"
                                 runCatching { backupExportLauncher.launch(fileName) }.onFailure {
-                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
                             },
                             onImportBackup = {
                                 runCatching { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
-                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
                             },
                             onClearSiteDataForDomain = { viewModel.clearSiteDataForDomain(it) },
@@ -1342,32 +1239,31 @@ class MainActivity : FragmentActivity() {
                                 val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
                                 runCatching { encryptedLoginsExportLauncher.launch(fileName) }.onFailure {
                                     pendingEncryptedLoginExportPassphrase = null
-                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
                             },
                             onImportEncryptedLoginsWithPassphrase = { passphrase ->
                                 pendingEncryptedLoginImportPassphrase = passphrase
                                 runCatching { encryptedLoginsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
                                     pendingEncryptedLoginImportPassphrase = null
-                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
                             },
                             onSelectDownloadPresetLocation = { preset ->
                                 viewModel.selectDownloadPresetLocation(preset)
-                                Toast.makeText(this@MainActivity, "Download folder: ${preset.label}", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show("Download folder: ${preset.label}", sizeScale = 1.3f)
                             },
                             onChooseCustomDownloadFolder = {
                                 runCatching { customFolderLauncher.launch(null) }.onFailure {
-                                    Toast.makeText(this@MainActivity, "Folder picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Folder picker unavailable", isError = true, sizeScale = 1.3f)
                                 }
                             },
                             onResetDefaultDownloadFolder = {
                                 viewModel.selectDownloadPresetLocation(DownloadFolderPreset.DOWNLOADS)
-                                Toast.makeText(
-                                    this@MainActivity,
+                                AppNotificationBus.show(
                                     "Reset download folder to ${DownloadFolderPreset.DOWNLOADS.label}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    sizeScale = 1.3f
+                                )
                             },
                             onToggleSmartCache = { viewModel.setSmartCacheEnabled(it) },
                             onToggleClearUnnecessaryCacheOnExit = { viewModel.setClearUnnecessaryCacheOnExit(it) },
@@ -1444,11 +1340,11 @@ class MainActivity : FragmentActivity() {
                                 val stamp = System.currentTimeMillis() / 1000
                                 if (format.equals("HTML", ignoreCase = true)) {
                                     runCatching { bookmarkExportHtmlLauncher.launch("browson-bookmarks-$stamp.html") }.onFailure {
-                                        Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("File picker unavailable", isError = true)
                                     }
                                 } else {
                                     runCatching { bookmarkExportJsonLauncher.launch("browson-bookmarks-$stamp.json") }.onFailure {
-                                        Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("File picker unavailable", isError = true)
                                     }
                                 }
                             },
@@ -1457,7 +1353,7 @@ class MainActivity : FragmentActivity() {
                                 runCatching {
                                     bookmarkImportFileLauncher.launch(arrayOf("text/html", "application/json", "text/plain", "*/*"))
                                 }.onFailure {
-                                    Toast.makeText(this@MainActivity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
                             }
                         )
@@ -1492,7 +1388,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             appSecurityEnabled = uiState.appSecurityEnabled,
-                            modifier = Modifier.zIndex(10f)
+                            modifier = Modifier.zIndex(40f)
                         )
                     }
 
@@ -1501,15 +1397,13 @@ class MainActivity : FragmentActivity() {
                             prompt = loginPrompt,
                             onSave = { editedUser, editedPass ->
                                 viewModel.confirmSaveLoginPrompt(editedUser, editedPass)
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    if (loginPrompt.isUpdate) "Login updated" else "Login saved",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                AppNotificationBus.show(
+                                    if (loginPrompt.isUpdate) "Login updated" else "Login saved"
+                                )
                             },
                             onNotNow = { viewModel.dismissSaveLoginPrompt(neverForThisSite = false) },
                             onNever = { viewModel.dismissSaveLoginPrompt(neverForThisSite = true) },
-                            modifier = Modifier.zIndex(12f)
+                            modifier = Modifier.zIndex(42f)
                         )
                     }
 
@@ -1541,6 +1435,162 @@ class MainActivity : FragmentActivity() {
                                     Text("Start Clean")
                                 }
                             }
+                        )
+                    }
+
+                    val appNotificationPill by AppNotificationBus.current.collectAsStateWithLifecycle()
+
+                    LaunchedEffect(uiState.showClosedTabPopup, uiState.lastClosedTab?.id) {
+                        if (uiState.showClosedTabPopup) {
+                            delay(3000L)
+                            viewModel.dismissClosedTabPopup()
+                        }
+                    }
+
+                    LaunchedEffect(uiState.downloadNotificationPill?.id) {
+                        if (uiState.downloadNotificationPill != null) {
+                            delay(2000L)
+                            viewModel.dismissDownloadNotificationPill()
+                        }
+                    }
+
+                    LaunchedEffect(appNotificationPill?.id) {
+                        val active = appNotificationPill ?: return@LaunchedEffect
+                        delay(active.durationMs)
+                        AppNotificationBus.dismiss(active.id)
+                    }
+
+                    val expressiveTopMarginPx = if (appTheme.isMaterialDesignUi) {
+                        with(density) { 6.dp.toPx() }.roundToInt()
+                    } else {
+                        0
+                    }
+                    val visibleToolbarHeightAboveNavPx = when {
+                        isSecondaryScreenOpen || isInPipMode || activeVideoFullscreen -> 0
+                        hasScaffoldBottomBar -> {
+                            val basePx = if (scaffoldToolbarTotalHeightPx > 0) {
+                                (scaffoldToolbarTotalHeightPx - navBarBottomPx).coerceAtLeast(0)
+                            } else if (appTheme.isMaterialDesignUi) {
+                                with(density) { 66.dp.toPx() }.roundToInt()
+                            } else {
+                                defaultToolbarContentPx
+                            }
+                            (basePx - expressiveTopMarginPx).coerceAtLeast(0)
+                        }
+                        useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f) -> {
+                            val basePx = (overlayToolbarContentHeightPx - expressiveTopMarginPx).coerceAtLeast(0)
+                            (basePx * effectiveBottomToolbarVisibility).roundToInt()
+                        }
+                        else -> 0
+                    }
+                    val globalNotificationBottomPadding = with(density) {
+                        (navBarBottomPx + visibleToolbarHeightAboveNavPx).toDp()
+                    } + 4.dp
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = globalNotificationBottomPadding, start = 16.dp, end = 16.dp)
+                            .zIndex(100f)
+                    ) {
+                        ClosedTabUndoPill(
+                            visible = uiState.showClosedTabPopup,
+                            onUndo = { viewModel.undoCloseTab() }
+                        )
+
+                        AnimatedVisibility(
+                            visible = uiState.downloadNotificationPill != null,
+                            enter = appTheme.popupEnterTransition(140),
+                            exit = appTheme.popupExitTransition(110)
+                        ) {
+                            uiState.downloadNotificationPill?.let { pill ->
+                                Surface(
+                                    color = appTheme.surfaceVariant.copy(alpha = 0.96f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (pill.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                        else appTheme.cardBorder
+                                    ),
+                                    tonalElevation = 2.dp,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .wrapContentWidth()
+                                        .heightIn(min = 38.dp)
+                                        .testTag("download_status_pill")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = pill.message,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (pill.isError) MaterialTheme.colorScheme.error else appTheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (pill.showViewButton) {
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.dismissDownloadNotificationPill()
+                                                    viewModel.openDownloadScreen()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .testTag("download_status_pill_view_btn")
+                                            ) {
+                                                Text(
+                                                    text = "View",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = appTheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = toolStatusPillMessage != null,
+                            enter = appTheme.popupEnterTransition(140),
+                            exit = appTheme.popupExitTransition(110)
+                        ) {
+                            toolStatusPillMessage?.let { msg ->
+                                Surface(
+                                    color = appTheme.surfaceVariant.copy(alpha = 0.96f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, appTheme.cardBorder),
+                                    tonalElevation = 2.dp,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .wrapContentWidth()
+                                        .heightIn(min = 28.dp)
+                                        .testTag("tool_status_pill")
+                                ) {
+                                    Text(
+                                        text = msg,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appTheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        GlobalStatusNotificationPill(
+                            pill = appNotificationPill,
+                            onDismiss = { AppNotificationBus.dismiss(it) }
                         )
                     }
                 }

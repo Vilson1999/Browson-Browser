@@ -42,6 +42,7 @@
             android:layout_height="wrap_content"
             android:maxLines="1"
             android:paddingStart="8dp"
+            android:paddingEnd="0dp"
             android:textColor="@color/media_notif_secondary_tint"
             android:textSize="11sp" />
 

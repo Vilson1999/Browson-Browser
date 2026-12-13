@@ -76,7 +76,6 @@ import com.example.ui.components.BookmarkSection
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.HomeFolderPopupDialog
-import com.example.ui.components.HomeSectionHeader
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
@@ -364,8 +363,7 @@ fun HomeScreen(
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
-                                                    onItemClick = onHistoryItemClick,
-                                                    onOpenFullHistory = onOpenHistory
+                                                    onItemClick = onHistoryItemClick
                                                 )
                                             }
                                         }
@@ -630,25 +628,11 @@ private fun NarrowPillItem(
 @Composable
 private fun RecentVisitedIconsSection(
     recentHistory: List<HistoryItem>,
-    onItemClick: (HistoryItem) -> Unit,
-    onOpenFullHistory: () -> Unit
+    onItemClick: (HistoryItem) -> Unit
 ) {
     val appTheme = LocalAppTheme.current
-    val isDark = appTheme.isDark || appTheme.isAmoled
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        HomeSectionHeader(
-            icon = Icons.Filled.History,
-            iconBg = if (appTheme.isAmoled) Color(0xFF0C243B) else if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.35f) else Color(0xFFDBEAFE),
-            iconTint = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
-            title = "Recent Visited",
-            count = recentHistory.size,
-            trailingActionText = if (recentHistory.isNotEmpty()) "History" else null,
-            onTrailingClick = onOpenFullHistory
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
         if (recentHistory.isEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

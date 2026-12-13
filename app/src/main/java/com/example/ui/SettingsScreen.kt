@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.content.Intent
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -183,6 +182,7 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
 import com.example.network.DnsProvider
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
@@ -487,7 +487,7 @@ fun SettingsScreen(
                                                 border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
                                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
                                                     onDefaultSearchEngineChange(engine)
-                                                    Toast.makeText(context, "Search engine set to $engine", Toast.LENGTH_SHORT).show()
+                                                    AppNotificationBus.show("Search engine set to $engine")
                                                 }
                                             ) {
                                                 Row(
@@ -511,7 +511,7 @@ fun SettingsScreen(
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .clickable {
                                                         onDefaultSearchEngineChange(custom.name)
-                                                        Toast.makeText(context, "Search engine set to ${custom.name}", Toast.LENGTH_SHORT).show()
+                                                        AppNotificationBus.show("Search engine set to ${custom.name}")
                                                     }
                                                     .testTag("custom_search_engine_${custom.id}")
                                             ) {
@@ -567,10 +567,13 @@ fun SettingsScreen(
                                                 .onSuccess { added ->
                                                     newEngineName = ""
                                                     newEngineTemplate = ""
-                                                    Toast.makeText(context, "Added & selected ${added.name}", Toast.LENGTH_SHORT).show()
+                                                    AppNotificationBus.show("Added & selected ${added.name}")
                                                 }
                                                 .onFailure { err ->
-                                                    Toast.makeText(context, err.message ?: "Invalid search template", Toast.LENGTH_SHORT).show()
+                                                    AppNotificationBus.show(
+                                                        err.message ?: "Invalid search template",
+                                                        isError = true
+                                                    )
                                                 }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
@@ -1021,11 +1024,11 @@ fun SettingsScreen(
                                     isTopBox = true,
                                     onReset = {
                                         onResetTools()
-                                        Toast.makeText(context, "Reset to default tools", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Reset to default tools")
                                     },
                                     onAction = { id ->
                                         onRemoveTool(id)
-                                        Toast.makeText(context, "Removed ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Removed ${BrowserToolCatalog.getTool(id).label}")
                                     },
                                     onReorder = onMoveTool,
                                     tagPrefix = "active_tool",
@@ -1041,7 +1044,7 @@ fun SettingsScreen(
                                     isTopBox = false,
                                     onAction = { id ->
                                         onAddTool(id)
-                                        Toast.makeText(context, "Added ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Added ${BrowserToolCatalog.getTool(id).label}")
                                     },
                                     tagPrefix = "available_tool",
                                     boxTag = "below_box_tool_menu",
@@ -1059,13 +1062,13 @@ fun SettingsScreen(
                                     isTopBox = true,
                                     onReset = {
                                         onResetToolbar()
-                                        Toast.makeText(context, "Reset to default toolbar icons", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Reset to default toolbar icons")
                                     },
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size <= 4) {
-                                            Toast.makeText(context, "Toolbar requires at least 4 icons", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("Toolbar requires at least 4 icons", isError = true)
                                         } else if (onRemoveToolbarTool(id)) {
-                                            Toast.makeText(context, "Removed ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("Removed ${BrowserToolCatalog.getTool(id).label}")
                                         }
                                     },
                                     onReorder = onMoveToolbarTool,
@@ -1082,9 +1085,9 @@ fun SettingsScreen(
                                     isTopBox = false,
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size >= 6) {
-                                            Toast.makeText(context, "Toolbar can have at most 6 icons", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("Toolbar can have at most 6 icons", isError = true)
                                         } else if (onAddToolbarTool(id)) {
-                                            Toast.makeText(context, "Added ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("Added ${BrowserToolCatalog.getTool(id).label}")
                                         }
                                     },
                                     tagPrefix = "toolbar_available_tool",
@@ -1226,41 +1229,12 @@ fun SettingsScreen(
 
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
-                                val resolvedLocationDisplay by produceState(
-                                    initialValue = BrowserDownloadManager.formatStorageLocationPreview(
-                                        directoryType = uiState.downloadDirectoryType,
-                                        treeUri = uiState.downloadTreeUri,
-                                        locationLabel = uiState.downloadLocationLabel
-                                    ),
-                                    context,
-                                    uiState.downloadDirectoryType,
-                                    uiState.downloadTreeUri,
-                                    uiState.downloadLocationLabel
-                                ) {
-                                    value = withContext(Dispatchers.IO) {
-                                        BrowserDownloadManager.formatStorageLocationDisplay(
-                                            context = context,
-                                            directoryType = uiState.downloadDirectoryType,
-                                            treeUri = uiState.downloadTreeUri,
-                                            locationLabel = uiState.downloadLocationLabel
-                                        )
-                                    }
-                                }
-                                val isCustomFolder = !uiState.downloadTreeUri.isNullOrBlank()
-                                val isDefaultBrowson = !isCustomFolder &&
-                                    uiState.downloadDirectoryType == DownloadFolderPreset.DOWNLOADS.directoryType
-                                val concurrentLimit = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
-                                val concurrentLabel = if (concurrentLimit == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
-                                    stringResource(R.string.download_concurrent_unlimited)
-                                } else {
-                                    concurrentLimit.toString()
-                                }
-                                var showConcurrentDropdown by remember { mutableStateOf(false) }
-
                                 SettingsOptionCard(
-                                    title = "Download Preferences",
-                                    icon = Icons.Filled.Folder,
-                                    iconTint = Color(0xFFD97706)
+                                    title = stringResource(R.string.download_wifi_only),
+                                    subtitle = stringResource(R.string.download_wifi_only_desc),
+                                    icon = Icons.Filled.Wifi,
+                                    iconTint = Color(0xFF0284C7),
+                                    modifier = Modifier.testTag("download_menu_wifi")
                                 ) {
                                     SettingsIconToggleRow(
                                         title = stringResource(R.string.download_wifi_only),
@@ -1270,9 +1244,24 @@ fun SettingsScreen(
                                         iconTint = Color(0xFF0284C7),
                                         modifier = Modifier.testTag("toggle_wifi_only_downloads")
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    HorizontalDivider(color = appTheme.cardBorder)
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                            }
+                            item {
+                                val concurrentLimit = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
+                                val concurrentLabel = if (concurrentLimit == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
+                                    stringResource(R.string.download_concurrent_unlimited)
+                                } else {
+                                    concurrentLimit.toString()
+                                }
+                                var showConcurrentDropdown by remember { mutableStateOf(false) }
+
+                                SettingsOptionCard(
+                                    title = stringResource(R.string.download_concurrent_title),
+                                    subtitle = stringResource(R.string.download_concurrent_desc),
+                                    icon = Icons.Filled.Speed,
+                                    iconTint = Color(0xFF10B981),
+                                    modifier = Modifier.testTag("download_menu_concurrent")
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1370,28 +1359,40 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    HorizontalDivider(color = appTheme.cardBorder)
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Folder,
-                                            contentDescription = "Download Storage Location",
-                                            tint = appTheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Download Folder",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = appTheme.onSurface
+                                }
+                            }
+                            item {
+                                val resolvedLocationDisplay by produceState(
+                                    initialValue = BrowserDownloadManager.formatStorageLocationPreview(
+                                        directoryType = uiState.downloadDirectoryType,
+                                        treeUri = uiState.downloadTreeUri,
+                                        locationLabel = uiState.downloadLocationLabel
+                                    ),
+                                    context,
+                                    uiState.downloadDirectoryType,
+                                    uiState.downloadTreeUri,
+                                    uiState.downloadLocationLabel
+                                ) {
+                                    value = withContext(Dispatchers.IO) {
+                                        BrowserDownloadManager.formatStorageLocationDisplay(
+                                            context = context,
+                                            directoryType = uiState.downloadDirectoryType,
+                                            treeUri = uiState.downloadTreeUri,
+                                            locationLabel = uiState.downloadLocationLabel
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                val isCustomFolder = !uiState.downloadTreeUri.isNullOrBlank()
+                                val isDefaultBrowson = !isCustomFolder &&
+                                    uiState.downloadDirectoryType == DownloadFolderPreset.DOWNLOADS.directoryType
+
+                                SettingsOptionCard(
+                                    title = "Download Folder",
+                                    subtitle = "Choose where downloaded files are saved",
+                                    icon = Icons.Filled.Folder,
+                                    iconTint = Color(0xFFD97706),
+                                    modifier = Modifier.testTag("download_menu_location")
+                                ) {
                                     Text(
                                         text = resolvedLocationDisplay,
                                         fontSize = 12.sp,
@@ -1444,8 +1445,10 @@ fun SettingsScreen(
                                 val multiEnabled = uiState.multiThreadEnabled
                                 SettingsOptionCard(
                                     title = stringResource(R.string.download_multi_thread_title),
+                                    subtitle = stringResource(R.string.download_multi_thread_desc),
                                     icon = Icons.Filled.Bolt,
-                                    iconTint = Color(0xFF8B5CF6)
+                                    iconTint = Color(0xFF8B5CF6),
+                                    modifier = Modifier.testTag("download_menu_multi_thread")
                                 ) {
                                     SettingsIconToggleRow(
                                         title = stringResource(R.string.download_multi_thread_title),
@@ -1594,11 +1597,9 @@ fun SettingsScreen(
                                 },
                                 onSelectAdBlockerMode = { mode ->
                                     ContentBlockerEngine.setAdBlockerMode(mode)
-                                    Toast.makeText(
-                                        context,
-                                        "Ads Blocker mode: ${mode.label} (${mode.subtitle})",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    AppNotificationBus.show(
+                                        "Ads Blocker mode: ${mode.label} (${mode.subtitle})"
+                                    )
                                 },
                                 onToggleTrackerBlocker = { ContentBlockerEngine.setTrackerBlockerEnabled(it) },
                                 onToggleMalwareBlocker = { ContentBlockerEngine.setMalwareBlockerEnabled(it) },
@@ -1620,18 +1621,13 @@ fun SettingsScreen(
                                         }
                                         result
                                             .onSuccess { added ->
-                                                Toast.makeText(
-                                                    context,
-                                                    "Imported ${added.name}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                AppNotificationBus.show("Imported ${added.name}")
                                             }
                                             .onFailure { err ->
-                                                Toast.makeText(
-                                                    context,
+                                                AppNotificationBus.show(
                                                     err.message ?: "Failed to import filter list",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                    isError = true
+                                                )
                                             }
                                     }
                                 },
@@ -1772,7 +1768,7 @@ fun SettingsScreen(
                                     BouncyButton(
                                         onClick = {
                                             onClearBrowsingData()
-                                            Toast.makeText(context, "History, cache, DNS cache & cookies cleared", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("History, cache, DNS cache & cookies cleared")
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A), contentColor = Color.White),
                                         shape = RoundedCornerShape(10.dp),
@@ -1825,7 +1821,7 @@ fun SettingsScreen(
                                                     BouncyTextButton(
                                                         onClick = {
                                                             onClearSiteDataForDomain(domain)
-                                                            Toast.makeText(context, "Cleared storage for $domain", Toast.LENGTH_SHORT).show()
+                                                            AppNotificationBus.show("Cleared storage for $domain")
                                                         },
                                                         modifier = Modifier.testTag("clear_site_storage_$domain")
                                                     ) {
@@ -2243,7 +2239,7 @@ fun SettingsScreen(
                                     BouncyButton(
                                         onClick = {
                                             onResetAllSettings()
-                                            Toast.makeText(context, "All settings restored to defaults", Toast.LENGTH_SHORT).show()
+                                            AppNotificationBus.show("All settings restored to defaults")
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935).copy(alpha = 0.12f), contentColor = Color(0xFFE53935)),
                                         shape = RoundedCornerShape(12.dp),

@@ -32,7 +32,6 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +65,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -91,6 +91,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -189,6 +190,7 @@ import com.example.model.SavedLoginEntry
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AutofillLoginBar
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
@@ -359,7 +361,9 @@ fun BrowserScreen(
     onQrScanClick: (() -> Unit)? = null,
     externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     pullToRefreshEnabled: Boolean = true,
-    smartCacheEnabled: Boolean = true
+    smartCacheEnabled: Boolean = true,
+    isInPipMode: Boolean = false,
+    onExitFullscreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val smartCacheIoScope = rememberCoroutineScope()
@@ -444,6 +448,7 @@ fun BrowserScreen(
     val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
     val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
     val latestOnVideoFullscreenChange by rememberUpdatedState(onVideoFullscreenChange)
+    val latestOnExitFullscreen by rememberUpdatedState(onExitFullscreen)
     val latestSaveLoginDetails by rememberUpdatedState(saveLoginDetailsEnabled)
     val latestKeepWebsitesLoggedIn by rememberUpdatedState(keepWebsitesLoggedIn)
     val latestSavedLoginsForSite by rememberUpdatedState(savedLoginsForSite)
@@ -922,13 +927,13 @@ fun BrowserScreen(
                     ) { saved ->
                         if (saved != null) {
                             latestOnOfflinePageSaved(saved)
-                            Toast.makeText(context, "Saved for offline reading", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show("Saved for offline reading")
                         } else {
-                            Toast.makeText(context, "Unable to save page offline", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show("Unable to save page offline", isError = true)
                         }
                     }
                 } else {
-                    Toast.makeText(context, "Open an online page to save offline", Toast.LENGTH_SHORT).show()
+                    AppNotificationBus.show("Open an online page to save offline", isError = true)
                 }
                 "scroll_to_top" -> {
                     wv?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
@@ -1333,7 +1338,7 @@ fun BrowserScreen(
                                 onClick = {
                                     showMenu = false
                                     onAddToBookmarks(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    Toast.makeText(context, "Added to Bookmarks", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Added to Bookmarks")
                                 },
                                 modifier = Modifier.testTag("menu_option_add_bookmark")
                             )
@@ -1343,7 +1348,7 @@ fun BrowserScreen(
                                 onClick = {
                                     showMenu = false
                                     onAddToSpeedDial(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    Toast.makeText(context, "Added to Speed Dial", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Added to Speed Dial")
                                 },
                                 modifier = Modifier.testTag("menu_option_add_speed_dial")
                             )
@@ -1374,13 +1379,13 @@ fun BrowserScreen(
                                         ) { saved ->
                                             if (saved != null) {
                                                 latestOnOfflinePageSaved(saved)
-                                                Toast.makeText(context, "Saved for offline reading", Toast.LENGTH_SHORT).show()
+                                                AppNotificationBus.show("Saved for offline reading")
                                             } else {
-                                                Toast.makeText(context, "Unable to save page offline", Toast.LENGTH_SHORT).show()
+                                                AppNotificationBus.show("Unable to save page offline", isError = true)
                                             }
                                         }
                                     } else {
-                                        Toast.makeText(context, "Open an online page to save offline", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Open an online page to save offline", isError = true)
                                     }
                                 },
                                 modifier = Modifier.testTag("menu_option_save_offline")
@@ -1391,7 +1396,7 @@ fun BrowserScreen(
                                 onClick = {
                                     showMenu = false
                                     clipboardManager.setText(AnnotatedString(currentDisplayUrl))
-                                    Toast.makeText(context, "URL copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("URL copied to clipboard")
                                 },
                                 modifier = Modifier.testTag("menu_option_copy_link")
                             )
@@ -1952,7 +1957,7 @@ fun BrowserScreen(
                                 """.trimIndent()
                                 runCatching { evaluateJavascript(blobScript, null) }
                                 if (latestOnEnqueueDownload == null) {
-                                    Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
                                 }
                                 return@setDownloadListener
                             }
@@ -1962,7 +1967,7 @@ fun BrowserScreen(
                                 enqueueHandler(cleanUrl, userAgent.orEmpty(), contentDisposition, mimetype, contentLength)
                             } else {
                                 latestOnDownloadStarted(fileName, cleanUrl, contentLength.coerceAtLeast(0L), ext)
-                                Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
                             }
                         }
 
@@ -2113,9 +2118,7 @@ fun BrowserScreen(
                                                     ) {
                                                         view?.loadUrl(fallbackUrl)
                                                     } else {
-                                                        view?.post {
-                                                            Toast.makeText(ctx, "Blocked external app launch", Toast.LENGTH_SHORT).show()
-                                                        }
+                                                        AppNotificationBus.show("Blocked external app launch", isError = true)
                                                     }
                                                 }
                                                 ExternalAppLinkMode.ASK -> {
@@ -2150,9 +2153,7 @@ fun BrowserScreen(
                                     if (resolved != null && resolved.packageName != ctx.packageName) {
                                         when (latestExternalAppLinkMode) {
                                             ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
-                                            ExternalAppLinkMode.BROWSER_ONLY -> view?.post {
-                                                Toast.makeText(ctx, "Blocked external app launch", Toast.LENGTH_SHORT).show()
-                                            }
+                                            ExternalAppLinkMode.BROWSER_ONLY -> AppNotificationBus.show("Blocked external app launch", isError = true)
                                             ExternalAppLinkMode.ASK -> {
                                                 val appLabel = runCatching {
                                                     val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
@@ -3958,11 +3959,7 @@ fun BrowserScreen(
                             }
                         } else {
                             ContentBlockerEngine.allowPopupHostTemporarily(notice.domain)
-                            Toast.makeText(
-                                context,
-                                "Popups allowed briefly for ${notice.domain}",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            AppNotificationBus.show("Popups allowed briefly for ${notice.domain}")
                         }
                     },
                     onDismiss = { blockedPopupNotice = null },
@@ -3971,6 +3968,73 @@ fun BrowserScreen(
                         .padding(bottom = popupPillBottomPadding)
                         .zIndex(8f)
                 )
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = effectiveFullscreen && !isInPipMode,
+                enter = appTheme.popupEnterTransition(160),
+                exit = appTheme.popupExitTransition(120),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 16.dp)
+                    .zIndex(45f)
+            ) {
+                val toggleBg = if (isVideoFullscreenActive) {
+                    Color(0xCC111827)
+                } else {
+                    appTheme.surfaceVariant.copy(alpha = 0.90f)
+                }
+                val toggleContent = if (isVideoFullscreenActive) {
+                    Color.White
+                } else {
+                    appTheme.onSurface
+                }
+                val toggleBorder = if (isVideoFullscreenActive) {
+                    Color.White.copy(alpha = 0.28f)
+                } else {
+                    appTheme.cardBorder
+                }
+                Surface(
+                    onClick = {
+                        if (isVideoFullscreenActive) {
+                            if (customFullscreenView != null) {
+                                customViewCallback?.onCustomViewHidden()
+                                customFullscreenView = null
+                                customViewCallback = null
+                            }
+                            domVideoFullscreen = false
+                            runCatching {
+                                webViewInstance?.evaluateJavascript(SystemWebViewEngine.buildExitFullscreenJs(), null)
+                            }
+                            latestOnVideoFullscreenChange(false)
+                        }
+                        if (isFullscreen) {
+                            latestOnExitFullscreen()
+                        }
+                    },
+                    shape = CircleShape,
+                    color = toggleBg,
+                    contentColor = toggleContent,
+                    border = BorderStroke(1.dp, toggleBorder),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("exit_fullscreen_floating_toggle")
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FullscreenExit,
+                            contentDescription = "Exit fullscreen",
+                            tint = toggleContent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
 
             }
@@ -4102,7 +4166,7 @@ fun BrowserScreen(
                     }
                     cm.flush()
                 }
-                Toast.makeText(context, "Cleared site data for $shieldHost", Toast.LENGTH_SHORT).show()
+                AppNotificationBus.show("Cleared site data for $shieldHost")
                 showProtectionDialog = false
                 webViewInstance?.reload()
             },
@@ -4164,7 +4228,7 @@ fun BrowserScreen(
             },
             onCopyUrl = { label, copiedUrl ->
                 clipboardManager.setText(AnnotatedString(copiedUrl))
-                Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+                AppNotificationBus.show("$label copied")
             },
             onShareUrl = { title, shareUrl ->
                 SystemWebViewEngine.sharePageUrl(context, title ?: pageTitle, shareUrl)
@@ -4194,7 +4258,7 @@ fun BrowserScreen(
                     """.trimIndent()
                     runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
                     if (latestOnEnqueueDownload == null) {
-                        Toast.makeText(context, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
                     }
                 } else {
                     val enqueueHandler = latestOnEnqueueDownload
@@ -4204,7 +4268,7 @@ fun BrowserScreen(
                     } else {
                         val ext = guessedName.substringAfterLast('.', "bin").lowercase()
                         latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
-                        Toast.makeText(context, "Downloading $guessedName", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
                     }
                 }
             }
@@ -4225,7 +4289,7 @@ fun BrowserScreen(
                     onClick = {
                         pendingExternalAppPrompt = null
                         runCatching { context.startActivity(externalIntent) }.onFailure {
-                            Toast.makeText(context, "Unable to open $appName", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show("Unable to open $appName", isError = true)
                         }
                     }
                 ) {

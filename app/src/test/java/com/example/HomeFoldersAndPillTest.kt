@@ -32,10 +32,23 @@ import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
 import com.example.ui.HomeScreen
 import com.example.ui.ThemeMode
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.BrowserTab
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BottomToolbar
+import com.example.ui.components.ClosedTabUndoPill
+import com.example.ui.components.GlobalStatusNotificationPill
 import com.example.ui.components.HomeFolderPopupDialog
+import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.BrowsonTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -289,5 +302,82 @@ class HomeFoldersAndPillTest {
         composeRule.waitForIdle()
 
         assertEquals("sd-a" to "sd-b", mergedPair)
+    }
+
+    @Test
+    fun `overlay notification pill renders 4dp above toolbar without lifting tab menu`() {
+        var showClosed by mutableStateOf(false)
+        AppNotificationBus.dismiss()
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK, materialDesignUi = false) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(bottom = 49.dp)) {
+                        TabsBottomSheet(
+                            tabs = listOf(BrowserTab(id = "tab-1", title = "Tab 1", url = "")),
+                            incognitoTabs = emptyList(),
+                            isIncognitoMode = false,
+                            activeTabId = "tab-1",
+                            onSelectTab = {},
+                            onCloseTab = {},
+                            onNewTab = {},
+                            onToggleIncognito = {},
+                            onUndoCloseTab = {},
+                            onDismiss = {},
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    BottomToolbar(
+                        canGoBack = false,
+                        canGoForward = false,
+                        tabsCount = 1,
+                        onBackClick = {},
+                        onForwardClick = {},
+                        onHomeClick = {},
+                        onTabsClick = {},
+                        onMenuClick = {},
+                        showClosedTabPopup = false,
+                        includeNavigationBarsPadding = false,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                    val appNotif by AppNotificationBus.current.collectAsStateWithLifecycle()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 49.dp + 4.dp)
+                            .zIndex(100f)
+                    ) {
+                        ClosedTabUndoPill(visible = showClosed, onUndo = {})
+                        GlobalStatusNotificationPill(pill = appNotif, onDismiss = { AppNotificationBus.dismiss(it) })
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val menuBoundsBefore = composeRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+
+        composeRule.runOnUiThread { showClosed = true }
+        composeRule.waitForIdle()
+
+        val menuBoundsAfter = composeRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Tabs menu must not shift upward when closed-tab pill appears",
+            abs(menuBoundsAfter.bottom.value - menuBoundsBefore.bottom.value) < 1f
+        )
+
+        val toolbarBounds = composeRule.onNodeWithTag("bottom_toolbar").getUnclippedBoundsInRoot()
+        val closedPillBounds = composeRule.onNodeWithTag("toolbar_closed_tab_undo_pill").getUnclippedBoundsInRoot()
+        val gapDp = toolbarBounds.top.value - closedPillBounds.bottom.value
+        assertTrue("Expected closed-tab pill ~4dp above toolbar, got $gapDp", abs(gapDp - 4f) <= 1.5f)
+
+        composeRule.runOnUiThread {
+            showClosed = false
+            AppNotificationBus.show("Settings saved")
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_notification_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings saved").assertIsDisplayed()
+        AppNotificationBus.dismiss()
     }
 }

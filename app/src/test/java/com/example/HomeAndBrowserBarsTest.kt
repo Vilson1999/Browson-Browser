@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -95,6 +96,9 @@ class HomeAndBrowserBarsTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_three_pill_menu_bar").assertIsDisplayed()
+        composeRule.onAllNodes(androidx.compose.ui.test.hasText("Speed Dials")).assertCountEquals(0)
+        composeRule.onAllNodes(androidx.compose.ui.test.hasText("Bookmarks")).assertCountEquals(0)
+        composeRule.onAllNodes(androidx.compose.ui.test.hasText("Recent Visited")).assertCountEquals(0)
     }
 
     @Test
@@ -427,6 +431,43 @@ class HomeAndBrowserBarsTest {
             "Expected fullscreen WebView bottom (${webViewBounds.bottom.value}) above bottom inset (< 640dp)",
             webViewBounds.bottom.value < 639f
         )
+    }
+
+    @Test
+    fun `fullscreen mode shows bottom right floating exit toggle and hides when exited or in PiP`() {
+        var isFs by mutableStateOf(true)
+        var inPip by mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    BrowserScreen(
+                        url = "https://example.com",
+                        isFullscreen = isFs,
+                        isInPipMode = inPip,
+                        onExitFullscreen = { isFs = false },
+                        onNavigationUpdate = { _, _, _, _, _ -> },
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").assertIsDisplayed()
+
+        val bounds = composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").getUnclippedBoundsInRoot()
+        assertTrue("Expected toggle near right edge", bounds.left.value > 250f)
+        assertTrue("Expected toggle near bottom edge", bounds.top.value > 500f)
+
+        composeRule.runOnUiThread { inPip = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").assertDoesNotExist()
+
+        composeRule.runOnUiThread { inPip = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").performClick()
+        composeRule.waitForIdle()
+        assertFalse(isFs)
+        composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").assertDoesNotExist()
     }
 
     @Test

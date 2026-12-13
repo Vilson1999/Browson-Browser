@@ -253,7 +253,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_download_manager),
-            subtitle = "Folder, Wi-Fi rules & files",
+            subtitle = "Wi-Fi, concurrent, location & multi-thread",
             icon = Icons.Filled.Download,
             iconTint = Color(0xFFD97706),
             trailingValue = "${uiState.downloadItems.size}",

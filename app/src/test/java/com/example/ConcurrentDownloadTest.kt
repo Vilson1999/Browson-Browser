@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.Environment
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BackupRestoreManager
@@ -267,9 +269,22 @@ class ConcurrentDownloadTest {
         }
         composeRule.waitForIdle()
 
+        val subpageList = composeRule.onNodeWithTag("settings_subpage_list")
+        listOf(
+            "download_menu_wifi",
+            "download_menu_concurrent",
+            "download_menu_location",
+            "download_menu_multi_thread"
+        ).forEach { menuTag ->
+            subpageList.performScrollToNode(hasTestTag(menuTag))
+            composeRule.onNodeWithTag(menuTag).assertIsDisplayed()
+        }
+
+        subpageList.performScrollToNode(hasTestTag("settings_download_location_text"))
         composeRule.onNodeWithTag("settings_download_location_text")
             .assertTextContains("internal/download/browson", substring = true)
 
+        subpageList.performScrollToNode(hasTestTag("settings_concurrent_downloads_btn"))
         composeRule.onNodeWithTag("settings_concurrent_downloads_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_concurrent_downloads_btn").performClick()
         composeRule.waitForIdle()

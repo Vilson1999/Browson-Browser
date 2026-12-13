@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -100,11 +99,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.ExtensionPreservingFileNameText
@@ -435,13 +436,13 @@ fun DownloadScreen(
                             onRetry = { onRetryDownload(item.id) },
                             onOpenFile = {
                                 if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
-                                    Toast.makeText(context, "Unable to open ${item.fileName}", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Unable to open ${item.fileName}", isError = true, sizeScale = 1.3f)
                                 }
                             },
                             onCopyLink = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
-                                Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
                             },
                             onShareLink = {
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -452,7 +453,7 @@ fun DownloadScreen(
                                 runCatching {
                                     context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
                                 }.onFailure {
-                                    Toast.makeText(context, "Unable to share link", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
                                 }
                             },
                             onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
@@ -468,7 +469,8 @@ fun DownloadScreen(
             exit = appTheme.popupExitTransition(110),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = navBottomPadding + 14.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = navBottomPadding + 4.dp, start = 16.dp, end = 16.dp)
+                .zIndex(30f)
         ) {
             pendingUndo?.let { action ->
                 Surface(
@@ -479,31 +481,31 @@ fun DownloadScreen(
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .wrapContentWidth()
-                        .heightIn(min = 30.dp)
+                        .heightIn(min = 40.dp)
                         .testTag("download_undo_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                     ) {
                         Text(
                             text = action.label,
-                            fontSize = 11.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = appTheme.onSurface,
                             maxLines = 1
                         )
                         TextButton(
                             onClick = { pendingUndo = null },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(24.dp)
+                                .height(32.dp)
                                 .testTag("download_undo_pill_btn")
                         ) {
                             Text(
                                 text = "Undo",
-                                fontSize = 11.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = appTheme.primary
                             )
@@ -734,7 +736,7 @@ private fun DownloadItemCard(
                                             if (digest != null) {
                                                 sha256Checksum = digest
                                             } else {
-                                                Toast.makeText(context, "Unable to read downloaded file", Toast.LENGTH_SHORT).show()
+                                                AppNotificationBus.show("Unable to read downloaded file", isError = true, sizeScale = 1.3f)
                                             }
                                         }
                                     }
@@ -864,7 +866,7 @@ private fun DownloadItemCard(
                             BouncyIconButton(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(digest))
-                                    Toast.makeText(context, "SHA-256 copied", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("SHA-256 copied", sizeScale = 1.3f)
                                 },
                                 modifier = Modifier.size(32.dp).testTag("download_sha256_copy_${item.id}")
                             ) {

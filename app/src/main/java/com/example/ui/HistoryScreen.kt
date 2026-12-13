@@ -3,7 +3,6 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import com.example.webview.SystemWebViewEngine
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -80,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.HistoryItem
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
@@ -217,7 +217,7 @@ fun HistoryScreen(
                                         onDeleteHistory(selectedIds.toSet())
                                         selectedIds.clear()
                                         isSelectionMode = false
-                                        Toast.makeText(context, "Deleted selected items", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Deleted selected items")
                                     }
                                 },
                                 testTag = "history_delete_button"
@@ -310,7 +310,7 @@ fun HistoryScreen(
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).bouncyClickable {
                                         onDeleteHistory(itemsInGroup.map { it.id }.toSet())
-                                        Toast.makeText(context, "Cleared ${timeGroup.title} history", Toast.LENGTH_SHORT).show()
+                                        AppNotificationBus.show("Cleared ${timeGroup.title} history")
                                     }
                                 ) {
                                     Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -341,16 +341,16 @@ fun HistoryScreen(
                                 },
                                 onDeleteClick = {
                                     onDeleteHistory(setOf(item.id))
-                                    Toast.makeText(context, "Removed from history", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Removed from history")
                                 },
                                 onShareClick = { shareHistoryUrl(context, item.title, item.url) },
                                 onBookmarkClick = {
                                     onAddToBookmarks?.invoke(item.title, item.url)
-                                    Toast.makeText(context, "Saved to Bookmarks", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Saved to Bookmarks")
                                 },
                                 onSpeedDialClick = {
                                     onAddToSpeedDial?.invoke(item.title, item.url)
-                                    Toast.makeText(context, "Added to Speed Dials", Toast.LENGTH_SHORT).show()
+                                    AppNotificationBus.show("Added to Speed Dials")
                                 }
                             )
                         }
@@ -413,7 +413,7 @@ fun HistoryScreen(
                             }
                         }
                         showClearRangeDialog = false
-                        Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
+                        AppNotificationBus.show("History cleared")
                     },
                     modifier = Modifier.testTag("confirm_clear_all_history")
                 ) {
@@ -613,7 +613,7 @@ private fun HistoryItemRow(
                                 showRowMenu = false
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("History URL", item.url))
-                                Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(context.getString(R.string.history_link_copied))
                             },
                             modifier = Modifier.testTag("history_menu_copy_${item.id}")
                         )

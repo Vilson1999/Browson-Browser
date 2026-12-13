@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -70,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerSettingsState
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.bouncyClickable
@@ -99,7 +99,6 @@ fun PrivacyDashboardScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val appTheme = LocalAppTheme.current
 
     BackHandler { onClose() }
@@ -147,7 +146,7 @@ fun PrivacyDashboardScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .bouncyClickable {
                                 onResetStats()
-                                Toast.makeText(context, "Privacy counters reset", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show("Privacy counters reset")
                             }
                             .testTag("privacy_dashboard_reset_button")
                     ) {

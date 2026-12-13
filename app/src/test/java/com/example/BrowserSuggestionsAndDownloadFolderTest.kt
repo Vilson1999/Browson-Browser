@@ -7,10 +7,13 @@ import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Environment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -252,6 +255,69 @@ class BrowserSuggestionsAndDownloadFolderTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bookmark_import_file_btn").performClick()
         assertEquals("folder-mobile" to "Mobile Bookmarks", importTarget)
+    }
+
+    @Test
+    fun `bookmark list omits select row, poster, and per-item folder labels with narrow cards`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BookmarkScreen(
+                    bookmarks = listOf(
+                        BookmarkItem(
+                            id = "b1",
+                            title = "Medium",
+                            url = "https://medium.com",
+                            folderId = "folder-reading",
+                            folderName = "Reading List"
+                        ),
+                        BookmarkItem(
+                            id = "b2",
+                            title = "Weather",
+                            url = "https://weather.com",
+                            folderId = "folder-fav",
+                            folderName = "Favorites"
+                        )
+                    ),
+                    folders = listOf(
+                        BookmarkFolder("folder-all", "All Bookmarks", isDefault = true),
+                        BookmarkFolder("folder-mobile", "Mobile Bookmarks", isDefault = true)
+                    ),
+                    selectedFolderId = "folder-all",
+                    onSelectFolder = {},
+                    onCreateFolder = { _, _ -> },
+                    onDeleteFolder = {},
+                    onNavigateToUrl = { _, _ -> },
+                    onDeleteBookmarks = {},
+                    onAddToSpeedDial = { true },
+                    onAddBookmark = { _, _, _, _ -> },
+                    onEditBookmark = {},
+                    onMoveBookmark = { _, _, _ -> },
+                    onImportBookmarks = { _, _, _ -> 0 },
+                    onExportJson = { "[]" },
+                    onExportHtml = { "<HTML></HTML>" },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Sub-header "All Bookmarks" + "Select" row removed ("All Bookmarks" exists only in top folder chip)
+        composeRule.onNodeWithText("Select").assertDoesNotExist()
+        composeRule.onAllNodesWithText("All Bookmarks", useUnmergedTree = true).assertCountEquals(1)
+
+        // Poster removed; website icon badge shown
+        composeRule.onNodeWithContentDescription("Medium Poster").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Weather Poster").assertDoesNotExist()
+        composeRule.onNodeWithTag("bookmark_icon_b1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("bookmark_icon_b2", useUnmergedTree = true).assertIsDisplayed()
+
+        // Folder labels removed from list items
+        composeRule.onNodeWithText("Reading List", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Favorites", useUnmergedTree = true).assertDoesNotExist()
+
+        // Narrow card height
+        val cardBounds = composeRule.onNodeWithTag("bookmark_item_b1").fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected narrow bookmark card height, got ${cardBounds.height}", cardBounds.height <= 120f)
     }
 
     @Test

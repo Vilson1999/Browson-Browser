@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,13 +59,6 @@ fun SpeedDialSection(
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {}
 ) {
-    val appTheme = LocalAppTheme.current
-    val iconBg = when {
-        appTheme.isAmoled -> Color(0xFF261908)
-        appTheme.isDark -> Color(0xFF332318)
-        else -> Color(0xFFFEF3C7)
-    }
-    val iconTint = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
@@ -80,15 +72,6 @@ fun SpeedDialSection(
             }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HomeSectionHeader(
-                icon = Icons.Filled.Speed,
-                iconBg = iconBg,
-                iconTint = iconTint,
-                title = stringResource(R.string.speed_dials_title),
-                count = items.size
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
             val columns = 5
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 gridEntries.chunked(columns).forEach { rowEntries ->

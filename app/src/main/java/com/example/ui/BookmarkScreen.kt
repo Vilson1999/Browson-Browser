@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -79,7 +77,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,11 +86,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.example.R
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
+import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
@@ -292,7 +288,7 @@ fun BookmarkScreen(
                     .fillMaxWidth()
                     .background(appTheme.topBarBg)
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -342,34 +338,6 @@ fun BookmarkScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(folders.firstOrNull { it.id == selectedFolderId }?.name ?: "Bookmarks", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelectionMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .bouncyClickable {
-                                isSelectionMode = !isSelectionMode
-                                if (!isSelectionMode) selectedIds.clear()
-                            }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isSelectionMode) "Done" else "Select", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
             if (filteredBookmarks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -403,8 +371,8 @@ fun BookmarkScreen(
                 val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("bookmark_list"),
-                    contentPadding = PaddingValues(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 14.dp + navBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 10.dp + navBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     items(filteredBookmarks, key = { it.id }) { item ->
                         BookmarkRowItem(
@@ -426,7 +394,9 @@ fun BookmarkScreen(
                             onSendClick = { sendBookmark(context, item) },
                             onAddToSpeedDial = {
                                 val added = onAddToSpeedDial(item)
-                                Toast.makeText(context, if (added) "Added '${item.title}' to Speed Dials" else "Already in Speed Dials", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(
+                                    if (added) "Added '${item.title}' to Speed Dials" else "Already in Speed Dials"
+                                )
                             },
                             onEditClick = { onEditBookmark(item) },
                             onDeleteClick = { onDeleteBookmarks(setOf(item.id)) },
@@ -444,7 +414,7 @@ fun BookmarkScreen(
             onConfirm = { name, colorHex ->
                 onCreateFolder(name, colorHex)
                 showCreateFolderDialog = false
-                Toast.makeText(context, "Folder '$name' created", Toast.LENGTH_SHORT).show()
+                AppNotificationBus.show("Folder '$name' created")
             }
         )
     }
@@ -456,7 +426,7 @@ fun BookmarkScreen(
             onImport = { content, fId, fName ->
                 val count = onImportBookmarks(content, fId, fName)
                 showImportDialog = false
-                Toast.makeText(context, "Successfully imported $count bookmarks", Toast.LENGTH_LONG).show()
+                AppNotificationBus.show("Successfully imported $count bookmarks", durationMs = 2800L)
             },
             onImportFromFile = onImportFromFile?.let { handler ->
                 { fId, fName ->
@@ -515,7 +485,7 @@ fun BookmarkScreen(
             onConfirm = { title, url, fId, fName ->
                 onAddBookmark(title, url, fId, fName)
                 showAddDialog = false
-                Toast.makeText(context, "Added bookmark '$title'", Toast.LENGTH_SHORT).show()
+                AppNotificationBus.show("Added bookmark '$title'")
             }
         )
     }
@@ -528,7 +498,7 @@ fun BookmarkScreen(
             onMove = { newFolderId, newFolderName ->
                 onMoveBookmark(bm.id, newFolderId, newFolderName)
                 bookmarkToMove = null
-                Toast.makeText(context, "Moved to '$newFolderName'", Toast.LENGTH_SHORT).show()
+                AppNotificationBus.show("Moved to '$newFolderName'")
             }
         )
     }
@@ -555,59 +525,58 @@ private fun BookmarkRowItem(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .bouncyCombinedClickable(pressedScale = 0.96f, onClick = onItemClick, onLongClick = onLongClick)
+            .clip(RoundedCornerShape(12.dp))
+            .bouncyCombinedClickable(pressedScale = 0.97f, onClick = onItemClick, onLongClick = onLongClick)
             .testTag("bookmark_item_${item.id}"),
         color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) appTheme.primary else appTheme.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (isSelectionMode) {
-                Checkbox(checked = isSelected, onCheckedChange = { onItemClick() }, colors = CheckboxDefaults.colors(checkedColor = appTheme.primary), modifier = Modifier.padding(end = 6.dp))
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onItemClick() },
+                    colors = CheckboxDefaults.colors(checkedColor = appTheme.primary),
+                    modifier = Modifier.padding(end = 6.dp)
+                )
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(width = 68.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(item.colorHex).copy(alpha = 0.16f))
-                ) {
-                    val fallbackBg = Color(item.colorHex).copy(alpha = 0.2f)
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context).data(item.displayPosterUrl).crossfade(false).build(),
-                        contentDescription = "${item.title} Poster",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        loading = { Box(Modifier.fillMaxSize().background(fallbackBg)) },
-                        error = { Box(Modifier.fillMaxSize().background(fallbackBg)) }
-                    )
-                    Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
-                        WebsiteFaviconBadge(item = item, size = 24.dp)
-                    }
-                }
-                Spacer(modifier = Modifier.width(12.dp))
+                WebsiteFaviconBadge(item = item, size = 34.dp)
+                Spacer(modifier = Modifier.width(10.dp))
             }
 
-            Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
-                Text(item.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(extractDomain(item.url), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.height(3.dp))
-                Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
-                    Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Folder, contentDescription = null, tint = Color(item.colorHex), modifier = Modifier.size(10.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(item.folderName, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+            Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp, horizontal = 2.dp)) {
+                Text(
+                    text = item.title,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = extractDomain(item.url),
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (!isSelectionMode) {
                 Box {
                     BouncyIconButton(onClick = { showItemMenu = true }, modifier = Modifier.testTag("bookmark_row_menu_${item.id}")) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Bookmark Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Bookmark Options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
                         BouncyDropdownMenuItem(
@@ -617,7 +586,7 @@ private fun BookmarkRowItem(
                                 showItemMenu = false
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
-                                Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show(context.getString(R.string.history_link_copied))
                             }
                         )
                         BouncyDropdownMenuItem(text = { Text("Send") }, leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onSendClick() })
@@ -634,20 +603,34 @@ private fun BookmarkRowItem(
 
 @Composable
 private fun WebsiteFaviconBadge(item: BookmarkItem, size: Dp) {
+    val websiteFirstLetter = remember(item.url, item.title, item.initial) {
+        val domainChar = extractDomain(item.url)
+            .trim()
+            .firstOrNull { it.isLetterOrDigit() }
+            ?.uppercaseChar()
+            ?.toString()
+        domainChar
+            ?: item.initial.trim().firstOrNull()?.uppercaseChar()?.toString()
+            ?: item.title.trim().firstOrNull()?.uppercaseChar()?.toString()
+            ?: "W"
+    }
     Surface(
-        modifier = Modifier.size(size).clip(RoundedCornerShape(14.dp)),
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(9.dp))
+            .testTag("bookmark_icon_${item.id}"),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Box(contentAlignment = Alignment.Center) {
             FaviconImage(
                 url = item.faviconUrl,
                 contentDescription = "${item.title} icon",
-                fallbackText = item.initial.ifBlank { item.title.take(1) },
+                fallbackText = websiteFirstLetter,
                 fallbackColor = Color(item.colorHex),
-                iconSize = size * 0.55f,
-                fallbackCornerRadius = 4.dp
+                iconSize = size * 0.62f,
+                fallbackCornerRadius = 6.dp
             )
         }
     }
@@ -816,7 +799,7 @@ private fun ExportBookmarksDialog(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmarks", exportedData))
-                            Toast.makeText(context, "Copied bookmarks to clipboard", Toast.LENGTH_SHORT).show()
+                            AppNotificationBus.show("Copied bookmarks to clipboard")
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -834,7 +817,7 @@ private fun ExportBookmarksDialog(
                             runCatching {
                                 context.startActivity(Intent.createChooser(sendIntent, "Export Bookmarks via"))
                             }.onFailure {
-                                Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+                                AppNotificationBus.show("No app available to share", isError = true)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -923,6 +906,6 @@ private fun sendBookmark(context: Context, item: BookmarkItem) {
     runCatching {
         context.startActivity(Intent.createChooser(sendIntent, "Send bookmark via"))
     }.onFailure {
-        Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+        AppNotificationBus.show("No app available to share", isError = true)
     }
 }

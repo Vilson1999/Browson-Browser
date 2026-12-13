@@ -158,4 +158,20 @@ class ExampleUnitTest {
     assertTrue(viewModel.addToolToToolbar("history"))
     assertTrue("history" in viewModel.uiState.value.activeToolbarToolIds)
   }
+
+  @Test
+  fun testDownloadNotificationScaleAndFullscreenExitState() {
+    com.example.ui.components.AppNotificationBus.show("Downloading sample.pdf", sizeScale = 1.3f)
+    val pill = com.example.ui.components.AppNotificationBus.current.value
+    assertNotNull(pill)
+    assertEquals(1.3f, pill!!.sizeScale, 0.001f)
+    com.example.ui.components.AppNotificationBus.dismiss(pill.id)
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertFalse(viewModel.uiState.value.isFullscreen)
+    viewModel.toggleFullscreen()
+    assertTrue(viewModel.uiState.value.isFullscreen)
+    viewModel.setFullscreen(false)
+    assertFalse(viewModel.uiState.value.isFullscreen)
+  }
 }

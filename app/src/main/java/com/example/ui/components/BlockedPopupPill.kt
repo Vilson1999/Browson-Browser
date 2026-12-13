@@ -118,7 +118,7 @@ fun BlockedPopupPill(
                 modifier = Modifier
                     .widthIn(max = 460.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp)
                     .offset {
                         IntOffset(
                             activeOffset.x.roundToInt(),

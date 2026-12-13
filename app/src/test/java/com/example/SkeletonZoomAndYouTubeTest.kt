@@ -321,6 +321,13 @@ class SkeletonZoomAndYouTubeTest {
         // Native Shorts & thumbnail styling without heavy DOM rewrites
         assertTrue(script.contains(".shortsLockupViewModelHostThumbnailContainer"))
         assertTrue(script.contains("ytm-playlist-panel-video-renderer .video-thumbnail-container-compact"))
+        assertTrue(script.contains("width: 138px !important"))
+        assertTrue(script.contains(".yt-lockup-view-model__content-image"))
+        assertTrue(script.contains("width: 123px !important"))
+        assertTrue(script.contains("-webkit-line-clamp: 2 !important"))
+        assertTrue(script.contains("line-clamp: 2 !important"))
+        assertTrue(script.contains("rawPlayerBottom + 2"))
+        assertTrue(script.contains("docPlayerBottom + 2"))
         assertTrue(script.contains(".ytThumbnailViewModelBlurredImage { display: none !important; }"))
         assertTrue(script.contains(".ytLockupViewModelHost"))
         assertTrue(script.contains("body[engagement-panel-open] ytm-engagement-panel.force-fullscreen"))

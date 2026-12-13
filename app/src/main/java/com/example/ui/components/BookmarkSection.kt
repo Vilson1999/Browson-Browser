@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -62,13 +61,6 @@ fun BookmarkSection(
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {}
 ) {
-    val appTheme = LocalAppTheme.current
-    val iconBg = when {
-        appTheme.isAmoled -> Color(0xFF082215)
-        appTheme.isDark -> Color(0xFF1E3326)
-        else -> Color(0xFFDCFCE7)
-    }
-    val iconTint = if (appTheme.isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
@@ -82,15 +74,6 @@ fun BookmarkSection(
             }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HomeSectionHeader(
-                icon = Icons.Filled.Bookmark,
-                iconBg = iconBg,
-                iconTint = iconTint,
-                title = stringResource(R.string.bookmarks_title),
-                count = items.size
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
             val columns = 5
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 gridEntries.chunked(columns).forEach { rowEntries ->

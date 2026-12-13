@@ -158,6 +158,7 @@ fun SettingsMenuCard(
 @Composable
 fun SettingsOptionCard(
     title: String,
+    modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconTint: Color = LocalAppTheme.current.primary,
     subtitle: String? = null,
@@ -167,7 +168,7 @@ fun SettingsOptionCard(
     val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
     val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
         border = BorderStroke(0.8.dp, appTheme.cardBorder),
