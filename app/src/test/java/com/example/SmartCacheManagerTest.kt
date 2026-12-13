@@ -250,7 +250,7 @@ class SmartCacheManagerTest {
                             unnecessaryCacheBytes = 128_000L
                         )
                     ),
-                    initialSubPage = SettingsMenuPage.PRIVACY_SECURITY,
+                    initialSubPage = SettingsMenuPage.SMART_FEATURES,
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},

@@ -11,12 +11,14 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
@@ -399,6 +401,9 @@ class BrowserSuggestionsAndDownloadFolderTest {
             ).contains("/storage/")
         )
 
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("settings_choose_download_folder_btn"))
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_choose_download_folder_btn").performClick()
         assertTrue(chooseCustomTriggered)
 

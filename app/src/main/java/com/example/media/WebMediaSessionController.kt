@@ -183,6 +183,7 @@ class WebMediaSessionController(
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
 
         val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_media_player).apply {
+            setTextViewText(R.id.media_notif_title, title)
             if (posterBitmap != null && !posterBitmap.isRecycled) {
                 setImageViewBitmap(R.id.media_notif_poster, posterBitmap)
             } else {
@@ -193,6 +194,7 @@ class WebMediaSessionController(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             )
             setOnClickPendingIntent(R.id.media_notif_poster, openIntent)
+            setOnClickPendingIntent(R.id.media_notif_title, openIntent)
             setOnClickPendingIntent(R.id.media_notif_prev, prevIntent)
             setOnClickPendingIntent(R.id.media_notif_play_pause, toggleIntent)
             setOnClickPendingIntent(R.id.media_notif_next, nextIntent)

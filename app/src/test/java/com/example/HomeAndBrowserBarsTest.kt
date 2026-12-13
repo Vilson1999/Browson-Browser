@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import com.example.model.SpeedDialItem
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
@@ -49,7 +51,7 @@ class HomeAndBrowserBarsTest {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 HomeScreen(
                     searchQuery = "",
-                    speedDials = emptyList(),
+                    speedDials = listOf(SpeedDialItem("sd1", "Google", "https://google.com")),
                     bookmarks = emptyList(),
                     onSearchQueryChange = {},
                     onSearchSubmit = {},
@@ -439,7 +441,7 @@ class HomeAndBrowserBarsTest {
         var inPip by mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
-                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                Box(modifier = Modifier.fillMaxSize().testTag("fullscreen_test_container")) {
                     BrowserScreen(
                         url = "https://example.com",
                         isFullscreen = isFs,
@@ -454,9 +456,10 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").assertIsDisplayed()
 
+        val containerBounds = composeRule.onNodeWithTag("fullscreen_test_container").getUnclippedBoundsInRoot()
         val bounds = composeRule.onNodeWithTag("exit_fullscreen_floating_toggle").getUnclippedBoundsInRoot()
-        assertTrue("Expected toggle near right edge", bounds.left.value > 250f)
-        assertTrue("Expected toggle near bottom edge", bounds.top.value > 500f)
+        assertTrue("Expected toggle near right edge", bounds.right.value >= containerBounds.right.value - 24f)
+        assertTrue("Expected toggle near bottom edge", bounds.bottom.value >= containerBounds.bottom.value - 24f)
 
         composeRule.runOnUiThread { inPip = true }
         composeRule.waitForIdle()
