@@ -1,11 +1,22 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -19,17 +30,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonElevation
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonColors
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MenuItemColors
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +66,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -51,6 +81,9 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun normalizeUrl(raw: String): String {
     val t = raw.trim()
@@ -130,6 +163,245 @@ fun MonogramBox(
     }
 }
 
+class BouncyClickController(
+    val interactionSource: MutableInteractionSource,
+    val scale: Float,
+    val isPressedOrPulsing: Boolean,
+    private val triggerPulse: () -> Unit
+) {
+    fun wrap(onClick: () -> Unit): () -> Unit = {
+        triggerPulse()
+        onClick()
+    }
+}
+
+@Composable
+fun rememberBouncyClickAnimation(
+    pressedScale: Float = 0.88f,
+    pulseDurationMs: Long = 85L
+): BouncyClickController {
+    val appTheme = LocalAppTheme.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var isPulsing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var pulseJob by remember { mutableStateOf<Job?>(null) }
+
+    val active = isPressed || isPulsing
+    val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
+    val scale by animateFloatAsState(
+        targetValue = if (active && appTheme.isAnimationEnabled) pressedScale else 1f,
+        animationSpec = when {
+            !appTheme.isAnimationEnabled -> snap()
+            active -> tween(durationMillis = appTheme.scaledDuration(70, minMs = 20))
+            else -> spring(
+                dampingRatio = 0.42f,
+                stiffness = (540f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
+            )
+        },
+        label = "bouncy_click_scale"
+    )
+
+    return remember(interactionSource, scale, active, pulseDurationMs) {
+        BouncyClickController(
+            interactionSource = interactionSource,
+            scale = scale,
+            isPressedOrPulsing = active,
+            triggerPulse = {
+                pulseJob?.cancel()
+                pulseJob = scope.launch {
+                    isPulsing = true
+                    delay(pulseDurationMs)
+                    isPulsing = false
+                }
+            }
+        )
+    }
+}
+
+fun Modifier.bouncyScale(controller: BouncyClickController): Modifier =
+    this.graphicsLayer {
+        scaleX = controller.scale
+        scaleY = controller.scale
+    }
+
+fun Modifier.bouncyClickable(
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    pressedScale: Float = 0.90f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    this
+        .bouncyScale(controller)
+        .clickable(
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            interactionSource = controller.interactionSource,
+            indication = LocalIndication.current,
+            onClick = controller.wrap(onClick)
+        )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.bouncyCombinedClickable(
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onDoubleClick: (() -> Unit)? = null,
+    pressedScale: Float = 0.90f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    this
+        .bouncyScale(controller)
+        .combinedClickable(
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClickLabel = onLongClickLabel,
+            onLongClick = onLongClick,
+            onDoubleClick = onDoubleClick,
+            interactionSource = controller.interactionSource,
+            indication = LocalIndication.current,
+            onClick = controller.wrap(onClick)
+        )
+}
+
+@Composable
+fun BouncyIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    pressedScale: Float = 0.84f,
+    content: @Composable () -> Unit
+) {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    IconButton(
+        onClick = controller.wrap(onClick),
+        modifier = modifier.bouncyScale(controller),
+        enabled = enabled,
+        colors = colors,
+        interactionSource = controller.interactionSource,
+        content = content
+    )
+}
+
+@Composable
+fun BouncyButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.shape,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
+    border: BorderStroke? = null,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    pressedScale: Float = 0.91f,
+    content: @Composable RowScope.() -> Unit
+) {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    Button(
+        onClick = controller.wrap(onClick),
+        modifier = modifier.bouncyScale(controller),
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        contentPadding = contentPadding,
+        interactionSource = controller.interactionSource,
+        content = content
+    )
+}
+
+@Composable
+fun BouncyTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.textShape,
+    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    elevation: ButtonElevation? = null,
+    border: BorderStroke? = null,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+    pressedScale: Float = 0.90f,
+    content: @Composable RowScope.() -> Unit
+) {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    TextButton(
+        onClick = controller.wrap(onClick),
+        modifier = modifier.bouncyScale(controller),
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        contentPadding = contentPadding,
+        interactionSource = controller.interactionSource,
+        content = content
+    )
+}
+
+@Composable
+fun BouncyOutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.outlinedShape,
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    elevation: ButtonElevation? = null,
+    border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    pressedScale: Float = 0.91f,
+    content: @Composable RowScope.() -> Unit
+) {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    OutlinedButton(
+        onClick = controller.wrap(onClick),
+        modifier = modifier.bouncyScale(controller),
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        contentPadding = contentPadding,
+        interactionSource = controller.interactionSource,
+        content = content
+    )
+}
+
+@Composable
+fun BouncyDropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: @Composable (() -> Unit)? = null,
+    trailingIcon: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
+    colors: MenuItemColors = MenuDefaults.itemColors(),
+    contentPadding: PaddingValues = MenuDefaults.DropdownMenuItemContentPadding,
+    pressedScale: Float = 0.94f
+) {
+    val controller = rememberBouncyClickAnimation(pressedScale = pressedScale)
+    DropdownMenuItem(
+        text = text,
+        onClick = controller.wrap(onClick),
+        modifier = modifier.bouncyScale(controller),
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        enabled = enabled,
+        colors = colors,
+        contentPadding = contentPadding,
+        interactionSource = controller.interactionSource
+    )
+}
+
 @Composable
 fun SquareIconButton(
     icon: ImageVector,
@@ -143,12 +415,18 @@ fun SquareIconButton(
     testTag: String = ""
 ) {
     val corner = RoundedCornerShape(10.dp)
+    val controller = rememberBouncyClickAnimation(pressedScale = 0.86f)
     Box(
         modifier = modifier
             .size(size)
+            .bouncyScale(controller)
             .clip(corner)
             .background(bgColor)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = controller.interactionSource,
+                indication = LocalIndication.current,
+                onClick = controller.wrap(onClick)
+            )
             .let { if (testTag.isNotEmpty()) it.testTag(testTag) else it },
         contentAlignment = Alignment.Center
     ) {
@@ -192,7 +470,7 @@ fun LiteTopAppBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                IconButton(
+                BouncyIconButton(
                     onClick = onBack,
                     modifier = Modifier
                         .size(48.dp)
@@ -288,12 +566,18 @@ fun HomeSectionHeader(
             }
         }
         if (trailingActionText != null && onTrailingClick != null) {
+            val actionBounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
             Box(
                 modifier = Modifier
+                    .bouncyScale(actionBounce)
                     .heightIn(min = 32.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(appTheme.primary.copy(alpha = 0.1f))
-                    .clickable(onClick = onTrailingClick)
+                    .clickable(
+                        interactionSource = actionBounce.interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = actionBounce.wrap(onTrailingClick)
+                    )
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {

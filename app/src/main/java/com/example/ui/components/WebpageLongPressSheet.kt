@@ -276,7 +276,7 @@ private fun LongPressActionRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .bouncyClickable(pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically

@@ -298,7 +298,12 @@ class ParsedFilterBucket {
 
         matchesDomainSet(requestHost, allPartyDomains)?.let { matched ->
             val allowedMask = domainTypeMasks[matched] ?: BlockerResourceType.MASK_ALL
-            if (resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0) {
+            val matchesContext = if (isPopupContext) {
+                allowedMask == BlockerResourceType.MASK_ALL
+            } else {
+                resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0
+            }
+            if (matchesContext) {
                 return "||$matched^"
             }
         }
@@ -306,7 +311,12 @@ class ParsedFilterBucket {
         if (isThirdParty) {
             matchesDomainSet(requestHost, thirdPartyDomains)?.let { matched ->
                 val allowedMask = domainTypeMasks[matched] ?: BlockerResourceType.MASK_ALL
-                if (resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0) {
+                val matchesContext = if (isPopupContext) {
+                    allowedMask == BlockerResourceType.MASK_ALL
+                } else {
+                    resourceType == BlockerResourceType.OTHER || (allowedMask and resourceType.mask) != 0
+                }
+                if (matchesContext) {
                     return "||$matched^\$third-party"
                 }
             }
@@ -323,11 +333,11 @@ class ParsedFilterBucket {
             val rule = substringRules[i]
             if (rule.isPopup) {
                 if (!isPopupContext) continue
-            } else if (!isThirdParty && isPopupContext) {
-                continue
+            } else if (isPopupContext) {
+                if (!isThirdParty || rule.typeMask != BlockerResourceType.MASK_ALL) continue
             }
             if (rule.thirdPartyOnly && !isThirdParty) continue
-            if (resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
+            if (!isPopupContext && resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
                 continue
             }
             if (rule.includeDomains.isNotEmpty()) {
@@ -358,7 +368,10 @@ class ParsedFilterBucket {
         private val SAFE_QUERY_PARAM_REGEX = Regex("^[A-Za-z0-9_.-]+$")
         private val PROTECTED_QUERY_PARAMS = setOf(
             "v", "t", "list", "index", "q", "query", "search_query", "p", "page", "id",
-            "s", "sort", "tab", "lang", "hl", "gl", "code", "token", "state"
+            "s", "sort", "tab", "lang", "hl", "gl", "code", "token", "state",
+            "url", "u", "target", "next", "redirect", "redirect_uri", "redirect_url",
+            "return", "return_to", "returnto", "dest", "destination", "to", "link",
+            "continue", "callback", "r", "goto", "eurl", "link_source"
         )
 
         private fun isSafeCssSelector(selector: String): Boolean {

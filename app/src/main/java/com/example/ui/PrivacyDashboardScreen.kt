@@ -42,7 +42,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -71,7 +70,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.blocker.AdBlockerMode
 import com.example.blocker.BlockerSettingsState
+import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.LiteTopAppBar
+import com.example.ui.components.bouncyClickable
+import com.example.ui.components.bouncyScale
+import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
 
 private val ColorAd = Color(0xFF4F46E5)
@@ -142,7 +145,7 @@ fun PrivacyDashboardScreen(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .bouncyClickable {
                                 onResetStats()
                                 Toast.makeText(context, "Privacy counters reset", Toast.LENGTH_SHORT).show()
                             }
@@ -301,9 +304,11 @@ fun PrivacyDashboardScreen(
                                     AdBlockerMode.HIGH to "privacy_dashboard_mode_high"
                                 ).forEach { (mode, tag) ->
                                     val selected = blockerState.adBlockerMode == mode
+                                    val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { onSelectAdBlockerMode(mode) },
+                                        onClick = chipBounce.wrap { onSelectAdBlockerMode(mode) },
+                                        interactionSource = chipBounce.interactionSource,
                                         label = {
                                             Text(
                                                 text = mode.label,
@@ -317,6 +322,7 @@ fun PrivacyDashboardScreen(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .bouncyScale(chipBounce)
                                             .testTag(tag)
                                     )
                                 }
@@ -325,7 +331,7 @@ fun PrivacyDashboardScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(
+                                BouncyOutlinedButton(
                                     onClick = onOpenAdBlockerSettings,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -337,7 +343,7 @@ fun PrivacyDashboardScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Filter Lists", fontSize = 12.sp, maxLines = 1)
                                 }
-                                OutlinedButton(
+                                BouncyOutlinedButton(
                                     onClick = onOpenDnsSettings,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -432,7 +438,7 @@ private fun HeroTelemetryCard(
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !blockerState.isSyncing, onClick = onSyncFiltersNow)
+                        .bouncyClickable(enabled = !blockerState.isSyncing, onClick = onSyncFiltersNow)
                         .testTag("privacy_sync_filters_button")
                 ) {
                     Row(

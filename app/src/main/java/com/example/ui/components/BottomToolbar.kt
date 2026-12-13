@@ -31,11 +31,8 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -166,7 +163,7 @@ fun BottomToolbar(
             ) {
                 toolbarToolIds.forEach { toolId ->
                     when (toolId) {
-                        "nav_back" -> IconButton(
+                        "nav_back" -> BouncyIconButton(
                             onClick = onBackClick,
                             enabled = canGoBack,
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_back")
@@ -179,7 +176,7 @@ fun BottomToolbar(
                             )
                         }
 
-                        "nav_forward" -> IconButton(
+                        "nav_forward" -> BouncyIconButton(
                             onClick = onForwardClick,
                             enabled = canGoForward,
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_forward")
@@ -192,7 +189,7 @@ fun BottomToolbar(
                             )
                         }
 
-                        "nav_home" -> IconButton(
+                        "nav_home" -> BouncyIconButton(
                             onClick = onHomeClick,
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_home")
                         ) {
@@ -204,7 +201,7 @@ fun BottomToolbar(
                             )
                         }
 
-                        "nav_tabs" -> IconButton(
+                        "nav_tabs" -> BouncyIconButton(
                             onClick = onTabsClick,
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_tabs")
                         ) {
@@ -224,7 +221,7 @@ fun BottomToolbar(
                             }
                         }
 
-                        "nav_menu" -> IconButton(
+                        "nav_menu" -> BouncyIconButton(
                             onClick = onMenuClick,
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_me")
                         ) {
@@ -236,7 +233,7 @@ fun BottomToolbar(
                             )
                         }
 
-                        "dark_mode" -> IconButton(
+                        "dark_mode" -> BouncyIconButton(
                             onClick = { onToolAction("dark_mode") },
                             modifier = Modifier.size(48.dp).testTag("toolbar_btn_dark_mode")
                         ) {
@@ -255,7 +252,7 @@ fun BottomToolbar(
 
                         else -> {
                             val tool = BrowserToolCatalog.getTool(toolId)
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { onToolAction(toolId) },
                                 modifier = Modifier.size(48.dp).testTag("toolbar_btn_$toolId")
                             ) {
@@ -272,43 +269,43 @@ fun BottomToolbar(
                 exit = appTheme.popupExitTransition(120),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.inverseSurface,
+                    color = appTheme.surfaceVariant,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, appTheme.toolbarBorder),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
+                    border = BorderStroke(1.dp, appTheme.cardBorder),
+                    tonalElevation = 2.dp,
+                    shadowElevation = 4.dp,
                     modifier = Modifier
                         .wrapContentWidth()
-                        .height(34.dp)
+                        .height(44.dp)
                         .testTag("toolbar_closed_tab_undo_pill")
                 ) {
                     Row(
                         modifier = Modifier
                             .wrapContentWidth()
-                            .padding(start = 14.dp, end = 4.dp),
+                            .padding(start = 18.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "Tab closed",
-                            fontSize = 12.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            color = appTheme.onSurface,
                             maxLines = 1
                         )
-                        TextButton(
+                        BouncyTextButton(
                             onClick = onUndoCloseTab,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(28.dp)
+                                .height(36.dp)
                                 .testTag("toolbar_closed_tab_undo_btn")
                         ) {
                             Text(
                                 text = "Undo",
-                                fontSize = 12.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = appTheme.primary
                             )

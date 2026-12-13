@@ -249,7 +249,7 @@ fun QrScannerDialog(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
-                    Button(
+                    BouncyButton(
                         onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                         modifier = Modifier.testTag("qr_grant_camera_button")
                     ) {
@@ -293,7 +293,7 @@ fun QrScannerDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (hasCameraPermission && boundCamera?.cameraInfo?.hasFlashUnit() == true) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 val next = !torchEnabled
                                 torchEnabled = next
@@ -311,7 +311,7 @@ fun QrScannerDialog(
                             )
                         }
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .clip(CircleShape)

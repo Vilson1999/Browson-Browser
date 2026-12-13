@@ -59,17 +59,14 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -350,7 +347,7 @@ fun TabsBottomSheet(
                                     tint = iconTintInactive,
                                     modifier = Modifier
                                         .size(16.dp)
-                                        .clickable { tabSearchQuery = "" }
+                                        .bouncyClickable(pressedScale = 0.84f) { tabSearchQuery = "" }
                                 )
                             }
                         }
@@ -364,21 +361,26 @@ fun TabsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item {
+                            val allChipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                             FilterChip(
                                 selected = selectedGroupFilter == null,
-                                onClick = { selectedGroupFilter = null },
+                                onClick = allChipBounce.wrap { selectedGroupFilter = null },
+                                interactionSource = allChipBounce.interactionSource,
+                                modifier = Modifier.bouncyScale(allChipBounce),
                                 label = { Text("All (${activeList.size})", fontSize = 12.sp) }
                             )
                         }
                         items(availableGroups, key = { it }) { group ->
                             val count = activeList.count { it.groupName == group }
+                            val groupChipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                             FilterChip(
                                 selected = selectedGroupFilter == group,
-                                onClick = {
+                                onClick = groupChipBounce.wrap {
                                     selectedGroupFilter = if (selectedGroupFilter == group) null else group
                                 },
+                                interactionSource = groupChipBounce.interactionSource,
                                 label = { Text("$group ($count)", fontSize = 12.sp) },
-                                modifier = Modifier.testTag("tab_group_chip_$group")
+                                modifier = Modifier.bouncyScale(groupChipBounce).testTag("tab_group_chip_$group")
                             )
                         }
                     }
@@ -552,7 +554,7 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (!isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .clickable { onToggleIncognito(false) },
+                                .bouncyClickable(pressedScale = 0.84f) { onToggleIncognito(false) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -568,7 +570,7 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .clickable { onToggleIncognito(true) },
+                                .bouncyClickable(pressedScale = 0.84f) { onToggleIncognito(true) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -585,7 +587,7 @@ fun TabsBottomSheet(
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(appTheme.primary)
-                            .clickable { onNewTab(isIncognitoMode) }
+                            .bouncyClickable(pressedScale = 0.86f) { onNewTab(isIncognitoMode) }
                             .testTag("tab_menu_add_btn"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -598,83 +600,57 @@ fun TabsBottomSheet(
                     }
 
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(pillContainerBg)
+                            .border(1.dp, pillContainerBorder, RoundedCornerShape(20.dp))
+                            .padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.size(42.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .align(Alignment.Center)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (showClosedTabsList) appTheme.primary.copy(alpha = 0.14f)
-                                        else pillContainerBg
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (showClosedTabsList) appTheme.primary else pillContainerBorder,
-                                        CircleShape
-                                    )
-                                    .clickable { showClosedTabsList = !showClosedTabsList }
-                                    .testTag("tab_menu_undo_btn"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Undo,
-                                    contentDescription = "Reopen Closed Tabs",
-                                    tint = if (sortedClosedTabs.isNotEmpty() || showClosedTabsList) {
-                                        if (showClosedTabsList) appTheme.primary else actionBtnTint
-                                    } else {
-                                        iconTintInactive.copy(alpha = 0.5f)
-                                    },
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            if (sortedClosedTabs.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(appTheme.primary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = sortedClosedTabs.size.coerceAtMost(99).toString(),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (showClosedTabsList) pillActiveBg else Color.Transparent)
+                                .bouncyClickable(pressedScale = 0.84f) { showClosedTabsList = !showClosedTabsList }
+                                .testTag("tab_menu_undo_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Reopen Closed Tabs",
+                                tint = when {
+                                    showClosedTabsList -> iconTintActive
+                                    sortedClosedTabs.isNotEmpty() -> actionBtnTint
+                                    else -> iconTintInactive.copy(alpha = 0.5f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-
+                        Spacer(modifier = Modifier.width(2.dp))
                         Box {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (showTabSettingsPanel) appTheme.primary.copy(alpha = 0.14f) else pillContainerBg)
-                                    .border(
-                                        1.dp,
-                                        if (showTabSettingsPanel) appTheme.primary else pillContainerBorder,
-                                        CircleShape
+                                    .background(
+                                        if (showTabSettingsPanel || showTabMenu) pillActiveBg else Color.Transparent
                                     )
-                                    .clickable { showTabMenu = true }
+                                    .bouncyClickable(pressedScale = 0.84f) { showTabMenu = true }
                                     .testTag("tab_menu_options_btn"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = "Options",
-                                    tint = if (showTabSettingsPanel) appTheme.primary else actionBtnTint,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = if (showTabSettingsPanel || showTabMenu) iconTintActive else actionBtnTint,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             DropdownMenu(expanded = showTabMenu, onDismissRequest = { showTabMenu = false }) {
                                 val currentTab = activeList.firstOrNull { it.id == activeTabId }
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.tabs_settings_title)) },
                                     leadingIcon = {
                                         Icon(
@@ -691,7 +667,7 @@ fun TabsBottomSheet(
                                     }
                                 )
                                 HorizontalDivider(color = panelBorderColor)
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(if (showTabSearchBar) "Hide Tab Search" else "Search Open Tabs") },
                                     modifier = Modifier.testTag("tab_menu_search_tabs"),
                                     onClick = {
@@ -701,30 +677,30 @@ fun TabsBottomSheet(
                                         if (!next) tabSearchQuery = ""
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("New Normal Tab") },
                                     onClick = { showTabMenu = false; onNewTab(false) }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("New Incognito Tab") },
                                     onClick = { showTabMenu = false; onNewTab(true) }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(if (currentTab?.isPinned == true) "Unpin Current Tab" else "Pin Current Tab") },
                                     onClick = { showTabMenu = false; onTogglePinTab(activeTabId) }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Duplicate Current Tab") },
                                     onClick = { showTabMenu = false; onDuplicateTab(activeTabId) }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Group Current Tab") },
                                     onClick = {
                                         showTabMenu = false
                                         groupAssignTargetTab = currentTab
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Recently Closed Tabs (${sortedClosedTabs.size})") },
                                     onClick = {
                                         showTabMenu = false
@@ -733,12 +709,12 @@ fun TabsBottomSheet(
                                     }
                                 )
                                 if (activeList.size > 1) {
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text("Close Other Tabs") },
                                         onClick = { showTabMenu = false; onCloseOtherTabs(activeTabId) }
                                     )
                                 }
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Close Current Tab") },
                                     onClick = { showTabMenu = false; onCloseTab(activeTabId) }
                                 )
@@ -797,7 +773,7 @@ fun TabsBottomSheet(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (sortedClosedTabs.isNotEmpty()) {
-                                TextButton(
+                                BouncyTextButton(
                                     onClick = { onClearClosedTabs() },
                                     modifier = Modifier.testTag("closed_tabs_clear_btn")
                                 ) {
@@ -811,7 +787,7 @@ fun TabsBottomSheet(
                                     Text("Clear", fontSize = 12.sp, color = appTheme.onSurfaceVariant)
                                 }
                             }
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { showClosedTabsList = false },
                                 modifier = Modifier.size(36.dp).testTag("closed_tabs_close_btn")
                             ) {
@@ -932,7 +908,7 @@ fun TabsBottomSheet(
                                 }
                             }
                         }
-                        IconButton(
+                        BouncyIconButton(
                             onClick = { showTabSettingsPanel = false },
                             modifier = Modifier.size(48.dp).testTag("tab_settings_close_btn")
                         ) {
@@ -1141,7 +1117,7 @@ fun TabsBottomSheet(
                                                         .weight(1f)
                                                         .height(40.dp)
                                                         .clip(RoundedCornerShape(10.dp))
-                                                        .clickable(enabled = runningTabLimitEnabled) {
+                                                        .bouncyClickable(enabled = runningTabLimitEnabled) {
                                                             onRunningTabLimitCountChange(num)
                                                         }
                                                         .testTag("running_tab_count_$num")
@@ -1197,14 +1173,14 @@ fun TabsBottomSheet(
                                             color = if (selectedColorHex == hex) appTheme.onSurface else Color.Transparent,
                                             shape = CircleShape
                                         )
-                                        .clickable { selectedColorHex = hex }
+                                        .bouncyClickable(pressedScale = 0.84f) { selectedColorHex = hex }
                                 )
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    BouncyTextButton(
                         onClick = {
                             onAssignTabGroup(target.id, draftGroupName.trim().ifBlank { null }, selectedColorHex)
                             groupAssignTargetTab = null
@@ -1215,14 +1191,14 @@ fun TabsBottomSheet(
                 dismissButton = {
                     Row {
                         if (!target.groupName.isNullOrBlank()) {
-                            TextButton(
+                            BouncyTextButton(
                                 onClick = {
                                     onAssignTabGroup(target.id, null, null)
                                     groupAssignTargetTab = null
                                 }
                             ) { Text("Ungroup") }
                         }
-                        TextButton(onClick = { groupAssignTargetTab = null }) { Text("Cancel") }
+                        BouncyTextButton(onClick = { groupAssignTargetTab = null }) { Text("Cancel") }
                     }
                 }
             )
@@ -1251,7 +1227,7 @@ private fun ClosedTabRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .bouncyClickable(pressedScale = 0.96f, onClick = onClick)
             .testTag("closed_tab_item_${tab.id}"),
         shape = RoundedCornerShape(12.dp),
         color = appTheme.cardBg,
@@ -1465,7 +1441,7 @@ private fun TabPosterView(
                 .fillMaxSize()
                 .padding(top = verticalInset, bottom = verticalInset)
                 .clip(cardShape)
-                .clickable(enabled = !isDragging, onClick = onClick)
+                .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onClick)
                 .testTag("tab_poster_card_${tab.id}"),
             color = appTheme.surfaceVariant,
             shape = cardShape,
@@ -1530,7 +1506,7 @@ private fun TabPosterView(
                                     .size(26.dp)
                                     .clip(CircleShape)
                                     .background(appTheme.surface)
-                                    .clickable { showPosterMenu = true }
+                                    .bouncyClickable(pressedScale = 0.84f) { showPosterMenu = true }
                                     .testTag("tab_poster_menu_${tab.id}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1546,7 +1522,7 @@ private fun TabPosterView(
                                 expanded = showPosterMenu,
                                 onDismissRequest = { showPosterMenu = false }
                             ) {
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.tabs_settings_title)) },
                                     leadingIcon = {
                                         Icon(
@@ -1562,7 +1538,7 @@ private fun TabPosterView(
                                     }
                                 )
                                 HorizontalDivider(color = appTheme.cardBorder)
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(if (tab.isPinned) "Unpin Tab" else "Pin Tab") },
                                     leadingIcon = {
                                         Icon(
@@ -1578,7 +1554,7 @@ private fun TabPosterView(
                                         onTogglePin()
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Duplicate Tab") },
                                     leadingIcon = {
                                         Icon(
@@ -1592,7 +1568,7 @@ private fun TabPosterView(
                                         onDuplicate()
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(if (tab.groupName.isNullOrBlank()) "Add to Tab Group" else "Edit Tab Group") },
                                     leadingIcon = {
                                         Icon(
@@ -1608,7 +1584,7 @@ private fun TabPosterView(
                                     }
                                 )
                                 if (!tab.groupName.isNullOrBlank()) {
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text("Remove from Group") },
                                         onClick = {
                                             showPosterMenu = false
@@ -1617,7 +1593,7 @@ private fun TabPosterView(
                                     )
                                 }
                                 HorizontalDivider(color = appTheme.cardBorder)
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text(if (isSearchBarVisible) "Hide Tab Search" else "Search Open Tabs") },
                                     leadingIcon = {
                                         Icon(
@@ -1631,21 +1607,21 @@ private fun TabPosterView(
                                         onToggleSearch()
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("New Normal Tab") },
                                     onClick = {
                                         showPosterMenu = false
                                         onNewNormalTab()
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("New Incognito Tab") },
                                     onClick = {
                                         showPosterMenu = false
                                         onNewIncognitoTab()
                                     }
                                 )
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Recently Closed ($closedTabsCount)") },
                                     onClick = {
                                         showPosterMenu = false
@@ -1654,7 +1630,7 @@ private fun TabPosterView(
                                 )
                                 HorizontalDivider(color = appTheme.cardBorder)
                                 if (canCloseOthers) {
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text("Close Other Tabs") },
                                         onClick = {
                                             showPosterMenu = false
@@ -1662,7 +1638,7 @@ private fun TabPosterView(
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = { Text("Close Tab", color = Color(0xFFEF4444)) },
                                     leadingIcon = {
                                         Icon(

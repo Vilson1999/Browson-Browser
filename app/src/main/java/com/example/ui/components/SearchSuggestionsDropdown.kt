@@ -26,10 +26,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +78,7 @@ fun SearchSuggestionsDropdown(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable { onSuggestionClick(suggestion) }
+                            .bouncyClickable(pressedScale = 0.97f) { onSuggestionClick(suggestion) }
                             .padding(start = 14.dp, end = 4.dp)
                             .testTag("search_suggestion_item_$index"),
                         verticalAlignment = Alignment.CenterVertically
@@ -101,7 +99,7 @@ fun SearchSuggestionsDropdown(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
+                        BouncyIconButton(
                             onClick = { onInsertSuggestion(suggestion) },
                             modifier = Modifier
                                 .size(48.dp)
@@ -169,7 +167,7 @@ fun RecentSearchesDropdown(
                         fontWeight = FontWeight.Bold,
                         color = appTheme.onSurfaceVariant
                     )
-                    TextButton(
+                    BouncyTextButton(
                         onClick = onClearAll,
                         modifier = Modifier.testTag("recent_searches_clear_btn")
                     ) {
@@ -194,7 +192,7 @@ fun RecentSearchesDropdown(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .clickable { onSearchClick(query) }
+                                .bouncyClickable(pressedScale = 0.97f) { onSearchClick(query) }
                                 .padding(start = 14.dp, end = 4.dp)
                                 .testTag("recent_search_item_$index"),
                             verticalAlignment = Alignment.CenterVertically
@@ -215,7 +213,7 @@ fun RecentSearchesDropdown(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { onInsertSearch(query) },
                                 modifier = Modifier
                                     .size(44.dp)
@@ -228,7 +226,7 @@ fun RecentSearchesDropdown(
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { onRemoveSearch(query) },
                                 modifier = Modifier
                                     .size(44.dp)

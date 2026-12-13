@@ -110,8 +110,15 @@ object BrowserPreferencesStore {
         )
 
         val allowedMenuIds = BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS
-        val activeToolMenu = (loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS) ?: current.activeToolMenuIds)
-            .filter { it in allowedMenuIds }
+        val rawLoadedActiveMenu = loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS)
+        val legacyDefaultMenuSet = setOf(
+            "history", "downloads", "bookmarks", "desktop", "find", "translate", "reader", "zoom"
+        )
+        val activeToolMenu = when {
+            rawLoadedActiveMenu == null -> current.activeToolMenuIds
+            rawLoadedActiveMenu.toSet() == legacyDefaultMenuSet -> BrowserToolCatalog.DEFAULT_ACTIVE_IDS
+            else -> rawLoadedActiveMenu.filter { it in allowedMenuIds }
+        }
         val loadedAvailableMenu = (loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds)
             .filter { it in allowedMenuIds && it !in activeToolMenu }
         val knownMenuTools = (activeToolMenu + loadedAvailableMenu).toSet()

@@ -386,6 +386,15 @@ class MainActivity : FragmentActivity() {
                         viewModel.setAdBlockEnabled(next)
                         Toast.makeText(this, if (next) "Ad Blocker enabled" else "Ad Blocker paused", Toast.LENGTH_SHORT).show()
                     }
+                    "dns" -> {
+                        val next = !uiState.dnsEnabled
+                        viewModel.setDnsEnabled(next)
+                        Toast.makeText(
+                            this,
+                            if (next) "DNS enabled (${uiState.activeDnsLabel})" else "DNS turned off",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     "privacy_dashboard" -> viewModel.openPrivacyDashboardScreen()
                     "full_screen" -> viewModel.toggleFullscreen()
                     "find" -> {
@@ -1017,7 +1026,11 @@ class MainActivity : FragmentActivity() {
                                 desktopMode = uiState.desktopMode,
                                 isIncognito = uiState.isIncognitoMode,
                                 adBlockEnabled = uiState.adBlockEnabled,
+                                dnsEnabled = uiState.dnsEnabled,
                                 readerModeActive = uiState.readerModeActive,
+                                isFullscreen = uiState.isFullscreen,
+                                blockThirdPartyCookies = uiState.blockThirdPartyCookies,
+                                forceDarkWeb = uiState.forceDarkWeb,
                                 blockedAdsCount = blockerState.blockedAdsCount,
                                 blockedTrackersCount = blockerState.blockedTrackersCount,
                                 blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,

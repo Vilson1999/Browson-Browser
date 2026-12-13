@@ -11,11 +11,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,15 +84,15 @@ fun WebPermissionPromptDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(onClick = onDeny) {
+                    BouncyTextButton(onClick = onDeny) {
                         Text("Block")
                     }
                     Spacer(Modifier.width(6.dp))
-                    OutlinedButton(onClick = onAllowOnce) {
+                    BouncyOutlinedButton(onClick = onAllowOnce) {
                         Text("Allow Once")
                     }
                     Spacer(Modifier.width(6.dp))
-                    Button(onClick = onAllowAlwaysForSite) {
+                    BouncyButton(onClick = onAllowAlwaysForSite) {
                         Text("Always")
                     }
                 }

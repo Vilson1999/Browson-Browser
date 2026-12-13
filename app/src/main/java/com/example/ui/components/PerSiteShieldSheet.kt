@@ -35,17 +35,13 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -213,7 +209,7 @@ fun PerSiteShieldSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showCertificateDetails = !showCertificateDetails }
+                                    .bouncyClickable(pressedScale = 0.96f) { showCertificateDetails = !showCertificateDetails }
                                     .padding(vertical = 2.dp)
                                     .testTag("shield_ssl_cert_toggle"),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -361,7 +357,7 @@ fun PerSiteShieldSheet(
                                     color = appTheme.onSurface
                                 )
                                 if (siteRule?.hasAnyOverride() == true) {
-                                    TextButton(
+                                    BouncyTextButton(
                                         onClick = onResetSiteRule,
                                         modifier = Modifier.testTag("site_reset_overrides_btn")
                                     ) {
@@ -425,7 +421,7 @@ fun PerSiteShieldSheet(
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
+                                    BouncyIconButton(
                                         onClick = {
                                             val next = (siteZoom - 10).coerceAtLeast(70)
                                             onUpdateSiteRule { it.copy(zoomPercent = next) }
@@ -433,7 +429,7 @@ fun PerSiteShieldSheet(
                                     ) {
                                         Icon(Icons.Filled.ZoomOut, contentDescription = "Decrease site zoom")
                                     }
-                                    IconButton(
+                                    BouncyIconButton(
                                         onClick = {
                                             val next = (siteZoom + 10).coerceAtMost(150)
                                             onUpdateSiteRule { it.copy(zoomPercent = next) }
@@ -481,7 +477,7 @@ fun PerSiteShieldSheet(
                                 )
                             }
 
-                            OutlinedButton(
+                            BouncyOutlinedButton(
                                 onClick = onClearSiteData,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -513,17 +509,23 @@ fun PerSiteShieldSheet(
                 ) {
                     DnsProvider.entries.forEach { provider ->
                         val selected = activeCustomDns == null && provider == dnsProvider
+                        val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                         FilterChip(
                             selected = selected,
-                            onClick = { onDnsProviderChange(provider) },
+                            onClick = chipBounce.wrap { onDnsProviderChange(provider) },
+                            interactionSource = chipBounce.interactionSource,
+                            modifier = Modifier.bouncyScale(chipBounce),
                             label = { Text(provider.label, fontSize = 11.sp) }
                         )
                     }
                     customDnsServers.forEach { custom ->
                         val selected = activeCustomDns?.id == custom.id
+                        val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                         FilterChip(
                             selected = selected,
-                            onClick = { onSelectCustomDns(custom.id) },
+                            onClick = chipBounce.wrap { onSelectCustomDns(custom.id) },
+                            interactionSource = chipBounce.interactionSource,
+                            modifier = Modifier.bouncyScale(chipBounce),
                             leadingIcon = {
                                 Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(14.dp))
                             },
@@ -539,7 +541,7 @@ fun PerSiteShieldSheet(
                     )
                 }
 
-                Button(
+                BouncyButton(
                     onClick = onOpenPrivacyDashboard,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -554,7 +556,7 @@ fun PerSiteShieldSheet(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            BouncyTextButton(onClick = onDismiss) {
                 Text("Done")
             }
         }
@@ -614,9 +616,10 @@ private fun PermissionCycleChip(
         false -> "Block"
         null -> "Ask"
     }
+    val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
     FilterChip(
         selected = state == true,
-        onClick = {
+        onClick = chipBounce.wrap {
             val next = when (state) {
                 null -> true
                 true -> false
@@ -624,6 +627,8 @@ private fun PermissionCycleChip(
             }
             onCycle(next)
         },
+        interactionSource = chipBounce.interactionSource,
+        modifier = Modifier.bouncyScale(chipBounce),
         leadingIcon = {
             Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
         },

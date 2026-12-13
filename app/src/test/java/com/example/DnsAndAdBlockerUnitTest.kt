@@ -226,4 +226,142 @@ class DnsAndAdBlockerUnitTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun `subresource rules do not block main-frame redirects and redirect params are preserved`() {
+        val bucket = com.example.blocker.FilterListParser.parseText(
+            """
+            ||partner-site.example^${'$'}script
+            ||cdn-assets.example^${'$'}third-party,image
+            ||embed-only.example^${'$'}subdocument
+            /tracker/event.js${'$'}script,third-party
+            ||popup-ad.example^${'$'}popup
+            """.trimIndent()
+        )
+
+        // Subresource-only rules must block subresources...
+        assertNotNull(
+            bucket.matches(
+                requestHost = "partner-site.example",
+                requestUrlLower = "https://partner-site.example/app.js",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.SCRIPT,
+                isPopupContext = false
+            )
+        )
+        assertNotNull(
+            bucket.matches(
+                requestHost = "cdn-assets.example",
+                requestUrlLower = "https://cdn-assets.example/banner.png",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.IMAGE,
+                isPopupContext = false
+            )
+        )
+
+        // ...but must NOT block main-frame link clicks or redirects
+        assertNull(
+            bucket.matches(
+                requestHost = "partner-site.example",
+                requestUrlLower = "https://partner-site.example/article",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.OTHER,
+                isPopupContext = true
+            )
+        )
+        assertNull(
+            bucket.matches(
+                requestHost = "cdn-assets.example",
+                requestUrlLower = "https://cdn-assets.example/landing",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.OTHER,
+                isPopupContext = true
+            )
+        )
+        assertNull(
+            bucket.matches(
+                requestHost = "embed-only.example",
+                requestUrlLower = "https://embed-only.example/page",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.OTHER,
+                isPopupContext = true
+            )
+        )
+
+        // Actual $popup rules still block main-frame popups
+        assertNotNull(
+            bucket.matches(
+                requestHost = "popup-ad.example",
+                requestUrlLower = "https://popup-ad.example/go",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = com.example.blocker.BlockerResourceType.OTHER,
+                isPopupContext = true
+            )
+        )
+
+        // Redirect query params like url, target, next, redirect_uri, eurl must be preserved
+        val parsedWithRemoveparam = com.example.blocker.FilterListParser.parseText(
+            """
+            *${'$'}removeparam=utm_source
+            *${'$'}removeparam=url
+            *${'$'}removeparam=target
+            *${'$'}removeparam=eurl
+            """.trimIndent()
+        )
+        assertTrue(parsedWithRemoveparam.trackingQueryParams.contains("utm_source"))
+        assertFalse(parsedWithRemoveparam.trackingQueryParams.contains("url"))
+        assertFalse(parsedWithRemoveparam.trackingQueryParams.contains("target"))
+        assertFalse(parsedWithRemoveparam.trackingQueryParams.contains("eurl"))
+    }
+
+    @Test
+    fun `blocked popup pill open bypass allows exact popup url once and normalizes host`() {
+        val engine = com.example.blocker.ContentBlockerEngine
+        engine.resetToDefaults()
+
+        val httpPopup = "http://offers.popup-example.com/promo?id=42"
+        engine.allowPopupNavigationOnce(httpPopup)
+
+        // Exact or HTTPS-upgraded URL succeeds once, then is consumed
+        assertTrue(engine.consumeAllowedPopupNavigation("https://offers.popup-example.com/promo?id=42"))
+        assertFalse(engine.consumeAllowedPopupNavigation("https://offers.popup-example.com/promo?id=42"))
+        assertFalse(engine.consumeAllowedPopupNavigation(httpPopup))
+
+        // Temporary popup host allow normalizes www. prefix
+        assertFalse(engine.isPopupHostTemporarilyAllowed("www.popup-host.example"))
+        engine.allowPopupHostTemporarily("https://www.popup-host.example/landing")
+        assertTrue(engine.isPopupHostTemporarilyAllowed("popup-host.example"))
+        assertTrue(engine.isPopupHostTemporarilyAllowed("www.popup-host.example"))
+
+        engine.resetToDefaults()
+        assertFalse(engine.isPopupHostTemporarilyAllowed("popup-host.example"))
+    }
+
+    @Test
+    fun `tool menu includes ad blocker and dns defaults and toggles dns on and off`() {
+        val catalog = com.example.model.BrowserToolCatalog
+        assertTrue("ad_block" in catalog.ALLOWED_TOOL_MENU_IDS)
+        assertTrue("dns" in catalog.ALLOWED_TOOL_MENU_IDS)
+        assertTrue("ad_block" in catalog.DEFAULT_ACTIVE_IDS)
+        assertTrue("dns" in catalog.DEFAULT_ACTIVE_IDS)
+        assertEquals(com.example.ui.SettingsMenuPage.DNS, catalog.settingsPageForTool("dns"))
+        assertEquals(com.example.ui.SettingsMenuPage.ADS_BLOCKER, catalog.settingsPageForTool("ad_block"))
+
+        val viewModel = BrowserViewModel()
+        assertTrue(viewModel.uiState.value.dnsEnabled)
+        assertTrue("ad_block" in viewModel.uiState.value.activeToolMenuIds)
+        assertTrue("dns" in viewModel.uiState.value.activeToolMenuIds)
+
+        viewModel.setDnsEnabled(false)
+        assertFalse(viewModel.uiState.value.dnsEnabled)
+
+        viewModel.setDnsEnabled(true)
+        assertTrue(viewModel.uiState.value.dnsEnabled)
+    }
 }

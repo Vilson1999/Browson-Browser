@@ -33,11 +33,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -361,6 +360,7 @@ fun HomeFolderTile(
 ) {
     var showFolderMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
+    val tileBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val tileShape = RoundedCornerShape(14.dp)
     val tileBg = if (isDropTarget) {
         appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
@@ -380,7 +380,7 @@ fun HomeFolderTile(
                     .size(50.dp)
                     .registerHomeDropTarget(folder.id, dragState)
                     .graphicsLayer {
-                        val s = if (isDropTarget) 1.08f else 1f
+                        val s = (if (isDropTarget) 1.08f else 1f) * tileBounce.scale
                         scaleX = s
                         scaleY = s
                     }
@@ -388,7 +388,9 @@ fun HomeFolderTile(
                     .background(tileBg)
                     .border(tileBorderWidth, tileBorderColor, tileShape)
                     .combinedClickable(
-                        onClick = onOpenFolder,
+                        interactionSource = tileBounce.interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = tileBounce.wrap(onOpenFolder),
                         onLongClick = { showFolderMenu = true }
                     )
                     .padding(5.dp)
@@ -439,7 +441,7 @@ fun HomeFolderTile(
                 onDismissRequest = { showFolderMenu = false },
                 modifier = Modifier.testTag("home_folder_context_menu")
             ) {
-                DropdownMenuItem(
+                BouncyDropdownMenuItem(
                     text = { Text("Open folder", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
                     leadingIcon = {
                         Icon(
@@ -455,7 +457,7 @@ fun HomeFolderTile(
                     },
                     modifier = Modifier.testTag("folder_menu_open")
                 )
-                DropdownMenuItem(
+                BouncyDropdownMenuItem(
                     text = { Text("Ungroup folder", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
                     leadingIcon = {
                         Icon(
@@ -560,7 +562,7 @@ fun HomeFolderPopupDialog(
                                 .focusRequester(focusRequester)
                                 .testTag("home_folder_rename_input")
                         )
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 val trimmed = renameText.trim()
                                 if (trimmed.isNotEmpty()) {
@@ -589,14 +591,14 @@ fun HomeFolderPopupDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable {
+                                .bouncyClickable(pressedScale = 0.95f) {
                                     renameText = folder.name
                                     isRenaming = true
                                 }
                                 .padding(horizontal = 6.dp, vertical = 10.dp)
                                 .testTag("home_folder_title_text")
                         )
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 renameText = folder.name
                                 isRenaming = true
@@ -614,7 +616,7 @@ fun HomeFolderPopupDialog(
                         }
                     }
 
-                    IconButton(
+                    BouncyIconButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(48.dp)
@@ -674,7 +676,8 @@ fun HomeFolderPopupDialog(
                                                 .clip(tileShape)
                                                 .background(tileBg)
                                                 .border(1.dp, tileBorder, tileShape)
-                                                .combinedClickable(
+                                                .bouncyCombinedClickable(
+                                                    pressedScale = 0.88f,
                                                     onClick = {
                                                         onItemClick(item)
                                                         onDismiss()
@@ -699,7 +702,7 @@ fun HomeFolderPopupDialog(
                                             onDismissRequest = { activeItemMenuId = null },
                                             modifier = Modifier.testTag("folder_item_context_menu")
                                         ) {
-                                            DropdownMenuItem(
+                                            BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = "Remove from folder",
@@ -721,7 +724,7 @@ fun HomeFolderPopupDialog(
                                                 },
                                                 modifier = Modifier.testTag("folder_menu_remove_out")
                                             )
-                                            DropdownMenuItem(
+                                            BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = stringResource(R.string.action_edit),
@@ -743,7 +746,7 @@ fun HomeFolderPopupDialog(
                                                 },
                                                 modifier = Modifier.testTag("folder_menu_edit")
                                             )
-                                            DropdownMenuItem(
+                                            BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = stringResource(R.string.action_delete),

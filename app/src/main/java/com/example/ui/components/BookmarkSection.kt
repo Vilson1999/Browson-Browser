@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -153,6 +152,7 @@ fun BookmarkIconItem(
     val tileShape = RoundedCornerShape(14.dp)
     val isBeingDragged = dragState.draggedItemId == item.id
     val isDropTarget = dragState.hoveredTargetId == item.id
+    val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val tileBg = if (isDropTarget) {
         appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
     } else {
@@ -173,7 +173,7 @@ fun BookmarkIconItem(
                     .size(50.dp)
                     .registerHomeDropTarget(item.id, dragState)
                     .graphicsLayer {
-                        val s = if (isDropTarget) 1.08f else 1f
+                        val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                         scaleX = s
                         scaleY = s
                     }
@@ -184,7 +184,7 @@ fun BookmarkIconItem(
                         itemId = item.id,
                         visual = item.toTileVisual(),
                         dragState = dragState,
-                        onTap = onClick,
+                        onTap = tapBounce.wrap(onClick),
                         onStationaryLongPress = { showContextMenu = true },
                         onDropOnTarget = onDropOnTarget,
                         onDragActiveChange = onDragActiveChange
@@ -207,19 +207,19 @@ fun BookmarkIconItem(
                 onDismissRequest = { showContextMenu = false },
                 modifier = Modifier.testTag("bookmark_context_menu")
             ) {
-                DropdownMenuItem(
+                BouncyDropdownMenuItem(
                     text = { Text(stringResource(R.string.action_edit), fontSize = 14.sp, fontWeight = FontWeight.Medium) },
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
                     onClick = { showContextMenu = false; onEdit() },
                     modifier = Modifier.testTag("menu_action_edit_bookmark")
                 )
-                DropdownMenuItem(
+                BouncyDropdownMenuItem(
                     text = { Text(stringResource(R.string.action_delete), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                     onClick = { showContextMenu = false; onDelete() },
                     modifier = Modifier.testTag("menu_action_delete_bookmark")
                 )
-                DropdownMenuItem(
+                BouncyDropdownMenuItem(
                     text = { Text(stringResource(R.string.action_remove), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface) },
                     leadingIcon = { Icon(Icons.Filled.Close, contentDescription = "Remove from Home", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
                     onClick = { showContextMenu = false; onRemove() },

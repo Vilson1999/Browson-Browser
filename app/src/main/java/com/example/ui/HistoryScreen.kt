@@ -50,23 +50,18 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -87,10 +82,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.HistoryItem
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.SquareIconButton
+import com.example.ui.components.bouncyClickable
+import com.example.ui.components.bouncyCombinedClickable
+import com.example.ui.components.bouncyScale
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
+import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -154,7 +157,7 @@ fun HistoryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 when {
                                     isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
@@ -180,7 +183,7 @@ fun HistoryScreen(
                                 modifier = Modifier.weight(1f).padding(end = 8.dp).testTag("history_search_input"),
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
+                                        BouncyIconButton(onClick = { searchQuery = "" }) {
                                             Icon(Icons.Filled.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                                         }
                                     }
@@ -269,7 +272,7 @@ fun HistoryScreen(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .bouncyClickable {
                                 isSelectionMode = !isSelectionMode
                                 if (!isSelectionMode) selectedIds.clear()
                             }
@@ -304,7 +307,7 @@ fun HistoryScreen(
                             textAlign = TextAlign.Center
                         )
                         if (searchQuery.isNotBlank() || selectedGroupFilter != null) {
-                            Button(onClick = { searchQuery = ""; selectedGroupFilter = null }, shape = RoundedCornerShape(20.dp)) {
+                            BouncyButton(onClick = { searchQuery = ""; selectedGroupFilter = null }, shape = RoundedCornerShape(20.dp)) {
                                 Text("Reset Filters")
                             }
                         }
@@ -336,7 +339,7 @@ fun HistoryScreen(
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).bouncyClickable {
                                         onDeleteHistory(itemsInGroup.map { it.id }.toSet())
                                         Toast.makeText(context, "Cleared ${timeGroup.title} history", Toast.LENGTH_SHORT).show()
                                     }
@@ -409,7 +412,7 @@ fun HistoryScreen(
                     ).forEach { (key, label) ->
                         val selected = selectedClearOption == key
                         Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { selectedClearOption = key },
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).bouncyClickable { selectedClearOption = key },
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ) {
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -427,7 +430,7 @@ fun HistoryScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                BouncyTextButton(
                     onClick = {
                         when (selectedClearOption) {
                             "ALL" -> onDeleteHistory(null)
@@ -449,7 +452,7 @@ fun HistoryScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearRangeDialog = false }, modifier = Modifier.testTag("cancel_clear_all_history")) {
+                BouncyTextButton(onClick = { showClearRangeDialog = false }, modifier = Modifier.testTag("cancel_clear_all_history")) {
                     Text(stringResource(R.string.dialog_cancel))
                 }
             }
@@ -459,9 +462,12 @@ fun HistoryScreen(
 
 @Composable
 private fun HistoryFilterChip(label: String, count: Int, isSelected: Boolean, onClick: () -> Unit) {
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
     FilterChip(
         selected = isSelected,
-        onClick = onClick,
+        onClick = bounce.wrap(onClick),
+        interactionSource = bounce.interactionSource,
+        modifier = Modifier.bouncyScale(bounce),
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
@@ -506,7 +512,7 @@ private fun HistoryItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .bouncyCombinedClickable(pressedScale = 0.96f, onClick = onClick, onLongClick = onLongClick)
             .testTag("history_item_${item.id}"),
         color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
         shape = RoundedCornerShape(14.dp),
@@ -563,7 +569,7 @@ private fun HistoryItemRow(
                     Box {
                         SquareIconButton(Icons.Filled.MoreVert, "History item options", { showRowMenu = true }, size = 32.dp, iconSize = 16.dp, bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f), iconTint = MaterialTheme.colorScheme.onSurfaceVariant)
                         DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.history_copy_link)) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                                 onClick = {
@@ -573,17 +579,17 @@ private fun HistoryItemRow(
                                     Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
                                 }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.history_add_speed_dial)) },
                                 leadingIcon = { Icon(Icons.Filled.Speed, null, Modifier.size(18.dp)) },
                                 onClick = { showRowMenu = false; onSpeedDialClick() }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.history_share)) },
                                 leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
                                 onClick = { showRowMenu = false; onShareClick() }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.history_add_bookmark)) },
                                 leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null, Modifier.size(18.dp)) },
                                 onClick = { showRowMenu = false; onBookmarkClick() }

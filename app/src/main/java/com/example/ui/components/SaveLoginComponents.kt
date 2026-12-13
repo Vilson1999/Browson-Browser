@@ -27,15 +27,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -131,7 +128,7 @@ fun SaveLoginPromptOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = onNotNow,
                         modifier = Modifier
                             .size(48.dp)
@@ -176,7 +173,7 @@ fun SaveLoginPromptOverlay(
                         )
                     },
                     trailingIcon = {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = { passwordVisible = !passwordVisible },
                             modifier = Modifier
                                 .size(48.dp)
@@ -200,7 +197,7 @@ fun SaveLoginPromptOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    BouncyTextButton(
                         onClick = onNever,
                         modifier = Modifier
                             .height(48.dp)
@@ -214,7 +211,7 @@ fun SaveLoginPromptOverlay(
                         )
                     }
 
-                    TextButton(
+                    BouncyTextButton(
                         onClick = onNotNow,
                         modifier = Modifier
                             .height(48.dp)
@@ -230,7 +227,7 @@ fun SaveLoginPromptOverlay(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    Button(
+                    BouncyButton(
                         onClick = { onSave(usernameText.trim(), passwordText) },
                         enabled = usernameText.trim().isNotEmpty() && passwordText.isNotEmpty(),
                         shape = CircleShape,
@@ -304,7 +301,7 @@ fun AutofillLoginBar(
                         modifier = Modifier
                             .height(48.dp)
                             .clip(CircleShape)
-                            .clickable { onSelectLogin(entry) }
+                            .bouncyClickable { onSelectLogin(entry) }
                             .testTag("autofill_login_chip_$idx")
                     ) {
                         Row(
@@ -330,7 +327,7 @@ fun AutofillLoginBar(
                     }
                 }
             }
-            IconButton(
+            BouncyIconButton(
                 onClick = onDismiss,
                 modifier = Modifier
                     .size(48.dp)

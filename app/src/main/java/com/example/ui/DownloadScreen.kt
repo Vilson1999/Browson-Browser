@@ -62,9 +62,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -96,8 +94,11 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.ExtensionPreservingFileNameText
 import com.example.ui.components.LiteTopAppBar
+import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
 
@@ -168,7 +169,7 @@ fun DownloadScreen(
                 backContentDescription = "Back",
                 backButtonTestTag = "download_back_button",
                 actions = {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = {
                             onClearAllDownloads()
                             Toast.makeText(context, "Downloads cleared", Toast.LENGTH_SHORT).show()
@@ -178,21 +179,21 @@ fun DownloadScreen(
                         Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear all downloads", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
                     }
                     Box {
-                        IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(48.dp).testTag("download_overflow_menu_btn")) {
+                        BouncyIconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(48.dp).testTag("download_overflow_menu_btn")) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "More download options", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
                         }
                         DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Pause all") },
                                 leadingIcon = { Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = { onPauseAll(); showOverflowMenu = false }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Resume all") },
                                 leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = { onResumeAll(); showOverflowMenu = false }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Clear completed") },
                                 leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -201,7 +202,7 @@ fun DownloadScreen(
                                     Toast.makeText(context, "Completed downloads cleared", Toast.LENGTH_SHORT).show()
                                 }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Clear all downloads", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -210,7 +211,7 @@ fun DownloadScreen(
                                     Toast.makeText(context, "All downloads cleared", Toast.LENGTH_SHORT).show()
                                 }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Download settings") },
                                 leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = { showOverflowMenu = false; onOpenSettings() }
@@ -416,7 +417,7 @@ private fun ExtensionPill(text: String, isSelected: Boolean, onClick: () -> Unit
         modifier = Modifier
             .height(36.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .bouncyClickable(onClick = onClick)
             .border(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
             .testTag(testTag),
         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -476,7 +477,7 @@ private fun DownloadItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = isComplete, onClick = onOpenFile)
+            .bouncyClickable(enabled = isComplete, pressedScale = 0.96f, onClick = onOpenFile)
             .testTag("download_card_${item.id}"),
         color = appTheme.cardBg,
         shape = RoundedCornerShape(14.dp),
@@ -524,7 +525,7 @@ private fun DownloadItemCard(
                     )
                 }
                 if (!isComplete) {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = if (isFailed) onRetry else onTogglePause,
                         modifier = Modifier.size(40.dp).testTag("download_pause_resume_${item.id}")
                     ) {
@@ -544,22 +545,22 @@ private fun DownloadItemCard(
                         )
                     }
                 } else {
-                    IconButton(onClick = onOpenFile, modifier = Modifier.size(40.dp).testTag("download_open_${item.id}")) {
+                    BouncyIconButton(onClick = onOpenFile, modifier = Modifier.size(40.dp).testTag("download_open_${item.id}")) {
                         Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.download_open_file), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                     }
                 }
                 Box {
-                    IconButton(onClick = { showItemMenu = true }, modifier = Modifier.size(40.dp).testTag("download_item_menu_${item.id}")) {
+                    BouncyIconButton(onClick = { showItemMenu = true }, modifier = Modifier.size(40.dp).testTag("download_item_menu_${item.id}")) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Download options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                     DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
                         if (isComplete) {
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.download_open_file)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                 onClick = { showItemMenu = false; onOpenFile() }
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Verify SHA-256") },
                                 leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
                                 modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
@@ -578,7 +579,7 @@ private fun DownloadItemCard(
                                 }
                             )
                         } else {
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text(if (isActive) "Pause" else stringResource(R.string.download_retry)) },
                                 leadingIcon = { Icon(if (isActive) Icons.Filled.Pause else Icons.Filled.Refresh, null, Modifier.size(18.dp)) },
                                 onClick = {
@@ -587,17 +588,17 @@ private fun DownloadItemCard(
                                 }
                             )
                         }
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.download_copy_link)) },
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                             onClick = { showItemMenu = false; onCopyLink() }
                         )
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.download_share_link)) },
                             leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
                             onClick = { showItemMenu = false; onShareLink() }
                         )
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                             onClick = { showItemMenu = false; onDelete() }
@@ -674,7 +675,7 @@ private fun DownloadItemCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).testTag("download_sha256_text_${item.id}")
                             )
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(digest))
                                     Toast.makeText(context, "SHA-256 copied", Toast.LENGTH_SHORT).show()

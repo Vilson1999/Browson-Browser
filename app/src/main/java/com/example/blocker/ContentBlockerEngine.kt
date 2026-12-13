@@ -92,6 +92,10 @@ object ContentBlockerEngine {
     private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
     private val parsedAssetCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
+    private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
+    private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
+    private val allowedPopupUrlsOnce = ConcurrentHashMap<String, Long>()
+    private val allowedPopupHostsTemporarily = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var snapshot = ActiveBucketsSnapshot()
@@ -432,8 +436,69 @@ object ContentBlockerEngine {
         sessionAllowedUnsafeHosts.clear()
     }
 
+    fun allowPopupNavigationOnce(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        pruneExpiredPopupAllows()
+        val expiresAt = System.currentTimeMillis() + POPUP_ALLOW_ONCE_TTL_MS
+        allowedPopupUrlsOnce[clean] = expiresAt
+        if (clean.startsWith("http://", ignoreCase = true)) {
+            allowedPopupUrlsOnce["https://" + clean.substring(7)] = expiresAt
+        }
+    }
+
+    fun consumeAllowedPopupNavigation(url: String): Boolean {
+        val clean = url.trim()
+        if (clean.isBlank()) return false
+        val now = System.currentTimeMillis()
+        val expiry = allowedPopupUrlsOnce.remove(clean)
+        if (expiry != null && expiry >= now) {
+            if (clean.startsWith("https://", ignoreCase = true)) {
+                allowedPopupUrlsOnce.remove("http://" + clean.substring(8))
+            } else if (clean.startsWith("http://", ignoreCase = true)) {
+                allowedPopupUrlsOnce.remove("https://" + clean.substring(7))
+            }
+            return true
+        }
+        return false
+    }
+
+    fun allowPopupHostTemporarily(hostOrUrl: String) {
+        val host = if (hostOrUrl.contains("://")) {
+            FilterListParser.extractHost(hostOrUrl)
+        } else {
+            hostOrUrl.trim().lowercase(Locale.US).removePrefix("www.")
+        }
+        if (host.isBlank()) return
+        pruneExpiredPopupAllows()
+        allowedPopupHostsTemporarily[host] = System.currentTimeMillis() + POPUP_HOST_TEMP_ALLOW_TTL_MS
+    }
+
+    fun isPopupHostTemporarilyAllowed(hostOrUrl: String): Boolean {
+        val host = if (hostOrUrl.contains("://")) {
+            FilterListParser.extractHost(hostOrUrl)
+        } else {
+            hostOrUrl.trim().lowercase(Locale.US).removePrefix("www.")
+        }
+        if (host.isBlank()) return false
+        val expiry = allowedPopupHostsTemporarily[host] ?: return false
+        if (expiry < System.currentTimeMillis()) {
+            allowedPopupHostsTemporarily.remove(host, expiry)
+            return false
+        }
+        return true
+    }
+
+    private fun pruneExpiredPopupAllows() {
+        val now = System.currentTimeMillis()
+        allowedPopupUrlsOnce.entries.removeIf { it.value < now }
+        allowedPopupHostsTemporarily.entries.removeIf { it.value < now }
+    }
+
     fun resetToDefaults() {
         sessionAllowedUnsafeHosts.clear()
+        allowedPopupUrlsOnce.clear()
+        allowedPopupHostsTemporarily.clear()
         prefs?.edit()
             ?.putBoolean(KEY_AD_ENABLED, true)
             ?.putString(KEY_AD_MODE, AdBlockerMode.NORMAL.name)

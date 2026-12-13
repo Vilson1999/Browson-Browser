@@ -169,11 +169,16 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
 import com.example.network.DnsProvider
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.adBlockerSettingsItems
+import com.example.ui.components.bouncyClickable
 import com.example.ui.components.dnsSettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.components.settingsRootItems
@@ -493,7 +498,7 @@ fun SettingsScreen(
                                                     }
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
-                                                        IconButton(onClick = { onRemoveCustomSearchEngine(custom.id) }) {
+                                                        BouncyIconButton(onClick = { onRemoveCustomSearchEngine(custom.id) }) {
                                                             Icon(Icons.Filled.Delete, contentDescription = "Remove ${custom.name}", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                                         }
                                                     }
@@ -528,7 +533,7 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth().testTag("custom_engine_url_input")
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
+                                    BouncyButton(
                                         onClick = {
                                             onAddCustomSearchEngine(newEngineName, newEngineTemplate)
                                                 .onSuccess { added ->
@@ -569,7 +574,7 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onSessionRestoreModeChange(mode) }
+                                                    .bouncyClickable(pressedScale = 0.96f) { onSessionRestoreModeChange(mode) }
                                                     .testTag("session_restore_${mode.name.lowercase()}")
                                             ) {
                                                 Row(
@@ -674,7 +679,7 @@ fun SettingsScreen(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (selected) appTheme.primary.copy(alpha = 0.18f) else badgeBgColor,
                                                 border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
-                                                modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).clickable { onThemeModeChange(mode) }
+                                                modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).bouncyClickable { onThemeModeChange(mode) }
                                             ) {
                                                 Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                                     Icon(icon, contentDescription = label, tint = if (selected) appTheme.primary else appTheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
@@ -766,7 +771,7 @@ fun SettingsScreen(
                                     if (uiState.customPrimaryHex != null || uiState.isDualColorActive) {
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onResetColor)) {
+                                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.clip(RoundedCornerShape(8.dp)).bouncyClickable(onClick = onResetColor)) {
                                                 Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = appTheme.primary, modifier = Modifier.size(14.dp))
                                                     Text("Reset Color", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = appTheme.primary)
@@ -833,7 +838,7 @@ fun SettingsScreen(
                                                     .weight(1f)
                                                     .height(40.dp)
                                                     .clip(RoundedCornerShape(999.dp))
-                                                    .clickable {
+                                                    .bouncyClickable {
                                                         onAnimationScaleChange(scale)
                                                         onToggleReduceAnimations(scale < 0.75f)
                                                     }
@@ -931,7 +936,7 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable(enabled = animationsEnabled) {
+                                                    .bouncyClickable(enabled = animationsEnabled, pressedScale = 0.96f) {
                                                         onAnimationTypeChange(type)
                                                     }
                                                     .testTag("animation_type_${type.name.lowercase()}")
@@ -982,7 +987,7 @@ fun SettingsScreen(
                         SettingsMenuPage.TOOL_MENU -> {
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools in Toolbar",
+                                    title = "Tools in Tool Menu",
                                     subtitle = "${uiState.activeToolMenuIds.size} tools",
                                     toolIds = uiState.activeToolMenuIds,
                                     isTopBox = true,
@@ -1012,7 +1017,7 @@ fun SettingsScreen(
                                     },
                                     tagPrefix = "available_tool",
                                     boxTag = "below_box_tool_menu",
-                                    emptyMessage = "All available tools are in your Toolbar."
+                                    emptyMessage = "All available tools are in your Tool Menu."
                                 )
                             }
                         }
@@ -1020,17 +1025,17 @@ fun SettingsScreen(
                         SettingsMenuPage.TOOLBAR -> {
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools in Tool Menu",
+                                    title = "Tools in Toolbar",
                                     subtitle = "${uiState.activeToolbarToolIds.size} / 6",
                                     toolIds = uiState.activeToolbarToolIds,
                                     isTopBox = true,
                                     onReset = {
                                         onResetToolbar()
-                                        Toast.makeText(context, "Reset to default tool menu icons", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Reset to default toolbar icons", Toast.LENGTH_SHORT).show()
                                     },
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size <= 4) {
-                                            Toast.makeText(context, "Tool Menu requires at least 4 icons", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Toolbar requires at least 4 icons", Toast.LENGTH_SHORT).show()
                                         } else if (onRemoveToolbarTool(id)) {
                                             Toast.makeText(context, "Removed ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
                                         }
@@ -1043,20 +1048,20 @@ fun SettingsScreen(
                             }
                             item {
                                 ToolCustomizationBox(
-                                    title = "Tools you can add to Tool Menu",
+                                    title = "Tools you can add to Toolbar",
                                     subtitle = "${uiState.availableToolbarToolIds.size} available",
                                     toolIds = uiState.availableToolbarToolIds,
                                     isTopBox = false,
                                     onAction = { id ->
                                         if (uiState.activeToolbarToolIds.size >= 6) {
-                                            Toast.makeText(context, "Tool Menu can have at most 6 icons", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Toolbar can have at most 6 icons", Toast.LENGTH_SHORT).show()
                                         } else if (onAddToolbarTool(id)) {
                                             Toast.makeText(context, "Added ${BrowserToolCatalog.getTool(id).label}", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     tagPrefix = "toolbar_available_tool",
                                     boxTag = "below_box_toolbar",
-                                    emptyMessage = "All tools are currently added to your Tool Menu."
+                                    emptyMessage = "All tools are currently added to your Toolbar."
                                 )
                             }
                         }
@@ -1132,7 +1137,7 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        OutlinedButton(
+                                        BouncyOutlinedButton(
                                             onClick = onChooseCustomDownloadFolder,
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier
@@ -1148,7 +1153,7 @@ fun SettingsScreen(
                                             Text("Choose Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         if (!isDefaultBrowson) {
-                                            OutlinedButton(
+                                            BouncyOutlinedButton(
                                                 onClick = onResetDefaultDownloadFolder,
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.testTag("settings_reset_download_folder_btn")
@@ -1351,7 +1356,7 @@ fun SettingsScreen(
                                         iconTint = Color(0xFF6366F1)
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
+                                    BouncyButton(
                                         onClick = {
                                             onClearBrowsingData()
                                             Toast.makeText(context, "History, cache, DNS cache & cookies cleared", Toast.LENGTH_SHORT).show()
@@ -1404,7 +1409,7 @@ fun SettingsScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f)
                                                     )
-                                                    TextButton(
+                                                    BouncyTextButton(
                                                         onClick = {
                                                             onClearSiteDataForDomain(domain)
                                                             Toast.makeText(context, "Cleared storage for $domain", Toast.LENGTH_SHORT).show()
@@ -1517,7 +1522,7 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onExternalAppLinkModeChange(mode) }
+                                                    .bouncyClickable(pressedScale = 0.96f) { onExternalAppLinkModeChange(mode) }
                                                     .testTag("external_app_mode_${mode.name.lowercase()}")
                                             ) {
                                                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
@@ -1570,10 +1575,12 @@ fun SettingsScreen(
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                             Surface(
-                                                onClick = { onWebZoomChange(100) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier.testTag("settings_zoom_reset_btn")
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .bouncyClickable { onWebZoomChange(100) }
+                                                    .testTag("settings_zoom_reset_btn")
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1662,10 +1669,12 @@ fun SettingsScreen(
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                             Surface(
-                                                onClick = { onTextZoomChange(100) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier.testTag("settings_text_zoom_reset_btn")
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .bouncyClickable { onTextZoomChange(100) }
+                                                    .testTag("settings_text_zoom_reset_btn")
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1727,7 +1736,7 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Button(
+                                        BouncyButton(
                                             onClick = onExportBackup,
                                             colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
                                             shape = RoundedCornerShape(10.dp),
@@ -1737,7 +1746,7 @@ fun SettingsScreen(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Export JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
-                                        OutlinedButton(
+                                        BouncyOutlinedButton(
                                             onClick = onImportBackup,
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier.weight(1f).testTag("settings_import_backup_btn")
@@ -1755,7 +1764,7 @@ fun SettingsScreen(
                                     icon = Icons.Filled.RestartAlt,
                                     iconTint = Color(0xFFE53935)
                                 ) {
-                                    Button(
+                                    BouncyButton(
                                         onClick = {
                                             onResetAllSettings()
                                             Toast.makeText(context, "All settings restored to defaults", Toast.LENGTH_SHORT).show()
@@ -1810,7 +1819,7 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                BouncyTextButton(
                     enabled = encryptedLoginPassphrase.trim().length >= 4,
                     modifier = Modifier.testTag("encrypted_logins_confirm_btn"),
                     onClick = {
@@ -1828,7 +1837,7 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                BouncyTextButton(
                     onClick = {
                         showEncryptedLoginDialogMode = null
                         encryptedLoginPassphrase = ""
@@ -1883,7 +1892,7 @@ private fun ToolCustomizationBox(
                     }
                 }
                 if (onReset != null) {
-                    Button(
+                    BouncyButton(
                         onClick = onReset,
                         colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary.copy(alpha = 0.15f), contentColor = appTheme.primary),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
@@ -2003,7 +2012,7 @@ private fun ReorderableToolGrid(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(if (isBeingDragged) 2.dp else 1.dp, if (isBeingDragged) Color(0xFF43A047) else accentTint.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                                .let { if (onCardClick != null) it.clickable { onCardClick(toolId) } else it },
+                                .let { if (onCardClick != null) it.bouncyClickable { onCardClick(toolId) } else it },
                             color = if (isBeingDragged) accentTint.copy(alpha = 0.22f) else cardBgColor,
                             shape = RoundedCornerShape(14.dp),
                             tonalElevation = 0.dp,
@@ -2032,7 +2041,7 @@ private fun ReorderableToolGrid(
                                 .size(24.dp)
                                 .clip(CircleShape)
                                 .background(badgeColor)
-                                .clickable { onBadgeClick(toolId) }
+                                .bouncyClickable(pressedScale = 0.84f) { onBadgeClick(toolId) }
                                 .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
                             contentAlignment = Alignment.Center
                         ) {

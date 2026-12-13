@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +39,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +75,11 @@ fun MenuBottomSheet(
     desktopMode: Boolean = false,
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
+    dnsEnabled: Boolean = true,
     readerModeActive: Boolean = false,
+    isFullscreen: Boolean = false,
+    blockThirdPartyCookies: Boolean = false,
+    forceDarkWeb: Boolean = false,
     blockedAdsCount: Int = 0,
     blockedTrackersCount: Int = 0,
     blockedPrivacyCount: Int = 0,
@@ -182,7 +189,7 @@ fun MenuBottomSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onCloseApp)
+                        .bouncyClickable(role = Role.Button, pressedScale = 0.86f, onClick = onCloseApp)
                         .testTag("tool_menu_close_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -216,11 +223,17 @@ fun MenuBottomSheet(
                     ) {
                         rowTools.forEach { id ->
                             val tool = BrowserToolCatalog.getTool(id)
+                            val isToggleFeature = id in TOGGLEABLE_TOOL_MENU_IDS
                             val isActive = when (id) {
                                 "desktop" -> desktopMode
                                 "incognito" -> isIncognito
                                 "ad_block" -> adBlockEnabled
+                                "dns" -> dnsEnabled
                                 "reader" -> readerModeActive
+                                "full_screen" -> isFullscreen
+                                "cookie" -> blockThirdPartyCookies
+                                "night_light" -> forceDarkWeb
+                                "dark_mode" -> appTheme.isDark
                                 else -> false
                             }
                             val hasRelatedSettings = BrowserToolCatalog.settingsPageForTool(id) != null
@@ -228,10 +241,13 @@ fun MenuBottomSheet(
                                 icon = tool.icon,
                                 label = tool.label,
                                 testTag = "tool_${tool.id}",
-                                backgroundColor = if (isActive) appTheme.primary.copy(alpha = 0.12f) else tileBg,
-                                borderColor = if (isActive) appTheme.primary else tileBorder,
+                                isToggleFeature = isToggleFeature,
+                                isActive = isActive,
+                                activeAccentColor = appTheme.primary,
+                                backgroundColor = tileBg,
+                                borderColor = tileBorder,
                                 textColor = appTheme.onSurface,
-                                iconTint = if (isActive) appTheme.primary else appTheme.onSurfaceVariant,
+                                inactiveIconTint = appTheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onToolSelected(id) },
                                 onLongClick = if (hasRelatedSettings) {
@@ -268,6 +284,7 @@ fun MenuBottomSheet(
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669),
+                    highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_bookmark",
                     modifier = Modifier.weight(1f),
                     onClick = onAddBookmark
@@ -278,6 +295,7 @@ fun MenuBottomSheet(
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = if (appTheme.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                    highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_speed_dial",
                     modifier = Modifier.weight(1f),
                     onClick = onAddSpeedDial
@@ -288,6 +306,7 @@ fun MenuBottomSheet(
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = themeTint,
+                    highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_theme_icon",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -306,6 +325,7 @@ fun MenuBottomSheet(
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
                     iconTint = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                    highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_settings",
                     modifier = Modifier.weight(1f),
                     onClick = onOpenSettings
@@ -314,6 +334,11 @@ fun MenuBottomSheet(
         }
     }
 }
+
+private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
+    "desktop", "incognito", "ad_block", "dns", "reader",
+    "full_screen", "cookie", "night_light", "dark_mode"
+)
 
 @Composable
 private fun HeaderBlockerStatChip(
@@ -328,14 +353,26 @@ private fun HeaderBlockerStatChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(10.dp)
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 140L)
+    val animatedTint by animateColorAsState(
+        targetValue = if (bounce.isPressedOrPulsing) appTheme.primary else accentColor,
+        animationSpec = appTheme.colorMotionSpec(140),
+        label = "stat_chip_icon_tint"
+    )
     Row(
         modifier = modifier
+            .bouncyScale(bounce)
             .height(40.dp)
             .clip(shape)
             .background(backgroundColor)
             .border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap(onClick)
+            )
             .padding(horizontal = 6.dp)
             .testTag(testTag),
         horizontalArrangement = Arrangement.Center,
@@ -344,7 +381,7 @@ private fun HeaderBlockerStatChip(
         Icon(
             imageVector = icon,
             contentDescription = "$label: $count",
-            tint = accentColor,
+            tint = animatedTint,
             modifier = Modifier.size(14.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
@@ -374,23 +411,57 @@ private fun ToolMenuPill(
     icon: ImageVector,
     label: String,
     testTag: String,
+    isToggleFeature: Boolean,
+    isActive: Boolean,
+    activeAccentColor: Color,
     backgroundColor: Color,
     borderColor: Color,
     textColor: Color,
-    iconTint: Color,
+    inactiveIconTint: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 150L)
+
+    val clickOnlyHighlight = !isToggleFeature && bounce.isPressedOrPulsing
+    val targetBg = if (isToggleFeature && isActive) activeAccentColor.copy(alpha = 0.12f) else backgroundColor
+    val targetBorder = if (isToggleFeature && isActive) activeAccentColor else borderColor
+    val targetIconTint = if ((isToggleFeature && isActive) || clickOnlyHighlight) {
+        activeAccentColor
+    } else {
+        inactiveIconTint
+    }
+
+    val animatedBg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = appTheme.colorMotionSpec(150),
+        label = "tool_pill_bg"
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = targetBorder,
+        animationSpec = appTheme.colorMotionSpec(150),
+        label = "tool_pill_border"
+    )
+    val animatedIconTint by animateColorAsState(
+        targetValue = targetIconTint,
+        animationSpec = appTheme.colorMotionSpec(130),
+        label = "tool_pill_icon_tint"
+    )
+
     Row(
         modifier = modifier
+            .bouncyScale(bounce)
             .height(48.dp)
             .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, borderColor, shape)
+            .background(animatedBg)
+            .border(1.dp, animatedBorder, shape)
             .combinedClickable(
-                onClick = onClick,
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap(onClick),
                 onLongClick = onLongClick,
                 onLongClickLabel = if (onLongClick != null) "Open related settings" else null
             )
@@ -398,7 +469,7 @@ private fun ToolMenuPill(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = animatedIconTint, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
@@ -418,21 +489,34 @@ private fun BottomActionPill(
     backgroundColor: Color,
     borderColor: Color,
     iconTint: Color,
+    highlightIconOnClick: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.88f, pulseDurationMs = 150L)
+    val animatedIconTint by animateColorAsState(
+        targetValue = if (highlightIconOnClick && bounce.isPressedOrPulsing) appTheme.primary else iconTint,
+        animationSpec = appTheme.colorMotionSpec(130),
+        label = "bottom_action_pill_icon_tint"
+    )
     Box(
         modifier = modifier
+            .bouncyScale(bounce)
             .height(48.dp)
             .clip(shape)
             .background(backgroundColor)
             .border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap(onClick)
+            )
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(21.dp))
+        Icon(icon, contentDescription = contentDescription, tint = animatedIconTint, modifier = Modifier.size(21.dp))
     }
 }

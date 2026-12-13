@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Fullscreen
@@ -50,6 +51,7 @@ object BrowserToolCatalog {
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
+        BrowserTool("dns", Icons.Filled.Dns, "DNS"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
         BrowserTool("cookie", Icons.Filled.Cookie, "Block 3rd-party cookies"),
@@ -67,13 +69,14 @@ object BrowserToolCatalog {
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
         "history", "downloads", "bookmarks", "desktop",
         "find", "translate", "reader", "print", "clear_data",
-        "zoom", "ad_block", "full_screen", "cookie", "night_light"
+        "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
-        "history", "downloads",
-        "bookmarks", "desktop", "find",
-        "translate", "reader", "zoom"
+        "history", "downloads", "bookmarks",
+        "ad_block", "dns", "desktop",
+        "find", "translate", "reader",
+        "zoom"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
@@ -98,6 +101,7 @@ object BrowserToolCatalog {
 
     fun settingsPageForTool(id: String): com.example.ui.SettingsMenuPage? = when (id) {
         "ad_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
+        "dns" -> com.example.ui.SettingsMenuPage.DNS
         "privacy_dashboard", "cookie", "incognito", "clear_data" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
         "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER
         "zoom", "reader" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM

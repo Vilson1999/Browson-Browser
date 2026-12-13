@@ -76,11 +76,15 @@ import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
+import com.example.ui.components.bouncyClickable
+import com.example.ui.components.bouncyScale
 import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
+import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
+import androidx.compose.foundation.LocalIndication
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -211,7 +215,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable {
+                            .bouncyClickable(pressedScale = 0.96f) {
                                 isAddressBarFocused = false
                                 focusManager.clearFocus()
                                 onClearSuggestions()
@@ -552,6 +556,7 @@ private fun NarrowPillItem(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
     val pillScale by animateFloatAsState(
         targetValue = if (isSelected && appTheme.effectiveAnimationType == AnimationType.NORMAL) 1.03f else 1f,
         animationSpec = appTheme.motionSpec(baseMs = 180, dampingRatio = 0.58f, baseStiffness = 500f),
@@ -565,14 +570,19 @@ private fun NarrowPillItem(
     Row(
         modifier = modifier
             .graphicsLayer {
-                scaleX = pillScale
-                scaleY = pillScale
+                val combinedScale = pillScale * bounce.scale
+                scaleX = combinedScale
+                scaleY = combinedScale
             }
             .height(38.dp)
             .clip(pillShape)
             .background(bgColor)
             .border(1.dp, borderColor, pillShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap(onClick)
+            )
             .padding(horizontal = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
@@ -667,7 +677,7 @@ private fun RecentWebsiteIconItem(
                 .clip(tileShape)
                 .background(appTheme.surfaceVariant)
                 .border(1.dp, appTheme.cardBorder, tileShape)
-                .clickable(onClick = onClick)
+                .bouncyClickable(pressedScale = 0.88f, onClick = onClick)
                 .padding(8.dp)
                 .testTag("recent_icon_${host.lowercase()}"),
             contentAlignment = Alignment.Center

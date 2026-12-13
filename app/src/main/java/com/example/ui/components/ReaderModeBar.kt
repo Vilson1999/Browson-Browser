@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.TextDecrease
 import androidx.compose.material.icons.filled.TextIncrease
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -110,7 +109,7 @@ fun ReaderModeBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = {
                             onUpdateSettings(settings.copy(fontSizePx = (settings.clampedFontSize - 2).coerceAtLeast(14)))
                         },
@@ -124,7 +123,7 @@ fun ReaderModeBar(
                         fontWeight = FontWeight.SemiBold,
                         color = appTheme.primary
                     )
-                    IconButton(
+                    BouncyIconButton(
                         onClick = {
                             onUpdateSettings(settings.copy(fontSizePx = (settings.clampedFontSize + 2).coerceAtMost(26)))
                         },
@@ -132,7 +131,7 @@ fun ReaderModeBar(
                     ) {
                         Icon(Icons.Filled.TextIncrease, contentDescription = "Increase font size", tint = appTheme.onSurface)
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = onCloseReader,
                         modifier = Modifier.size(36.dp).testTag("reader_close_btn")
                     ) {
@@ -152,18 +151,24 @@ fun ReaderModeBar(
                     "dark" to "Dark",
                     "amoled" to "AMOLED"
                 ).forEach { (id, label) ->
+                    val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
                     FilterChip(
                         selected = settings.theme == id,
-                        onClick = { onUpdateSettings(settings.copy(theme = id)) },
+                        onClick = chipBounce.wrap { onUpdateSettings(settings.copy(theme = id)) },
+                        interactionSource = chipBounce.interactionSource,
+                        modifier = Modifier.bouncyScale(chipBounce),
                         label = { Text(label, fontSize = 11.sp) }
                     )
                 }
+                val fontBounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
                 FilterChip(
                     selected = settings.fontFamily == "sans",
-                    onClick = {
+                    onClick = fontBounce.wrap {
                         val nextFont = if (settings.fontFamily == "serif") "sans" else "serif"
                         onUpdateSettings(settings.copy(fontFamily = nextFont))
                     },
+                    interactionSource = fontBounce.interactionSource,
+                    modifier = Modifier.bouncyScale(fontBounce),
                     label = {
                         Text(
                             text = if (settings.fontFamily == "serif") "Serif" else "Sans",

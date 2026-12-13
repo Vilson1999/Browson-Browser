@@ -13,10 +13,8 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,7 +86,7 @@ private fun ShortcutDialog(
             }
         },
         confirmButton = {
-            Button(
+            BouncyButton(
                 onClick = { onConfirm(name, url) },
                 enabled = name.isNotBlank() && url.isNotBlank(),
                 modifier = Modifier.testTag(saveTag),
@@ -98,7 +96,7 @@ private fun ShortcutDialog(
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+            BouncyOutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
                 Text(stringResource(R.string.dialog_cancel))
             }
         },

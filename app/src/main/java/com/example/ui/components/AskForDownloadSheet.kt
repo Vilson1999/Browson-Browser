@@ -46,18 +46,14 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -207,7 +203,7 @@ fun AskForDownloadSheet(
                                 )
                             },
                             trailingIcon = {
-                                IconButton(
+                                BouncyIconButton(
                                     onClick = {
                                         editedFileName = editedFileName.trim().ifBlank { request.fileName }
                                         isEditingName = false
@@ -236,11 +232,11 @@ fun AskForDownloadSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { isEditingName = true }
+                                .bouncyClickable(pressedScale = 0.97f) { isEditingName = true }
                                 .padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { isEditingName = true },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -385,7 +381,7 @@ fun AskForDownloadSheet(
                             )
                         }
                         Box {
-                            TextButton(
+                            BouncyTextButton(
                                 onClick = { showLocationMenu = true },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier
@@ -413,7 +409,7 @@ fun AskForDownloadSheet(
                             ) {
                                 DownloadFolderPreset.entries.forEach { preset ->
                                     val isSelected = !isCustomTreeSelected && selectedDirectoryType == preset.directoryType
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = {
                                             Text(
                                                 text = preset.label,
@@ -448,7 +444,7 @@ fun AskForDownloadSheet(
                                     )
                                 }
                                 HorizontalDivider()
-                                DropdownMenuItem(
+                                BouncyDropdownMenuItem(
                                     text = {
                                         Text(
                                             text = "Choose custom folder...",
@@ -529,7 +525,7 @@ fun AskForDownloadSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    BouncyButton(
                         onClick = onCancel,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -549,7 +545,7 @@ fun AskForDownloadSheet(
                         )
                     }
 
-                    Button(
+                    BouncyButton(
                         onClick = { onDownload(displayFileName) },
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(

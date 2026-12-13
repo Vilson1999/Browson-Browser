@@ -57,23 +57,18 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -99,9 +94,18 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.SquareIconButton
+import com.example.ui.components.bouncyClickable
+import com.example.ui.components.bouncyCombinedClickable
+import com.example.ui.components.bouncyScale
 import com.example.ui.components.extractDomain
+import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -169,7 +173,7 @@ fun BookmarkScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 when {
                                     isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
@@ -191,7 +195,7 @@ fun BookmarkScreen(
                                 modifier = Modifier.weight(1f).padding(end = 8.dp).testTag("bookmark_search_input"),
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
+                                        BouncyIconButton(onClick = { searchQuery = "" }) {
                                             Icon(Icons.Filled.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                                         }
                                     }
@@ -239,29 +243,29 @@ fun BookmarkScreen(
                             Box {
                                 SquareIconButton(Icons.Filled.MoreVert, "Bookmark Options", { showTopOverflowMenu = true }, testTag = "bookmark_top_overflow_menu")
                                 DropdownMenu(expanded = showTopOverflowMenu, onDismissRequest = { showTopOverflowMenu = false }) {
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.bookmark_create_folder)) },
                                         leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showCreateFolderDialog = true }
                                     )
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.add_bookmark)) },
                                         leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showAddDialog = true }
                                     )
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.bookmark_import)) },
                                         leadingIcon = { Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showImportDialog = true }
                                     )
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.bookmark_export)) },
                                         leadingIcon = { Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showExportDialog = true }
                                     )
                                     val selectedFolder = folders.firstOrNull { it.id == selectedFolderId }
                                     if (selectedFolder != null && !selectedFolder.isDefault) {
-                                        DropdownMenuItem(
+                                        BouncyDropdownMenuItem(
                                             text = { Text("Delete Folder '${selectedFolder.name}'", color = MaterialTheme.colorScheme.error) },
                                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                                             onClick = {
@@ -270,7 +274,7 @@ fun BookmarkScreen(
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
+                                    BouncyDropdownMenuItem(
                                         text = { Text("Clear Bookmarks", color = MaterialTheme.colorScheme.error) },
                                         leadingIcon = { Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showClearConfirmDialog = true }
@@ -295,9 +299,10 @@ fun BookmarkScreen(
                 folders.forEach { folder ->
                     val isSelected = folder.id == selectedFolderId
                     val count = if (folder.id == "folder-all") bookmarks.size else bookmarks.count { it.folderId == folder.id }
+                    val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.92f)
                     FilterChip(
                         selected = isSelected,
-                        onClick = { onSelectFolder(folder.id) },
+                        onClick = chipBounce.wrap { onSelectFolder(folder.id) },
                         label = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(folder.name, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
@@ -319,14 +324,16 @@ fun BookmarkScreen(
                             selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                             selectedLabelColor = MaterialTheme.colorScheme.primary
                         ),
-                        modifier = Modifier.testTag("folder_chip_${folder.id}")
+                        modifier = Modifier
+                            .bouncyScale(chipBounce)
+                            .testTag("folder_chip_${folder.id}")
                     )
                 }
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).clickable { showCreateFolderDialog = true }.testTag("create_folder_chip")
+                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).bouncyClickable { showCreateFolderDialog = true }.testTag("create_folder_chip")
                 ) {
                     Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Filled.CreateNewFolder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
@@ -349,7 +356,7 @@ fun BookmarkScreen(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .bouncyClickable {
                                 isSelectionMode = !isSelectionMode
                                 if (!isSelectionMode) selectedIds.clear()
                             }
@@ -375,12 +382,12 @@ fun BookmarkScreen(
                         Text(stringResource(R.string.bookmark_empty), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         Spacer(modifier = Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { showAddDialog = true }, shape = RoundedCornerShape(20.dp)) {
+                            BouncyButton(onClick = { showAddDialog = true }, shape = RoundedCornerShape(20.dp)) {
                                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Add Bookmark")
                             }
-                            Button(
+                            BouncyButton(
                                 onClick = { showImportDialog = true },
                                 shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
@@ -482,7 +489,7 @@ fun BookmarkScreen(
                 )
             },
             confirmButton = {
-                TextButton(
+                BouncyTextButton(
                     onClick = {
                         onDeleteBookmarks(if (deleteAllInView) null else selectedIds.toSet())
                         selectedIds.clear()
@@ -495,7 +502,7 @@ fun BookmarkScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirmDialog = false }) { Text(stringResource(R.string.dialog_cancel)) }
+                BouncyTextButton(onClick = { showClearConfirmDialog = false }) { Text(stringResource(R.string.dialog_cancel)) }
             }
         )
     }
@@ -549,7 +556,7 @@ private fun BookmarkRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = onItemClick, onLongClick = onLongClick)
+            .bouncyCombinedClickable(pressedScale = 0.96f, onClick = onItemClick, onLongClick = onLongClick)
             .testTag("bookmark_item_${item.id}"),
         color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
         shape = RoundedCornerShape(14.dp),
@@ -599,11 +606,11 @@ private fun BookmarkRowItem(
 
             if (!isSelectionMode) {
                 Box {
-                    IconButton(onClick = { showItemMenu = true }, modifier = Modifier.testTag("bookmark_row_menu_${item.id}")) {
+                    BouncyIconButton(onClick = { showItemMenu = true }, modifier = Modifier.testTag("bookmark_row_menu_${item.id}")) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Bookmark Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.bookmark_copy_link)) },
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                             onClick = {
@@ -613,11 +620,11 @@ private fun BookmarkRowItem(
                                 Toast.makeText(context, context.getString(R.string.history_link_copied), Toast.LENGTH_SHORT).show()
                             }
                         )
-                        DropdownMenuItem(text = { Text("Send") }, leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onSendClick() })
-                        DropdownMenuItem(text = { Text("Add to Home") }, leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onAddToSpeedDial() })
-                        DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onMoveClick() })
-                        DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onEditClick() })
-                        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onDeleteClick() })
+                        BouncyDropdownMenuItem(text = { Text("Send") }, leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onSendClick() })
+                        BouncyDropdownMenuItem(text = { Text("Add to Home") }, leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onAddToSpeedDial() })
+                        BouncyDropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onMoveClick() })
+                        BouncyDropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onEditClick() })
+                        BouncyDropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onDeleteClick() })
                     }
                 }
             }
@@ -673,7 +680,7 @@ private fun CreateFolderDialog(onDismiss: () -> Unit, onConfirm: (String, Long) 
                                 .clip(CircleShape)
                                 .background(Color(colorHex))
                                 .border(if (selectedColor == colorHex) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                .clickable { selectedColor = colorHex },
+                                .bouncyClickable(pressedScale = 0.86f) { selectedColor = colorHex },
                             contentAlignment = Alignment.Center
                         ) {
                             if (selectedColor == colorHex) Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -683,13 +690,13 @@ private fun CreateFolderDialog(onDismiss: () -> Unit, onConfirm: (String, Long) 
             }
         },
         confirmButton = {
-            Button(
+            BouncyButton(
                 onClick = { if (folderName.isNotBlank()) onConfirm(folderName, selectedColor) },
                 enabled = folderName.isNotBlank(),
                 modifier = Modifier.testTag("confirm_create_folder")
             ) { Text(stringResource(R.string.dialog_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
+        dismissButton = { BouncyTextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
     )
 }
 
@@ -717,7 +724,7 @@ private fun ImportBookmarksDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (onImportFromFile != null) {
-                    OutlinedButton(
+                    BouncyOutlinedButton(
                         onClick = { onImportFromFile(targetFolderId, targetFolderName) },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().testTag("bookmark_import_file_btn")
@@ -737,7 +744,7 @@ private fun ImportBookmarksDialog(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).bouncyClickable {
                         importText = """[{"title":"Jetpack Compose Docs","url":"https://developer.android.com/jetpack/compose","folder":"Work & Tools"},{"title":"Kotlin Language","url":"https://kotlinlang.org","folder":"Work & Tools"}]"""
                     }
                 ) {
@@ -750,13 +757,13 @@ private fun ImportBookmarksDialog(
             }
         },
         confirmButton = {
-            Button(
+            BouncyButton(
                 onClick = { if (importText.isNotBlank()) onImport(importText, targetFolderId, targetFolderName) },
                 enabled = importText.isNotBlank(),
                 modifier = Modifier.testTag("confirm_import_bookmarks")
             ) { Text(stringResource(R.string.bookmark_import)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
+        dismissButton = { BouncyTextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
     )
 }
 
@@ -783,8 +790,10 @@ private fun ExportBookmarksDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = exportFormat == "JSON", onClick = { exportFormat = "JSON" }, label = { Text("JSON Format") }, modifier = Modifier.weight(1f))
-                    FilterChip(selected = exportFormat == "HTML", onClick = { exportFormat = "HTML" }, label = { Text("HTML (Netscape)") }, modifier = Modifier.weight(1f))
+                    val jsonBounce = rememberBouncyClickAnimation(pressedScale = 0.92f)
+                    val htmlBounce = rememberBouncyClickAnimation(pressedScale = 0.92f)
+                    FilterChip(selected = exportFormat == "JSON", onClick = jsonBounce.wrap { exportFormat = "JSON" }, label = { Text("JSON Format") }, modifier = Modifier.weight(1f).bouncyScale(jsonBounce))
+                    FilterChip(selected = exportFormat == "HTML", onClick = htmlBounce.wrap { exportFormat = "HTML" }, label = { Text("HTML (Netscape)") }, modifier = Modifier.weight(1f).bouncyScale(htmlBounce))
                 }
                 OutlinedTextField(
                     value = exportedData,
@@ -793,7 +802,7 @@ private fun ExportBookmarksDialog(
                     modifier = Modifier.fillMaxWidth().height(150.dp).testTag("export_text_preview")
                 )
                 if (onExportToFile != null) {
-                    Button(
+                    BouncyButton(
                         onClick = { onExportToFile(exportFormat) },
                         modifier = Modifier.fillMaxWidth().testTag("bookmark_export_save_file_btn")
                     ) {
@@ -803,7 +812,7 @@ private fun ExportBookmarksDialog(
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    BouncyButton(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmarks", exportedData))
@@ -815,7 +824,7 @@ private fun ExportBookmarksDialog(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Copy")
                     }
-                    Button(
+                    BouncyButton(
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 putExtra(Intent.EXTRA_SUBJECT, "Browson Bookmarks Export")
@@ -837,7 +846,7 @@ private fun ExportBookmarksDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+        confirmButton = { BouncyTextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
@@ -857,13 +866,14 @@ private fun AddBookmarkWithFolderDialog(folders: List<BookmarkFolder>, initialFo
                 Text("Save in Folder:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     folders.forEach { f ->
-                        FilterChip(selected = f.id == selectedFolderId, onClick = { selectedFolderId = f.id }, label = { Text(f.name, fontSize = 11.sp) })
+                        val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.92f)
+                        FilterChip(selected = f.id == selectedFolderId, onClick = chipBounce.wrap { selectedFolderId = f.id }, label = { Text(f.name, fontSize = 11.sp) }, modifier = Modifier.bouncyScale(chipBounce))
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
+            BouncyButton(
                 onClick = {
                     if (title.isNotBlank() && url.isNotBlank()) {
                         val folderName = folders.firstOrNull { it.id == selectedFolderId }?.name ?: "Mobile Bookmarks"
@@ -874,7 +884,7 @@ private fun AddBookmarkWithFolderDialog(folders: List<BookmarkFolder>, initialFo
                 modifier = Modifier.testTag("confirm_add_bookmark_btn")
             ) { Text(stringResource(R.string.dialog_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
+        dismissButton = { BouncyTextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } }
     )
 }
 
@@ -888,7 +898,7 @@ private fun MoveBookmarkFolderDialog(bookmark: BookmarkItem, folders: List<Bookm
                 Text("Select destination folder:", fontSize = 13.sp)
                 folders.forEach { folder ->
                     Surface(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onMove(folder.id, folder.name) }.padding(vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).bouncyClickable { onMove(folder.id, folder.name) }.padding(vertical = 2.dp),
                         color = if (bookmark.folderId == folder.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -900,7 +910,7 @@ private fun MoveBookmarkFolderDialog(bookmark: BookmarkItem, folders: List<Bookm
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = { BouncyTextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 

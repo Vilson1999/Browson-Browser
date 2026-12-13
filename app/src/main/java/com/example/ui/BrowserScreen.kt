@@ -163,6 +163,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
+import com.example.blocker.BlockerResourceType
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.YouTubeAdBlocker
 import com.example.data.CustomSearchEngine
@@ -177,6 +178,13 @@ import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.AutofillLoginBar
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.BlockedPopupNotice
+import com.example.ui.components.BlockedPopupPill
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.ReaderModeBar
 import com.example.ui.components.ReaderModeJsBuilder
@@ -345,6 +353,7 @@ fun BrowserScreen(
     val effectiveAdBlockEnabled = activeSiteRule?.adBlockEnabled ?: adBlockEnabled
 
     val latestAdBlock by rememberUpdatedState(effectiveAdBlockEnabled)
+    val latestJavaScriptEnabled by rememberUpdatedState(effectiveJavaScriptEnabled)
     val latestPopupBlock by rememberUpdatedState(blockerState.popupBlockerEnabled)
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
@@ -424,6 +433,47 @@ fun BrowserScreen(
     var isPullRefreshing by remember { mutableStateOf(false) }
     var autofillSuggestions by remember(effectiveTabKey) { mutableStateOf<List<SavedLoginEntry>>(emptyList()) }
     var autofillBarDismissed by remember(effectiveTabKey) { mutableStateOf(false) }
+    var blockedPopupNotice by remember(effectiveTabKey) { mutableStateOf<BlockedPopupNotice?>(null) }
+    var blockedPopupNoticeSeq by remember { mutableStateOf(0L) }
+
+    fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String {
+        val raw = urlOrHost?.trim().orEmpty()
+        val extracted = if (raw.contains("://")) {
+            runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
+        } else {
+            raw
+        }
+        return extracted
+            .trim()
+            .removePrefix("www.")
+            .ifBlank { fallbackHost?.trim()?.removePrefix("www.").orEmpty() }
+            .ifBlank { "popup" }
+    }
+
+    fun showBlockedPopupNotice(
+        urlOrHost: String?,
+        targetUrl: String?,
+        openInNewTab: Boolean,
+        fallbackHost: String? = pageHostHolder.get()
+    ): Long {
+        val nextId = ++blockedPopupNoticeSeq
+        val displayDomain = resolvePopupDisplayDomain(targetUrl ?: urlOrHost, fallbackHost)
+        blockedPopupNotice = BlockedPopupNotice(
+            id = nextId,
+            domain = displayDomain,
+            targetUrl = targetUrl,
+            openInNewTab = openInNewTab
+        )
+        return nextId
+    }
+
+    LaunchedEffect(blockedPopupNotice?.id) {
+        val activeId = blockedPopupNotice?.id ?: return@LaunchedEffect
+        delay(9000L)
+        if (blockedPopupNotice?.id == activeId) {
+            blockedPopupNotice = null
+        }
+    }
 
     var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pendingPermissionPrompt by remember { mutableStateOf<PendingWebPermissionPrompt?>(null) }
@@ -664,6 +714,7 @@ fun BrowserScreen(
             onAdBlocked()
         } else {
             blockedSecurityTarget = null
+            blockedPopupNotice = null
             pageError = null
             progress = 0f
             isLoading = true
@@ -1061,7 +1112,7 @@ fun BrowserScreen(
                                 )
                             )
                             if (editedUrlText.isNotEmpty()) {
-                                IconButton(
+                                BouncyIconButton(
                                     onClick = {
                                         editedUrlText = ""
                                         onClearSuggestions()
@@ -1075,7 +1126,7 @@ fun BrowserScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(
+                                BouncyIconButton(
                                     onClick = { submitAddressInput(editedUrlText) },
                                     modifier = Modifier.size(40.dp).testTag("browser_address_go_btn")
                                 ) {
@@ -1109,7 +1160,7 @@ fun BrowserScreen(
                         }
 
                         if (!isEditingUrl) {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = {
                                     if (isLoading) {
                                         webViewInstance?.stopLoading()
@@ -1132,7 +1183,7 @@ fun BrowserScreen(
                         }
 
                     Box {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = { showMenu = true },
                             modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
                         ) {
@@ -1144,7 +1195,7 @@ fun BrowserScreen(
                             onDismissRequest = { showMenu = false },
                             modifier = Modifier.testTag("browser_options_dropdown")
                         ) {
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Share", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1153,7 +1204,7 @@ fun BrowserScreen(
                                 },
                                 modifier = Modifier.testTag("menu_option_share")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Add to Bookmark", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = "Bookmark", tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1163,7 +1214,7 @@ fun BrowserScreen(
                                 },
                                 modifier = Modifier.testTag("menu_option_add_bookmark")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Add to Speed Dial", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Speed Dial", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1173,19 +1224,19 @@ fun BrowserScreen(
                                 },
                                 modifier = Modifier.testTag("menu_option_add_speed_dial")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Find in Page", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = "Find", tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp)) },
                                 onClick = { showMenu = false; showFindInPage = true },
                                 modifier = Modifier.testTag("menu_option_find_in_page")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Page Zoom", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ZoomIn, contentDescription = "Webpage Zoom", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
                                 onClick = { showMenu = false; showZoomBar = !showZoomBar },
                                 modifier = Modifier.testTag("menu_option_zoom")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Save Page Offline", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.Download, contentDescription = "Save Page Offline", tint = Color(0xFF0D9488), modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1211,7 +1262,7 @@ fun BrowserScreen(
                                 },
                                 modifier = Modifier.testTag("menu_option_save_offline")
                             )
-                            DropdownMenuItem(
+                            BouncyDropdownMenuItem(
                                 text = { Text("Copy Link", fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
                                 onClick = {
@@ -1318,13 +1369,13 @@ fun BrowserScreen(
                             innerTextField()
                         }
                     )
-                    IconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(36.dp)) {
+                    BouncyIconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(36.dp)) {
                         Text("▲", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
-                    IconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(36.dp)) {
+                    BouncyIconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(36.dp)) {
                         Text("▼", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { showFindInPage = false; findQuery = ""; webViewInstance?.clearMatches() },
                         modifier = Modifier.size(36.dp)
                     ) {
@@ -1375,7 +1426,7 @@ fun BrowserScreen(
                             inactiveTickColor = barAccentColor.copy(alpha = 0.6f)
                         )
                     )
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { onWebZoomChange(100) },
                         modifier = Modifier.size(48.dp).testTag("browser_zoom_reset_btn")
                     ) {
@@ -1386,7 +1437,7 @@ fun BrowserScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = {
                             showZoomBar = false
                             onOpenZoomSettings()
@@ -1395,7 +1446,7 @@ fun BrowserScreen(
                     ) {
                         Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = barSecondaryContentColor, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { showZoomBar = false },
                         modifier = Modifier.size(48.dp).testTag("browser_zoom_close_btn")
                     ) {
@@ -1499,7 +1550,7 @@ fun BrowserScreen(
                         SystemWebViewEngine.installServiceWorkerBlocker()
                         SystemWebViewEngine.installYouTubeDocumentStartScript(this)
                         settings.setSupportMultipleWindows(shouldBlockPopups)
-                        settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
+                        settings.javaScriptCanOpenWindowsAutomatically = true
                         session.lastAppliedConfig = runtimeConfig to shouldBlockPopups
                         session.lastAppliedBgArgb = webViewBgArgb
                         if (session.lastDesktopMode == null) {
@@ -1790,17 +1841,18 @@ fun BrowserScreen(
                                 val host = reqUri.host?.lowercase()
 
                                 if (scheme == "http" || scheme == "https") {
+                                    val isMainFrame = request?.isForMainFrame ?: true
                                     val currentPageUrl = pageUrlHolder.get().orEmpty()
                                     val inYouTube = YouTubeAdBlocker.isYouTubeContext(
                                         pageUrl = currentPageUrl,
                                         requestUrl = reqUrl,
-                                        isMainFrame = request?.isForMainFrame == true
+                                        isMainFrame = isMainFrame
                                     )
                                     if (inYouTube) {
                                         if (YouTubeAdBlocker.shouldBlockNavigation(reqUrl, currentPageUrl)) {
                                             return true
                                         }
-                                        if (latestHttpsOnly && scheme == "http") {
+                                        if (isMainFrame && latestHttpsOnly && scheme == "http") {
                                             view?.loadUrl(reqUrl.replaceFirst("http://", "https://"))
                                             return true
                                         }
@@ -1808,7 +1860,37 @@ fun BrowserScreen(
                                     }
                                     val siteAdBlockOverride = SiteSettingsStore.getRule(currentPageUrl)?.adBlockEnabled
                                     val blockAdsHere = siteAdBlockOverride ?: latestAdBlock
-                                    ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)?.let { decision ->
+                                    if (!isMainFrame) {
+                                        if (blockAdsHere) {
+                                            if (ContentBlockerEngine.shouldBlockResource(
+                                                    requestUrl = reqUrl,
+                                                    pageUrl = currentPageUrl,
+                                                    resourceType = BlockerResourceType.SUBDOCUMENT
+                                                ) != null
+                                            ) {
+                                                onAdBlocked()
+                                                return true
+                                            }
+                                            if (WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
+                                                ContentBlockerEngine.recordFallbackAdBlocked(
+                                                    host = host.orEmpty(),
+                                                    pageHost = pageHostHolder.get().orEmpty(),
+                                                    rule = "WebViewAdBlocker"
+                                                )
+                                                onAdBlocked()
+                                                return true
+                                            }
+                                        }
+                                        return false
+                                    }
+                                    val popupOpenBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(reqUrl) ||
+                                        ContentBlockerEngine.isPopupHostTemporarilyAllowed(host.orEmpty())
+                                    val navDecision = if (popupOpenBypass) {
+                                        ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)
+                                    } else {
+                                        ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)
+                                    }
+                                    navDecision?.let { decision ->
                                         val isSecurityBlock = decision.category == BlockerCategory.MALWARE
                                         if (isSecurityBlock || blockAdsHere) {
                                             onAdBlocked()
@@ -1818,21 +1900,41 @@ fun BrowserScreen(
                                                     isLoading = false
                                                     hasPageCommitted = true
                                                 }
+                                            } else {
+                                                view?.post {
+                                                    showBlockedPopupNotice(
+                                                        urlOrHost = host ?: decision.matchedHost,
+                                                        targetUrl = reqUrl,
+                                                        openInNewTab = false,
+                                                        fallbackHost = pageHostHolder.get()
+                                                    )
+                                                }
                                             }
                                             return true
                                         }
                                     }
-                                    if (blockAdsHere && WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())) {
+                                    if (blockAdsHere && !popupOpenBypass &&
+                                        WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHostHolder.get())
+                                    ) {
                                         ContentBlockerEngine.recordFallbackAdBlocked(
                                             host = host.orEmpty(),
                                             pageHost = pageHostHolder.get().orEmpty(),
                                             rule = "WebViewAdBlocker"
                                         )
                                         onAdBlocked()
+                                        view?.post {
+                                            showBlockedPopupNotice(
+                                                urlOrHost = host,
+                                                targetUrl = reqUrl,
+                                                openInNewTab = false,
+                                                fallbackHost = pageHostHolder.get()
+                                            )
+                                        }
                                         return true
                                     }
                                     val isGetRequest = request?.method == null || request.method.equals("GET", ignoreCase = true)
-                                    val preserveAuthUrl = !isGetRequest || WebLoginScripts.isAuthFlowUrl(reqUrl)
+                                    val isHttpRedirect = request?.isRedirect == true
+                                    val preserveAuthUrl = !isGetRequest || isHttpRedirect || WebLoginScripts.isAuthFlowUrl(reqUrl)
                                     if (latestHttpsOnly && scheme == "http") {
                                         val httpsUrl = reqUrl.replaceFirst("http://", "https://")
                                         val upgraded = if (preserveAuthUrl) httpsUrl else ContentBlockerEngine.stripTrackingQueryParams(httpsUrl)
@@ -2667,19 +2769,110 @@ fun BrowserScreen(
                                 val currentPageUrl = pageUrlHolder.get().orEmpty()
                                 val currentPageHost = pageHostHolder.get().orEmpty()
                                 val inYouTubeWindow = YouTubeAdBlocker.isYouTubePage(currentPageUrl)
+                                val hit = runCatching { view?.hitTestResult }.getOrNull()
+                                val hitExtra = if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                                    hit.extra?.trim().orEmpty()
+                                } else {
+                                    ""
+                                }
                                 if (inYouTubeWindow) {
                                     if (!isUserGesture) return false
-                                } else if (latestShouldBlockPopups && !isUserGesture) {
+                                } else if (latestShouldBlockPopups && !isUserGesture &&
+                                    !ContentBlockerEngine.isPopupHostTemporarilyAllowed(currentPageHost)
+                                ) {
+                                    val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
+                                    val hasHttpHit = hitExtra.startsWith("http://", ignoreCase = true) ||
+                                        hitExtra.startsWith("https://", ignoreCase = true)
                                     ContentBlockerEngine.recordPopupBlocked(
-                                        host = currentPageHost.ifBlank { "popup-window" },
+                                        host = hitHost.orEmpty().ifBlank { currentPageHost.ifBlank { "popup-window" } },
                                         pageHost = currentPageHost,
                                         rule = "window.open-no-gesture"
                                     )
                                     onAdBlocked()
+                                    if (hasHttpHit) {
+                                        view?.post {
+                                            showBlockedPopupNotice(
+                                                urlOrHost = hitHost,
+                                                targetUrl = hitExtra,
+                                                openInNewTab = true,
+                                                fallbackHost = currentPageHost
+                                            )
+                                        }
+                                        return false
+                                    }
+                                    val peekTransport = resultMsg?.obj as? WebView.WebViewTransport
+                                    if (peekTransport != null) {
+                                        val noticeId = showBlockedPopupNotice(
+                                            urlOrHost = currentPageHost,
+                                            targetUrl = null,
+                                            openInNewTab = true,
+                                            fallbackHost = currentPageHost
+                                        )
+                                        val peekView = WebView(ctx).apply {
+                                            settings.javaScriptEnabled = false
+                                            settings.domStorageEnabled = false
+                                            webViewClient = object : WebViewClient() {
+                                                var captured = false
+                                                private fun destroyPeek() {
+                                                    post {
+                                                        runCatching {
+                                                            stopLoading()
+                                                            destroy()
+                                                        }
+                                                    }
+                                                }
+
+                                                private fun captureUrl(candidate: String?): Boolean {
+                                                    if (captured) return true
+                                                    val clean = candidate?.trim().orEmpty()
+                                                    if (clean.startsWith("http://", ignoreCase = true) ||
+                                                        clean.startsWith("https://", ignoreCase = true)
+                                                    ) {
+                                                        captured = true
+                                                        val resolvedHost = resolvePopupDisplayDomain(clean, currentPageHost)
+                                                        post {
+                                                            if (blockedPopupNotice?.id == noticeId) {
+                                                                blockedPopupNotice = blockedPopupNotice?.copy(
+                                                                    domain = resolvedHost,
+                                                                    targetUrl = clean
+                                                                )
+                                                            }
+                                                        }
+                                                        destroyPeek()
+                                                        return true
+                                                    }
+                                                    return false
+                                                }
+
+                                                override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                                    return captureUrl(req?.url?.toString())
+                                                }
+
+                                                override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                                    captureUrl(url)
+                                                }
+                                            }
+                                            postDelayed({
+                                                runCatching {
+                                                    stopLoading()
+                                                    destroy()
+                                                }
+                                            }, 1200L)
+                                        }
+                                        peekTransport.webView = peekView
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
+                                    view?.post {
+                                        showBlockedPopupNotice(
+                                            urlOrHost = currentPageHost,
+                                            targetUrl = null,
+                                            openInNewTab = true,
+                                            fallbackHost = currentPageHost
+                                        )
+                                    }
                                     return false
                                 }
-                                val hit = runCatching { view?.hitTestResult }.getOrNull()
-                                val hitExtra = hit?.extra?.trim().orEmpty()
                                 if (hitExtra.startsWith("http://", ignoreCase = true) ||
                                     hitExtra.startsWith("https://", ignoreCase = true)
                                 ) {
@@ -2691,8 +2884,14 @@ fun BrowserScreen(
                                         return false
                                     }
                                     val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
-                                    val navDecision = ContentBlockerEngine.shouldBlockNavigation(hitExtra, currentPageUrl)
-                                    val isFallbackAd = latestAdBlock &&
+                                    val hitBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(hitExtra) ||
+                                        ContentBlockerEngine.isPopupHostTemporarilyAllowed(hitHost.orEmpty())
+                                    val navDecision = if (hitBypass) {
+                                        ContentBlockerEngine.shouldBlockMainFrameSecurity(hitExtra)
+                                    } else {
+                                        ContentBlockerEngine.shouldBlockNavigation(hitExtra, currentPageUrl)
+                                    }
+                                    val isFallbackAd = !hitBypass && latestAdBlock &&
                                         WebViewAdBlocker.isBlockedRequest(hitExtra, hitHost, currentPageHost)
                                     if (navDecision != null || isFallbackAd) {
                                         ContentBlockerEngine.recordPopupBlocked(
@@ -2701,6 +2900,16 @@ fun BrowserScreen(
                                             rule = navDecision?.matchedRule ?: "popup-target-blank"
                                         )
                                         onAdBlocked()
+                                        if (navDecision?.category != BlockerCategory.MALWARE) {
+                                            view?.post {
+                                                showBlockedPopupNotice(
+                                                    urlOrHost = hitHost,
+                                                    targetUrl = hitExtra,
+                                                    openInNewTab = true,
+                                                    fallbackHost = currentPageHost
+                                                )
+                                            }
+                                        }
                                         return false
                                     }
                                     val cleaned = ContentBlockerEngine.stripTrackingQueryParams(hitExtra)
@@ -2709,24 +2918,50 @@ fun BrowserScreen(
                                 }
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 val inspectorView = WebView(ctx).apply {
-                                    settings.javaScriptEnabled = false
+                                    settings.javaScriptEnabled = latestJavaScriptEnabled
+                                    settings.domStorageEnabled = true
+                                    view?.settings?.userAgentString?.takeIf { it.isNotBlank() }?.let {
+                                        settings.userAgentString = it
+                                    }
                                     webViewClient = object : WebViewClient() {
                                         var handled = false
+                                        private fun destroyInspector() {
+                                            post {
+                                                runCatching {
+                                                    stopLoading()
+                                                    destroy()
+                                                }
+                                            }
+                                        }
+
                                         private fun inspectAndRoute(targetUrl: String?): Boolean {
                                             if (handled) return true
-                                            handled = true
                                             val cleanTarget = targetUrl?.trim().orEmpty()
-                                            if (cleanTarget.startsWith("http://", ignoreCase = true) ||
-                                                cleanTarget.startsWith("https://", ignoreCase = true)
+                                            val lowerTarget = cleanTarget.lowercase()
+                                            if (cleanTarget.isEmpty() ||
+                                                lowerTarget.startsWith("about:") ||
+                                                lowerTarget.startsWith("javascript:") ||
+                                                lowerTarget.startsWith("data:")
                                             ) {
+                                                // Keep inspector alive for window.open("", "_blank") + JS location redirects
+                                                return false
+                                            }
+                                            if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
+                                                handled = true
                                                 if (inYouTubeWindow) {
                                                     if (!YouTubeAdBlocker.shouldBlockNavigation(cleanTarget, currentPageUrl)) {
                                                         latestOnOpenUrlInNewTab(cleanTarget, isIncognitoMode)
                                                     }
                                                 } else {
                                                     val targetHost = runCatching { Uri.parse(cleanTarget).host?.lowercase() }.getOrNull()
-                                                    val decision = ContentBlockerEngine.shouldBlockNavigation(cleanTarget, currentPageUrl)
-                                                    val isFallbackBlocked = latestAdBlock &&
+                                                    val targetBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(cleanTarget) ||
+                                                        ContentBlockerEngine.isPopupHostTemporarilyAllowed(targetHost.orEmpty())
+                                                    val decision = if (targetBypass) {
+                                                        ContentBlockerEngine.shouldBlockMainFrameSecurity(cleanTarget)
+                                                    } else {
+                                                        ContentBlockerEngine.shouldBlockNavigation(cleanTarget, currentPageUrl)
+                                                    }
+                                                    val isFallbackBlocked = !targetBypass && latestAdBlock &&
                                                         WebViewAdBlocker.isBlockedRequest(cleanTarget, targetHost, currentPageHost)
                                                     if (decision != null || isFallbackBlocked) {
                                                         ContentBlockerEngine.recordPopupBlocked(
@@ -2735,22 +2970,46 @@ fun BrowserScreen(
                                                             rule = decision?.matchedRule ?: "popup-window"
                                                         )
                                                         onAdBlocked()
+                                                        if (decision?.category != BlockerCategory.MALWARE) {
+                                                            post {
+                                                                showBlockedPopupNotice(
+                                                                    urlOrHost = targetHost,
+                                                                    targetUrl = cleanTarget,
+                                                                    openInNewTab = true,
+                                                                    fallbackHost = currentPageHost
+                                                                )
+                                                            }
+                                                        }
                                                     } else {
                                                         val cleaned = ContentBlockerEngine.stripTrackingQueryParams(cleanTarget)
                                                         latestOnOpenUrlInNewTab(cleaned, isIncognitoMode)
                                                     }
                                                 }
+                                                destroyInspector()
+                                                return true
                                             }
-                                            post {
+                                            if (lowerTarget.startsWith("intent://")) {
+                                                handled = true
                                                 runCatching {
-                                                    stopLoading()
-                                                    destroy()
+                                                    val intent = Intent.parseUri(cleanTarget, Intent.URI_INTENT_SCHEME)
+                                                    val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                                    if (!fallbackUrl.isNullOrBlank() &&
+                                                        (fallbackUrl.startsWith("http://", ignoreCase = true) ||
+                                                            fallbackUrl.startsWith("https://", ignoreCase = true))
+                                                    ) {
+                                                        latestOnOpenUrlInNewTab(fallbackUrl, isIncognitoMode)
+                                                    }
                                                 }
+                                                destroyInspector()
+                                                return true
                                             }
-                                            return true
+                                            return false
                                         }
 
                                         override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                            if (req?.method.equals("POST", ignoreCase = true)) {
+                                                return false
+                                            }
                                             return inspectAndRoute(req?.url?.toString())
                                         }
 
@@ -2765,7 +3024,7 @@ fun BrowserScreen(
                                             stopLoading()
                                             destroy()
                                         }
-                                    }, 2000L)
+                                    }, 6000L)
                                 }
                                 transport.webView = inspectorView
                                 resultMsg.sendToTarget()
@@ -2838,7 +3097,7 @@ fun BrowserScreen(
                             session.lastAppliedConfig = desiredConfigKey
                             SystemWebViewEngine.applySettings(webView, runtimeConfig)
                             webView.settings.setSupportMultipleWindows(shouldBlockPopups)
-                            webView.settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
+                            webView.settings.javaScriptCanOpenWindowsAutomatically = true
                         }
                     }
                 }
@@ -2930,7 +3189,7 @@ fun BrowserScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
-                        Button(
+                        BouncyButton(
                             onClick = {
                                 blockedSecurityTarget = null
                                 val wv = webViewInstance
@@ -2952,7 +3211,7 @@ fun BrowserScreen(
                             Text("Go Back to Safety", fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
+                        BouncyOutlinedButton(
                             onClick = {
                                 ContentBlockerEngine.allowUnsafeHostForSession(unsafeUrl)
                                 blockedSecurityTarget = null
@@ -2982,7 +3241,7 @@ fun BrowserScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(errMsg, fontSize = 12.sp, color = appTheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = {
+                        BouncyButton(onClick = {
                             pageError = null
                             hasPageCommitted = false
                             isLoading = true
@@ -3068,6 +3327,53 @@ fun BrowserScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .zIndex(6f)
+                )
+            }
+
+            val hasAutofillBar = !isIncognitoMode &&
+                !autofillBarDismissed &&
+                autofillSuggestions.isNotEmpty() &&
+                !effectiveFullscreen &&
+                pageError == null &&
+                blockedSecurityTarget == null
+            val hasReaderBar = readerModeActive &&
+                !effectiveFullscreen &&
+                pageError == null &&
+                blockedSecurityTarget == null
+            val popupPillBottomPadding = when {
+                hasAutofillBar && hasReaderBar -> 144.dp
+                hasReaderBar -> 86.dp
+                hasAutofillBar -> 68.dp
+                else -> 4.dp
+            }
+            if (!effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
+                BlockedPopupPill(
+                    notice = blockedPopupNotice,
+                    onOpen = { notice ->
+                        blockedPopupNotice = null
+                        val target = notice.targetUrl?.trim().orEmpty()
+                        if (target.isNotEmpty()) {
+                            ContentBlockerEngine.allowPopupNavigationOnce(target)
+                            ContentBlockerEngine.allowPopupHostTemporarily(notice.domain)
+                            if (notice.openInNewTab) {
+                                latestOnOpenUrlInNewTab(target, isIncognitoMode)
+                            } else {
+                                webViewInstance?.loadUrl(target)
+                            }
+                        } else {
+                            ContentBlockerEngine.allowPopupHostTemporarily(notice.domain)
+                            Toast.makeText(
+                                context,
+                                "Popups allowed briefly for ${notice.domain}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onDismiss = { blockedPopupNotice = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = popupPillBottomPadding)
+                        .zIndex(8f)
                 )
             }
 
@@ -3276,7 +3582,7 @@ fun BrowserScreen(
                 Text("This link wants to leave Browson and open $appName.")
             },
             confirmButton = {
-                TextButton(
+                BouncyTextButton(
                     modifier = Modifier.testTag("external_app_confirm_open"),
                     onClick = {
                         pendingExternalAppPrompt = null
@@ -3289,7 +3595,7 @@ fun BrowserScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                BouncyTextButton(
                     modifier = Modifier.testTag("external_app_confirm_cancel"),
                     onClick = { pendingExternalAppPrompt = null }
                 ) {

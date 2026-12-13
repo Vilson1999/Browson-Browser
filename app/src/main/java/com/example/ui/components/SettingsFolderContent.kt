@@ -184,7 +184,7 @@ fun LazyListScope.settingsRootItems(
             subtitle = "Encrypted DoH & custom DNS",
             icon = Icons.Filled.Dns,
             iconTint = Color(0xFF0284C7),
-            trailingValue = activeDnsLabel,
+            trailingValue = if (uiState.dnsEnabled) activeDnsLabel else "Off",
             onClick = { onOpenSubPage(SettingsMenuPage.DNS) },
             testTag = "settings_menu_dns"
         )

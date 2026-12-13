@@ -29,21 +29,17 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,7 +170,7 @@ fun LazyListScope.dnsSettingsItems(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = dnsEnabled) {
+                                .bouncyClickable(enabled = dnsEnabled, pressedScale = 0.96f) {
                                     onSelectProvider(provider)
                                     Toast.makeText(context, "DNS set to ${provider.label}", Toast.LENGTH_SHORT).show()
                                 }
@@ -275,7 +271,7 @@ fun LazyListScope.dnsSettingsItems(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Button(
+                    BouncyButton(
                         onClick = {
                             editingServer = null
                             customNameInput = ""
@@ -330,7 +326,7 @@ fun LazyListScope.dnsSettingsItems(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = dnsEnabled) {
+                                    .bouncyClickable(enabled = dnsEnabled, pressedScale = 0.96f) {
                                         onSelectCustomDns(server.id)
                                         customCheckStates[server.id] = CustomDnsCheckState.CHECKING
                                         coroutineScope.launch {
@@ -410,7 +406,7 @@ fun LazyListScope.dnsSettingsItems(
                                     }
 
                                     Box {
-                                        IconButton(
+                                        BouncyIconButton(
                                             onClick = { showRowMenu = true },
                                             enabled = dnsEnabled,
                                             modifier = Modifier.testTag("dns_custom_menu_${server.id}")
@@ -426,7 +422,7 @@ fun LazyListScope.dnsSettingsItems(
                                             expanded = showRowMenu,
                                             onDismissRequest = { showRowMenu = false }
                                         ) {
-                                            DropdownMenuItem(
+                                            BouncyDropdownMenuItem(
                                                 text = { Text("Edit") },
                                                 leadingIcon = {
                                                     Icon(
@@ -445,7 +441,7 @@ fun LazyListScope.dnsSettingsItems(
                                                     showAddCustomDialog = true
                                                 }
                                             )
-                                            DropdownMenuItem(
+                                            BouncyDropdownMenuItem(
                                                 text = { Text("Delete", color = Color(0xFFDC2626)) },
                                                 leadingIcon = {
                                                     Icon(
@@ -522,7 +518,7 @@ fun LazyListScope.dnsSettingsItems(
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    BouncyTextButton(
                         onClick = {
                             val target = editingServer
                             val result = if (target != null) {
@@ -551,7 +547,7 @@ fun LazyListScope.dnsSettingsItems(
                     }
                 },
                 dismissButton = {
-                    TextButton(
+                    BouncyTextButton(
                         onClick = {
                             showAddCustomDialog = false
                             editingServer = null

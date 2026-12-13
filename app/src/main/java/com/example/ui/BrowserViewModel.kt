@@ -2677,6 +2677,7 @@ class BrowserViewModel(
                 javaScriptEnabled = true,
                 blockThirdPartyCookies = false,
                 adBlockEnabled = true,
+                dnsEnabled = true,
                 dnsProvider = DnsProvider.CLOUDFLARE,
                 activeCustomDnsId = null,
                 safeBrowsingEnabled = true,
@@ -2720,6 +2721,7 @@ class BrowserViewModel(
         SiteSettingsStore.setLockIncognitoEnabled(false)
         SiteSettingsStore.setLockSavedLoginsEnabled(false)
         SiteSettingsStore.setReaderAppearance(ReaderAppearanceSettings())
+        CustomDnsStore.saveDnsEnabled(true)
         persistSettings()
     }
 

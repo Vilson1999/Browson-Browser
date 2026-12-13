@@ -50,10 +50,10 @@
     <string name="settings_animation_scale_desc">Control browser animation speed (Default: 1x, Off disables all animations)</string>
     <string name="settings_animation_type">Animation Type</string>
     <string name="settings_animation_type_desc">Choose Lite Mode for low-end devices or Normal Mode for smooth bouncy animations</string>
-    <string name="settings_tool_menu">Toolbar</string>
+    <string name="settings_tool_menu">Tool Menu</string>
     <string name="settings_tool_menu_desc">Customize 3x3 menu items &amp; quick pills</string>
-    <string name="settings_toolbar">Tool Menu</string>
-    <string name="settings_toolbar_desc">Tool menu position, address bar &amp; controls</string>
+    <string name="settings_toolbar">Toolbar</string>
+    <string name="settings_toolbar_desc">Toolbar position, address bar &amp; controls</string>
     <string name="settings_download_manager">Download Manager</string>
     <string name="settings_download_manager_desc">Storage location &amp; Wi-Fi download preferences</string>
     <string name="settings_security">Security</string>
@@ -164,4 +164,7 @@
     <string name="settings_folder_files">Downloads &amp; Bookmarks</string>
     <string name="settings_folder_files_desc">Download folder, Wi-Fi rules &amp; saved bookmarks</string>
     <string name="settings_folder_about_desc">Developer info, JSON backup &amp; reset defaults</string>
+    <string name="popup_blocked_label">Popup blocked</string>
+    <string name="popup_blocked_open">Open</string>
+    <string name="popup_blocked_dismiss">Dismiss popup notice</string>
 </resources>

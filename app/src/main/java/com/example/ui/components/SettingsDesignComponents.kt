@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -83,11 +84,17 @@ fun SettingsMenuCard(
     val appTheme = LocalAppTheme.current
     val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
     val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.96f)
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .bouncyScale(bounce)
             .clip(cardShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap(onClick)
+            )
             .testTag(testTag),
         shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
@@ -217,12 +224,18 @@ fun SettingsIconToggleRow(
 ) {
     val appTheme = LocalAppTheme.current
     val rowRadius = if (appTheme.isMaterialDesignUi) 16.dp else 10.dp
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.97f)
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .bouncyScale(bounce)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(rowRadius))
-            .clickable { onCheckedChange(!checked) }
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = LocalIndication.current,
+                onClick = bounce.wrap { onCheckedChange(!checked) }
+            )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

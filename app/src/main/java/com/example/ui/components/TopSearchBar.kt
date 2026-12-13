@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -190,7 +189,7 @@ fun TopSearchBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = {
                                 validationError = null
                                 onQueryChange("")
@@ -212,7 +211,7 @@ fun TopSearchBar(
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(appTheme.primary)
-                                .clickable { submitInput() }
+                                .bouncyClickable(pressedScale = 0.85f) { submitInput() }
                                 .testTag(goButtonTestTag),
                             contentAlignment = Alignment.Center
                         ) {

@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -137,7 +136,7 @@ fun TopAddressBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { onQueryChange("") },
                         modifier = Modifier
                             .size(48.dp)
@@ -156,7 +155,7 @@ fun TopAddressBar(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(appTheme.primary)
-                            .clickable {
+                            .bouncyClickable(pressedScale = 0.85f) {
                                 keyboardController?.hide()
                                 onSubmit(query)
                             }
@@ -177,7 +176,7 @@ fun TopAddressBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (onVoiceSearchClick != null) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = onVoiceSearchClick,
                             modifier = Modifier
                                 .size(48.dp)
@@ -192,7 +191,7 @@ fun TopAddressBar(
                         }
                     }
                     if (onQrScanClick != null) {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = onQrScanClick,
                             modifier = Modifier
                                 .size(48.dp)

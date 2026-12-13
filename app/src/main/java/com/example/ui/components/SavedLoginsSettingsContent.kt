@@ -33,20 +33,16 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,7 +140,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                 color = primaryTextColor
             )
             if (savedLogins.isNotEmpty()) {
-                Button(
+                BouncyButton(
                     onClick = {
                         if (onRequireAuth != null) onRequireAuth(onClearAllLogins) else onClearAllLogins()
                     },
@@ -245,7 +241,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                         fontSize = 12.sp,
                         color = secondaryTextColor
                     )
-                    Button(
+                    BouncyButton(
                         onClick = onClearNeverSaveDomains,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentTint.copy(alpha = 0.14f),
@@ -310,7 +306,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (onExportEncryptedLogins != null) {
-                            Button(
+                            BouncyButton(
                                 onClick = {
                                     if (onRequireAuth != null) onRequireAuth(onExportEncryptedLogins)
                                     else onExportEncryptedLogins()
@@ -329,7 +325,7 @@ fun LazyListScope.savedLoginsSettingsItems(
                             }
                         }
                         if (onImportEncryptedLogins != null) {
-                            OutlinedButton(
+                            BouncyOutlinedButton(
                                 onClick = onImportEncryptedLogins,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
@@ -362,7 +358,7 @@ private fun LoginToggleItemRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onCheckedChange(!checked) }
+            .bouncyClickable(pressedScale = 0.96f) { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -441,7 +437,7 @@ private fun SavedLoginCardItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
+                BouncyIconButton(
                     onClick = {
                         if (onRequireAuth != null) onRequireAuth(onDelete) else onDelete()
                     },
@@ -477,7 +473,7 @@ private fun SavedLoginCardItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                IconButton(
+                BouncyIconButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(entry.username))
                         Toast.makeText(context, "Username copied", Toast.LENGTH_SHORT).show()
@@ -516,7 +512,7 @@ private fun SavedLoginCardItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                IconButton(
+                BouncyIconButton(
                     onClick = {
                         if (showPassword) {
                             showPassword = false
@@ -537,7 +533,7 @@ private fun SavedLoginCardItem(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(
+                BouncyIconButton(
                     onClick = {
                         val copyAction = {
                             clipboard.setText(AnnotatedString(entry.password))
