@@ -955,6 +955,7 @@ class MainActivity : FragmentActivity() {
                                     onToggleRunningTabLimit = { viewModel.setRunningTabLimitEnabled(it) },
                                     runningTabLimitCount = uiState.runningTabLimitCount,
                                     onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
+                                    tabGroupingEnabled = uiState.tabGroupingEnabled,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
@@ -1332,6 +1333,10 @@ class MainActivity : FragmentActivity() {
                             onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
                             onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
                             onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
+                            onToggleSmartTabControl = { viewModel.setSmartTabControlEnabled(it) },
+                            onToggleRunningTabLimit = { viewModel.setRunningTabLimitEnabled(it) },
+                            onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
+                            onToggleTabGrouping = { viewModel.setTabGroupingEnabled(it) },
                             onExportEncryptedLoginsWithPassphrase = { passphrase ->
                                 pendingEncryptedLoginExportPassphrase = passphrase
                                 val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"

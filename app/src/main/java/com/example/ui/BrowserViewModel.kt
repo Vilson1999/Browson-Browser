@@ -201,6 +201,7 @@ data class BrowserUiState(
     val smartTabControlEnabled: Boolean = true,
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
+    val tabGroupingEnabled: Boolean = true,
     val recentTabOrder: List<String> = listOf("tab-1"),
     val frozenTabIds: Set<String> = emptySet(),
     val smartCacheEnabled: Boolean = true,
@@ -411,7 +412,7 @@ class BrowserViewModel(
     }
 
     private fun persistSettings() {
-        BrowserPreferencesStore.saveSettings(_uiState.value)
+        BrowserPreferencesStore.saveSettings(_uiState.value, sync = true)
     }
 
     private fun persistNormalTabs() {
@@ -3688,6 +3689,11 @@ class BrowserViewModel(
         _uiState.update { state ->
             recomputeTabPolicy(state.copy(runningTabLimitCount = clamped))
         }
+        persistSettings()
+    }
+
+    fun setTabGroupingEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(tabGroupingEnabled = enabled) }
         persistSettings()
     }
 

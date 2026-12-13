@@ -225,8 +225,8 @@ object AppUpgradeManager {
 
         val activeIds = if (pruneDisallowed) {
             val filtered = rawActiveIds.filter { it in allowedSet }
-            val resolvedActive = if (enforceToolbarSize && filtered.size !in 4..6) {
-                (filtered + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in filtered }).take(5)
+            val resolvedActive = if (enforceToolbarSize && filtered.isEmpty()) {
+                BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS
             } else {
                 filtered
             }

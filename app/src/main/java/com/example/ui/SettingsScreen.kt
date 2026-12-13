@@ -102,6 +102,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
@@ -211,6 +212,8 @@ enum class SettingsMenuPage(val titleResId: Int) {
     APPEARANCE(R.string.settings_appearance),
     TOOL_MENU(R.string.settings_tool_menu),
     TOOLBAR(R.string.settings_toolbar),
+    TABS(R.string.settings_tabs),
+    SMART_FEATURES(R.string.settings_smart_features),
     DOWNLOAD_MANAGER(R.string.settings_download_manager),
     ADS_BLOCKER(R.string.settings_ads_blocker),
     DNS(R.string.settings_dns),
@@ -318,7 +321,11 @@ fun SettingsScreen(
     onToggleSmartCache: (Boolean) -> Unit = {},
     onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit = {},
     onCleanUnnecessaryCacheNow: () -> Unit = {},
-    onRefreshSmartCacheStats: () -> Unit = {}
+    onRefreshSmartCacheStats: () -> Unit = {},
+    onToggleSmartTabControl: (Boolean) -> Unit = {},
+    onToggleRunningTabLimit: (Boolean) -> Unit = {},
+    onRunningTabLimitCountChange: (Int) -> Unit = {},
+    onToggleTabGrouping: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -1087,6 +1094,136 @@ fun SettingsScreen(
                             }
                         }
 
+                        SettingsMenuPage.TABS -> {
+                            item {
+                                var showRunningTabsDropdown by remember { mutableStateOf(false) }
+                                val selectedLimit = uiState.runningTabLimitCount.coerceIn(1, 10)
+
+                                SettingsOptionCard(
+                                    title = stringResource(R.string.settings_tabs),
+                                    icon = Icons.Filled.Tab,
+                                    iconTint = Color(0xFF6366F1)
+                                ) {
+                                    SettingsIconToggleRow(
+                                        title = "Smart tab control",
+                                        checked = uiState.smartTabControlEnabled,
+                                        onCheckedChange = onToggleSmartTabControl,
+                                        icon = Icons.Filled.AutoAwesome,
+                                        iconTint = Color(0xFF10B981),
+                                        modifier = Modifier.testTag("toggle_smart_tab_control")
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    SettingsIconToggleRow(
+                                        title = "Background running tabs",
+                                        checked = uiState.runningTabLimitEnabled,
+                                        onCheckedChange = onToggleRunningTabLimit,
+                                        icon = Icons.Filled.Bolt,
+                                        iconTint = Color(0xFFF59E0B),
+                                        modifier = Modifier.testTag("toggle_running_tab_limit")
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .padding(start = 46.dp, top = 2.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Custom running tab limit",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (uiState.runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Max tabs kept active in background",
+                                                fontSize = 11.sp,
+                                                color = appTheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Box {
+                                            BouncyOutlinedButton(
+                                                onClick = { showRunningTabsDropdown = true },
+                                                enabled = uiState.runningTabLimitEnabled,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("settings_running_tab_limit_btn")
+                                            ) {
+                                                Text(
+                                                    text = selectedLimit.toString(),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (uiState.runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                                    contentDescription = "Select background running tabs limit",
+                                                    tint = if (uiState.runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showRunningTabsDropdown,
+                                                onDismissRequest = { showRunningTabsDropdown = false }
+                                            ) {
+                                                (1..10).forEach { count ->
+                                                    val isSelected = selectedLimit == count
+                                                    BouncyDropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = "$count ${if (count == 1) "tab" else "tabs"}",
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                                color = if (isSelected) appTheme.primary else appTheme.onSurface
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showRunningTabsDropdown = false
+                                                            onRunningTabLimitCountChange(count)
+                                                        },
+                                                        trailingIcon = if (isSelected) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Check,
+                                                                    contentDescription = null,
+                                                                    tint = appTheme.primary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        } else null
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    HorizontalDivider(color = appTheme.cardBorder)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    SettingsIconToggleRow(
+                                        title = "Group tabs",
+                                        checked = uiState.tabGroupingEnabled,
+                                        onCheckedChange = onToggleTabGrouping,
+                                        icon = Icons.Filled.FolderOpen,
+                                        iconTint = Color(0xFF0284C7),
+                                        modifier = Modifier.testTag("toggle_tab_grouping")
+                                    )
+                                    Text(
+                                        text = "When off, dragging tabs only moves and repositions them without creating groups.",
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 46.dp, bottom = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         SettingsMenuPage.DOWNLOAD_MANAGER -> {
                             item {
                                 val resolvedLocationDisplay by produceState(
@@ -1700,6 +1837,9 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+
+                        SettingsMenuPage.SMART_FEATURES -> {
                             item {
                                 LaunchedEffect(targetPage) {
                                     onRefreshSmartCacheStats()

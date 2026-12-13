@@ -75,6 +75,7 @@ object BrowserPreferencesStore {
     private const val KEY_SMART_TAB_CONTROL_ENABLED = "smart_tab_control_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_ENABLED = "running_tab_limit_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_COUNT = "running_tab_limit_count"
+    private const val KEY_TAB_GROUPING_ENABLED = "tab_grouping_enabled"
     private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
     private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
 
@@ -116,12 +117,8 @@ object BrowserPreferencesStore {
 
         val allowedMenuIds = BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS
         val rawLoadedActiveMenu = loadStringList(p, KEY_ACTIVE_TOOL_MENU_IDS)
-        val legacyDefaultMenuSet = setOf(
-            "history", "downloads", "bookmarks", "desktop", "find", "translate", "reader", "zoom"
-        )
         val activeToolMenu = when {
             rawLoadedActiveMenu == null -> current.activeToolMenuIds
-            rawLoadedActiveMenu.toSet() == legacyDefaultMenuSet -> BrowserToolCatalog.DEFAULT_ACTIVE_IDS
             else -> rawLoadedActiveMenu.filter { it in allowedMenuIds }
         }
         val loadedAvailableMenu = (loadStringList(p, KEY_AVAILABLE_TOOL_MENU_IDS) ?: current.availableToolMenuIds)
@@ -282,6 +279,11 @@ object BrowserPreferencesStore {
                 KEY_RUNNING_TAB_LIMIT_COUNT,
                 current.runningTabLimitCount
             ).coerceIn(1, 20),
+            tabGroupingEnabled = safeBoolean(
+                p,
+                KEY_TAB_GROUPING_ENABLED,
+                current.tabGroupingEnabled
+            ),
             smartCacheEnabled = safeBoolean(
                 p,
                 KEY_SMART_CACHE_ENABLED,
@@ -336,7 +338,7 @@ object BrowserPreferencesStore {
             else -> runCatching { p.getString(key, fallback) }.getOrDefault(fallback)
         }
 
-    fun saveSettings(state: BrowserUiState, sync: Boolean = false) {
+    fun saveSettings(state: BrowserUiState, sync: Boolean = true) {
         val p = prefs ?: return
         p.edit().apply {
             putString(KEY_THEME_MODE, state.themeMode.name)
@@ -396,6 +398,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SMART_TAB_CONTROL_ENABLED, state.smartTabControlEnabled)
             putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, state.runningTabLimitEnabled)
             putInt(KEY_RUNNING_TAB_LIMIT_COUNT, state.runningTabLimitCount.coerceIn(1, 20))
+            putBoolean(KEY_TAB_GROUPING_ENABLED, state.tabGroupingEnabled)
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
             if (sync) commit() else apply()

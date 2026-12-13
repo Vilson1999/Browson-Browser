@@ -54,6 +54,10 @@
     <string name="settings_tool_menu_desc">Customize 3x3 menu items &amp; quick pills</string>
     <string name="settings_toolbar">Toolbar</string>
     <string name="settings_toolbar_desc">Toolbar position, address bar &amp; controls</string>
+    <string name="settings_tabs">Tabs</string>
+    <string name="settings_tabs_desc">Smart tab control, background limit &amp; grouping</string>
+    <string name="settings_smart_features">Smart Features</string>
+    <string name="settings_smart_features_desc">Smart cache builder &amp; cleaner</string>
     <string name="settings_download_manager">Download Manager</string>
     <string name="settings_download_manager_desc">Storage location &amp; Wi-Fi download preferences</string>
     <string name="settings_security">Security</string>

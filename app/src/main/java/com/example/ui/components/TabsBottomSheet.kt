@@ -166,7 +166,8 @@ fun TabsBottomSheet(
     runningTabLimitEnabled: Boolean = false,
     onToggleRunningTabLimit: (Boolean) -> Unit = {},
     runningTabLimitCount: Int = 3,
-    onRunningTabLimitCountChange: (Int) -> Unit = {}
+    onRunningTabLimitCountChange: (Int) -> Unit = {},
+    tabGroupingEnabled: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -210,6 +211,7 @@ fun TabsBottomSheet(
     val currentOnGroupTabEntries by rememberUpdatedState(onGroupTabEntries)
     val currentOpenedFolder by rememberUpdatedState(openedFolder)
     val currentMainEntries by rememberUpdatedState(mainEntries)
+    val currentTabGroupingEnabled by rememberUpdatedState(tabGroupingEnabled)
 
     val sortedClosedTabs = remember(closedTabs) {
         closedTabs.distinctBy { "${it.tab.id}_${it.closedAtMillis}" }.sortedByDescending { it.closedAtMillis }
@@ -267,6 +269,7 @@ fun TabsBottomSheet(
     }
 
     fun canGroupPair(sourceKey: String, targetKey: String): Boolean {
+        if (!currentTabGroupingEnabled) return false
         if (currentOpenedFolder != null || sourceKey == targetKey) return false
         return entryTabCount(sourceKey) + entryTabCount(targetKey) <= MAX_TABS_PER_GROUP
     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Dns
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.ZoomIn
@@ -149,6 +151,35 @@ fun LazyListScope.settingsRootItems(
             trailingValue = "${uiState.activeToolbarToolIds.size}/6",
             onClick = { onOpenSubPage(SettingsMenuPage.TOOLBAR) },
             testTag = "settings_menu_toolbar"
+        )
+    }
+
+    item {
+        val tabsSummary = when {
+            uiState.runningTabLimitEnabled -> "${uiState.runningTabLimitCount} max"
+            uiState.smartTabControlEnabled -> "Smart"
+            else -> "Off"
+        }
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_tabs),
+            subtitle = "Smart control, background limit & grouping",
+            icon = Icons.Filled.Tab,
+            iconTint = Color(0xFF6366F1),
+            trailingValue = tabsSummary,
+            onClick = { onOpenSubPage(SettingsMenuPage.TABS) },
+            testTag = "settings_menu_tabs"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_smart_features),
+            subtitle = stringResource(R.string.settings_smart_features_desc),
+            icon = Icons.Filled.AutoAwesome,
+            iconTint = Color(0xFF0D9488),
+            trailingValue = if (uiState.smartCacheEnabled) "On" else "Off",
+            onClick = { onOpenSubPage(SettingsMenuPage.SMART_FEATURES) },
+            testTag = "settings_menu_smart_features"
         )
     }
 
