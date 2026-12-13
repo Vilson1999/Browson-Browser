@@ -473,9 +473,11 @@ class DesktopAndTabPreviewTest {
 
         val rendered = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
             eraseColor(android.graphics.Color.WHITE)
-            val c = android.graphics.Canvas(this)
-            val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLUE }
-            c.drawRect(20f, 30f, 180f, 120f, paint)
+            for (y in 30 until 120) {
+                for (x in 20 until 180) {
+                    setPixel(x, y, android.graphics.Color.BLUE)
+                }
+            }
         }
         assertFalse(SystemWebViewEngine.isBitmapVisuallyBlank(rendered))
     }
@@ -546,9 +548,12 @@ class DesktopAndTabPreviewTest {
     fun `blank bitmap detector rejects dark frame with only a thin top progress strip`() {
         val hairlineFrame = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
             eraseColor(android.graphics.Color.rgb(18, 22, 26))
-            val c = android.graphics.Canvas(this)
-            val paint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(0, 168, 120) }
-            c.drawRect(0f, 0f, 200f, 4f, paint)
+            val stripColor = android.graphics.Color.rgb(0, 168, 120)
+            for (y in 0 until 4) {
+                for (x in 0 until 200) {
+                    setPixel(x, y, stripColor)
+                }
+            }
         }
         assertTrue(SystemWebViewEngine.isBitmapVisuallyBlank(hairlineFrame))
     }
