@@ -153,10 +153,10 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
-  // Instrumented tests and Compose preview tooling are unused in debug builds:
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
+  // Instrumented tests and Compose preview tooling are unused:
   // androidTestImplementation(libs.junit)
   // androidTestImplementation(libs.androidx.junit)
   // androidTestImplementation(libs.androidx.core)
-  // debugImplementation(libs.androidx.compose.ui.test.manifest)
   // debugImplementation(libs.androidx.compose.ui.tooling)
 }
