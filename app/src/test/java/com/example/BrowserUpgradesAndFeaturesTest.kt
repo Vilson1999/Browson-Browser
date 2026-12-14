@@ -35,7 +35,9 @@ import com.example.ui.theme.BrowsonTheme
 import com.example.webview.OfflinePageItem
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,7 +71,11 @@ class BrowserUpgradesAndFeaturesTest {
     @After
     fun tearDown() {
         SiteSettingsStore.resetInMemoryForTests()
-        runCatching { BrowsonDatabase.getInstance(context).clearAllTables() }
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                runCatching { BrowsonDatabase.getInstance(context).clearAllTables() }
+            }
+        }
     }
 
     @Test
@@ -152,6 +158,11 @@ class BrowserUpgradesAndFeaturesTest {
         val spName = "browson_site_settings_prefs"
         context.getSharedPreferences(spName, Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("browson_preferences_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                runCatching { BrowsonDatabase.getInstance(context).clearAllTables() }
+            }
+        }
 
         BrowserPreferencesStore.init(context)
         BrowserPreferencesStore.saveNormalTabs(
