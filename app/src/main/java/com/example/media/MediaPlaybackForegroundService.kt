@@ -1,0 +1,111 @@
+package com.example.media
+
+import android.app.Notification
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * Play-Policy-compliant mediaPlayback Foreground Service allowing active web audio/video
+ * playback and notification controls to stay alive reliably in the background.
+ */
+class MediaPlaybackForegroundService : Service() {
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopForegroundSafely(removeNotification = true)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        val notification = latestNotification ?: WebMediaSessionController.buildFallbackForegroundNotification(
+            context = applicationContext,
+            title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Web Video" },
+            subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { "Playing in Browson" },
+            isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+        )
+
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    WebMediaSessionController.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(WebMediaSessionController.NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!started) {
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopForegroundSafely(removeNotification = false)
+        super.onDestroy()
+    }
+
+    private fun stopForegroundSafely(removeNotification: Boolean) {
+        runCatching {
+            ServiceCompat.stopForeground(
+                this,
+                if (removeNotification) ServiceCompat.STOP_FOREGROUND_REMOVE
+                else ServiceCompat.STOP_FOREGROUND_DETACH
+            )
+        }
+    }
+
+    companion object {
+        private const val ACTION_START_OR_UPDATE = "com.example.media.ACTION_START_OR_UPDATE_FGS"
+        private const val ACTION_STOP = "com.example.media.ACTION_STOP_FGS"
+        private const val EXTRA_TITLE = "extra_title"
+        private const val EXTRA_SUBTITLE = "extra_subtitle"
+        private const val EXTRA_IS_PLAYING = "extra_is_playing"
+
+        @Volatile
+        private var latestNotification: Notification? = null
+
+        fun startOrUpdate(
+            context: Context,
+            notification: Notification,
+            title: String,
+            subtitle: String,
+            isPlaying: Boolean
+        ): Boolean {
+            latestNotification = notification
+            val appCtx = context.applicationContext ?: context
+            val intent = Intent(appCtx, MediaPlaybackForegroundService::class.java).apply {
+                action = ACTION_START_OR_UPDATE
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_SUBTITLE, subtitle)
+                putExtra(EXTRA_IS_PLAYING, isPlaying)
+            }
+            return runCatching {
+                ContextCompat.startForegroundService(appCtx, intent)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun stop(context: Context, clearNotificationState: Boolean = false) {
+            if (clearNotificationState) {
+                latestNotification = null
+            }
+            val appCtx = context.applicationContext ?: context
+            runCatching {
+                appCtx.stopService(Intent(appCtx, MediaPlaybackForegroundService::class.java))
+            }
+        }
+    }
+}

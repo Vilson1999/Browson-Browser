@@ -187,10 +187,15 @@ object SavedLoginStore {
         cachedNeverDomains?.let { return it }
         val p = prefs ?: return emptySet()
         val raw = runCatching { p.getString(KEY_NEVER_SAVE_DOMAINS, null) }.getOrNull().orEmpty()
+        val decodedJson = when {
+            raw.isBlank() -> ""
+            raw.startsWith(CIPHER_PREFIX) -> decryptString(raw).orEmpty()
+            else -> raw
+        }
         val set = runCatching {
-            if (raw.isBlank()) emptySet()
+            if (decodedJson.isBlank()) emptySet()
             else {
-                val arr = JSONArray(raw)
+                val arr = JSONArray(decodedJson)
                 buildSet {
                     for (i in 0 until arr.length()) {
                         val d = arr.optString(i).trim().lowercase(Locale.US)
@@ -200,6 +205,9 @@ object SavedLoginStore {
             }
         }.getOrDefault(emptySet())
         cachedNeverDomains = set
+        if (raw.isNotBlank() && !raw.startsWith(CIPHER_PREFIX) && set.isNotEmpty()) {
+            saveNeverSaveDomains(set, sync = false)
+        }
         return set
     }
 
@@ -339,7 +347,9 @@ object SavedLoginStore {
         val p = prefs ?: return
         val arr = JSONArray()
         domains.forEach { arr.put(it) }
-        val editor = p.edit().putString(KEY_NEVER_SAVE_DOMAINS, arr.toString())
+        val plain = arr.toString()
+        val stored = encryptString(plain) ?: plain
+        val editor = p.edit().putString(KEY_NEVER_SAVE_DOMAINS, stored)
         if (sync) editor.commit() else editor.apply()
     }
 
@@ -436,22 +446,26 @@ object SavedLoginStore {
         }.getOrNull()
     }
 
-    private fun decryptEntries(stored: String): List<SavedLoginEntry> {
-        if (!stored.startsWith(CIPHER_PREFIX)) return emptyList()
+    private fun decryptString(stored: String): String? {
+        if (!stored.startsWith(CIPHER_PREFIX)) return null
         val body = stored.removePrefix(CIPHER_PREFIX)
         val sep = body.indexOf(':')
-        if (sep <= 0) return emptyList()
+        if (sep <= 0) return null
         val ivB64 = body.substring(0, sep)
         val dataB64 = body.substring(sep + 1)
-        val plain = runCatching {
+        return runCatching {
             val iv = Base64.decode(ivB64, Base64.NO_WRAP)
-            if (iv.size < GCM_IV_BYTES) return emptyList()
+            if (iv.size < GCM_IV_BYTES) return null
             val encryptedBytes = Base64.decode(dataB64, Base64.NO_WRAP)
             val key = getOrCreateSecretKey()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull()
+    }
+
+    private fun decryptEntries(stored: String): List<SavedLoginEntry> {
+        val plain = decryptString(stored) ?: return emptyList()
         return decodeEntriesJson(plain)
     }
 }

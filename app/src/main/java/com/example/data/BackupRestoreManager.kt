@@ -55,6 +55,8 @@ data class BackupPayload(
     val smartTabControlEnabled: Boolean = true,
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
+    val tabFreezeEnabled: Boolean = false,
+    val tabFreezeTimeoutMinutes: Int = 5,
     val smartCacheEnabled: Boolean = true,
     val clearUnnecessaryCacheOnExit: Boolean = true,
     val maxConcurrentDownloads: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
@@ -203,6 +205,8 @@ object BackupRestoreManager {
             put("smartTabControlEnabled", uiState.smartTabControlEnabled)
             put("runningTabLimitEnabled", uiState.runningTabLimitEnabled)
             put("runningTabLimitCount", uiState.runningTabLimitCount.coerceIn(1, 20))
+            put("tabFreezeEnabled", uiState.tabFreezeEnabled)
+            put("tabFreezeTimeoutMinutes", uiState.tabFreezeTimeoutMinutes.coerceIn(1, 10))
             put("smartCacheEnabled", uiState.smartCacheEnabled)
             put("clearUnnecessaryCacheOnExit", uiState.clearUnnecessaryCacheOnExit)
         })
@@ -377,6 +381,8 @@ object BackupRestoreManager {
             smartTabControlEnabled = s.optBoolean("smartTabControlEnabled", true),
             runningTabLimitEnabled = s.optBoolean("runningTabLimitEnabled", false),
             runningTabLimitCount = s.optInt("runningTabLimitCount", 3).coerceIn(1, 20),
+            tabFreezeEnabled = s.optBoolean("tabFreezeEnabled", false),
+            tabFreezeTimeoutMinutes = s.optInt("tabFreezeTimeoutMinutes", 5).coerceIn(1, 10),
             smartCacheEnabled = s.optBoolean("smartCacheEnabled", true),
             clearUnnecessaryCacheOnExit = s.optBoolean("clearUnnecessaryCacheOnExit", true),
             maxConcurrentDownloads = com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(

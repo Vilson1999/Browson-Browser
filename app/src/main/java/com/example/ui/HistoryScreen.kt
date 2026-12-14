@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.example.webview.SystemWebViewEngine
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -85,10 +86,13 @@ import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.FaviconImage
+import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.SquareIconButton
+import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.bouncyCombinedClickable
 import com.example.ui.components.bouncyScale
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.faviconForUrl
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
@@ -134,18 +138,21 @@ fun HistoryScreen(
         }
     }
 
-    BackHandler {
-        when {
-            isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
-            isSearching -> { isSearching = false; searchQuery = "" }
-            else -> onClose()
-        }
-    }
-
     val appTheme = LocalAppTheme.current
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Surface(modifier = modifier.fillMaxSize().testTag("history_screen"), color = appTheme.background, tonalElevation = 0.dp) {
+    PredictiveBackSurface(
+        enabled = true,
+        onBack = {
+            when {
+                isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
+                isSearching -> { isSearching = false; searchQuery = "" }
+                else -> onClose()
+            }
+        },
+        modifier = modifier.fillMaxSize()
+    ) {
+    Surface(modifier = Modifier.fillMaxSize().testTag("history_screen"), color = appTheme.background, tonalElevation = 0.dp) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Column(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg)) {
                 Row(
@@ -238,25 +245,33 @@ fun HistoryScreen(
                 HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(appTheme.topBarBg)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.TopCenter
             ) {
-                val allSelected = selectedGroupFilter == null
-                HistoryFilterChip(stringResource(R.string.history_filter_all), sortedItems.size, allSelected) { selectedGroupFilter = null }
-                HistoryTimeGroup.values().forEach { group ->
-                    val count = sortedItems.count { getHistoryTimeGroup(it.timestamp) == group }
-                    HistoryFilterChip(stringResource(group.filterLabelRes), count, selectedGroupFilter == group) { selectedGroupFilter = group }
-                }
-            }
+                val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
+                Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg), contentAlignment = Alignment.Center) {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val allSelected = selectedGroupFilter == null
+                            HistoryFilterChip(stringResource(R.string.history_filter_all), sortedItems.size, allSelected) { selectedGroupFilter = null }
+                            HistoryTimeGroup.values().forEach { group ->
+                                val count = sortedItems.count { getHistoryTimeGroup(it.timestamp) == group }
+                                HistoryFilterChip(stringResource(group.filterLabelRes), count, selectedGroupFilter == group) { selectedGroupFilter = group }
+                            }
+                        }
+                    }
 
             if (filteredItems.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f), modifier = Modifier.size(76.dp)) {
                             Box(contentAlignment = Alignment.Center) {
@@ -285,7 +300,7 @@ fun HistoryScreen(
             } else {
                 val grouped = remember(filteredItems) { filteredItems.groupBy { getHistoryTimeGroup(it.timestamp) } }
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("history_list"),
+                    modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().testTag("history_list"),
                     contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 8.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -357,7 +372,10 @@ fun HistoryScreen(
                     }
                 }
             }
+                }
+            }
         }
+    }
     }
 
     if (showClearRangeDialog) {

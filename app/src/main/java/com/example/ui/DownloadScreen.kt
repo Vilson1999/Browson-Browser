@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
@@ -110,7 +111,10 @@ import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.ExtensionPreservingFileNameText
 import com.example.ui.components.LiteTopAppBar
+import com.example.ui.components.PredictiveBackSurface
+import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
 
@@ -171,8 +175,6 @@ fun DownloadScreen(
         }
     }
 
-    BackHandler { onClose() }
-
     val visibleDownloadItems = remember(downloadItems, pendingUndo) {
         val hiddenIds = pendingUndo?.ids.orEmpty()
         if (hiddenIds.isEmpty()) downloadItems else downloadItems.filterNot { it.id in hiddenIds }
@@ -216,7 +218,12 @@ fun DownloadScreen(
     val appTheme = LocalAppTheme.current
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Surface(modifier = modifier.fillMaxSize(), color = appTheme.background, tonalElevation = 0.dp) {
+    PredictiveBackSurface(
+        enabled = true,
+        onBack = onClose,
+        modifier = modifier.fillMaxSize()
+    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = appTheme.background, tonalElevation = 0.dp) {
         Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             LiteTopAppBar(
@@ -283,6 +290,12 @@ fun DownloadScreen(
                 }
             )
 
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
+                Column(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize()) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -461,6 +474,8 @@ fun DownloadScreen(
                     }
                 }
             }
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -515,6 +530,7 @@ fun DownloadScreen(
             }
         }
         }
+    }
     }
 }
 

@@ -64,6 +64,9 @@ class SearchSuggestionService(
             endpointForEngine(engineName)
         }
         val parsedBase = effectiveBaseUrl.toHttpUrlOrNull() ?: return@withContext emptyList()
+        if (!parsedBase.isHttps && parsedBase.host != "127.0.0.1" && parsedBase.host != "localhost") {
+            return@withContext emptyList()
+        }
         val urlBuilder = parsedBase.newBuilder()
 
         when {

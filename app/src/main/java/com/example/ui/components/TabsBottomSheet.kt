@@ -167,7 +167,10 @@ fun TabsBottomSheet(
     onToggleRunningTabLimit: (Boolean) -> Unit = {},
     runningTabLimitCount: Int = 3,
     onRunningTabLimitCountChange: (Int) -> Unit = {},
-    tabGroupingEnabled: Boolean = true
+    tabGroupingEnabled: Boolean = true,
+    onFreezeTab: (String) -> Unit = {},
+    onUnfreezeTab: (String) -> Unit = {},
+    onFreezeTabsMenuAction: () -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -607,6 +610,9 @@ fun TabsBottomSheet(
                                     onTogglePin = { onTogglePinTab(tab.id) },
                                     onDuplicate = { onDuplicateTab(tab.id) },
                                     onUngroup = { onAssignTabGroup(tab.id, null, null) },
+                                    onToggleFreeze = {
+                                        if (tab.id in frozenTabIds) onUnfreezeTab(tab.id) else onFreezeTab(tab.id)
+                                    },
                                     onDragStart = {
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                         draggedKey = itemKey
@@ -697,6 +703,9 @@ fun TabsBottomSheet(
                                             onTogglePin = { onTogglePinTab(tab.id) },
                                             onDuplicate = { onDuplicateTab(tab.id) },
                                             onUngroup = { onAssignTabGroup(tab.id, null, null) },
+                                            onToggleFreeze = {
+                                                if (tab.id in frozenTabIds) onUnfreezeTab(tab.id) else onFreezeTab(tab.id)
+                                            },
                                             onDragStart = {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 draggedKey = itemKey
@@ -932,6 +941,22 @@ fun TabsBottomSheet(
                                     onClick = {
                                         showTabMenu = false
                                         onNewTab(true)
+                                    }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tabs_freeze_manual)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AcUnit,
+                                            contentDescription = null,
+                                            tint = Color(0xFF38BDF8),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_menu_freeze_tab"),
+                                    onClick = {
+                                        showTabMenu = false
+                                        onFreezeTabsMenuAction()
                                     }
                                 )
                                 HorizontalDivider(color = panelBorderColor)
@@ -1665,6 +1690,7 @@ private fun TabPosterView(
     onTogglePin: () -> Unit = {},
     onDuplicate: () -> Unit = {},
     onUngroup: () -> Unit = {},
+    onToggleFreeze: () -> Unit = {},
     onDragStart: () -> Unit = {},
     onDragDelta: (dx: Float, dy: Float) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
@@ -1961,6 +1987,29 @@ private fun TabPosterView(
                                             onClick = {
                                                 showPosterMenu = false
                                                 onUngroup()
+                                            }
+                                        )
+                                    }
+                                    if (!tab.isHome && tab.url.isNotBlank()) {
+                                        BouncyDropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (isFrozen) stringResource(R.string.tab_unfreeze_action)
+                                                    else stringResource(R.string.tab_freeze_action)
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AcUnit,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF38BDF8),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("tab_poster_menu_freeze_${tab.id}"),
+                                            onClick = {
+                                                showPosterMenu = false
+                                                onToggleFreeze()
                                             }
                                         )
                                     }

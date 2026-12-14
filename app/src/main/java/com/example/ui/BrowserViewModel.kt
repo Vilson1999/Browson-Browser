@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -202,6 +204,10 @@ data class BrowserUiState(
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
     val tabGroupingEnabled: Boolean = true,
+    val tabFreezeEnabled: Boolean = false,
+    val tabFreezeTimeoutMinutes: Int = TabWebViewPool.DEFAULT_TAB_FREEZE_MINUTES,
+    val manualFrozenTabIds: Set<String> = emptySet(),
+    val timedFrozenTabIds: Set<String> = emptySet(),
     val recentTabOrder: List<String> = listOf("tab-1"),
     val frozenTabIds: Set<String> = emptySet(),
     val smartCacheEnabled: Boolean = true,
@@ -242,7 +248,10 @@ class BrowserViewModel(
     private var appContextRef: Context? = null
     private var stashedRestoreTabs: List<BrowserTab> = emptyList()
     private var stashedRestoreActiveTabId: String? = null
-    private val tabUrlPreviewCache = linkedMapOf<String, LinkedHashMap<String, Bitmap>>()
+    private val previewBitmapCache = PreviewBitmapCache(maxBytes = MAX_TAB_PREVIEW_CACHE_BYTES)
+    internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
+    private val tabLastActiveAtMs = mutableMapOf<String, Long>()
+    private var tabFreezeTickerJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -310,6 +319,7 @@ class BrowserViewModel(
             val restoredWebTabs = applied.tabs.filter { !it.isHome && it.url.isNotBlank() }
             val restoredState = when (restoreMode) {
                 SessionRestoreMode.START_CLEAN_HOME -> {
+                    com.example.webview.WebViewTabStateStore.clearAllStates(appContext)
                     val freshHome = BrowserTab("tab-1", "Home", "", isHome = true)
                     stashedRestoreTabs = emptyList()
                     stashedRestoreActiveTabId = null
@@ -355,6 +365,7 @@ class BrowserViewModel(
             }
             recomputeTabPolicy(restoredState, bumpedTabId = restoredState.activeTabId)
         }
+        syncTabFreezeTicker()
 
         val db = BrowsonDatabase.getInstance(appContext)
         val bmRepo = BookmarkRepository(db.bookmarkDao()).also { bookmarkRepository = it }
@@ -407,6 +418,7 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        tabFreezeTickerJob?.cancel()
         downloadManager?.release()
         super.onCleared()
     }
@@ -423,25 +435,68 @@ class BrowserViewModel(
         )
     }
 
-    private fun recomputeTabPolicy(state: BrowserUiState, bumpedTabId: String? = null): BrowserUiState {
+    private fun recomputeTabPolicy(
+        state: BrowserUiState,
+        bumpedTabId: String? = null,
+        unfreezeTabId: String? = null,
+        previousActiveTabId: String? = null,
+        nowMs: Long = clockMsProvider()
+    ): BrowserUiState {
         val allTabs = state.tabs + state.incognitoTabs
         val allTabIds = allTabs.map { it.id }.toSet()
+        val webTabIds = allTabs.filter { !it.isHome && it.url.isNotBlank() }.map { it.id }
+        val webTabIdSet = webTabIds.toSet()
+
+        tabLastActiveAtMs.keys.retainAll(webTabIdSet)
+        if (previousActiveTabId != null &&
+            previousActiveTabId != state.activeTabId &&
+            previousActiveTabId in webTabIdSet
+        ) {
+            tabLastActiveAtMs[previousActiveTabId] = nowMs
+        }
+        webTabIds.forEach { id ->
+            if (id !in tabLastActiveAtMs) {
+                tabLastActiveAtMs[id] = nowMs
+            }
+        }
+        if (!state.showTabsSheet && state.activeTabId in webTabIdSet) {
+            tabLastActiveAtMs[state.activeTabId] = nowMs
+        }
+        if (unfreezeTabId != null && unfreezeTabId in webTabIdSet) {
+            tabLastActiveAtMs[unfreezeTabId] = nowMs
+        }
+
         val nextOrder = if (bumpedTabId != null && bumpedTabId in allTabIds) {
             (listOf(bumpedTabId) + state.recentTabOrder.filter { it != bumpedTabId && it in allTabIds })
         } else {
             state.recentTabOrder.filter { it in allTabIds }
         }
-        val webTabIds = allTabs.filter { !it.isHome && it.url.isNotBlank() }.map { it.id }
+
+        val autoUnfreezeIds = buildSet {
+            if (unfreezeTabId != null) add(unfreezeTabId)
+            if (!state.showTabsSheet) add(state.activeTabId)
+        }
+        val prunedManual = (state.manualFrozenTabIds - autoUnfreezeIds).filter { it in webTabIdSet }.toSet()
+        val prunedTimed = if (state.tabFreezeEnabled) {
+            (state.timedFrozenTabIds - autoUnfreezeIds - state.activeTabId).filter { it in webTabIdSet }.toSet()
+        } else {
+            emptySet()
+        }
+
         val plan = TabWebViewPool.computeTabControlPolicy(
             allWebTabIds = webTabIds,
             activeTabId = state.activeTabId,
             orderedMruTabIds = nextOrder,
             smartTabControlEnabled = state.smartTabControlEnabled,
             runningTabLimitEnabled = state.runningTabLimitEnabled,
-            runningTabLimitCount = state.runningTabLimitCount
+            runningTabLimitCount = state.runningTabLimitCount,
+            forcedFrozenTabIds = prunedManual + prunedTimed,
+            allowFreezeActiveTab = state.showTabsSheet
         )
         return state.copy(
             recentTabOrder = nextOrder,
+            manualFrozenTabIds = prunedManual,
+            timedFrozenTabIds = prunedTimed,
             frozenTabIds = plan.frozenTabIds
         )
     }
@@ -587,9 +642,15 @@ class BrowserViewModel(
                 navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
-            recomputeTabPolicy(updated, bumpedTabId = state.activeTabId)
+            recomputeTabPolicy(updated, bumpedTabId = state.activeTabId, unfreezeTabId = state.activeTabId)
         }
         persistNormalTabs()
+        appContextRef?.let { ctx ->
+            val currentState = _uiState.value
+            if (!currentState.isIncognitoMode) {
+                com.example.webview.WebViewTabStateStore.deleteTabState(ctx, currentState.activeTabId)
+            }
+        }
         if (shouldRecordHistory) {
             SiteSettingsStore.recordVisitedDomain(url)
             val updatedDomains = SiteSettingsStore.getVisitedDomains()
@@ -666,12 +727,13 @@ class BrowserViewModel(
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
                 tabPreviews = state.tabPreviews - state.activeTabId
             )
-            recomputeTabPolicy(updated)
+            recomputeTabPolicy(updated, unfreezeTabId = state.activeTabId)
         }
         appContextRef?.let { ctx ->
             val currentTabId = _uiState.value.activeTabId
             viewModelScope.launch(Dispatchers.IO) {
                 com.example.webview.SmartCacheManager.removeTabCache(ctx, currentTabId)
+                com.example.webview.WebViewTabStateStore.deleteTabState(ctx, currentTabId)
             }
         }
         persistNormalTabs()
@@ -1852,18 +1914,29 @@ class BrowserViewModel(
     fun openTabsSheet() = _uiState.update {
         it.copy(showTabsSheet = true, showMenuSheet = false, areWebBarsVisible = true)
     }
-    fun closeTabsSheet() = _uiState.update { it.copy(showTabsSheet = false) }
+    fun closeTabsSheet() = _uiState.update { state ->
+        recomputeTabPolicy(
+            state.copy(showTabsSheet = false),
+            unfreezeTabId = state.activeTabId
+        )
+    }
     fun toggleTabsSheet() = _uiState.update { state ->
         val nextShow = !state.showTabsSheet
-        state.copy(
+        val updated = state.copy(
             showTabsSheet = nextShow,
             showMenuSheet = false,
             areWebBarsVisible = if (nextShow) true else state.areWebBarsVisible
         )
+        if (!nextShow) {
+            recomputeTabPolicy(updated, unfreezeTabId = updated.activeTabId)
+        } else {
+            updated
+        }
     }
 
     fun setIncognitoMode(isIncognito: Boolean) {
         _uiState.update { state ->
+            val prevActiveId = state.activeTabId
             val targetTabs = if (isIncognito) state.incognitoTabs else state.tabs
             val targetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
             val updated = if (targetTab != null) {
@@ -1880,7 +1953,12 @@ class BrowserViewModel(
             } else {
                 state.copy(isIncognitoMode = isIncognito)
             }
-            recomputeTabPolicy(updated, bumpedTabId = targetTab?.id)
+            recomputeTabPolicy(
+                updated,
+                bumpedTabId = targetTab?.id,
+                unfreezeTabId = targetTab?.id,
+                previousActiveTabId = prevActiveId
+            )
         }
     }
 
@@ -1893,6 +1971,7 @@ class BrowserViewModel(
         } while (newId in existingIds)
         val newTab = BrowserTab(newId, "New Tab", "", isHome = true, isIncognito = isIncognito)
         _uiState.update { state ->
+            val prevActiveId = state.activeTabId
             val updated = state.copy(
                 incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
                 tabs = if (isIncognito) state.tabs else state.tabs + newTab,
@@ -1905,7 +1984,12 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
-            recomputeTabPolicy(updated, bumpedTabId = newId)
+            recomputeTabPolicy(
+                updated,
+                bumpedTabId = newId,
+                unfreezeTabId = newId,
+                previousActiveTabId = prevActiveId
+            )
         }
         if (!isIncognito) persistNormalTabs()
     }
@@ -1928,6 +2012,7 @@ class BrowserViewModel(
             navId = System.nanoTime()
         )
         _uiState.update { state ->
+            val prevActiveId = state.activeTabId
             val updated = state.copy(
                 incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
                 tabs = if (isIncognito) state.tabs else state.tabs + newTab,
@@ -1945,7 +2030,12 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
-            recomputeTabPolicy(updated, bumpedTabId = newId)
+            recomputeTabPolicy(
+                updated,
+                bumpedTabId = newId,
+                unfreezeTabId = newId,
+                previousActiveTabId = prevActiveId
+            )
         }
         if (!isIncognito) {
             SiteSettingsStore.recordVisitedDomain(normalized)
@@ -1966,17 +2056,24 @@ class BrowserViewModel(
             ?: state.incognitoTabs.firstOrNull { it.id == tabId }
             ?: return
         _uiState.update {
+            val prevActiveId = it.activeTabId
             val updated = it.copy(
                 activeTabId = tabId,
                 isIncognitoMode = tab.isIncognito,
                 isViewingWeb = !tab.isHome,
                 currentUrl = tab.url,
                 searchInput = tab.url,
+                webPageTitle = tab.title,
                 areWebBarsVisible = true,
                 navigationTriggerId = it.navigationTriggerId + 1,
                 showTabsSheet = false
             )
-            recomputeTabPolicy(updated, bumpedTabId = tabId)
+            recomputeTabPolicy(
+                updated,
+                bumpedTabId = tabId,
+                unfreezeTabId = tabId,
+                previousActiveTabId = prevActiveId
+            )
         }
         if (!tab.isIncognito) persistNormalTabs()
     }
@@ -2001,7 +2098,7 @@ class BrowserViewModel(
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
             val closedIds = updatedClosedHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
-            tabUrlPreviewCache.keys.retainAll(keepIds)
+            previewBitmapCache.retainTabs(keepIds)
             val prunedPreviews = state.tabPreviews.filterKeys { it in keepIds }
 
             val updated = if (state.isIncognitoMode) {
@@ -2097,6 +2194,7 @@ class BrowserViewModel(
         appContextRef?.let { ctx ->
             viewModelScope.launch(Dispatchers.IO) {
                 com.example.webview.SmartCacheManager.removeTabCache(ctx, tabId)
+                com.example.webview.WebViewTabStateStore.deleteTabState(ctx, tabId)
             }
         }
         persistNormalTabs()
@@ -2130,7 +2228,7 @@ class BrowserViewModel(
                 showClosedTabPopup = false,
                 showTabsSheet = false
             )
-            recomputeTabPolicy(updated, bumpedTabId = reopenedTab.id)
+            recomputeTabPolicy(updated, bumpedTabId = reopenedTab.id, unfreezeTabId = reopenedTab.id, previousActiveTabId = state.activeTabId)
         }
         if (!closed.isIncognito) persistNormalTabs()
     }
@@ -2138,7 +2236,7 @@ class BrowserViewModel(
     fun clearClosedTabsHistory() {
         _uiState.update { state ->
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
-            tabUrlPreviewCache.keys.retainAll(openIds)
+            previewBitmapCache.retainTabs(openIds)
             state.copy(
                 closedTabsHistory = emptyList(),
                 lastClosedTab = null,
@@ -2156,7 +2254,7 @@ class BrowserViewModel(
         if (tabId.isBlank()) return null
         val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
         if (key.isBlank()) return null
-        return tabUrlPreviewCache[tabId]?.get(key)?.takeIf { !it.isRecycled }
+        return previewBitmapCache.get(tabId, key)?.takeIf { !it.isRecycled }
     }
 
     fun restoreTabPreviewIfCached(tabId: String, pageUrl: String?): Boolean {
@@ -2171,16 +2269,32 @@ class BrowserViewModel(
         if (tabId.isBlank() || preview.isRecycled) return
         val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
         if (key.isNotBlank()) {
-            val perTab = tabUrlPreviewCache.getOrPut(tabId) { LinkedHashMap() }
-            perTab.remove(key)
-            perTab[key] = preview
-            while (perTab.size > 15) {
-                val oldestKey = perTab.keys.firstOrNull() ?: break
-                perTab.remove(oldestKey)
-            }
+            previewBitmapCache.put(tabId, key, preview)
         }
         _uiState.update { state ->
             state.copy(tabPreviews = state.tabPreviews + (tabId to preview))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                previewBitmapCache.clear()
+                _uiState.update { state ->
+                    val activeId = state.activeTabId
+                    val activePreview = state.tabPreviews[activeId]
+                    state.copy(
+                        tabPreviews = if (activePreview != null) mapOf(activeId to activePreview) else emptyMap()
+                    )
+                }
+            }
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 3)
+            }
         }
     }
 
@@ -2688,6 +2802,11 @@ class BrowserViewModel(
                     retainActiveSmartCache = retainSmart,
                     clearUnnecessarySystemCache = state.clearUnnecessaryCacheOnExit
                 )
+                if (state.sessionRestoreMode == SessionRestoreMode.START_CLEAN_HOME) {
+                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                } else {
+                    com.example.webview.WebViewTabStateStore.retainOnlyTabs(ctx, activeIds)
+                }
             }
             Unit
         }
@@ -2853,7 +2972,7 @@ class BrowserViewModel(
         WebViewDnsResolver.clearCache()
         SiteSettingsStore.clearVisitedDomains()
         com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
-        tabUrlPreviewCache.clear()
+        previewBitmapCache.clear()
         _uiState.update {
             it.copy(
                 historyItems = emptyList(),
@@ -2869,6 +2988,7 @@ class BrowserViewModel(
         appContextRef?.let { ctx ->
             viewModelScope.launch(Dispatchers.IO) {
                 com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
                 refreshSmartCacheStatsInternal(ctx)
             }
         }
@@ -2975,11 +3095,14 @@ class BrowserViewModel(
                 smartTabControlEnabled = true,
                 runningTabLimitEnabled = false,
                 runningTabLimitCount = 3,
+                tabFreezeEnabled = false,
+                tabFreezeTimeoutMinutes = TabWebViewPool.DEFAULT_TAB_FREEZE_MINUTES,
+                timedFrozenTabIds = emptySet(),
                 smartCacheEnabled = true,
                 clearUnnecessaryCacheOnExit = true,
                 lastCacheCleanupMessage = null
             ).let { resetState ->
-                recomputeTabPolicy(resetState, bumpedTabId = resetState.activeTabId)
+                recomputeTabPolicy(resetState, bumpedTabId = resetState.activeTabId, unfreezeTabId = resetState.activeTabId)
             }
         }
         SiteSettingsStore.setSessionRestoreMode(SessionRestoreMode.RESTORE_LAST)
@@ -2991,6 +3114,7 @@ class BrowserViewModel(
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
         downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)
+        syncTabFreezeTicker()
         persistSettings()
     }
 
@@ -3024,6 +3148,11 @@ class BrowserViewModel(
                     showRestoreSessionPrompt = false,
                     pendingRestoreTabsCount = 0
                 )
+            }
+            appContextRef?.let { ctx ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                }
             }
             persistNormalTabs()
         }
@@ -3456,6 +3585,7 @@ class BrowserViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 closedIds.forEach { closedId ->
                     com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                    com.example.webview.WebViewTabStateStore.deleteTabState(ctx, closedId)
                 }
             }
         }
@@ -3556,7 +3686,7 @@ class BrowserViewModel(
             val openIds = (updated.tabs.map { it.id } + updated.incognitoTabs.map { it.id }).toSet()
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
-            tabUrlPreviewCache.keys.retainAll(keepIds)
+            previewBitmapCache.retainTabs(keepIds)
             recomputeTabPolicy(
                 updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
                 bumpedTabId = updated.activeTabId
@@ -3567,6 +3697,7 @@ class BrowserViewModel(
                 viewModelScope.launch(Dispatchers.IO) {
                     closedIdsForCache.forEach { closedId ->
                         com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                        com.example.webview.WebViewTabStateStore.deleteTabState(ctx, closedId)
                     }
                 }
             }
@@ -3631,7 +3762,7 @@ class BrowserViewModel(
             val openIds = (updated.tabs.map { it.id } + updated.incognitoTabs.map { it.id }).toSet()
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
-            tabUrlPreviewCache.keys.retainAll(keepIds)
+            previewBitmapCache.retainTabs(keepIds)
             recomputeTabPolicy(
                 updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
                 bumpedTabId = updated.activeTabId
@@ -3642,6 +3773,7 @@ class BrowserViewModel(
                 viewModelScope.launch(Dispatchers.IO) {
                     closedIdsForCache.forEach { closedId ->
                         com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                        com.example.webview.WebViewTabStateStore.deleteTabState(ctx, closedId)
                     }
                 }
             }
@@ -3703,9 +3835,160 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setTabFreezeEnabled(enabled: Boolean) {
+        val nowMs = clockMsProvider()
+        _uiState.update { state ->
+            if (enabled) {
+                val allTabs = state.tabs + state.incognitoTabs
+                allTabs.filter { !it.isHome && it.url.isNotBlank() }.forEach { tab ->
+                    if (tab.id !in tabLastActiveAtMs) {
+                        tabLastActiveAtMs[tab.id] = nowMs
+                    }
+                }
+                recomputeTabPolicy(state.copy(tabFreezeEnabled = true), nowMs = nowMs)
+            } else {
+                recomputeTabPolicy(
+                    state.copy(tabFreezeEnabled = false, timedFrozenTabIds = emptySet()),
+                    nowMs = nowMs
+                )
+            }
+        }
+        syncTabFreezeTicker()
+        persistSettings()
+    }
+
+    fun setTabFreezeTimeoutMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(
+            TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+            TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+        )
+        _uiState.update { state ->
+            state.copy(tabFreezeTimeoutMinutes = clamped)
+        }
+        if (_uiState.value.tabFreezeEnabled) {
+            evaluateTimedTabFreeze(clockMsProvider())
+        }
+        persistSettings()
+    }
+
+    fun freezeTabManually(tabId: String): Boolean {
+        var didFreeze = false
+        val nowMs = clockMsProvider()
+        _uiState.update { state ->
+            val target = (state.tabs + state.incognitoTabs).firstOrNull { it.id == tabId }
+            if (target == null || target.isHome || target.url.isBlank()) {
+                return@update state
+            }
+            if (tabId in state.frozenTabIds && tabId in state.manualFrozenTabIds) {
+                return@update state
+            }
+            if (!state.showTabsSheet && tabId == state.activeTabId) {
+                return@update state
+            }
+            didFreeze = true
+            recomputeTabPolicy(
+                state = state.copy(manualFrozenTabIds = state.manualFrozenTabIds + tabId),
+                nowMs = nowMs
+            )
+        }
+        return didFreeze
+    }
+
+    fun unfreezeTabManually(tabId: String) {
+        val nowMs = clockMsProvider()
+        _uiState.update { state ->
+            recomputeTabPolicy(
+                state = state.copy(
+                    manualFrozenTabIds = state.manualFrozenTabIds - tabId,
+                    timedFrozenTabIds = state.timedFrozenTabIds - tabId
+                ),
+                unfreezeTabId = tabId,
+                nowMs = nowMs
+            )
+        }
+    }
+
+    fun freezeWebTabsManually(): Int {
+        var frozenCount = 0
+        val nowMs = clockMsProvider()
+        _uiState.update { state ->
+            val activeList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+            val webTabs = activeList.filter { !it.isHome && it.url.isNotBlank() }
+            val backgroundUnfrozen = webTabs.filter { it.id != state.activeTabId && it.id !in state.frozenTabIds }
+            val candidates = if (backgroundUnfrozen.isNotEmpty()) {
+                backgroundUnfrozen
+            } else if (state.showTabsSheet) {
+                webTabs.filter { it.id !in state.frozenTabIds }
+            } else {
+                emptyList()
+            }
+            if (candidates.isEmpty()) {
+                return@update state
+            }
+            frozenCount = candidates.size
+            val candidateIds = candidates.map { it.id }.toSet()
+            recomputeTabPolicy(
+                state = state.copy(manualFrozenTabIds = state.manualFrozenTabIds + candidateIds),
+                nowMs = nowMs
+            )
+        }
+        return frozenCount
+    }
+
+    fun evaluateTimedTabFreeze(nowMs: Long = clockMsProvider()) {
+        _uiState.update { state ->
+            if (!state.tabFreezeEnabled) {
+                if (state.timedFrozenTabIds.isEmpty()) return@update state
+                return@update recomputeTabPolicy(
+                    state.copy(timedFrozenTabIds = emptySet()),
+                    nowMs = nowMs
+                )
+            }
+            val timeoutMs = state.tabFreezeTimeoutMinutes.coerceIn(
+                TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+            ) * 60_000L
+            val allTabs = state.tabs + state.incognitoTabs
+            val expiredIds = allTabs
+                .asSequence()
+                .filter { !it.isHome && it.url.isNotBlank() && it.id != state.activeTabId }
+                .filter { tab ->
+                    val leftAt = tabLastActiveAtMs[tab.id] ?: nowMs.also { tabLastActiveAtMs[tab.id] = it }
+                    (nowMs - leftAt) >= timeoutMs
+                }
+                .map { it.id }
+                .toSet()
+
+            if (expiredIds == state.timedFrozenTabIds && state.timedFrozenTabIds.all { it in state.frozenTabIds }) {
+                return@update state
+            }
+            recomputeTabPolicy(
+                state = state.copy(timedFrozenTabIds = expiredIds),
+                nowMs = nowMs
+            )
+        }
+    }
+
+    private fun syncTabFreezeTicker() {
+        tabFreezeTickerJob?.cancel()
+        if (!_uiState.value.tabFreezeEnabled) {
+            tabFreezeTickerJob = null
+            return
+        }
+        tabFreezeTickerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(TAB_FREEZE_CHECK_INTERVAL_MS)
+                evaluateTimedTabFreeze(clockMsProvider())
+            }
+        }
+    }
+
     fun updateFrozenTabIds(frozenIds: Set<String>) {
         _uiState.update { state ->
-            if (state.frozenTabIds == frozenIds) state else state.copy(frozenTabIds = frozenIds)
+            val merged = (frozenIds + state.manualFrozenTabIds + state.timedFrozenTabIds)
+                .filter { id -> state.showTabsSheet || id != state.activeTabId }
+                .toSet()
+            if (state.frozenTabIds == merged) state else state.copy(frozenTabIds = merged)
         }
     }
 
@@ -3826,12 +4109,18 @@ class BrowserViewModel(
                 smartTabControlEnabled = payload.smartTabControlEnabled,
                 runningTabLimitEnabled = payload.runningTabLimitEnabled,
                 runningTabLimitCount = payload.runningTabLimitCount.coerceIn(1, 20),
+                tabFreezeEnabled = payload.tabFreezeEnabled,
+                tabFreezeTimeoutMinutes = payload.tabFreezeTimeoutMinutes.coerceIn(
+                    TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                    TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+                ),
                 smartCacheEnabled = payload.smartCacheEnabled,
                 clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit
             ).let { imported ->
                 recomputeTabPolicy(imported, bumpedTabId = imported.activeTabId)
             }
         }
+        syncTabFreezeTicker()
 
         val current = _uiState.value
         downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
@@ -3866,5 +4155,91 @@ class BrowserViewModel(
                 siteRulesCount = payload.siteRules.size
             )
         )
+    }
+
+    companion object {
+        private const val MAX_TAB_PREVIEW_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB cap across all tab previews
+        private const val TAB_FREEZE_CHECK_INTERVAL_MS = 10_000L
+    }
+}
+
+internal class PreviewBitmapCache(
+    private val maxBytes: Int = 12 * 1024 * 1024
+) {
+    private data class Entry(
+        val tabId: String,
+        val bitmap: Bitmap,
+        val byteSize: Int
+    )
+
+    private val entries = LinkedHashMap<String, Entry>(32, 0.75f, true)
+    private var totalBytes: Int = 0
+
+    @Synchronized
+    fun get(tabId: String, urlKey: String): Bitmap? {
+        val compositeKey = "$tabId|$urlKey"
+        val entry = entries[compositeKey] ?: return null
+        if (entry.bitmap.isRecycled) {
+            entries.remove(compositeKey)
+            totalBytes = (totalBytes - entry.byteSize).coerceAtLeast(0)
+            return null
+        }
+        return entry.bitmap
+    }
+
+    @Synchronized
+    fun put(tabId: String, urlKey: String, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        val compositeKey = "$tabId|$urlKey"
+        val size = estimateBytes(bitmap)
+        entries.remove(compositeKey)?.let { old ->
+            totalBytes = (totalBytes - old.byteSize).coerceAtLeast(0)
+        }
+        if (size <= maxBytes) {
+            entries[compositeKey] = Entry(tabId = tabId, bitmap = bitmap, byteSize = size)
+            totalBytes += size
+        }
+        trimToMaxBytesLocked(maxBytes)
+    }
+
+    @Synchronized
+    fun retainTabs(allowedTabIds: Set<String>) {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val item = iterator.next()
+            if (item.value.tabId !in allowedTabIds) {
+                totalBytes = (totalBytes - item.value.byteSize).coerceAtLeast(0)
+                iterator.remove()
+            }
+        }
+    }
+
+    @Synchronized
+    fun trimToMaxBytes(targetBytes: Int) {
+        trimToMaxBytesLocked(targetBytes.coerceAtLeast(0))
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+        totalBytes = 0
+    }
+
+    @Synchronized
+    fun currentByteCount(): Int = totalBytes
+
+    private fun trimToMaxBytesLocked(limit: Int) {
+        val iterator = entries.entries.iterator()
+        while (totalBytes > limit && iterator.hasNext()) {
+            val eldest = iterator.next()
+            totalBytes = (totalBytes - eldest.value.byteSize).coerceAtLeast(0)
+            iterator.remove()
+        }
+    }
+
+    private fun estimateBytes(bitmap: Bitmap): Int {
+        val bytes = runCatching { bitmap.allocationByteCount }
+            .getOrElse { bitmap.byteCount }
+        return bytes.coerceAtLeast(1)
     }
 }

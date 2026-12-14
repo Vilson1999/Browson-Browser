@@ -1,8 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!-- Allow user-initiated http:// pages when HTTPS-Only mode is disabled in browser settings -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <!-- Enforce TLS for Browson internal DoH resolvers and search suggestion endpoints -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">suggestqueries.google.com</domain>
+        <domain includeSubdomains="true">duckduckgo.com</domain>
+        <domain includeSubdomains="true">search.brave.com</domain>
+        <domain includeSubdomains="true">api.bing.com</domain>
+        <domain includeSubdomains="true">search.yahoo.com</domain>
+        <domain includeSubdomains="true">ac.ecosia.org</domain>
+        <domain includeSubdomains="true">cloudflare-dns.com</domain>
+        <domain includeSubdomains="true">dns.google</domain>
+        <domain includeSubdomains="true">dns.quad9.net</domain>
+        <domain includeSubdomains="true">dns.adguard-dns.com</domain>
+    </domain-config>
 </network-security-config>

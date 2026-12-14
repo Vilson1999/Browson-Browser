@@ -59,7 +59,8 @@ fun BookmarkSection(
     onMergeToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
     onOpenFolder: (HomeIconFolder) -> Unit = {},
     onUngroupFolder: (String) -> Unit = {},
-    onDragActiveChange: (Boolean) -> Unit = {}
+    onDragActiveChange: (Boolean) -> Unit = {},
+    columns: Int = 5
 ) {
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
@@ -74,9 +75,9 @@ fun BookmarkSection(
             }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            val columns = 5
+            val resolvedColumns = columns.coerceAtLeast(1)
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                gridEntries.chunked(columns).forEach { rowEntries ->
+                gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowEntries.forEach { entry ->
                             when (entry) {
@@ -108,7 +109,7 @@ fun BookmarkSection(
                                 }
                             }
                         }
-                        repeat(columns - rowEntries.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        repeat(resolvedColumns - rowEntries.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }

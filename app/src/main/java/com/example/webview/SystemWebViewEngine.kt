@@ -1,6 +1,7 @@
 package com.example.webview
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
@@ -55,7 +56,9 @@ import java.net.URLEncoder
 import java.util.Collections
 import java.util.UUID
 import java.util.WeakHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -186,7 +189,9 @@ class TabWebViewSession(
     @Volatile var pendingBackForwardNav: Boolean = false,
     @Volatile var pendingBackForwardTargetKey: String? = null,
     @Volatile var pendingBackForwardScrollY: Int = 0,
-    @Volatile var forceSmartCacheServeOnce: Boolean = false
+    @Volatile var forceSmartCacheServeOnce: Boolean = false,
+    @Volatile var isIncognito: Boolean = false,
+    @Volatile var lastSavedStateSignature: String = ""
 ) {
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
@@ -256,7 +261,10 @@ class TabWebViewPool(
                 .firstOrNull { (id, s) -> id != excludingTabId && s.isFrozen }?.key
                 ?: sessions.keys.firstOrNull { it != excludingTabId }
                 ?: break
-            sessions.remove(candidateKey)?.let { destroySessionSafely(it) }
+            sessions.remove(candidateKey)?.let { evicted ->
+                saveSessionStateIfEligible(candidateKey, evicted)
+                destroySessionSafely(evicted)
+            }
         }
     }
 
@@ -328,7 +336,9 @@ class TabWebViewPool(
         runningTabLimitEnabled: Boolean,
         runningTabLimitCount: Int,
         isViewingWeb: Boolean,
-        isSecondaryScreenOpen: Boolean
+        isSecondaryScreenOpen: Boolean,
+        forcedFrozenTabIds: Set<String> = emptySet(),
+        allowFreezeActiveTab: Boolean = false
     ): Set<String> {
         val plan = computeTabControlPolicy(
             allWebTabIds = allWebTabIds,
@@ -336,7 +346,9 @@ class TabWebViewPool(
             orderedMruTabIds = orderedMruTabIds,
             smartTabControlEnabled = smartTabControlEnabled,
             runningTabLimitEnabled = runningTabLimitEnabled,
-            runningTabLimitCount = runningTabLimitCount
+            runningTabLimitCount = runningTabLimitCount,
+            forcedFrozenTabIds = forcedFrozenTabIds,
+            allowFreezeActiveTab = allowFreezeActiveTab
         )
         dynamicMaxPoolSize = plan.maxLivePoolSize.coerceAtLeast(1)
 
@@ -351,6 +363,14 @@ class TabWebViewPool(
                         session.webView.onResume()
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                        }
+                        if (session.wasStoppedBeforeCommit && !session.hasPageCommitted) {
+                            session.wasStoppedBeforeCommit = false
+                            if (session.webView.url.isNullOrBlank() && session.loadedUrl.isNotBlank()) {
+                                session.webView.loadUrl(session.loadedUrl)
+                            } else {
+                                session.webView.reload()
+                            }
                         }
                     }
                 } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
@@ -379,10 +399,147 @@ class TabWebViewPool(
                 ?: sessions.keys.firstOrNull { it != activeTabId && it !in plan.activeTabIds }
                 ?: sessions.keys.firstOrNull { it != activeTabId }
                 ?: break
-            sessions.remove(candidateKey)?.let { destroySessionSafely(it) }
+            sessions.remove(candidateKey)?.let { evicted ->
+                saveSessionStateIfEligible(candidateKey, evicted)
+                destroySessionSafely(evicted)
+            }
         }
 
         return plan.frozenTabIds
+    }
+
+    fun saveAllTabStates(
+        context: Context,
+        incognitoTabIds: Set<String> = emptySet(),
+        force: Boolean = false
+    ) {
+        sessions.forEach { (tabId, session) ->
+            if (!session.isDestroyed &&
+                tabId !in incognitoTabIds &&
+                !session.isIncognito &&
+                !tabId.startsWith("incog-", ignoreCase = true)
+            ) {
+                val activeUrl = session.currentDisplayUrl.ifBlank { session.loadedUrl }
+                val signature = "${session.loadedNavId}|$activeUrl|${session.pageTitle}|${session.webView.scrollY}"
+                if (force || session.lastSavedStateSignature != signature) {
+                    val saved = WebViewTabStateStore.saveWebViewState(
+                        context = context,
+                        tabId = tabId,
+                        isIncognito = false,
+                        webView = session.webView,
+                        fallbackUrl = activeUrl
+                    )
+                    if (saved) {
+                        session.lastSavedStateSignature = signature
+                    }
+                }
+            }
+        }
+    }
+
+    fun pauseActiveOnBackground(activeTabId: String?, allowBackgroundMedia: Boolean) {
+        sessions.forEach { (id, session) ->
+            if (session.isDestroyed) return@forEach
+            val keepMediaAlive = allowBackgroundMedia && id == activeTabId && !session.isFrozen
+            if (!keepMediaAlive) {
+                runCatching {
+                    session.webView.keepScreenOn = false
+                    session.webView.onPause()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val prio = if (session.isFrozen) {
+                            WebView.RENDERER_PRIORITY_WAIVED
+                        } else {
+                            WebView.RENDERER_PRIORITY_BOUND
+                        }
+                        session.webView.setRendererPriorityPolicy(prio, true)
+                    }
+                }
+            }
+        }
+        if (!allowBackgroundMedia) {
+            sessions.values.firstOrNull { !it.isDestroyed }?.let { session ->
+                runCatching { session.webView.pauseTimers() }
+            }
+        }
+    }
+
+    fun resumeActiveFromBackground(
+        activeTabId: String?,
+        isViewingWeb: Boolean,
+        isSecondaryScreenOpen: Boolean
+    ) {
+        sessions.values.firstOrNull { !it.isDestroyed }?.let { session ->
+            runCatching { session.webView.resumeTimers() }
+        }
+        val activeSession = activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed && !it.isFrozen }
+        if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
+            runCatching {
+                activeSession.webView.onResume()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(
+        level: Int,
+        context: Context,
+        activeTabId: String?,
+        incognitoTabIds: Set<String> = emptySet()
+    ) {
+        val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val trimFrozen = aggressive ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+
+        if (!trimFrozen) return
+
+        val evictIds = sessions.entries
+            .filter { (id, session) ->
+                !session.isDestroyed &&
+                    id != activeTabId &&
+                    (aggressive || session.isFrozen)
+            }
+            .map { it.key }
+
+        evictIds.forEach { id ->
+            val evicted = sessions.remove(id) ?: return@forEach
+            if (id !in incognitoTabIds && !evicted.isIncognito && !id.startsWith("incog-", ignoreCase = true)) {
+                runCatching {
+                    WebViewTabStateStore.saveWebViewState(
+                        context = context,
+                        tabId = id,
+                        isIncognito = false,
+                        webView = evicted.webView,
+                        fallbackUrl = evicted.currentDisplayUrl.ifBlank { evicted.loadedUrl }
+                    )
+                }
+            }
+            destroySessionSafely(evicted)
+        }
+
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed }?.let { active ->
+                runCatching { active.webView.clearCache(false) }
+            }
+        }
+    }
+
+    private fun saveSessionStateIfEligible(tabId: String, session: TabWebViewSession) {
+        if (session.isDestroyed || session.isIncognito || tabId.startsWith("incog-", ignoreCase = true)) return
+        runCatching {
+            WebViewTabStateStore.saveWebViewState(
+                context = session.webView.context,
+                tabId = tabId,
+                isIncognito = false,
+                webView = session.webView,
+                fallbackUrl = session.currentDisplayUrl.ifBlank { session.loadedUrl }
+            )
+        }
     }
 
     private fun freezeSession(session: TabWebViewSession) {
@@ -421,6 +578,9 @@ class TabWebViewPool(
     companion object {
         const val MIN_RUNNING_TABS = 1
         const val MAX_RUNNING_TABS = 20
+        const val MIN_TAB_FREEZE_MINUTES = 1
+        const val MAX_TAB_FREEZE_MINUTES = 10
+        const val DEFAULT_TAB_FREEZE_MINUTES = 5
 
         fun computeTabControlPolicy(
             allWebTabIds: List<String>,
@@ -428,27 +588,32 @@ class TabWebViewPool(
             orderedMruTabIds: List<String>,
             smartTabControlEnabled: Boolean,
             runningTabLimitEnabled: Boolean,
-            runningTabLimitCount: Int
+            runningTabLimitCount: Int,
+            forcedFrozenTabIds: Set<String> = emptySet(),
+            allowFreezeActiveTab: Boolean = false
         ): TabControlPolicyPlan {
             val distinctWebIds = allWebTabIds.distinct()
             val webSet = distinctWebIds.toSet()
+            val validForcedFrozen = forcedFrozenTabIds.filter { id ->
+                id in webSet && (allowFreezeActiveTab || id != activeTabId)
+            }.toSet()
             val prioritized = buildList {
-                if (activeTabId != null && activeTabId in webSet) {
+                if (activeTabId != null && activeTabId in webSet && activeTabId !in validForcedFrozen) {
                     add(activeTabId)
                 }
                 orderedMruTabIds.forEach { id ->
-                    if (id in webSet && id !in this) {
+                    if (id in webSet && id !in validForcedFrozen && id !in this) {
                         add(id)
                     }
                 }
                 distinctWebIds.asReversed().forEach { id ->
-                    if (id !in this) {
+                    if (id !in validForcedFrozen && id !in this) {
                         add(id)
                     }
                 }
             }
 
-            val totalWebTabs = prioritized.size
+            val totalWebTabs = distinctWebIds.size
             val clampedRunningLimit = runningTabLimitCount.coerceIn(MIN_RUNNING_TABS, MAX_RUNNING_TABS)
 
             val (allowedActiveCount, maxLivePoolSize) = when {
@@ -468,7 +633,7 @@ class TabWebViewPool(
             }
 
             val activeTabIds = prioritized.take(allowedActiveCount).toSet()
-            val frozenTabIds = prioritized.drop(allowedActiveCount).toSet()
+            val frozenTabIds = validForcedFrozen + prioritized.drop(allowedActiveCount)
             return TabControlPolicyPlan(
                 activeTabIds = activeTabIds,
                 frozenTabIds = frozenTabIds,
@@ -499,7 +664,13 @@ object SystemWebViewEngine {
     private val documentStartScriptWebViews = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     )
-    private val backgroundIoExecutor = Executors.newCachedThreadPool { runnable ->
+    private val backgroundIoExecutor = ThreadPoolExecutor(
+        0,
+        4,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue()
+    ) { runnable ->
         Thread(runnable, "browson-webview-io").apply { isDaemon = true }
     }
 
@@ -692,6 +863,11 @@ object SystemWebViewEngine {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.allowFileAccess = config.allowFileAccess
         settings.allowContentAccess = true
+        @Suppress("DEPRECATION")
+        run {
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
+        }
 
         val desiredUa = if (config.isDesktopSite) {
             DESKTOP_USER_AGENT
@@ -1603,6 +1779,11 @@ object SystemWebViewEngine {
                         '.watch-below-the-player, ytm-single-column-watch-next-results-renderer, ytm-watch-next-secondary-results-renderer { position: relative !important; z-index: 1 !important; clear: both !important; }',
                         'ytm-playlist-panel-renderer, .playlist-panel { z-index: 10 !important; clear: both !important; }',
                         'body[engagement-panel-open] ytm-engagement-panel.force-fullscreen { z-index: 50 !important; }',
+                        '/* Keep YouTube settings menus, bottom sheets, dialogs, and clickable backdrops above player and header */',
+                        'tp-yt-iron-overlay-backdrop, .bottom-sheet-backdrop, ytw-scrim, .scrim, .dialog-backdrop { z-index: 10040 !important; }',
+                        'bottom-sheet-container, .bottom-sheet-container, dialog-container, .dialog-container, ytm-popup-container, ytd-popup-container, tp-yt-paper-dialog, ytm-bottom-sheet-renderer, ytm-bottom-sheet, yt-bottom-sheet, .yt-bottom-sheet-container, .ytm-bottom-sheet-overlay, ytm-dialog, ytm-dialog-renderer, dialog[open], .ytp-popup, .ytp-settings-menu { z-index: 10050 !important; }',
+                        'bottom-sheet-container .bottom-sheet-backdrop, bottom-sheet-container ytw-scrim, bottom-sheet-container .scrim, .bottom-sheet-container .bottom-sheet-backdrop, .bottom-sheet-container ytw-scrim, .bottom-sheet-container .scrim, ytm-bottom-sheet-renderer .bottom-sheet-backdrop, ytm-bottom-sheet-renderer ytw-scrim, ytm-bottom-sheet-renderer .scrim, dialog-container .dialog-backdrop, dialog-container ytw-scrim, dialog-container .scrim, .dialog-container .dialog-backdrop, .dialog-container ytw-scrim, .dialog-container .scrim { z-index: 0 !important; }',
+                        'bottom-sheet-container .bottom-sheet-layout, .bottom-sheet-container .bottom-sheet-layout, ytm-bottom-sheet-renderer .bottom-sheet-layout, ytm-bottom-sheet-layout, .ytm-bottom-sheet-layout, ytm-menu-popup-renderer, tp-yt-paper-dialog, .ytp-popup, .ytp-settings-menu { z-index: 10060 !important; max-height: calc(100dvh - 24px) !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; }',
                         '.browson-yt-below-spacer { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; pointer-events: none !important; }',
                         'html.browson-yt-edge-tall ytm-header, html.browson-yt-edge-tall #header-bar, html.browson-yt-edge-tall ytm-mobile-topbar-renderer { position: absolute !important; top: 0 !important; left: 0 !important; right: 0 !important; }',
                         'html.browson-yt-edge-tall .player-container.sticky-player { position: absolute !important; }',
@@ -1616,8 +1797,13 @@ object SystemWebViewEngine {
                         '/* Clean scrollbar-free horizontal Shorts & chip carousels while preserving native 2-column Home Shorts grid */',
                         'ytm-reel-shelf-renderer .reel-shelf-items, ytm-feed-filter-chip-bar-renderer .chip-bar-contents, .chip-bar-contents { scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; }',
                         'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 8px !important; }',
-                        '.shortsLockupViewModelHostThumbnailContainer, .reel-item-thumbnail-container { border-radius: 8px !important; overflow: hidden !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; box-sizing: border-box !important; margin: 0 !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; height: auto !important; display: block !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html.browson-yt-watch ytm-reel-shelf-renderer .reel-item-thumbnail-container, html.browson-yt-watch ytm-reel-shelf-renderer .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnail img, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer > img, html.browson-yt-watch ytm-reel-shelf-renderer .reel-item-thumbnail-container img, html.browson-yt-watch ytm-reel-shelf-renderer .ytThumbnailViewModelImage img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostOutsideMetadataContainer, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostMetadata { width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; }',
+                        '.shortsLockupViewModelHostThumbnailContainer, .reel-item-thumbnail-container { border-radius: 10px !important; overflow: hidden !important; }',
                         '.shortsLockupViewModelHost img, ytm-reel-item-renderer img, .reel-item-thumbnail-container img { object-fit: cover !important; }',
                         '/* Keep related playlist thumbnails crisp and aligned */',
                         'ytm-playlist-panel-video-renderer .video-thumbnail-container-compact { border-radius: 6px !important; overflow: hidden !important; }',
@@ -1745,9 +1931,12 @@ object SystemWebViewEngine {
                         var scrollY = window.scrollY || window.pageYOffset || 0;
                         var hostPos = playerHost ? getComputedStyle(playerHost).position : 'static';
                         var rawTop = Math.max(playerRect.top, hostRect.top);
-                        var playerTopAtZero = hostPos === 'fixed'
+                        var isOutOfFlowFixed = hostPos === 'fixed';
+                        var playerTopAtZero = isOutOfFlowFixed
                             ? Math.max(0, Math.round(rawTop))
-                            : Math.max(0, Math.round(rawTop + scrollY));
+                            : (hostPos === 'sticky'
+                                ? (scrollY <= 4 ? Math.max(0, Math.round(rawTop)) : Math.max(0, activeHeaderBottom))
+                                : Math.max(0, Math.round(rawTop + scrollY)));
                         var docPlayerBottom = Math.ceil(playerTopAtZero + boxHeight);
 
                         var flowCandidates = document.querySelectorAll(
@@ -1764,18 +1953,28 @@ object SystemWebViewEngine {
 
                         if (belowTarget && belowTarget.parentNode) {
                             var spacer = document.querySelector('.browson-yt-below-spacer');
-                            if (!spacer || spacer.nextElementSibling !== belowTarget) {
-                                if (spacer && spacer.parentNode) spacer.parentNode.removeChild(spacer);
-                                spacer = document.createElement('div');
-                                spacer.className = 'browson-yt-below-spacer';
-                                belowTarget.parentNode.insertBefore(spacer, belowTarget);
-                            }
-                            var currentSpacerH = spacer ? (parseFloat(spacer.style.height) || spacer.getBoundingClientRect().height || 0) : 0;
+                            var currentSpacerH = (spacer && spacer.nextElementSibling === belowTarget)
+                                ? (parseFloat(spacer.style.height) || spacer.getBoundingClientRect().height || 0)
+                                : 0;
                             var belowDocTop = belowTarget.getBoundingClientRect().top + scrollY;
                             var naturalBelowDocTop = belowDocTop - currentSpacerH;
-                            var neededSpacer = Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop));
-                            if (spacer && Math.abs(neededSpacer - currentSpacerH) >= 2) {
-                                spacer.style.height = neededSpacer + 'px';
+                            var neededSpacer = isOutOfFlowFixed
+                                ? Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop))
+                                : (scrollY <= 4 && naturalBelowDocTop < docPlayerBottom - 4
+                                    ? Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop))
+                                    : 0);
+                            if (neededSpacer > 4) {
+                                if (!spacer || spacer.nextElementSibling !== belowTarget) {
+                                    if (spacer && spacer.parentNode) spacer.parentNode.removeChild(spacer);
+                                    spacer = document.createElement('div');
+                                    spacer.className = 'browson-yt-below-spacer';
+                                    belowTarget.parentNode.insertBefore(spacer, belowTarget);
+                                }
+                                if (Math.abs(neededSpacer - currentSpacerH) >= 2) {
+                                    spacer.style.height = neededSpacer + 'px';
+                                }
+                            } else if (spacer && spacer.parentNode) {
+                                spacer.parentNode.removeChild(spacer);
                             }
                         } else if (!watchHost) {
                             var existingSpacers = document.querySelectorAll('.browson-yt-below-spacer');
@@ -1885,16 +2084,23 @@ object SystemWebViewEngine {
                                     }
                                 } else {
                                     var prevMargin = parseFloat(panel.dataset.browsonInflowMargin || '0') || 0;
-                                    var naturalTop = pRect.top - prevMargin;
-                                    var neededMargin = Math.max(0, Math.ceil(targetPanelTop - naturalTop));
-                                    if (neededMargin > 0 && neededMargin < 360) {
-                                        if (Math.abs(neededMargin - prevMargin) >= 1) {
-                                            panel.style.setProperty('margin-top', neededMargin + 'px', 'important');
-                                            panel.dataset.browsonInflowMargin = String(neededMargin);
+                                    if (!isOutOfFlowFixed) {
+                                        if (prevMargin > 0) {
+                                            panel.style.removeProperty('margin-top');
+                                            delete panel.dataset.browsonInflowMargin;
                                         }
-                                    } else if (prevMargin > 0) {
-                                        panel.style.removeProperty('margin-top');
-                                        delete panel.dataset.browsonInflowMargin;
+                                    } else if (scrollY <= 4) {
+                                        var naturalTop = pRect.top - prevMargin;
+                                        var neededMargin = Math.max(0, Math.ceil(targetPanelTop - naturalTop));
+                                        if (neededMargin > 4 && neededMargin < 360) {
+                                            if (Math.abs(neededMargin - prevMargin) >= 1) {
+                                                panel.style.setProperty('margin-top', neededMargin + 'px', 'important');
+                                                panel.dataset.browsonInflowMargin = String(neededMargin);
+                                            }
+                                        } else if (prevMargin > 0) {
+                                            panel.style.removeProperty('margin-top');
+                                            delete panel.dataset.browsonInflowMargin;
+                                        }
                                     }
                                 }
                             }
@@ -2065,6 +2271,17 @@ object SystemWebViewEngine {
                             window.addEventListener(evt, fn, { passive: true });
                             document.addEventListener(evt, fn, true);
                         });
+                        var scrollSyncRaf = 0;
+                        window.addEventListener('scroll', function() {
+                            if (scrollSyncRaf) return;
+                            if (!document.querySelector('[data-browson-panel-offset="1"], ytm-engagement-panel[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], body[engagement-panel-open]')) {
+                                return;
+                            }
+                            scrollSyncRaf = (window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); })(function() {
+                                scrollSyncRaf = 0;
+                                applyPlayerFit(false);
+                            });
+                        }, { passive: true });
                         if (window.ResizeObserver) {
                             var ro = new ResizeObserver(function() { applyPlayerFit(false); });
                             if (document.documentElement) ro.observe(document.documentElement);

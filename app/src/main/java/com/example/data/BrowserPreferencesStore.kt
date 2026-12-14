@@ -76,6 +76,8 @@ object BrowserPreferencesStore {
     private const val KEY_RUNNING_TAB_LIMIT_ENABLED = "running_tab_limit_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_COUNT = "running_tab_limit_count"
     private const val KEY_TAB_GROUPING_ENABLED = "tab_grouping_enabled"
+    private const val KEY_TAB_FREEZE_ENABLED = "tab_freeze_enabled"
+    private const val KEY_TAB_FREEZE_TIMEOUT_MINUTES = "tab_freeze_timeout_minutes"
     private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
     private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
 
@@ -284,6 +286,19 @@ object BrowserPreferencesStore {
                 KEY_TAB_GROUPING_ENABLED,
                 current.tabGroupingEnabled
             ),
+            tabFreezeEnabled = safeBoolean(
+                p,
+                KEY_TAB_FREEZE_ENABLED,
+                current.tabFreezeEnabled
+            ),
+            tabFreezeTimeoutMinutes = safeInt(
+                p,
+                KEY_TAB_FREEZE_TIMEOUT_MINUTES,
+                current.tabFreezeTimeoutMinutes
+            ).coerceIn(
+                com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+            ),
             smartCacheEnabled = safeBoolean(
                 p,
                 KEY_SMART_CACHE_ENABLED,
@@ -399,6 +414,14 @@ object BrowserPreferencesStore {
             putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, state.runningTabLimitEnabled)
             putInt(KEY_RUNNING_TAB_LIMIT_COUNT, state.runningTabLimitCount.coerceIn(1, 20))
             putBoolean(KEY_TAB_GROUPING_ENABLED, state.tabGroupingEnabled)
+            putBoolean(KEY_TAB_FREEZE_ENABLED, state.tabFreezeEnabled)
+            putInt(
+                KEY_TAB_FREEZE_TIMEOUT_MINUTES,
+                state.tabFreezeTimeoutMinutes.coerceIn(
+                    com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                    com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+                )
+            )
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
             if (sync) commit() else apply()

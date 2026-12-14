@@ -196,6 +196,9 @@ class BrowserDownloadManager(
         resumeTrackingIfNeeded()
     }
 
+    @Volatile
+    private var foregroundServiceRunning: Boolean = false
+
     fun release() {
         if (activeManagerRef?.get() === this) {
             activeManagerRef = null
@@ -207,7 +210,30 @@ class BrowserDownloadManager(
         }
         handlesToCancel.forEach { abortHandleAsync(it) }
         speedTracker.clear()
+        if (foregroundServiceRunning) {
+            foregroundServiceRunning = false
+            DownloadForegroundService.stop(appContext)
+        }
         scope.cancel()
+    }
+
+    private fun syncForegroundDownloadService(latestItem: DownloadItem? = null) {
+        val activeCount = synchronized(jobLock) {
+            activeHandles.size + waitingQueue.size
+        }
+        if (activeCount > 0) {
+            foregroundServiceRunning = true
+            DownloadForegroundService.syncState(
+                context = appContext,
+                activeDownloadCount = activeCount,
+                currentFileName = latestItem?.fileName.orEmpty(),
+                downloadedBytes = latestItem?.downloadedBytes ?: 0L,
+                totalBytes = latestItem?.totalBytes ?: 0L
+            )
+        } else if (foregroundServiceRunning) {
+            foregroundServiceRunning = false
+            DownloadForegroundService.stop(appContext)
+        }
     }
 
     private fun abortHandleAsync(handle: ActiveDownloadHandle) {
@@ -239,6 +265,8 @@ class BrowserDownloadManager(
         }
         if (jobsToStart.isNotEmpty()) {
             startPreparedJobs(jobsToStart)
+        } else {
+            syncForegroundDownloadService()
         }
     }
 
@@ -494,6 +522,7 @@ class BrowserDownloadManager(
             oldHandle?.let { abortHandleAsync(it) }
             job.start()
         }
+        syncForegroundDownloadService()
     }
 
     private fun onDownloadSlotReleased(id: String, handle: ActiveDownloadHandle) {
@@ -1550,6 +1579,7 @@ class BrowserDownloadManager(
             }
             handleToAbort?.let { abortHandleAsync(it) }
             job.start()
+            syncForegroundDownloadService(updatedItem)
             notifyUser("Downloading ${updatedItem.fileName}")
         }
     }
@@ -1783,6 +1813,7 @@ class BrowserDownloadManager(
             NotificationManagerCompat.from(appContext)
                 .notify(progressNotificationId(item.id), notification)
         }
+        syncForegroundDownloadService(item)
     }
 
     @SuppressLint("MissingPermission", "NotificationPermission")

@@ -80,8 +80,11 @@ import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.TopAddressBar
+import com.example.ui.components.adaptiveHomeGridColumns
+import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.bouncyScale
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
@@ -127,6 +130,7 @@ fun HomeScreen(
     onUngroupHomeFolder: (folderId: String, section: HomeFolderSection) -> Unit = { _, _ -> },
     onQrScanClick: (() -> Unit)? = null,
     onVoiceSearchClick: (() -> Unit)? = null,
+    showStatusBarSpacer: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -169,18 +173,22 @@ fun HomeScreen(
     }
 
     Column(modifier = modifier.fillMaxSize().then(homeBgModifier)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(if (appTheme.uiGradientBrush != null) Color.Transparent else appTheme.background)
-        )
+        if (showStatusBarSpacer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(if (appTheme.uiGradientBrush != null) Color.Transparent else appTheme.background)
+            )
+        }
 
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
-            val contentMaxWidth = if (maxWidth > 600.dp) 680.dp else maxWidth
+            val widthClass = computeWindowWidthClass(maxWidth)
+            val contentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = maxWidth)
+            val gridColumns = adaptiveHomeGridColumns(widthClass)
 
             Column(
                 modifier = Modifier
@@ -343,7 +351,8 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.SPEED_DIAL)
                                                     },
-                                                    onDragActiveChange = { isDraggingHomeIcon = it }
+                                                    onDragActiveChange = { isDraggingHomeIcon = it },
+                                                    columns = gridColumns
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
@@ -359,11 +368,13 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.BOOKMARK)
                                                     },
-                                                    onDragActiveChange = { isDraggingHomeIcon = it }
+                                                    onDragActiveChange = { isDraggingHomeIcon = it },
+                                                    columns = gridColumns
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
-                                                    onItemClick = onHistoryItemClick
+                                                    onItemClick = onHistoryItemClick,
+                                                    columns = gridColumns
                                                 )
                                             }
                                         }
@@ -628,9 +639,11 @@ private fun NarrowPillItem(
 @Composable
 private fun RecentVisitedIconsSection(
     recentHistory: List<HistoryItem>,
-    onItemClick: (HistoryItem) -> Unit
+    onItemClick: (HistoryItem) -> Unit,
+    columns: Int = 5
 ) {
     val appTheme = LocalAppTheme.current
+    val resolvedColumns = columns.coerceAtLeast(1)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (recentHistory.isEmpty()) {
@@ -651,14 +664,14 @@ private fun RecentVisitedIconsSection(
                 }
             }
         } else {
-            val uniqueHistory = recentHistory.distinctBy { it.url }.take(15)
+            val uniqueHistory = recentHistory.distinctBy { it.url }.take((resolvedColumns * 3).coerceAtLeast(15))
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                uniqueHistory.chunked(5).forEach { rowItems ->
+                uniqueHistory.chunked(resolvedColumns).forEach { rowItems ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowItems.forEach { item ->
                             RecentWebsiteIconItem(item = item, onClick = { onItemClick(item) }, modifier = Modifier.weight(1f))
                         }
-                        repeat(5 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        repeat(resolvedColumns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }

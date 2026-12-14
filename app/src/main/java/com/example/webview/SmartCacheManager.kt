@@ -83,7 +83,7 @@ object SmartCacheManager {
     private const val MAX_PREVIOUS_PAGES = 2
     private const val MAX_FORWARD_PAGES = 1
     private const val MAX_WINDOW_PAGES = 1 + MAX_PREVIOUS_PAGES + MAX_FORWARD_PAGES // 4
-    private const val MAX_UNCOMPRESSED_HTML_BYTES = 6 * 1024 * 1024 // 6 MB per page safety cap
+    private const val MAX_UNCOMPRESSED_HTML_BYTES = 2 * 1024 * 1024 // 2 MB per page safety cap
 
     private val lock = Any()
 
@@ -188,7 +188,7 @@ object SmartCacheManager {
                 var href = (window.location && window.location.href) ? window.location.href : '';
                 if (!/^https?:/i.test(href)) return '';
                 var html = document.documentElement.outerHTML || '';
-                if (!html || html.length < 32) return '';
+                if (!html || html.length < 32 || html.length > 2000000) return '';
                 var cc = document.querySelector('meta[http-equiv="Cache-Control" i]');
                 var ccVal = cc ? (cc.getAttribute('content') || '').toLowerCase() : '';
                 var pragma = document.querySelector('meta[http-equiv="Pragma" i]');

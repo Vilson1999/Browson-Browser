@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -96,10 +97,13 @@ import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.FaviconImage
+import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.SquareIconButton
+import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.bouncyCombinedClickable
 import com.example.ui.components.bouncyScale
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractDomain
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
@@ -140,14 +144,6 @@ fun BookmarkScreen(
     var showTopOverflowMenu by remember { mutableStateOf(false) }
     var bookmarkToMove by remember { mutableStateOf<BookmarkItem?>(null) }
 
-    BackHandler {
-        when {
-            isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
-            isSearching -> { isSearching = false; searchQuery = "" }
-            else -> onClose()
-        }
-    }
-
     val filteredBookmarks = remember(bookmarks, selectedFolderId, searchQuery) {
         bookmarks.filter { bm ->
             val matchesFolder = selectedFolderId == "folder-all" || bm.folderId == selectedFolderId
@@ -160,7 +156,18 @@ fun BookmarkScreen(
 
     val appTheme = LocalAppTheme.current
 
-    Surface(modifier = modifier.fillMaxSize().testTag("bookmark_screen"), color = appTheme.background, tonalElevation = 0.dp) {
+    PredictiveBackSurface(
+        enabled = true,
+        onBack = {
+            when {
+                isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
+                isSearching -> { isSearching = false; searchQuery = "" }
+                else -> onClose()
+            }
+        },
+        modifier = modifier.fillMaxSize()
+    ) {
+    Surface(modifier = Modifier.fillMaxSize().testTag("bookmark_screen"), color = appTheme.background, tonalElevation = 0.dp) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Column(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg)) {
                 Row(
@@ -283,15 +290,22 @@ fun BookmarkScreen(
                 HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(appTheme.topBarBg)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.TopCenter
             ) {
+                val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
+                Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(modifier = Modifier.fillMaxWidth().background(appTheme.topBarBg), contentAlignment = Alignment.Center) {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                 folders.forEach { folder ->
                     val isSelected = folder.id == selectedFolderId
                     val count = if (folder.id == "folder-all") bookmarks.size else bookmarks.count { it.folderId == folder.id }
@@ -336,10 +350,11 @@ fun BookmarkScreen(
                         Text(stringResource(R.string.bookmark_create_folder), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
-            }
+                        }
+                    }
 
             if (filteredBookmarks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f), modifier = Modifier.size(72.dp)) {
                             Box(contentAlignment = Alignment.Center) {
@@ -370,7 +385,7 @@ fun BookmarkScreen(
             } else {
                 val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("bookmark_list"),
+                    modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().testTag("bookmark_list"),
                     contentPadding = PaddingValues(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 10.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -405,7 +420,10 @@ fun BookmarkScreen(
                     }
                 }
             }
+                }
+            }
         }
+    }
     }
 
     if (showCreateFolderDialog) {

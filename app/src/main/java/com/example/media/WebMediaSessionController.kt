@@ -79,6 +79,7 @@ class WebMediaSessionController(
     }
 
     fun hide() {
+        MediaPlaybackForegroundService.stop(appContext, clearNotificationState = true)
         if (isCurrentlyShowing) {
             runCatching { NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID) }
         }
@@ -201,7 +202,7 @@ class WebMediaSessionController(
             setOnClickPendingIntent(R.id.media_notif_close, dismissIntent)
         }
 
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
+        val builtNotification = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -213,9 +214,22 @@ class WebMediaSessionController(
             .setCustomContentView(remoteViews)
             .setCustomBigContentView(remoteViews)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .build()
+
+        if (isPlaying) {
+            MediaPlaybackForegroundService.startOrUpdate(
+                context = appContext,
+                notification = builtNotification,
+                title = title,
+                subtitle = subtitle,
+                isPlaying = true
+            )
+        } else {
+            MediaPlaybackForegroundService.stop(appContext, clearNotificationState = false)
+        }
 
         runCatching {
-            NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builder.build())
+            NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builtNotification)
         }
     }
 
@@ -237,12 +251,30 @@ class WebMediaSessionController(
         const val ACTION_TOGGLE_PLAY = "com.example.MEDIA_ACTION_TOGGLE_PLAY"
         const val ACTION_NEXT = "com.example.MEDIA_ACTION_NEXT"
         const val ACTION_DISMISS = "com.example.MEDIA_ACTION_DISMISS"
-        private const val NOTIFICATION_ID = 42081
+        const val NOTIFICATION_ID = 42081
         private const val REQ_OPEN = 4201
         private const val REQ_TOGGLE = 4202
         private const val REQ_DISMISS = 4204
         private const val REQ_PREV = 4205
         private const val REQ_NEXT = 4206
+
+        internal fun buildFallbackForegroundNotification(
+            context: Context,
+            title: String,
+            subtitle: String,
+            isPlaying: Boolean
+        ): android.app.Notification {
+            ensureChannel(context)
+            return NotificationCompat.Builder(context, CHANNEL_MEDIA_ID)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle(title)
+                .setContentText(subtitle)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(isPlaying)
+                .setOnlyAlertOnce(true)
+                .build()
+        }
 
         @Volatile
         private var activeControllerRef: WeakReference<WebMediaSessionController>? = null

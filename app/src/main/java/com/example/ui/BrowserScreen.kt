@@ -45,6 +45,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -200,6 +201,7 @@ import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.BlockedPopupNotice
 import com.example.ui.components.BlockedPopupPill
 import com.example.ui.components.PerSiteShieldSheet
+import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.ReaderModeBar
 import com.example.ui.components.ReaderModeJsBuilder
 import com.example.ui.components.RecentSearchesDropdown
@@ -219,6 +221,7 @@ import com.example.webview.TabWebViewSession
 import com.example.webview.WebLoginScripts
 import com.example.webview.WebLongPressTarget
 import com.example.webview.WebViewRuntimeConfig
+import com.example.webview.WebViewTabStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -363,7 +366,8 @@ fun BrowserScreen(
     pullToRefreshEnabled: Boolean = true,
     smartCacheEnabled: Boolean = true,
     isInPipMode: Boolean = false,
-    onExitFullscreen: () -> Unit = {}
+    onExitFullscreen: () -> Unit = {},
+    showStatusBarSpacer: Boolean = true
 ) {
     val context = LocalContext.current
     val smartCacheIoScope = rememberCoroutineScope()
@@ -726,6 +730,22 @@ fun BrowserScreen(
             )
     }
 
+    DisposableEffect(effectiveTabKey) {
+        onDispose {
+            val session = pool.get(effectiveTabKey)
+            if (!isIncognitoMode && session != null && !session.isDestroyed && !isWebViewDestroyed) {
+                val fallback = session.currentDisplayUrl.ifBlank { session.loadedUrl.ifBlank { pageUrlHolder.get() } }
+                WebViewTabStateStore.saveWebViewState(
+                    context = context,
+                    tabId = effectiveTabKey,
+                    isIncognito = false,
+                    webView = session.webView,
+                    fallbackUrl = fallback
+                )
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             isWebViewDestroyed = true
@@ -1025,7 +1045,8 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler(enabled = isScreenActive) {
+    val hasOverlayBackTarget = isVideoFullscreenActive || isEditingUrl || showZoomBar || showFindInPage
+    BackHandler(enabled = isScreenActive && hasOverlayBackTarget) {
         when {
             isVideoFullscreenActive -> {
                 if (customFullscreenView != null) {
@@ -1050,15 +1071,6 @@ fun BrowserScreen(
                 showFindInPage = false
                 webViewInstance?.clearMatches()
             }
-            webViewInstance?.canGoBack() == true -> {
-                val wv = webViewInstance
-                val s = activeSession?.takeIf { !it.isDestroyed }
-                if (wv != null) {
-                    prepareSmartBackForward(wv, s, -1)
-                    wv.goBack()
-                }
-            }
-            else -> onBackAtWebStart()
         }
     }
 
@@ -1098,11 +1110,19 @@ fun BrowserScreen(
         appTheme.primary
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
-    val topBarVisibility by animateFloatAsState(
+    val rawTopBarVisibility by animateFloatAsState(
         targetValue = if (showTopAddressBar) 1f else 0f,
-        animationSpec = appTheme.motionSpec(baseMs = 240, dampingRatio = 0.72f, baseStiffness = 420f),
+        animationSpec = if (!appTheme.isAnimationEnabled) {
+            snap()
+        } else {
+            tween(
+                durationMillis = appTheme.scaledDuration(180),
+                easing = FastOutSlowInEasing
+            )
+        },
         label = "top_address_bar_visibility"
     )
+    val topBarVisibility = rawTopBarVisibility.coerceIn(0f, 1f)
     val topHeaderHeightDp = with(density) { topHeaderHeightPx.toDp() }
     val webViewTopOffsetPx = when {
         effectiveFullscreen -> 0
@@ -1110,8 +1130,22 @@ fun BrowserScreen(
         else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
     }
 
-    Column(modifier = modifier.fillMaxSize().background(if (isVideoFullscreenActive) Color.Black else appTheme.background)) {
-        if (!isVideoFullscreenActive) {
+    PredictiveBackSurface(
+        enabled = isScreenActive && !hasOverlayBackTarget,
+        onBack = {
+            val wv = webViewInstance
+            val s = activeSession?.takeIf { !it.isDestroyed }
+            if (wv?.canGoBack() == true) {
+                prepareSmartBackForward(wv, s, -1)
+                wv.goBack()
+            } else {
+                onBackAtWebStart()
+            }
+        },
+        modifier = modifier.fillMaxSize()
+    ) {
+    Column(modifier = Modifier.fillMaxSize().background(if (isVideoFullscreenActive) Color.Black else appTheme.background)) {
+        if (!isVideoFullscreenActive && showStatusBarSpacer) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1144,52 +1178,41 @@ fun BrowserScreen(
                             alpha = topBarVisibility.coerceIn(0f, 1f)
                         }
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("classic_top_address_bar"),
-                        color = barBg,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                    val isHttps = currentDisplayUrl.startsWith("https://")
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    hasSiteBarColor -> barPrimaryContentColor.copy(alpha = if (isLightSiteBar) 0.10f else 0.20f)
-                                    isHttps && (adBlockEnabled || dnsProvider.blocksAds) -> Color(0xFF10B981).copy(alpha = 0.14f)
-                                    isHttps -> appTheme.primary.copy(alpha = 0.12f)
-                                    else -> Color(0xFFF59E0B).copy(alpha = 0.16f)
-                                }
-                            )
-                            .clickable { showProtectionDialog = true }
-                            .testTag("webview_protection_shield")
-                    ) {
-                        Icon(
-                            imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                            contentDescription = "Site Security, AdBlocker & DNS",
-                            tint = when {
-                                hasSiteBarColor && isHttps -> barPrimaryContentColor
-                                hasSiteBarColor -> if (isLightSiteBar) Color(0xFFB45309) else Color(0xFFFDE68A)
-                                isHttps -> Color(0xFF10B981)
-                                else -> Color(0xFFD97706)
-                            },
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        fun submitAddressInput(rawInput: String) {
+                    BrowserHeaderBar(
+                        currentDisplayUrl = currentDisplayUrl,
+                        isEditingUrl = isEditingUrl,
+                        editedUrlText = editedUrlText,
+                        isLoading = isLoading,
+                        showMenu = showMenu,
+                        showFindInPage = showFindInPage,
+                        findQuery = findQuery,
+                        showZoomBar = showZoomBar,
+                        webZoomPercent = webZoomPercent,
+                        clipboardPasteUrl = clipboardPasteUrl,
+                        adBlockEnabled = adBlockEnabled,
+                        dnsBlocksAds = dnsProvider.blocksAds,
+                        hasSiteBarColor = hasSiteBarColor,
+                        isLightSiteBar = isLightSiteBar,
+                        barBg = barBg,
+                        barPrimaryContentColor = barPrimaryContentColor,
+                        barSecondaryContentColor = barSecondaryContentColor,
+                        barAccentColor = barAccentColor,
+                        barBorder = barBorder,
+                        addressFocusRequester = addressFocusRequester,
+                        onShowProtectionDialog = { showProtectionDialog = true },
+                        onEditedUrlChange = {
+                            editedUrlText = it
+                            onSuggestionQueryChange(it)
+                        },
+                        onStartEditingUrl = {
+                            editedUrlText = currentDisplayUrl
+                            isEditingUrl = true
+                        },
+                        onClearEditingUrl = {
+                            editedUrlText = ""
+                            onClearSuggestions()
+                        },
+                        onSubmitAddress = { rawInput ->
                             keyboardController?.hide()
                             isEditingUrl = false
                             onClearSuggestions()
@@ -1204,404 +1227,90 @@ fun BrowserScreen(
                                 )
                                 navigateWebViewSafely(resolved, webViewInstance)
                             }
-                        }
-
-                        if (isEditingUrl) {
-                            BasicTextField(
-                                value = editedUrlText,
-                                onValueChange = {
-                                    editedUrlText = it
-                                    onSuggestionQueryChange(it)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(addressFocusRequester)
-                                    .testTag("browser_address_input"),
-                                singleLine = true,
-                                textStyle = TextStyle(color = barPrimaryContentColor, fontSize = 14.sp),
-                                cursorBrush = SolidColor(barAccentColor),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = { submitAddressInput(editedUrlText) },
-                                    onSearch = { submitAddressInput(editedUrlText) },
-                                    onDone = { submitAddressInput(editedUrlText) }
-                                ),
-                                decorationBox = { innerTextField ->
-                                    if (editedUrlText.isEmpty()) {
-                                        Text(
-                                            text = stringResource(R.string.search_hint),
-                                            color = barSecondaryContentColor,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            )
-                            if (editedUrlText.isNotEmpty()) {
-                                BouncyIconButton(
-                                    onClick = {
-                                        editedUrlText = ""
-                                        onClearSuggestions()
-                                    },
-                                    modifier = Modifier.size(40.dp).testTag("browser_address_clear_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear URL",
-                                        tint = barSecondaryContentColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                BouncyIconButton(
-                                    onClick = { submitAddressInput(editedUrlText) },
-                                    modifier = Modifier.size(40.dp).testTag("browser_address_go_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = "Go to URL",
-                                        tint = barAccentColor,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
+                        },
+                        onReloadOrStop = {
+                            if (isLoading) {
+                                webViewInstance?.stopLoading()
+                                isLoading = false
+                                hasPageCommitted = true
+                            } else {
+                                pageError = null
+                                webViewInstance?.reload()
                             }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        editedUrlText = currentDisplayUrl
-                                        isEditingUrl = true
-                                    }
-                                    .testTag("browser_address_display"),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Text(
-                                    text = currentDisplayUrl,
-                                    fontSize = 14.sp,
-                                    color = barPrimaryContentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (!isEditingUrl) {
-                            BouncyIconButton(
-                                onClick = {
-                                    if (isLoading) {
-                                        webViewInstance?.stopLoading()
-                                        isLoading = false
-                                        hasPageCommitted = true
+                        },
+                        onMenuExpandedChange = { showMenu = it },
+                        onSharePage = {
+                            SystemWebViewEngine.sharePageUrl(context, pageTitle, currentDisplayUrl)
+                        },
+                        onAddToBookmarks = {
+                            onAddToBookmarks(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
+                            AppNotificationBus.show("Added to Bookmarks")
+                        },
+                        onAddToSpeedDial = {
+                            onAddToSpeedDial(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
+                            AppNotificationBus.show("Added to Speed Dial")
+                        },
+                        onOpenFindInPage = { showFindInPage = true },
+                        onToggleZoomBar = { showZoomBar = !showZoomBar },
+                        onSaveOffline = {
+                            val wv = webViewInstance
+                            if (wv != null && !currentDisplayUrl.startsWith("file://", ignoreCase = true)) {
+                                SystemWebViewEngine.saveOfflineArchive(
+                                    context = context,
+                                    webView = wv,
+                                    title = pageTitle,
+                                    url = currentDisplayUrl
+                                ) { saved ->
+                                    if (saved != null) {
+                                        latestOnOfflinePageSaved(saved)
+                                        AppNotificationBus.show("Saved for offline reading")
                                     } else {
-                                        pageError = null
-                                        webViewInstance?.reload()
+                                        AppNotificationBus.show("Unable to save page offline", isError = true)
                                     }
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                                    contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
-                                    tint = barSecondaryContentColor,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                }
+                            } else {
+                                AppNotificationBus.show("Open an online page to save offline", isError = true)
                             }
-                        }
-
-                    Box {
-                        BouncyIconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.size(36.dp).testTag("browser_more_options_button")
-                        ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More Options", tint = barSecondaryContentColor, modifier = Modifier.size(20.dp))
-                        }
-
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            modifier = Modifier.testTag("browser_options_dropdown")
-                        ) {
-                            BouncyDropdownMenuItem(
-                                text = { Text("Share", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = "Share", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    SystemWebViewEngine.sharePageUrl(context, pageTitle, currentDisplayUrl)
-                                },
-                                modifier = Modifier.testTag("menu_option_share")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Add to Bookmark", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = "Bookmark", tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToBookmarks(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    AppNotificationBus.show("Added to Bookmarks")
-                                },
-                                modifier = Modifier.testTag("menu_option_add_bookmark")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Add to Speed Dial", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Speed Dial", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToSpeedDial(pageTitle.ifBlank { currentDisplayUrl }, currentDisplayUrl)
-                                    AppNotificationBus.show("Added to Speed Dial")
-                                },
-                                modifier = Modifier.testTag("menu_option_add_speed_dial")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Find in Page", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = "Find", tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; showFindInPage = true },
-                                modifier = Modifier.testTag("menu_option_find_in_page")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Page Zoom", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.ZoomIn, contentDescription = "Webpage Zoom", tint = appTheme.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = { showMenu = false; showZoomBar = !showZoomBar },
-                                modifier = Modifier.testTag("menu_option_zoom")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Save Page Offline", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = "Save Page Offline", tint = Color(0xFF0D9488), modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    val wv = webViewInstance
-                                    if (wv != null && !currentDisplayUrl.startsWith("file://", ignoreCase = true)) {
-                                        SystemWebViewEngine.saveOfflineArchive(
-                                            context = context,
-                                            webView = wv,
-                                            title = pageTitle,
-                                            url = currentDisplayUrl
-                                        ) { saved ->
-                                            if (saved != null) {
-                                                latestOnOfflinePageSaved(saved)
-                                                AppNotificationBus.show("Saved for offline reading")
-                                            } else {
-                                                AppNotificationBus.show("Unable to save page offline", isError = true)
-                                            }
-                                        }
-                                    } else {
-                                        AppNotificationBus.show("Open an online page to save offline", isError = true)
-                                    }
-                                },
-                                modifier = Modifier.testTag("menu_option_save_offline")
-                            )
-                            BouncyDropdownMenuItem(
-                                text = { Text("Copy Link", fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    clipboardManager.setText(AnnotatedString(currentDisplayUrl))
-                                    AppNotificationBus.show("URL copied to clipboard")
-                                },
-                                modifier = Modifier.testTag("menu_option_copy_link")
-                            )
-                        }
-                    }
-                        }
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = barBorder)
-
-        val clipPasteTarget = clipboardPasteUrl
-        if (isEditingUrl && !clipPasteTarget.isNullOrBlank()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(barBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("browser_paste_and_go_bar")
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = appTheme.searchBarBg,
-                    border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .bouncyClickable(pressedScale = 0.96f) {
+                        },
+                        onCopyLink = {
+                            clipboardManager.setText(AnnotatedString(currentDisplayUrl))
+                            AppNotificationBus.show("URL copied to clipboard")
+                        },
+                        onPasteAndGo = { clipTarget ->
                             keyboardController?.hide()
                             isEditingUrl = false
                             onClearSuggestions()
-                            onRecordRecentSearch(clipPasteTarget)
+                            onRecordRecentSearch(clipTarget)
                             val resolved = SystemWebViewEngine.formatAddressOrSearch(
-                                input = clipPasteTarget,
+                                input = clipTarget,
                                 engineName = defaultSearchEngine,
                                 httpsOnly = latestHttpsOnly,
                                 customEngines = customSearchEngines
                             )
                             navigateWebViewSafely(resolved, webViewInstance)
-                        }
-                        .testTag("browser_paste_and_go_btn")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentPaste,
-                            contentDescription = "Paste and Go",
-                            tint = barAccentColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Paste & Go",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = barAccentColor
-                        )
-                        Text(
-                            text = clipPasteTarget,
-                            fontSize = 12.sp,
-                            color = barSecondaryContentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        BouncyIconButton(
-                            onClick = {
-                                editedUrlText = clipPasteTarget
-                                onSuggestionQueryChange(clipPasteTarget)
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("browser_paste_insert_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.NorthWest,
-                                contentDescription = stringResource(R.string.action_paste_into_address_bar),
-                                tint = barSecondaryContentColor,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(thickness = 1.dp, color = barBorder)
-        }
-
-        AnimatedVisibility(
-            visible = showFindInPage,
-            enter = appTheme.panelEnterTransition(160),
-            exit = appTheme.panelExitTransition(120)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().background(barBg)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.FindInPage, contentDescription = null, tint = barAccentColor, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    BasicTextField(
-                        value = findQuery,
-                        onValueChange = {
+                        },
+                        onInsertClipPaste = { clipTarget ->
+                            editedUrlText = clipTarget
+                            onSuggestionQueryChange(clipTarget)
+                        },
+                        onFindQueryChange = {
                             findQuery = it
                             if (it.isNotEmpty()) webViewInstance?.findAllAsync(it) else webViewInstance?.clearMatches()
                         },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        textStyle = TextStyle(color = barPrimaryContentColor, fontSize = 13.sp),
-                        cursorBrush = SolidColor(barAccentColor),
-                        decorationBox = { innerTextField ->
-                            if (findQuery.isEmpty()) Text("Find in page...", fontSize = 13.sp, color = barSecondaryContentColor)
-                            innerTextField()
-                        }
-                    )
-                    BouncyIconButton(onClick = { webViewInstance?.findNext(false) }, modifier = Modifier.size(36.dp)) {
-                        Text("▲", fontSize = 12.sp, color = barPrimaryContentColor)
-                    }
-                    BouncyIconButton(onClick = { webViewInstance?.findNext(true) }, modifier = Modifier.size(36.dp)) {
-                        Text("▼", fontSize = 12.sp, color = barPrimaryContentColor)
-                    }
-                    BouncyIconButton(
-                        onClick = { showFindInPage = false; findQuery = ""; webViewInstance?.clearMatches() },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Find", tint = barSecondaryContentColor, modifier = Modifier.size(16.dp))
-                    }
-                }
-                HorizontalDivider(thickness = 1.dp, color = barBorder)
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showZoomBar,
-            enter = appTheme.panelEnterTransition(160),
-            exit = appTheme.panelExitTransition(120)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(barBg)
-                    .testTag("browser_zoom_bar")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = barAccentColor, modifier = Modifier.size(18.dp))
-                    Text("Page Zoom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = barPrimaryContentColor)
-                    Slider(
-                        value = ((webZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
-                        onValueChange = { raw ->
-                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
-                            onWebZoomChange(snapped)
+                        onFindNext = { forward -> webViewInstance?.findNext(forward) },
+                        onCloseFind = {
+                            showFindInPage = false
+                            findQuery = ""
+                            webViewInstance?.clearMatches()
                         },
-                        valueRange = 70f..150f,
-                        steps = 15,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("browser_zoom_slider"),
-                        colors = SliderDefaults.colors(
-                            thumbColor = barAccentColor,
-                            activeTrackColor = barAccentColor,
-                            inactiveTrackColor = barAccentColor.copy(alpha = 0.25f),
-                            activeTickColor = Color.White.copy(alpha = 0.85f),
-                            inactiveTickColor = barAccentColor.copy(alpha = 0.6f)
-                        )
-                    )
-                    BouncyIconButton(
-                        onClick = { onWebZoomChange(100) },
-                        modifier = Modifier.size(48.dp).testTag("browser_zoom_reset_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.RestartAlt,
-                            contentDescription = "Reset Page Zoom",
-                            tint = if (webZoomPercent != 100) barAccentColor else barSecondaryContentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    BouncyIconButton(
-                        onClick = {
+                        onWebZoomChange = onWebZoomChange,
+                        onOpenZoomSettings = {
                             showZoomBar = false
                             onOpenZoomSettings()
                         },
-                        modifier = Modifier.size(48.dp).testTag("browser_zoom_settings_btn")
-                    ) {
-                        Icon(Icons.Filled.Tune, contentDescription = "Zoom Settings", tint = barSecondaryContentColor, modifier = Modifier.size(18.dp))
-                    }
-                    BouncyIconButton(
-                        onClick = { showZoomBar = false },
-                        modifier = Modifier.size(48.dp).testTag("browser_zoom_close_btn")
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Zoom Controls", tint = barSecondaryContentColor, modifier = Modifier.size(18.dp))
-                    }
-                }
-                HorizontalDivider(thickness = 1.dp, color = barBorder)
-            }
-        }
+                        onCloseZoomBar = { showZoomBar = false },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -1653,7 +1362,8 @@ fun BrowserScreen(
             val topPaddingDp = when {
                 effectiveFullscreen -> 0.dp
                 !hideAddressBarOnScroll -> topHeaderHeightDp
-                else -> with(density) { webViewTopOffsetPx.coerceAtLeast(0).toDp() }
+                showTopAddressBar && topBarVisibility >= 0.99f -> topHeaderHeightDp
+                else -> 0.dp
             }
             val bottomPaddingDp = if (isVideoFullscreenActive) {
                 0.dp
@@ -1673,6 +1383,7 @@ fun BrowserScreen(
                 factory = { ctx ->
                     val session = pool.getOrCreate(effectiveTabKey) { WebView(ctx) }
                     val tabKeyForClient = effectiveTabKey
+                    session.isIncognito = isIncognitoMode
                     session.webView.apply {
                         (parent as? ViewGroup)?.removeView(this)
                         setBackgroundColor(webViewBgArgb)
@@ -2838,6 +2549,15 @@ fun BrowserScreen(
                                         }
                                     }
                                 }
+                                if (!isIncognitoMode && session.pageError == null && session.blockedSecurityTarget == null && view != null) {
+                                    WebViewTabStateStore.saveWebViewState(
+                                        context = ctx,
+                                        tabId = tabKeyForClient,
+                                        isIncognito = false,
+                                        webView = view,
+                                        fallbackUrl = targetUrl
+                                    )
+                                }
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -3521,12 +3241,51 @@ fun BrowserScreen(
                                 onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
                             }
                         } else {
+                            val restoredState = !isIncognitoMode &&
+                                startUrl.isNotBlank() &&
+                                WebViewTabStateStore.restoreWebViewState(
+                                    context = ctx,
+                                    tabId = tabKeyForClient,
+                                    isIncognito = false,
+                                    webView = this,
+                                    expectedUrl = startUrl
+                                )
                             session.isFrozen = false
                             session.wasStoppedBeforeCommit = false
                             session.lastTouchedAtMs = System.currentTimeMillis()
                             session.loadedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
-                            navigateWebViewSafely(startUrl, this, session)
+                            if (restoredState) {
+                                val restoredUrl = this.url?.takeIf { it.isNotBlank() } ?: startUrl
+                                val restoredTitle = this.title?.takeIf { it.isNotBlank() }
+                                    ?: session.pageTitle.ifBlank { extractDomain(restoredUrl) }
+                                session.loadedUrl = restoredUrl
+                                session.currentDisplayUrl = restoredUrl
+                                session.pageTitle = restoredTitle
+                                session.progress = 1f
+                                session.isLoading = false
+                                session.hasPageCommitted = true
+                                session.pageError = null
+                                session.blockedSecurityTarget = null
+                                currentDisplayUrl = restoredUrl
+                                pageTitle = restoredTitle
+                                pageUrlHolder.set(restoredUrl)
+                                pageHostHolder.set(runCatching { Uri.parse(restoredUrl).host }.getOrNull())
+                                lastCommittedUrlHolder.set(restoredUrl)
+                                progress = 1f
+                                isLoading = false
+                                hasPageCommitted = true
+                                pageError = null
+                                blockedSecurityTarget = null
+                                visibility = View.VISIBLE
+                                currentCommittedTabId.set(tabKeyForClient)
+                                runCatching { onResume() }
+                                post {
+                                    onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                                }
+                            } else {
+                                navigateWebViewSafely(startUrl, this, session)
+                            }
                         }
                         activeSession = session
                         webViewInstance = this
@@ -3557,307 +3316,74 @@ fun BrowserScreen(
             }
 
             if (pullRefreshOffsetPx > 12f || isPullRefreshing) {
-                Surface(
-                    shape = CircleShape,
-                    color = appTheme.cardBg,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, appTheme.cardBorder),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .testTag("webview_pull_refresh_indicator")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isPullRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = appTheme.primary
-                            )
-                            Text("Refreshing...", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = appTheme.onSurface)
-                        } else {
-                            val ready = pullRefreshOffsetPx >= (88f * density.density).coerceAtLeast(132f)
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Pull to refresh",
-                                tint = if (ready) appTheme.primary else appTheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (ready) "Release to refresh" else "Pull to refresh",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (ready) appTheme.primary else appTheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                BrowserPullRefreshIndicator(
+                    pullRefreshOffsetPx = pullRefreshOffsetPx,
+                    isPullRefreshing = isPullRefreshing,
+                    readyThresholdPx = (88f * density.density).coerceAtLeast(132f),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
 
-
             blockedSecurityTarget?.let { (unsafeUrl, decision) ->
-                val warningAccent = Color(0xFFDC2626)
-                val blockedHostLabel = decision.matchedHost.ifBlank { extractDomain(unsafeUrl) }
-                val warningDescription = when {
-                    decision.matchedRule.startsWith("app-security:") -> {
-                        com.example.security.AppSecurityGuard.inspectWebsite(unsafeUrl)?.description
-                            ?: "$blockedHostLabel was blocked because it may expose your privacy or security."
-                    }
-                    decision.matchedRule.startsWith("dns:") -> {
-                        val providerLabel = decision.matchedRule.removePrefix("dns:")
-                        "$blockedHostLabel was blocked by $providerLabel due to privacy, tracking, or security risks."
-                    }
-                    decision.matchedRule.startsWith("safe-browsing:") -> {
-                        "$blockedHostLabel was flagged by Safe Browsing for harmful or privacy-risking activity."
-                    }
-                    else -> {
-                        "$blockedHostLabel was blocked because this website has a privacy or security issue (${decision.matchedRule})."
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(appTheme.background.copy(alpha = 0.96f))
-                        .zIndex(10f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .padding(24.dp)
-                            .widthIn(max = 380.dp)
-                            .testTag("security_blocked_overlay"),
-                        shape = RoundedCornerShape(24.dp),
-                        color = appTheme.cardBg,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(1.5.dp, warningAccent.copy(alpha = 0.5f))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(warningAccent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PrivacyTip,
-                                    contentDescription = stringResource(R.string.privacy_warning_title),
-                                    tint = warningAccent,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = stringResource(R.string.privacy_warning_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp,
-                                color = appTheme.onSurface,
-                                textAlign = TextAlign.Center
-                            )
-                            if (blockedHostLabel.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = warningAccent.copy(alpha = 0.10f),
-                                    border = BorderStroke(1.dp, warningAccent.copy(alpha = 0.28f))
-                                ) {
-                                    Text(
-                                        text = blockedHostLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = warningAccent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = warningDescription,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                color = appTheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(22.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                BouncyButton(
-                                    onClick = {
-                                        blockedSecurityTarget = null
-                                        activeSession?.blockedSecurityTarget = null
-                                        runCatching {
-                                            webViewInstance?.stopLoading()
-                                        }
-                                        onCloseTab()
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = warningAccent,
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("security_close_tab_btn")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.privacy_warning_close),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BouncyOutlinedButton(
-                                    onClick = {
-                                        ContentBlockerEngine.allowUnsafeHostForSession(unsafeUrl)
-                                        ContentBlockerEngine.allowUnsafeHostForSession(decision.matchedHost)
-                                        ContentBlockerEngine.allowPopupNavigationOnce(unsafeUrl)
-                                        ContentBlockerEngine.allowPopupHostTemporarily(unsafeUrl)
-                                        blockedSecurityTarget = null
-                                        activeSession?.blockedSecurityTarget = null
-                                        navigateWebViewSafely(unsafeUrl, webViewInstance)
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.2.dp, appTheme.cardBorder),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("security_proceed_anyway_btn")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.privacy_warning_open_anyway),
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        color = appTheme.onSurface,
-                                        maxLines = 2,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
+                BrowserSecurityBlockedOverlay(
+                    unsafeUrl = unsafeUrl,
+                    decision = decision,
+                    onCloseTab = {
+                        blockedSecurityTarget = null
+                        activeSession?.blockedSecurityTarget = null
+                        runCatching {
+                            webViewInstance?.stopLoading()
                         }
+                        onCloseTab()
+                    },
+                    onProceedAnyway = {
+                        ContentBlockerEngine.allowUnsafeHostForSession(unsafeUrl)
+                        ContentBlockerEngine.allowUnsafeHostForSession(decision.matchedHost)
+                        ContentBlockerEngine.allowPopupNavigationOnce(unsafeUrl)
+                        ContentBlockerEngine.allowPopupHostTemporarily(unsafeUrl)
+                        blockedSecurityTarget = null
+                        activeSession?.blockedSecurityTarget = null
+                        navigateWebViewSafely(unsafeUrl, webViewInstance)
                     }
-                }
+                )
             }
 
             pageError?.let { errMsg ->
-                val isOfflineOrUnreachable = errMsg.contains("internet", ignoreCase = true) ||
-                    errMsg.contains("reach", ignoreCase = true) ||
-                    errMsg.contains("connection", ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(appTheme.background)
-                        .zIndex(9f)
-                        .testTag("page_error_overlay"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .padding(24.dp)
-                            .widthIn(max = 360.dp),
-                        shape = RoundedCornerShape(22.dp),
-                        color = appTheme.cardBg,
-                        tonalElevation = 2.dp,
-                        border = BorderStroke(1.dp, appTheme.cardBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(appTheme.primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isOfflineOrUnreachable) Icons.Filled.WifiOff else Icons.Filled.Shield,
-                                    contentDescription = "Page could not be loaded",
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                BrowserPageErrorOverlay(
+                    errMsg = errMsg,
+                    onRetry = {
+                        pageError = null
+                        activeSession?.pageError = null
+                        hasPageCommitted = false
+                        isLoading = true
+                        progress = 0f
+                        val wv = webViewInstance
+                        if (wv != null && activeSession?.isDestroyed != true) {
+                            activeSession?.clearBackForwardPending()
+                            wv.settings.cacheMode = if (isIncognitoMode) {
+                                WebSettings.LOAD_NO_CACHE
+                            } else {
+                                WebSettings.LOAD_DEFAULT
                             }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = "Page could not be loaded",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = appTheme.onSurface,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = errMsg,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                color = appTheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(18.dp))
-                            BouncyButton(
-                                onClick = {
-                                    pageError = null
-                                    activeSession?.pageError = null
-                                    hasPageCommitted = false
-                                    isLoading = true
-                                    progress = 0f
-                                    val wv = webViewInstance
-                                    if (wv != null && activeSession?.isDestroyed != true) {
-                                        activeSession?.clearBackForwardPending()
-                                        wv.settings.cacheMode = if (isIncognitoMode) {
-                                            WebSettings.LOAD_NO_CACHE
-                                        } else {
-                                            WebSettings.LOAD_DEFAULT
-                                        }
-                                        wv.visibility = View.VISIBLE
-                                        runCatching {
-                                            if (wv.url.isNullOrBlank() && currentDisplayUrl.isNotBlank()) {
-                                                navigateWebViewSafely(currentDisplayUrl, wv)
-                                            } else {
-                                                wv.reload()
-                                            }
-                                        }.onFailure {
-                                            pool.remove(effectiveTabKey)
-                                            webViewInstance = null
-                                            activeSession = null
-                                            webViewRecreateKey++
-                                        }
-                                    } else {
-                                        pool.remove(effectiveTabKey)
-                                        webViewRecreateKey++
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("page_error_retry_btn")
-                            ) {
-                                Text("Retry", fontWeight = FontWeight.SemiBold)
+                            wv.visibility = View.VISIBLE
+                            runCatching {
+                                if (wv.url.isNullOrBlank() && currentDisplayUrl.isNotBlank()) {
+                                    navigateWebViewSafely(currentDisplayUrl, wv)
+                                } else {
+                                    wv.reload()
+                                }
+                            }.onFailure {
+                                pool.remove(effectiveTabKey)
+                                webViewInstance = null
+                                activeSession = null
+                                webViewRecreateKey++
                             }
+                        } else {
+                            pool.remove(effectiveTabKey)
+                            webViewRecreateKey++
                         }
                     }
-                }
+                )
             }
 
             customFullscreenView?.let { fsView ->
@@ -3970,72 +3496,32 @@ fun BrowserScreen(
                 )
             }
 
-            androidx.compose.animation.AnimatedVisibility(
+            BrowserExitFullscreenButton(
                 visible = effectiveFullscreen && !isInPipMode,
-                enter = appTheme.popupEnterTransition(160),
-                exit = appTheme.popupExitTransition(120),
+                isVideoFullscreenActive = isVideoFullscreenActive,
+                onClick = {
+                    if (isVideoFullscreenActive) {
+                        if (customFullscreenView != null) {
+                            customViewCallback?.onCustomViewHidden()
+                            customFullscreenView = null
+                            customViewCallback = null
+                        }
+                        domVideoFullscreen = false
+                        runCatching {
+                            webViewInstance?.evaluateJavascript(SystemWebViewEngine.buildExitFullscreenJs(), null)
+                        }
+                        latestOnVideoFullscreenChange(false)
+                    }
+                    if (isFullscreen) {
+                        latestOnExitFullscreen()
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 16.dp, bottom = 16.dp)
                     .zIndex(45f)
-            ) {
-                val toggleBg = if (isVideoFullscreenActive) {
-                    Color(0xCC111827)
-                } else {
-                    appTheme.surfaceVariant.copy(alpha = 0.90f)
-                }
-                val toggleContent = if (isVideoFullscreenActive) {
-                    Color.White
-                } else {
-                    appTheme.onSurface
-                }
-                val toggleBorder = if (isVideoFullscreenActive) {
-                    Color.White.copy(alpha = 0.28f)
-                } else {
-                    appTheme.cardBorder
-                }
-                Surface(
-                    onClick = {
-                        if (isVideoFullscreenActive) {
-                            if (customFullscreenView != null) {
-                                customViewCallback?.onCustomViewHidden()
-                                customFullscreenView = null
-                                customViewCallback = null
-                            }
-                            domVideoFullscreen = false
-                            runCatching {
-                                webViewInstance?.evaluateJavascript(SystemWebViewEngine.buildExitFullscreenJs(), null)
-                            }
-                            latestOnVideoFullscreenChange(false)
-                        }
-                        if (isFullscreen) {
-                            latestOnExitFullscreen()
-                        }
-                    },
-                    shape = CircleShape,
-                    color = toggleBg,
-                    contentColor = toggleContent,
-                    border = BorderStroke(1.dp, toggleBorder),
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("exit_fullscreen_floating_toggle")
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FullscreenExit,
-                            contentDescription = "Exit fullscreen",
-                            tint = toggleContent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
+            )
 
             }
 
@@ -4113,6 +3599,7 @@ fun BrowserScreen(
                     .zIndex(20f)
             )
         }
+    }
     }
 
     if (showProtectionDialog) {
@@ -4276,34 +3763,15 @@ fun BrowserScreen(
     }
 
     pendingExternalAppPrompt?.let { (appName, externalIntent) ->
-        AlertDialog(
-            onDismissRequest = { pendingExternalAppPrompt = null },
-            modifier = Modifier.testTag("external_app_confirm_dialog"),
-            title = { Text("Open in External App?") },
-            text = {
-                Text("This link wants to leave Browson and open $appName.")
-            },
-            confirmButton = {
-                BouncyTextButton(
-                    modifier = Modifier.testTag("external_app_confirm_open"),
-                    onClick = {
-                        pendingExternalAppPrompt = null
-                        runCatching { context.startActivity(externalIntent) }.onFailure {
-                            AppNotificationBus.show("Unable to open $appName", isError = true)
-                        }
-                    }
-                ) {
-                    Text("Open App")
+        BrowserExternalAppConfirmDialog(
+            appName = appName,
+            onConfirm = {
+                pendingExternalAppPrompt = null
+                runCatching { context.startActivity(externalIntent) }.onFailure {
+                    AppNotificationBus.show("Unable to open $appName", isError = true)
                 }
             },
-            dismissButton = {
-                BouncyTextButton(
-                    modifier = Modifier.testTag("external_app_confirm_cancel"),
-                    onClick = { pendingExternalAppPrompt = null }
-                ) {
-                    Text("Stay in Browser")
-                }
-            }
+            onDismiss = { pendingExternalAppPrompt = null }
         )
     }
 }

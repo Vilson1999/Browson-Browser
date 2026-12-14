@@ -305,17 +305,32 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("video.videoWidth"))
         assertTrue(script.contains("fullWidthH <= maxWithHeader"))
 
-        // Shorts horizontal row on watch pages while preserving native Home Shorts grid
+        // Shorts horizontal row on watch pages with medium-sized 9:16 cards while preserving native Home Shorts grid
         assertTrue(script.contains("flex-wrap: nowrap !important"))
         assertTrue(script.contains("overflow-x: auto !important"))
         assertTrue(script.contains("reel-shelf-items"))
+        assertTrue(script.contains("flex: 0 0 136px !important"))
+        assertTrue(script.contains("width: 136px !important"))
+        assertTrue(script.contains("aspect-ratio: 9 / 16 !important"))
 
-        // Playlist / Mix panel stays cleanly below the playing video and never covers it
+        // YouTube settings bottom-sheets, dialogs, and clickable backdrops stay above player/header and scroll within viewport
+        assertTrue(script.contains("bottom-sheet-container"))
+        assertTrue(script.contains("ytm-bottom-sheet-renderer"))
+        assertTrue(script.contains(".bottom-sheet-backdrop"))
+        assertTrue(script.contains("ytw-scrim"))
+        assertTrue(script.contains("z-index: 10040 !important"))
+        assertTrue(script.contains("z-index: 10050 !important"))
+        assertTrue(script.contains("z-index: 10060 !important"))
+        assertTrue(script.contains("max-height: calc(100dvh - 24px) !important"))
+
+        // Playlist / Mix panel stays cleanly below the playing video and never expands with scrollY on sticky players
         assertTrue(script.contains("syncBelowPlayerSpacing"))
         assertTrue(script.contains("browson-yt-below-spacer"))
         assertTrue(script.contains("ytm-playlist-panel-renderer"))
         assertTrue(script.contains("findOverlayContainer"))
         assertTrue(script.contains("hasPlaylistOrPanel"))
+        assertTrue(script.contains("isOutOfFlowFixed"))
+        assertTrue(script.contains("scrollSyncRaf"))
         assertTrue(script.contains("z-index: 25 !important"))
 
         // Native Shorts & thumbnail styling without heavy DOM rewrites

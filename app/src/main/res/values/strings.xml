@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">Browson</string>
     <string name="developer_name">Vilson Sonkar</string>
-    <string name="app_subtitle">Developer: Vilson Sonkar</string>
     <string name="search_hint">Search or enter web address</string>
     <string name="speed_dials_title">Speed Dials</string>
     <string name="bookmarks_title">Bookmarks</string>
@@ -42,8 +41,6 @@
     <string name="settings_home_screen_desc">Speed dials, search engine &amp; shortcuts</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_desc">Theme mode, AMOLED black, colours &amp; animations</string>
-    <string name="settings_ui_background">UI Background</string>
-    <string name="settings_ui_background_desc">Select from 10 gradient colors for the entire browser interface</string>
     <string name="settings_app_colour">Colour</string>
     <string name="settings_app_colour_desc">Choose 10 normal colors or 10 dual-tone themes</string>
     <string name="settings_animation_scale">Animation Scale</string>
@@ -71,12 +68,7 @@
     <string name="dns_custom_empty">No custom DNS added yet. Tap Add to enter a DNS IP (e.g. 94.140.14.14) or DoH URL (e.g. https://dns.nextdns.io/id).</string>
     <string name="settings_search_engine">Search Engine</string>
     <string name="settings_search_engine_desc">Default search provider, suggestions &amp; address bar</string>
-    <string name="settings_site_permissions">Site Permissions</string>
-    <string name="settings_site_permissions_desc">Camera, location, microphone, JavaScript &amp; cookies</string>
     <string name="settings_accessibility">Accessibility</string>
-    <string name="settings_accessibility_desc">Font scaling, force page zoom &amp; high contrast</string>
-    <string name="settings_privacy_data">Privacy &amp; Data</string>
-    <string name="settings_privacy_data_desc">Clear cache, cookies, tracking protection &amp; autofill</string>
     <string name="settings_about">About Browson</string>
     <string name="settings_about_desc">Developer Vilson Sonkar, version info &amp; maintenance</string>
     <string name="history_title">History</string>
@@ -140,8 +132,6 @@
     <string name="privacy_dashboard_no_events">No blocked requests recorded yet. Browse any site to inspect blocked ads, trackers, pop-ups &amp; DNS sinkholes in real time.</string>
     <string name="settings_webpage_zoom">Webpage Zoom</string>
     <string name="settings_webpage_zoom_desc">Zoom in or out on webpages, pinch zoom &amp; text scaling</string>
-    <string name="zoom_in">Zoom In</string>
-    <string name="zoom_out">Zoom Out</string>
     <string name="zoom_reset">Reset</string>
     <string name="zoom_pinch_title">Allow Pinch-to-Zoom on All Sites</string>
     <string name="zoom_pinch_desc">Override site viewport rules that block two-finger zoom</string>
@@ -154,11 +144,6 @@
     <string name="bookmark_copy_link">Copy Link</string>
     <string name="settings_saved_logins">Saved Logins &amp; Sessions</string>
     <string name="settings_saved_logins_desc">Saved passwords, autofill &amp; persistent sign-in</string>
-    <string name="tabs_settings_title">Tabs Settings</string>
-    <string name="tabs_smart_control_title">Smart Tab Control</string>
-    <string name="tabs_smart_control_desc">Run new &amp; active tabs while freezing older tabs to prevent lag or crashes</string>
-    <string name="tabs_running_tab_title">Running Tab</string>
-    <string name="tabs_running_tab_desc">Choose 1 to 20 active tabs; all other tabs freeze and stop</string>
     <string name="settings_folder_general">General &amp; Browsing</string>
     <string name="settings_folder_general_desc">Search engine, home screen, controls &amp; page zoom</string>
     <string name="settings_folder_toolbars">Toolbars &amp; Menus</string>
@@ -208,4 +193,12 @@
     <string name="media_notif_play_pause">Play or Pause</string>
     <string name="media_notif_next">Next</string>
     <string name="media_notif_close">Close</string>
+    <string name="home_label">Home</string>
+    <string name="new_tab_title">New Tab</string>
+    <string name="tabs_freeze_manual">Tab freeze</string>
+    <string name="tab_freeze_action">Freeze tab</string>
+    <string name="tab_unfreeze_action">Unfreeze tab</string>
+    <string name="tab_freeze_title">Tab freeze</string>
+    <string name="tab_freeze_desc">Freeze inactive background tabs after the time limit. Opening a frozen tab resumes it.</string>
+    <string name="tab_freeze_timeout_label">Time limit</string>
 </resources>

@@ -1,0 +1,1605 @@
+package com.example.ui
+
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.example.BuildConfig
+import com.example.R
+import com.example.data.CustomSearchEngine
+import com.example.data.SessionRestoreMode
+import com.example.data.SuggestionsPrivacyMode
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.BrowserToolCatalog
+import com.example.model.DownloadFolderPreset
+import com.example.model.ExternalAppLinkMode
+import com.example.ui.components.AppNotificationBus
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.SettingsIconBadge
+import com.example.ui.components.SettingsIconToggleRow
+import com.example.ui.components.SettingsOptionCard
+import com.example.ui.components.bouncyClickable
+import com.example.ui.theme.LocalAppTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+internal fun LazyListScope.settingsSearchSubPage(
+    uiState: BrowserUiState,
+    onToggleSearchSuggestions: (Boolean) -> Unit,
+    onSuggestionsPrivacyModeChange: (SuggestionsPrivacyMode) -> Unit,
+    onDefaultSearchEngineChange: (String) -> Unit,
+    onAddCustomSearchEngine: (String, String) -> Result<CustomSearchEngine>,
+    onRemoveCustomSearchEngine: (String) -> Unit
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = stringResource(R.string.search_suggestions_title)
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.search_suggestions_title),
+                checked = uiState.searchSuggestionsEnabled,
+                onCheckedChange = onToggleSearchSuggestions,
+                icon = Icons.Filled.Search,
+                iconTint = Color(0xFF2563EB),
+                modifier = Modifier.testTag("toggle_search_suggestions")
+            )
+            if (uiState.searchSuggestionsEnabled) {
+                HorizontalDivider(color = appTheme.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                Text(
+                    text = "Suggestions Privacy",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SuggestionsPrivacyMode.entries.forEach { mode ->
+                        val selected = uiState.suggestionsPrivacyMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSuggestionsPrivacyModeChange(mode) }
+                                .testTag("suggestion_privacy_${mode.name.lowercase()}")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = appTheme.onSurface
+                                )
+                                Text(
+                                    text = mode.summary,
+                                    fontSize = 11.sp,
+                                    color = appTheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val builtIns = listOf("Google", "DuckDuckGo", "Bing", "Brave Search", "Yahoo", "Ecosia")
+        SettingsOptionCard(
+            title = "Default Search Engine",
+            icon = Icons.Filled.Public,
+            iconTint = Color(0xFF0D9488)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                builtIns.forEach { engine ->
+                    val selected = uiState.defaultSearchEngine.equals(engine, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                            onDefaultSearchEngineChange(engine)
+                            AppNotificationBus.show("Search engine set to $engine")
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(engine, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = appTheme.onSurface)
+                            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                uiState.customSearchEngines.forEach { custom ->
+                    val selected = uiState.defaultSearchEngine.equals(custom.name, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDefaultSearchEngineChange(custom.name)
+                                AppNotificationBus.show("Search engine set to ${custom.name}")
+                            }
+                            .testTag("custom_search_engine_${custom.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(custom.name, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = appTheme.onSurface)
+                                Text(custom.urlTemplate, fontSize = 11.sp, color = appTheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                                BouncyIconButton(onClick = { onRemoveCustomSearchEngine(custom.id) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remove ${custom.name}", tint = appTheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        var newEngineName by remember { mutableStateOf("") }
+        var newEngineTemplate by remember { mutableStateOf("") }
+        SettingsOptionCard(
+            title = "Add Custom Search Engine",
+            icon = Icons.Filled.Add,
+            iconTint = Color(0xFF7C3AED)
+        ) {
+            OutlinedTextField(
+                value = newEngineName,
+                onValueChange = { newEngineName = it },
+                label = { Text("Engine Name (e.g. Startpage)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("custom_engine_name_input")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = newEngineTemplate,
+                onValueChange = { newEngineTemplate = it },
+                label = { Text("URL Template with %s") },
+                placeholder = { Text("https://www.startpage.com/do/search?q=%s") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("custom_engine_url_input")
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            BouncyButton(
+                onClick = {
+                    onAddCustomSearchEngine(newEngineName, newEngineTemplate)
+                        .onSuccess { added ->
+                            newEngineName = ""
+                            newEngineTemplate = ""
+                            AppNotificationBus.show("Added & selected ${added.name}")
+                        }
+                        .onFailure { err ->
+                            AppNotificationBus.show(
+                                err.message ?: "Invalid search template",
+                                isError = true
+                            )
+                        }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().testTag("custom_engine_add_btn")
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add Search Engine", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsHomeScreenSubPage(
+    uiState: BrowserUiState,
+    onSessionRestoreModeChange: (SessionRestoreMode) -> Unit,
+    onToggleSpeedDialsOnHome: (Boolean) -> Unit,
+    onToggleBookmarksOnHome: (Boolean) -> Unit,
+    onToggleRecentOnHome: (Boolean) -> Unit,
+    onToggleHideAddressBarOnScroll: (Boolean) -> Unit,
+    onToggleHideToolbarOnScroll: (Boolean) -> Unit
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Startup & Session Restore",
+            icon = Icons.Filled.RestartAlt,
+            iconTint = Color(0xFF10B981)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SessionRestoreMode.entries.forEach { mode ->
+                    val selected = uiState.sessionRestoreMode == mode
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .bouncyClickable(pressedScale = 0.96f) { onSessionRestoreModeChange(mode) }
+                            .testTag("session_restore_${mode.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(mode.label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = appTheme.onSurface)
+                                Text(mode.summary, fontSize = 11.sp, color = appTheme.onSurfaceVariant)
+                            }
+                            if (selected) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = appTheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Home Screen Sections") {
+            SettingsIconToggleRow(
+                title = "Show Speed Dials",
+                checked = uiState.showSpeedDialsOnHome,
+                onCheckedChange = onToggleSpeedDialsOnHome,
+                icon = Icons.Filled.Bolt,
+                iconTint = Color(0xFFF59E0B),
+                modifier = Modifier.testTag("toggle_home_speed_dials")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Show Bookmarks on Home",
+                checked = uiState.showBookmarksOnHome,
+                onCheckedChange = onToggleBookmarksOnHome,
+                icon = Icons.Filled.Bookmark,
+                iconTint = Color(0xFFEA580C),
+                modifier = Modifier.testTag("toggle_home_bookmarks")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Show Recent Visited",
+                checked = uiState.showRecentOnHome,
+                onCheckedChange = onToggleRecentOnHome,
+                icon = Icons.Filled.History,
+                iconTint = Color(0xFF6366F1),
+                modifier = Modifier.testTag("toggle_home_recent")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Address Bar & Toolbar on Scroll") {
+            SettingsIconToggleRow(
+                title = "Hide Address Bar",
+                checked = uiState.hideAddressBarOnScroll,
+                onCheckedChange = onToggleHideAddressBarOnScroll,
+                icon = Icons.Filled.Search,
+                iconTint = Color(0xFF2563EB),
+                modifier = Modifier.testTag("toggle_hide_address_bar_on_scroll")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Hide Toolbar",
+                checked = uiState.hideToolbarOnScroll,
+                onCheckedChange = onToggleHideToolbarOnScroll,
+                icon = Icons.Filled.ViewStream,
+                iconTint = Color(0xFF0D9488),
+                modifier = Modifier.testTag("toggle_hide_toolbar_on_scroll")
+            )
+        }
+    }
+}
+
+internal fun LazyListScope.settingsToolMenuSubPage(
+    uiState: BrowserUiState,
+    onResetTools: () -> Unit,
+    onRemoveTool: (String) -> Unit,
+    onAddTool: (String) -> Unit,
+    onMoveTool: (Int, Int) -> Unit
+) {
+    item {
+        ToolCustomizationBox(
+            title = "Tools in Tool Menu",
+            subtitle = "${uiState.activeToolMenuIds.size} tools",
+            toolIds = uiState.activeToolMenuIds,
+            isTopBox = true,
+            onReset = {
+                onResetTools()
+                AppNotificationBus.show("Reset to default tools")
+            },
+            onAction = { id ->
+                onRemoveTool(id)
+                AppNotificationBus.show("Removed ${BrowserToolCatalog.getTool(id).label}")
+            },
+            onReorder = onMoveTool,
+            tagPrefix = "active_tool",
+            boxTag = "top_box_tool_menu",
+            resetTag = "reset_tools_button"
+        )
+    }
+    item {
+        ToolCustomizationBox(
+            title = "Available Tools",
+            subtitle = "${uiState.availableToolMenuIds.size} available",
+            toolIds = uiState.availableToolMenuIds,
+            isTopBox = false,
+            onAction = { id ->
+                onAddTool(id)
+                AppNotificationBus.show("Added ${BrowserToolCatalog.getTool(id).label}")
+            },
+            tagPrefix = "available_tool",
+            boxTag = "below_box_tool_menu",
+            emptyMessage = "All available tools are in your Tool Menu."
+        )
+    }
+}
+
+internal fun LazyListScope.settingsToolbarSubPage(
+    uiState: BrowserUiState,
+    onResetToolbar: () -> Unit,
+    onRemoveToolbarTool: (String) -> Boolean,
+    onAddToolbarTool: (String) -> Boolean,
+    onMoveToolbarTool: (Int, Int) -> Unit
+) {
+    item {
+        ToolCustomizationBox(
+            title = "Tools in Toolbar",
+            subtitle = "${uiState.activeToolbarToolIds.size} / 6",
+            toolIds = uiState.activeToolbarToolIds,
+            isTopBox = true,
+            onReset = {
+                onResetToolbar()
+                AppNotificationBus.show("Reset to default toolbar icons")
+            },
+            onAction = { id ->
+                if (uiState.activeToolbarToolIds.size <= 4) {
+                    AppNotificationBus.show("Toolbar requires at least 4 icons", isError = true)
+                } else if (onRemoveToolbarTool(id)) {
+                    AppNotificationBus.show("Removed ${BrowserToolCatalog.getTool(id).label}")
+                }
+            },
+            onReorder = onMoveToolbarTool,
+            tagPrefix = "toolbar_active_tool",
+            boxTag = "top_box_toolbar",
+            resetTag = "reset_toolbar_button"
+        )
+    }
+    item {
+        ToolCustomizationBox(
+            title = "Tools you can add to Toolbar",
+            subtitle = "${uiState.availableToolbarToolIds.size} available",
+            toolIds = uiState.availableToolbarToolIds,
+            isTopBox = false,
+            onAction = { id ->
+                if (uiState.activeToolbarToolIds.size >= 6) {
+                    AppNotificationBus.show("Toolbar can have at most 6 icons", isError = true)
+                } else if (onAddToolbarTool(id)) {
+                    AppNotificationBus.show("Added ${BrowserToolCatalog.getTool(id).label}")
+                }
+            },
+            tagPrefix = "toolbar_available_tool",
+            boxTag = "below_box_toolbar",
+            emptyMessage = "All tools are currently added to your Toolbar."
+        )
+    }
+}
+
+internal fun LazyListScope.settingsTabsSubPage(
+    uiState: BrowserUiState,
+    onToggleSmartTabControl: (Boolean) -> Unit,
+    onToggleRunningTabLimit: (Boolean) -> Unit,
+    onRunningTabLimitCountChange: (Int) -> Unit,
+    onToggleTabGrouping: (Boolean) -> Unit,
+    onToggleTabFreeze: (Boolean) -> Unit = {},
+    onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {}
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        var showRunningTabsDropdown by remember { mutableStateOf(false) }
+        val selectedLimit = uiState.runningTabLimitCount.coerceIn(1, 10)
+        val freezeMinutes = uiState.tabFreezeTimeoutMinutes.coerceIn(
+            com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+            com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+        )
+
+        SettingsOptionCard(
+            title = stringResource(R.string.settings_tabs),
+            icon = Icons.Filled.Tab,
+            iconTint = Color(0xFF6366F1)
+        ) {
+            SettingsIconToggleRow(
+                title = "Smart tab control",
+                checked = uiState.smartTabControlEnabled,
+                onCheckedChange = onToggleSmartTabControl,
+                icon = Icons.Filled.AutoAwesome,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("toggle_smart_tab_control")
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsIconToggleRow(
+                title = stringResource(R.string.tab_freeze_title),
+                checked = uiState.tabFreezeEnabled,
+                onCheckedChange = onToggleTabFreeze,
+                icon = Icons.Filled.AcUnit,
+                iconTint = Color(0xFF38BDF8),
+                modifier = Modifier.testTag("toggle_tab_freeze")
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 46.dp, end = 4.dp, top = 2.dp, bottom = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.tab_freeze_timeout_label),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (uiState.tabFreezeEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (uiState.tabFreezeEnabled) {
+                            appTheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            appTheme.onSurfaceVariant.copy(alpha = 0.12f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.tabFreezeEnabled) {
+                                appTheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                appTheme.cardBorder
+                            }
+                        ),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("tab_freeze_timeout_badge")
+                    ) {
+                        Text(
+                            text = if (uiState.tabFreezeEnabled) "$freezeMinutes min" else "Off ($freezeMinutes min)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.tabFreezeEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Slider(
+                    value = freezeMinutes.toFloat(),
+                    onValueChange = { raw ->
+                        onTabFreezeTimeoutMinutesChange(
+                            raw.roundToInt().coerceIn(
+                                com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                                com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+                            )
+                        )
+                    },
+                    valueRange = com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES.toFloat()..
+                        com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES.toFloat(),
+                    steps = com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES -
+                        com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES - 1,
+                    enabled = uiState.tabFreezeEnabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("slider_tab_freeze_timeout"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = appTheme.primary,
+                        activeTrackColor = appTheme.primary,
+                        inactiveTrackColor = appTheme.primary.copy(alpha = 0.22f),
+                        activeTickColor = Color.White.copy(alpha = 0.9f),
+                        inactiveTickColor = appTheme.primary.copy(alpha = 0.7f),
+                        disabledThumbColor = appTheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        disabledActiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.28f),
+                        disabledInactiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.14f)
+                    )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${com.example.webview.TabWebViewPool.MIN_TAB_FREEZE_MINUTES} min",
+                        fontSize = 10.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "5 min",
+                        fontSize = 10.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES} min",
+                        fontSize = 10.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.tab_freeze_desc),
+                    fontSize = 11.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsIconToggleRow(
+                title = "Background running tabs",
+                checked = uiState.runningTabLimitEnabled,
+                onCheckedChange = onToggleRunningTabLimit,
+                icon = Icons.Filled.Bolt,
+                iconTint = Color(0xFFF59E0B),
+                modifier = Modifier.testTag("toggle_running_tab_limit")
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(start = 46.dp, top = 2.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Custom running tab limit",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (uiState.runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Max tabs kept active in background",
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box {
+                    BouncyOutlinedButton(
+                        onClick = { showRunningTabsDropdown = true },
+                        enabled = uiState.runningTabLimitEnabled,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_running_tab_limit_btn")
+                    ) {
+                        Text(
+                            text = selectedLimit.toString(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (uiState.runningTabLimitEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Select background running tabs limit",
+                            tint = if (uiState.runningTabLimitEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showRunningTabsDropdown,
+                        onDismissRequest = { showRunningTabsDropdown = false }
+                    ) {
+                        (1..10).forEach { count ->
+                            val isSelected = selectedLimit == count
+                            BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "$count ${if (count == 1) "tab" else "tabs"}",
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) appTheme.primary else appTheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showRunningTabsDropdown = false
+                                    onRunningTabLimitCountChange(count)
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsIconToggleRow(
+                title = "Group tabs",
+                checked = uiState.tabGroupingEnabled,
+                onCheckedChange = onToggleTabGrouping,
+                icon = Icons.Filled.FolderOpen,
+                iconTint = Color(0xFF0284C7),
+                modifier = Modifier.testTag("toggle_tab_grouping")
+            )
+            Text(
+                text = "When off, dragging tabs only moves and repositions them without creating groups.",
+                fontSize = 11.sp,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 46.dp, bottom = 4.dp)
+            )
+        }
+    }
+}
+
+internal fun LazyListScope.settingsDownloadManagerSubPage(
+    context: Context,
+    uiState: BrowserUiState,
+    onToggleWifiOnlyDownloads: (Boolean) -> Unit,
+    onMaxConcurrentDownloadsChange: (Int) -> Unit,
+    onChooseCustomDownloadFolder: () -> Unit,
+    onResetDefaultDownloadFolder: () -> Unit,
+    onToggleMultiThreadDownloads: (Boolean) -> Unit,
+    onMultiThreadCountChange: (Int) -> Unit
+) {
+    item {
+        SettingsOptionCard(
+            title = stringResource(R.string.download_wifi_only),
+            subtitle = stringResource(R.string.download_wifi_only_desc),
+            icon = Icons.Filled.Wifi,
+            iconTint = Color(0xFF0284C7),
+            modifier = Modifier.testTag("download_menu_wifi")
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.download_wifi_only),
+                checked = uiState.wifiOnlyDownloads,
+                onCheckedChange = onToggleWifiOnlyDownloads,
+                icon = Icons.Filled.Wifi,
+                iconTint = Color(0xFF0284C7),
+                modifier = Modifier.testTag("toggle_wifi_only_downloads")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val concurrentLimit = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
+        val concurrentLabel = if (concurrentLimit == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
+            stringResource(R.string.download_concurrent_unlimited)
+        } else {
+            concurrentLimit.toString()
+        }
+        var showConcurrentDropdown by remember { mutableStateOf(false) }
+
+        SettingsOptionCard(
+            title = stringResource(R.string.download_concurrent_title),
+            subtitle = stringResource(R.string.download_concurrent_desc),
+            icon = Icons.Filled.Speed,
+            iconTint = Color(0xFF10B981),
+            modifier = Modifier.testTag("download_menu_concurrent")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Speed,
+                    tint = Color(0xFF10B981),
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.download_concurrent_title),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.download_concurrent_desc),
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box {
+                    BouncyOutlinedButton(
+                        onClick = { showConcurrentDropdown = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_concurrent_downloads_btn")
+                    ) {
+                        Text(
+                            text = concurrentLabel,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.download_concurrent_title),
+                            tint = appTheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showConcurrentDropdown,
+                        onDismissRequest = { showConcurrentDropdown = false }
+                    ) {
+                        BrowserDownloadManager.CONCURRENT_DOWNLOAD_OPTIONS.forEach { option ->
+                            val optionLabel = if (option == BrowserDownloadManager.UNLIMITED_CONCURRENT_DOWNLOADS) {
+                                stringResource(R.string.download_concurrent_unlimited)
+                            } else {
+                                option.toString()
+                            }
+                            val isSelected = concurrentLimit == option
+                            BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = optionLabel,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showConcurrentDropdown = false
+                                    onMaxConcurrentDownloadsChange(option)
+                                },
+                                modifier = Modifier.testTag(
+                                    "concurrent_download_option_${optionLabel.lowercase()}"
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val resolvedLocationDisplay by produceState(
+            initialValue = BrowserDownloadManager.formatStorageLocationPreview(
+                directoryType = uiState.downloadDirectoryType,
+                treeUri = uiState.downloadTreeUri,
+                locationLabel = uiState.downloadLocationLabel
+            ),
+            context,
+            uiState.downloadDirectoryType,
+            uiState.downloadTreeUri,
+            uiState.downloadLocationLabel
+        ) {
+            value = withContext(Dispatchers.IO) {
+                BrowserDownloadManager.formatStorageLocationDisplay(
+                    context = context,
+                    directoryType = uiState.downloadDirectoryType,
+                    treeUri = uiState.downloadTreeUri,
+                    locationLabel = uiState.downloadLocationLabel
+                )
+            }
+        }
+        val isCustomFolder = !uiState.downloadTreeUri.isNullOrBlank()
+        val isDefaultBrowson = !isCustomFolder &&
+            uiState.downloadDirectoryType == DownloadFolderPreset.DOWNLOADS.directoryType
+
+        SettingsOptionCard(
+            title = "Download Folder",
+            subtitle = "Choose where downloaded files are saved",
+            icon = Icons.Filled.Folder,
+            iconTint = Color(0xFFD97706),
+            modifier = Modifier.testTag("download_menu_location")
+        ) {
+            Text(
+                text = resolvedLocationDisplay,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("settings_download_location_text")
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BouncyOutlinedButton(
+                    onClick = onChooseCustomDownloadFolder,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_choose_download_folder_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CreateNewFolder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Choose Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!isDefaultBrowson) {
+                    BouncyOutlinedButton(
+                        onClick = onResetDefaultDownloadFolder,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("settings_reset_download_folder_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Default", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val threadCount = BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
+        val multiEnabled = uiState.multiThreadEnabled
+        SettingsOptionCard(
+            title = stringResource(R.string.download_multi_thread_title),
+            subtitle = stringResource(R.string.download_multi_thread_desc),
+            icon = Icons.Filled.Bolt,
+            iconTint = Color(0xFF8B5CF6),
+            modifier = Modifier.testTag("download_menu_multi_thread")
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.download_multi_thread_title),
+                checked = multiEnabled,
+                onCheckedChange = onToggleMultiThreadDownloads,
+                icon = Icons.Filled.Bolt,
+                iconTint = Color(0xFF8B5CF6),
+                modifier = Modifier.testTag("toggle_multi_thread_downloads")
+            )
+            Text(
+                text = stringResource(R.string.download_multi_thread_desc),
+                fontSize = 11.sp,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 46.dp, bottom = 6.dp)
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (multiEnabled) 1f else 0.5f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.download_multi_thread_threads_label),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (multiEnabled) {
+                            appTheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            appTheme.onSurfaceVariant.copy(alpha = 0.12f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (multiEnabled) {
+                                appTheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                appTheme.cardBorder
+                            }
+                        ),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("multi_thread_count_badge")
+                    ) {
+                        Text(
+                            text = if (multiEnabled) {
+                                if (threadCount == 1) "1 thread" else "$threadCount threads"
+                            } else {
+                                stringResource(R.string.download_multi_thread_off)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (multiEnabled) appTheme.primary else appTheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Slider(
+                    value = threadCount.toFloat(),
+                    onValueChange = { raw ->
+                        onMultiThreadCountChange(
+                            BrowserDownloadManager.sanitizeMultiThreadCount(raw.roundToInt())
+                        )
+                    },
+                    valueRange = BrowserDownloadManager.MIN_MULTI_THREAD_COUNT.toFloat()..
+                        BrowserDownloadManager.MAX_MULTI_THREAD_COUNT.toFloat(),
+                    steps = BrowserDownloadManager.MAX_MULTI_THREAD_COUNT -
+                        BrowserDownloadManager.MIN_MULTI_THREAD_COUNT - 1,
+                    enabled = multiEnabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("multi_thread_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = appTheme.primary,
+                        activeTrackColor = appTheme.primary,
+                        inactiveTrackColor = appTheme.primary.copy(alpha = 0.22f),
+                        activeTickColor = Color.White.copy(alpha = 0.9f),
+                        inactiveTickColor = appTheme.primary.copy(alpha = 0.7f),
+                        disabledThumbColor = appTheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        disabledActiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.28f),
+                        disabledInactiveTrackColor = appTheme.onSurfaceVariant.copy(alpha = 0.14f)
+                    )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    (BrowserDownloadManager.MIN_MULTI_THREAD_COUNT..BrowserDownloadManager.MAX_MULTI_THREAD_COUNT).forEach { step ->
+                        val isActiveDot = multiEnabled && step <= threadCount
+                        val isSelectedDot = multiEnabled && step == threadCount
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = multiEnabled) {
+                                    onMultiThreadCountChange(step)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("multi_thread_dot_$step")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelectedDot) 10.dp else 7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isActiveDot) appTheme.primary
+                                        else appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    )
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = step.toString(),
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelectedDot) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelectedDot) appTheme.primary else appTheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsSmartFeaturesSubPage(
+    uiState: BrowserUiState,
+    onRefreshSmartCacheStats: () -> Unit,
+    onToggleSmartCache: (Boolean) -> Unit,
+    onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit,
+    onCleanUnnecessaryCacheNow: () -> Unit
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        LaunchedEffect(Unit) {
+            onRefreshSmartCacheStats()
+        }
+        val stats = uiState.smartCacheStats
+        fun formatCacheSize(bytes: Long): String {
+            val b = bytes.coerceAtLeast(0L)
+            return when {
+                b >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
+                b >= 1024L -> "${b / 1024L} KB"
+                else -> "$b B"
+            }
+        }
+        SettingsOptionCard(
+            title = stringResource(R.string.smart_cache_section_title),
+            icon = Icons.Filled.Bolt,
+            iconTint = Color(0xFF0D9488)
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.smart_cache_enabled_title),
+                subtitle = stringResource(R.string.smart_cache_enabled_desc),
+                checked = uiState.smartCacheEnabled,
+                onCheckedChange = onToggleSmartCache,
+                icon = Icons.Filled.Speed,
+                iconTint = Color(0xFF0D9488),
+                modifier = Modifier.testTag("toggle_smart_cache")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = stringResource(R.string.smart_cache_exit_clean_title),
+                subtitle = stringResource(R.string.smart_cache_exit_clean_desc),
+                checked = uiState.clearUnnecessaryCacheOnExit,
+                onCheckedChange = onToggleClearUnnecessaryCacheOnExit,
+                icon = Icons.Filled.DeleteSweep,
+                iconTint = Color(0xFF2563EB),
+                modifier = Modifier.testTag("toggle_clear_cache_on_exit")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Smart Window: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)})",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurface,
+                modifier = Modifier.testTag("smart_cache_stats_text")
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Unnecessary cache detected: ${formatCacheSize(stats.unnecessaryCacheBytes)}",
+                fontSize = 11.5.sp,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.testTag("unnecessary_cache_stats_text")
+            )
+            uiState.lastCacheCleanupMessage?.let { cleanupMsg ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = cleanupMsg,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.primary,
+                    modifier = Modifier.testTag("smart_cache_cleanup_status")
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            BouncyOutlinedButton(
+                onClick = { onCleanUnnecessaryCacheNow() },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("clean_unnecessary_cache_now_btn")
+            ) {
+                Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.smart_cache_clean_now), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsBrowserControlsSubPage(
+    uiState: BrowserUiState,
+    onToggleDesktopMode: (Boolean) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onTogglePullToRefresh: (Boolean) -> Unit,
+    onToggleSwipeToolbarTabs: (Boolean) -> Unit,
+    onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Page & Viewing Controls") {
+            SettingsIconToggleRow(
+                title = "Desktop Site Mode",
+                checked = uiState.desktopMode,
+                onCheckedChange = onToggleDesktopMode,
+                icon = Icons.Filled.Computer,
+                iconTint = Color(0xFF2563EB)
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Fullscreen Web View",
+                checked = uiState.isFullscreen,
+                onCheckedChange = { onToggleFullscreen() },
+                icon = Icons.Filled.Fullscreen,
+                iconTint = Color(0xFF7C3AED)
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Gestures & Navigation") {
+            SettingsIconToggleRow(
+                title = "Pull-to-Refresh Webpages",
+                checked = uiState.pullToRefreshEnabled,
+                onCheckedChange = onTogglePullToRefresh,
+                icon = Icons.Filled.Refresh,
+                iconTint = Color(0xFF0D9488),
+                modifier = Modifier.testTag("toggle_pull_to_refresh")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Swipe Toolbar to Switch Tabs",
+                checked = uiState.swipeToolbarToSwitchTabsEnabled,
+                onCheckedChange = onToggleSwipeToolbarTabs,
+                icon = Icons.Filled.SwapHoriz,
+                iconTint = Color(0xFF0284C7),
+                modifier = Modifier.testTag("toggle_swipe_toolbar_tabs")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "External App Links",
+            icon = Icons.Filled.Public,
+            iconTint = Color(0xFF6366F1)
+        ) {
+            Text(
+                text = "Choose how links that open another installed Android app should behave.",
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExternalAppLinkMode.entries.forEach { mode ->
+                    val selected = uiState.externalAppLinkMode == mode
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) appTheme.primary else appTheme.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .bouncyClickable(pressedScale = 0.96f) { onExternalAppLinkModeChange(mode) }
+                            .testTag("external_app_mode_${mode.name.lowercase()}")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = appTheme.onSurface
+                            )
+                            Text(
+                                text = mode.summary,
+                                fontSize = 11.sp,
+                                color = appTheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsDeveloperAboutSubPage(
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onResetAllSettings: () -> Unit
+) {
+    item {
+        val appTheme = LocalAppTheme.current
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+            elevation = CardDefaults.cardElevation(defaultElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.dp),
+            border = BorderStroke(1.dp, appTheme.cardBorder)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Person,
+                    tint = appTheme.primary,
+                    size = 64.dp,
+                    iconSize = 34.dp,
+                    cornerRadius = 20.dp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Vilson Sonkar", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = appTheme.onSurface)
+                Text("Lead Android Developer & Creator", fontSize = 13.sp, color = appTheme.primary, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Browson Native Web Browser v${BuildConfig.VERSION_NAME}",
+                    fontSize = 12.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Backup & Restore",
+            icon = Icons.Filled.Upload,
+            iconTint = Color(0xFF2563EB)
+        ) {
+            Text(
+                text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON. Saved passwords stay excluded for security.",
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BouncyButton(
+                    onClick = onExportBackup,
+                    colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).testTag("settings_export_backup_btn")
+                ) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Export JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                BouncyOutlinedButton(
+                    onClick = onImportBackup,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).testTag("settings_import_backup_btn")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Import JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+    item {
+        SettingsOptionCard(
+            title = "Maintenance",
+            icon = Icons.Filled.RestartAlt,
+            iconTint = Color(0xFFE53935)
+        ) {
+            BouncyButton(
+                onClick = {
+                    onResetAllSettings()
+                    AppNotificationBus.show("All settings restored to defaults")
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935).copy(alpha = 0.12f), contentColor = Color(0xFFE53935)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp)
+            ) {
+                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Reset All Settings to Defaults", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolCustomizationBox(
+    title: String,
+    subtitle: String,
+    toolIds: List<String>,
+    isTopBox: Boolean,
+    onAction: (String) -> Unit,
+    tagPrefix: String,
+    boxTag: String,
+    onReset: (() -> Unit)? = null,
+    resetTag: String = "",
+    onReorder: ((Int, Int) -> Unit)? = null,
+    emptyMessage: String = "No tools configured."
+) {
+    val appTheme = LocalAppTheme.current
+    val itemCardBg = if (appTheme.isDark || appTheme.isAmoled) Color(0xFF233027) else Color(0xFFEAF4EE)
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag(boxTag),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.dp),
+        border = BorderStroke(1.dp, appTheme.cardBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    SettingsIconBadge(
+                        icon = if (isTopBox) Icons.Filled.Apps else Icons.Filled.Add,
+                        tint = if (isTopBox) appTheme.primary else Color(0xFF0D9488),
+                        size = 36.dp,
+                        iconSize = 19.dp,
+                        cornerRadius = 11.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appTheme.onSurface)
+                        Text(subtitle, fontSize = 11.sp, color = if (isTopBox) appTheme.primary else Color(0xFF2E7D32))
+                    }
+                }
+                if (onReset != null) {
+                    BouncyButton(
+                        onClick = onReset,
+                        colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary.copy(alpha = 0.15f), contentColor = appTheme.primary),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(30.dp).testTag(resetTag)
+                    ) {
+                        Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            if (toolIds.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+                    Text(emptyMessage, fontSize = 12.sp, color = appTheme.onSurfaceVariant)
+                }
+            } else {
+                ReorderableToolGrid(
+                    toolIds = toolIds,
+                    isTopBox = isTopBox,
+                    badgeIcon = if (isTopBox) Icons.Filled.Remove else Icons.Filled.Add,
+                    badgeColor = if (isTopBox) Color(0xFFE53935) else Color(0xFF2E7D32),
+                    badgeContentDesc = if (isTopBox) "Remove tool" else "Add tool",
+                    onBadgeClick = onAction,
+                    onReorder = { from, to -> onReorder?.invoke(from, to) },
+                    cardBgColor = itemCardBg,
+                    primaryTextColor = appTheme.onSurface,
+                    accentTint = appTheme.primary,
+                    onCardClick = if (isTopBox) null else onAction,
+                    enableDragReorder = isTopBox && onReorder != null,
+                    tagPrefix = tagPrefix
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderableToolGrid(
+    toolIds: List<String>,
+    isTopBox: Boolean,
+    badgeIcon: ImageVector,
+    badgeColor: Color,
+    badgeContentDesc: String,
+    onBadgeClick: (String) -> Unit,
+    onReorder: (fromIndex: Int, toIndex: Int) -> Unit,
+    cardBgColor: Color,
+    primaryTextColor: Color,
+    accentTint: Color,
+    onCardClick: ((String) -> Unit)? = null,
+    enableDragReorder: Boolean = true,
+    tagPrefix: String
+) {
+    var draggedToolId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var cellWidthPx by remember { mutableFloatStateOf(0f) }
+    var cellHeightPx by remember { mutableFloatStateOf(0f) }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        toolIds.chunked(3).forEach { rowIds ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowIds.forEach { toolId ->
+                    val tool = BrowserToolCatalog.getTool(toolId)
+                    val isBeingDragged = draggedToolId == toolId
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned {
+                                if (it.size.width > 0) cellWidthPx = it.size.width.toFloat()
+                                if (it.size.height > 0) cellHeightPx = it.size.height.toFloat()
+                            }
+                            .zIndex(if (isBeingDragged) 10f else 1f)
+                            .graphicsLayer {
+                                translationX = if (isBeingDragged) dragOffset.x else 0f
+                                translationY = if (isBeingDragged) dragOffset.y else 0f
+                                scaleX = if (isBeingDragged) 1.08f else 1f
+                                scaleY = if (isBeingDragged) 1.08f else 1f
+                                shadowElevation = if (isBeingDragged) 12f else 0f
+                            }
+                            .then(
+                                if (enableDragReorder) {
+                                    Modifier.pointerInput(toolIds) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { draggedToolId = toolId; dragOffset = Offset.Zero },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffset += dragAmount
+                                                if (cellWidthPx > 0f && cellHeightPx > 0f) {
+                                                    val cur = toolIds.indexOf(draggedToolId)
+                                                    if (cur != -1) {
+                                                        val curRow = cur / 3
+                                                        val curCol = cur % 3
+                                                        val colDelta = (dragOffset.x / cellWidthPx).roundToInt()
+                                                        val rowDelta = (dragOffset.y / cellHeightPx).roundToInt()
+                                                        if (colDelta != 0 || rowDelta != 0) {
+                                                            val totalRows = (toolIds.size + 2) / 3
+                                                            val targetIdx = ((curRow + rowDelta).coerceIn(0, totalRows - 1) * 3 + (curCol + colDelta).coerceIn(0, 2)).coerceIn(0, toolIds.size - 1)
+                                                            if (targetIdx != cur) {
+                                                                onReorder(cur, targetIdx)
+                                                                dragOffset = Offset(dragOffset.x - ((targetIdx % 3) - curCol) * cellWidthPx, dragOffset.y - ((targetIdx / 3) - curRow) * cellHeightPx)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onDragEnd = { draggedToolId = null; dragOffset = Offset.Zero },
+                                            onDragCancel = { draggedToolId = null; dragOffset = Offset.Zero }
+                                        )
+                                    }
+                                } else Modifier
+                            )
+                            .testTag("${tagPrefix}_${tool.id}")
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(if (isBeingDragged) 2.dp else 1.dp, if (isBeingDragged) Color(0xFF43A047) else accentTint.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                .let { if (onCardClick != null) it.bouncyClickable { onCardClick(toolId) } else it },
+                            color = if (isBeingDragged) accentTint.copy(alpha = 0.22f) else cardBgColor,
+                            shape = RoundedCornerShape(14.dp),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                SettingsIconBadge(
+                                    icon = tool.icon,
+                                    tint = accentTint,
+                                    size = 38.dp,
+                                    iconSize = 20.dp,
+                                    cornerRadius = 11.dp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(tool.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(badgeColor)
+                                .bouncyClickable(pressedScale = 0.84f) { onBadgeClick(toolId) }
+                                .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+                repeat((3 - rowIds.size).coerceAtLeast(0)) { Spacer(modifier = Modifier.weight(1f)) }
+            }
+        }
+    }
+}

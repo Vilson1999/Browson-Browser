@@ -20,8 +20,7 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Keep R8 fast while retaining class/method shrinking and resource shrinking
--dontoptimize
+# Allow full R8 optimizations in Release builds while keeping class/method/resource shrinking and WebView JS bridges
 
 # Preserve @JavascriptInterface methods (Blob download bridge & Login capture bridge) in Release builds
 -keepattributes JavascriptInterface,*Annotation*

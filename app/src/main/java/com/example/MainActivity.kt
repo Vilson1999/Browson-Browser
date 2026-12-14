@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,7 +25,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +37,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -111,14 +113,18 @@ import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
+import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.GlobalStatusNotificationPill
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.SaveLoginPromptOverlay
+import com.example.ui.components.TabletTabStrip
 import com.example.ui.components.TabsBottomSheet
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
@@ -524,8 +530,12 @@ class MainActivity : FragmentActivity() {
                 uiState.smartTabControlEnabled,
                 uiState.runningTabLimitEnabled,
                 uiState.runningTabLimitCount,
+                uiState.manualFrozenTabIds,
+                uiState.timedFrozenTabIds,
+                uiState.showTabsSheet,
                 isSecondaryScreenOpen
             ) {
+                val forcedFrozen = uiState.manualFrozenTabIds + uiState.timedFrozenTabIds
                 val frozenIds = tabWebViewPool.applyTabControlPolicy(
                     allWebTabIds = activeWebTabIds,
                     activeTabId = uiState.activeTabId,
@@ -534,7 +544,9 @@ class MainActivity : FragmentActivity() {
                     runningTabLimitEnabled = uiState.runningTabLimitEnabled,
                     runningTabLimitCount = uiState.runningTabLimitCount,
                     isViewingWeb = uiState.isViewingWeb,
-                    isSecondaryScreenOpen = isSecondaryScreenOpen
+                    isSecondaryScreenOpen = isSecondaryScreenOpen,
+                    forcedFrozenTabIds = forcedFrozen,
+                    allowFreezeActiveTab = uiState.showTabsSheet
                 )
                 viewModel.updateFrozenTabIds(frozenIds)
             }
@@ -573,11 +585,10 @@ class MainActivity : FragmentActivity() {
                 uiState.isViewingWeb,
                 uiState.webPageTitle,
                 uiState.currentUrl,
-                activeTabPoster,
-                isSecondaryScreenOpen
+                activeTabPoster
             ) {
                 mediaSessionController.updatePlayback(
-                    isPlayingWebVideo = uiState.isPlayingWebVideo && uiState.isViewingWeb && !isSecondaryScreenOpen,
+                    isPlayingWebVideo = uiState.isPlayingWebVideo && uiState.isViewingWeb,
                     title = uiState.webPageTitle,
                     subtitle = uiState.currentUrl,
                     posterBitmap = activeTabPoster
@@ -633,15 +644,19 @@ class MainActivity : FragmentActivity() {
                         uiState.showMenuSheet ||
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
-                    val bottomToolbarVisibility by animateFloatAsState(
+                    val rawBottomToolbarVisibility by animateFloatAsState(
                         targetValue = if (showBottomToolbar) 1f else 0f,
-                        animationSpec = appTheme.motionSpec(
-                            baseMs = 240,
-                            dampingRatio = 0.72f,
-                            baseStiffness = 420f
-                        ),
+                        animationSpec = if (!appTheme.isAnimationEnabled) {
+                            snap()
+                        } else {
+                            tween(
+                                durationMillis = appTheme.scaledDuration(180),
+                                easing = FastOutSlowInEasing
+                            )
+                        },
                         label = "bottom_toolbar_visibility"
                     )
+                    val bottomToolbarVisibility = rawBottomToolbarVisibility.coerceIn(0f, 1f)
                     val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
                     val effectiveBottomToolbarVisibility = if (pinToolbarImmediately && showBottomToolbar) {
                         1f
@@ -653,8 +668,12 @@ class MainActivity : FragmentActivity() {
                     var overlayToolbarContentHeightPx by remember { mutableIntStateOf(defaultToolbarContentPx) }
                     var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
-                    val overlayToolbarVisiblePx = if (useOverlayBottomToolbar) {
-                        (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
+                    val overlayToolbarVisiblePx = if (
+                        useOverlayBottomToolbar &&
+                        showBottomToolbar &&
+                        effectiveBottomToolbarVisibility >= 0.99f
+                    ) {
+                        overlayToolbarContentHeightPx
                     } else {
                         0
                     }
@@ -697,29 +716,50 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     ) { innerPadding ->
-                        Box(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
-                            AnimatedContent(
-                                targetState = uiState.isViewingWeb,
-                                transitionSpec = {
-                                    if (!appTheme.isAnimationEnabled) {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    } else if (appTheme.animationType == AnimationType.LITE) {
-                                        val liteMs = appTheme.scaledDuration(110)
-                                        fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
-                                    } else {
-                                        val inMs = appTheme.scaledDuration(160)
-                                        val outMs = appTheme.scaledDuration(120)
-                                        (fadeIn(tween(inMs)) + scaleIn(
-                                            initialScale = 0.96f,
-                                            animationSpec = appTheme.motionSpec(baseMs = 200, dampingRatio = 0.72f, baseStiffness = 460f)
-                                        )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
-                                            targetScale = 0.98f,
-                                            animationSpec = tween(outMs)
-                                        ))
-                                    }
-                                },
-                                label = "home_web_transition"
-                            ) { viewingWeb ->
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
+                            val widthClass = computeWindowWidthClass(maxWidth)
+                            val showTabletTabStrip = widthClass == BrowserWindowWidthClass.EXPANDED &&
+                                !isSecondaryScreenOpen &&
+                                !uiState.isFullscreen &&
+                                !activeVideoFullscreen &&
+                                !isInPipMode
+
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (showTabletTabStrip) {
+                                    TabletTabStrip(
+                                        tabs = if (uiState.isIncognitoMode) uiState.incognitoTabs else uiState.tabs,
+                                        activeTabId = uiState.activeTabId,
+                                        isIncognitoMode = uiState.isIncognitoMode,
+                                        onSelectTab = { viewModel.selectTab(it) },
+                                        onCloseTab = { viewModel.closeTab(it) },
+                                        onNewTab = { viewModel.addNewTab(uiState.isIncognitoMode) },
+                                        onOpenTabsOverview = { viewModel.toggleTabsSheet() }
+                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = uiState.isViewingWeb,
+                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    transitionSpec = {
+                                        if (!appTheme.isAnimationEnabled) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else if (appTheme.animationType == AnimationType.LITE) {
+                                            val liteMs = appTheme.scaledDuration(110)
+                                            fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
+                                        } else {
+                                            val inMs = appTheme.scaledDuration(160)
+                                            val outMs = appTheme.scaledDuration(120)
+                                            (fadeIn(tween(inMs)) + scaleIn(
+                                                initialScale = 0.96f,
+                                                animationSpec = appTheme.motionSpec(baseMs = 200, dampingRatio = 0.72f, baseStiffness = 460f)
+                                            )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
+                                                targetScale = 0.98f,
+                                                animationSpec = tween(outMs)
+                                            ))
+                                        }
+                                    },
+                                    label = "home_web_transition"
+                                ) { viewingWeb ->
                                 if (viewingWeb) {
                                     BrowserScreen(
                                         url = uiState.currentUrl,
@@ -832,61 +872,65 @@ class MainActivity : FragmentActivity() {
                                         onQrScanClick = { showQrScanner = true },
                                         externalAppLinkMode = uiState.externalAppLinkMode,
                                         pullToRefreshEnabled = uiState.pullToRefreshEnabled,
-                                        smartCacheEnabled = uiState.smartCacheEnabled
+                                        smartCacheEnabled = uiState.smartCacheEnabled,
+                                        showStatusBarSpacer = !showTabletTabStrip
                                     )
                                 } else {
                                     val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
-                                    BackHandler(
-                                        enabled = !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1
+                                    PredictiveBackSurface(
+                                        enabled = !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1,
+                                        onBack = { viewModel.closeTab(uiState.activeTabId) },
+                                        modifier = Modifier.fillMaxSize()
                                     ) {
-                                        viewModel.closeTab(uiState.activeTabId)
+                                        HomeScreen(
+                                            searchQuery = uiState.searchInput,
+                                            speedDials = uiState.speedDials,
+                                            bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
+                                            onSearchQueryChange = { viewModel.updateSearchInput(it) },
+                                            onSearchSubmit = { viewModel.submitSearch(it) },
+                                            onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
+                                            onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
+                                            onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
+                                            onDeleteBookmark = { viewModel.removeBookmark(it) },
+                                            onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
+                                            recentHistory = uiState.historyItems,
+                                            onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onOpenHistory = { viewModel.openHistoryScreen() },
+                                            showSpeedDials = uiState.showSpeedDialsOnHome,
+                                            showBookmarks = uiState.showBookmarksOnHome,
+                                            showRecent = uiState.showRecentOnHome,
+                                            searchSuggestions = uiState.searchSuggestions,
+                                            searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
+                                            onClearSuggestions = { viewModel.clearSearchSuggestions() },
+                                            recentSearches = uiState.recentSearches,
+                                            onRemoveRecentSearch = { viewModel.removeRecentSearch(it) },
+                                            onClearRecentSearches = { viewModel.clearRecentSearches() },
+                                            speedDialFolders = uiState.speedDialFolders,
+                                            bookmarkFoldersOnHome = uiState.homeBookmarkFolders,
+                                            onMergeSpeedDialsToFolder = { sourceId, targetId ->
+                                                viewModel.mergeSpeedDialsIntoFolder(sourceId, targetId)
+                                            },
+                                            onMergeBookmarksToFolder = { sourceId, targetId ->
+                                                viewModel.mergeHomeBookmarksIntoFolder(sourceId, targetId)
+                                            },
+                                            onRenameHomeFolder = { folderId, section, newName ->
+                                                viewModel.renameHomeFolder(folderId, section, newName)
+                                            },
+                                            onRemoveFromHomeFolder = { folderId, itemId, section ->
+                                                viewModel.removeItemFromHomeFolder(folderId, itemId, section)
+                                            },
+                                            onUngroupHomeFolder = { folderId, section ->
+                                                viewModel.ungroupHomeFolder(folderId, section)
+                                            },
+                                            onQrScanClick = { showQrScanner = true },
+                                            onVoiceSearchClick = launchVoiceSearch,
+                                            showStatusBarSpacer = !showTabletTabStrip
+                                        )
                                     }
-                                    HomeScreen(
-                                        searchQuery = uiState.searchInput,
-                                        speedDials = uiState.speedDials,
-                                        bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
-                                        onSearchQueryChange = { viewModel.updateSearchInput(it) },
-                                        onSearchSubmit = { viewModel.submitSearch(it) },
-                                        onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
-                                        onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
-                                        onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
-                                        onDeleteBookmark = { viewModel.removeBookmark(it) },
-                                        onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
-                                        recentHistory = uiState.historyItems,
-                                        onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
-                                        onOpenHistory = { viewModel.openHistoryScreen() },
-                                        showSpeedDials = uiState.showSpeedDialsOnHome,
-                                        showBookmarks = uiState.showBookmarksOnHome,
-                                        showRecent = uiState.showRecentOnHome,
-                                        searchSuggestions = uiState.searchSuggestions,
-                                        searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
-                                        onClearSuggestions = { viewModel.clearSearchSuggestions() },
-                                        recentSearches = uiState.recentSearches,
-                                        onRemoveRecentSearch = { viewModel.removeRecentSearch(it) },
-                                        onClearRecentSearches = { viewModel.clearRecentSearches() },
-                                        speedDialFolders = uiState.speedDialFolders,
-                                        bookmarkFoldersOnHome = uiState.homeBookmarkFolders,
-                                        onMergeSpeedDialsToFolder = { sourceId, targetId ->
-                                            viewModel.mergeSpeedDialsIntoFolder(sourceId, targetId)
-                                        },
-                                        onMergeBookmarksToFolder = { sourceId, targetId ->
-                                            viewModel.mergeHomeBookmarksIntoFolder(sourceId, targetId)
-                                        },
-                                        onRenameHomeFolder = { folderId, section, newName ->
-                                            viewModel.renameHomeFolder(folderId, section, newName)
-                                        },
-                                        onRemoveFromHomeFolder = { folderId, itemId, section ->
-                                            viewModel.removeItemFromHomeFolder(folderId, itemId, section)
-                                        },
-                                        onUngroupHomeFolder = { folderId, section ->
-                                            viewModel.ungroupHomeFolder(folderId, section)
-                                        },
-                                        onQrScanClick = { showQrScanner = true },
-                                        onVoiceSearchClick = launchVoiceSearch
-                                    )
                                 }
+                            }
                             }
 
                             if (uiState.showTabsSheet) {
@@ -960,6 +1004,25 @@ class MainActivity : FragmentActivity() {
                                     runningTabLimitCount = uiState.runningTabLimitCount,
                                     onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
                                     tabGroupingEnabled = uiState.tabGroupingEnabled,
+                                    onFreezeTab = { tabId ->
+                                        if (viewModel.freezeTabManually(tabId)) {
+                                            AppNotificationBus.show("Tab frozen")
+                                        }
+                                    },
+                                    onUnfreezeTab = { tabId ->
+                                        viewModel.unfreezeTabManually(tabId)
+                                        AppNotificationBus.show("Tab unfrozen")
+                                    },
+                                    onFreezeTabsMenuAction = {
+                                        val count = viewModel.freezeWebTabsManually()
+                                        if (count > 0) {
+                                            AppNotificationBus.show(
+                                                if (count == 1) "Froze 1 tab" else "Froze $count tabs"
+                                            )
+                                        } else {
+                                            AppNotificationBus.show("No active web tabs to freeze")
+                                        }
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
@@ -1234,6 +1297,8 @@ class MainActivity : FragmentActivity() {
                             onToggleRunningTabLimit = { viewModel.setRunningTabLimitEnabled(it) },
                             onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
                             onToggleTabGrouping = { viewModel.setTabGroupingEnabled(it) },
+                            onToggleTabFreeze = { viewModel.setTabFreezeEnabled(it) },
+                            onTabFreezeTimeoutMinutesChange = { viewModel.setTabFreezeTimeoutMinutes(it) },
                             onExportEncryptedLoginsWithPassphrase = { passphrase ->
                                 pendingEncryptedLoginExportPassphrase = passphrase
                                 val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
@@ -1627,20 +1692,59 @@ class MainActivity : FragmentActivity() {
         isInPipModeState.value = isInPictureInPictureMode
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.evaluateTimedTabFreeze()
+        val state = viewModel.uiState.value
+        val isSecondaryScreenOpen = state.showSettingsScreen ||
+            state.showPrivacyDashboardScreen ||
+            state.showHistoryScreen ||
+            state.showDownloadScreen ||
+            state.showBookmarkScreen ||
+            state.showOfflineReadingScreen
+        tabWebViewPool.resumeActiveFromBackground(
+            activeTabId = state.activeTabId,
+            isViewingWeb = state.isViewingWeb,
+            isSecondaryScreenOpen = isSecondaryScreenOpen
+        )
+    }
+
     override fun onPause() {
         super.onPause()
-        viewModel.saveAllStateOnExit(sync = true)
-        SystemWebViewEngine.flushCookies()
+        viewModel.saveAllStateOnExit(sync = false)
     }
 
     override fun onStop() {
         super.onStop()
-        if (isFinishing) {
-            viewModel.cleanupCacheOnExit(sync = true)
-        } else {
+        val state = viewModel.uiState.value
+        val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+        tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
+        val allowBackgroundMedia = (state.isPlayingWebVideo && state.isViewingWeb) ||
+            allowPipForActiveVideo ||
+            isInPipModeState.value
+        if (!isFinishing) {
+            tabWebViewPool.pauseActiveOnBackground(
+                activeTabId = state.activeTabId,
+                allowBackgroundMedia = allowBackgroundMedia
+            )
             viewModel.saveAllStateOnExit(sync = true)
+        } else {
+            viewModel.cleanupCacheOnExit(sync = true)
         }
         SystemWebViewEngine.flushCookies()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val state = viewModel.uiState.value
+        val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+        tabWebViewPool.trimMemory(
+            level = level,
+            context = applicationContext,
+            activeTabId = state.activeTabId,
+            incognitoTabIds = incognitoIds
+        )
+        viewModel.trimMemory(level)
     }
 
     override fun onDestroy() {

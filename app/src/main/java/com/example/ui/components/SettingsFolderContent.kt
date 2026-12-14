@@ -157,12 +157,13 @@ fun LazyListScope.settingsRootItems(
     item {
         val tabsSummary = when {
             uiState.runningTabLimitEnabled -> "${uiState.runningTabLimitCount} max"
+            uiState.tabFreezeEnabled -> "${uiState.tabFreezeTimeoutMinutes}m freeze"
             uiState.smartTabControlEnabled -> "Smart"
             else -> "Off"
         }
         SettingsMenuCard(
             title = stringResource(R.string.settings_tabs),
-            subtitle = "Smart control, background limit & grouping",
+            subtitle = "Smart control, tab freeze & grouping",
             icon = Icons.Filled.Tab,
             iconTint = Color(0xFF6366F1),
             trailingValue = tabsSummary,

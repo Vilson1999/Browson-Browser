@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -72,8 +71,11 @@ import com.example.blocker.BlockerSettingsState
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.LiteTopAppBar
+import com.example.ui.components.PredictiveBackSurface
+import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.bouncyScale
+import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
 
@@ -101,8 +103,6 @@ fun PrivacyDashboardScreen(
 ) {
     val appTheme = LocalAppTheme.current
 
-    BackHandler { onClose() }
-
     val totalBlocked = blockerState.totalBlockedCount + uiState.dnsBlockedCount
     val shieldActive = blockerState.anyBlockerEnabled || uiState.dnsProvider.blocksAds || uiState.activeCustomDns != null
 
@@ -122,8 +122,13 @@ fun PrivacyDashboardScreen(
         )
     }
 
+    PredictiveBackSurface(
+        enabled = true,
+        onBack = onClose,
+        modifier = modifier.fillMaxSize()
+    ) {
     Scaffold(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .testTag("privacy_dashboard_screen"),
         containerColor = appTheme.background,
@@ -180,7 +185,7 @@ fun PrivacyDashboardScreen(
                 .padding(top = innerPadding.calculateTopPadding()),
             contentAlignment = Alignment.TopCenter
         ) {
-            val contentMaxWidth = if (maxWidth > 600.dp) 680.dp else maxWidth
+            val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
 
             LazyColumn(
                 modifier = Modifier
@@ -362,6 +367,7 @@ fun PrivacyDashboardScreen(
                 item { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
+    }
     }
 }
 
