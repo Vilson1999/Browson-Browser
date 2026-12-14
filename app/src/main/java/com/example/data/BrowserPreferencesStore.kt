@@ -33,6 +33,7 @@ object BrowserPreferencesStore {
     private const val KEY_SHOW_SPEED_DIALS = "show_speed_dials_on_home"
     private const val KEY_SHOW_BOOKMARKS = "show_bookmarks_on_home"
     private const val KEY_SHOW_RECENT = "show_recent_on_home"
+    private const val KEY_SELECTED_HOME_PILL = "selected_home_pill"
     private const val KEY_HIDE_BARS_ON_SCROLL = "hide_bars_on_scroll"
     private const val KEY_HIDE_ADDRESS_BAR_ON_SCROLL = "hide_address_bar_on_scroll"
     private const val KEY_HIDE_TOOLBAR_ON_SCROLL = "hide_toolbar_on_scroll"
@@ -664,5 +665,12 @@ object BrowserPreferencesStore {
                 }
             }.distinctBy { it.id }
         }.getOrNull()
+    }
+
+    fun loadSelectedHomePill(): Int =
+        prefs?.getInt(KEY_SELECTED_HOME_PILL, 0)?.coerceIn(0, 2) ?: 0
+
+    fun saveSelectedHomePill(pageType: Int) {
+        prefs?.edit()?.putInt(KEY_SELECTED_HOME_PILL, pageType.coerceIn(0, 2))?.apply()
     }
 }

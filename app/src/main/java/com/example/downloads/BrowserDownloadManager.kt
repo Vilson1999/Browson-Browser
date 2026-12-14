@@ -1737,6 +1737,20 @@ class BrowserDownloadManager(
         }
     }
 
+    suspend fun removeFromList(item: DownloadItem) {
+        userTouchedIds.add(item.id)
+        controlMutexFor(item.id).withLock {
+            if (!item.isCompleted) {
+                stopActiveHandle(item.id, awaitCompletionMs = 600L, dispatchNext = true)
+            }
+            speedTracker.remove(item.id)
+            cancelAllNotificationsForItem(item.id)
+            progressMutexFor(item.id).withLock {
+                repository.deleteById(item.id)
+            }
+        }
+    }
+
     suspend fun clearCompleted() {
         val completed = repository.getAllOnce().filter { it.isCompleted }
         completed.forEach { cancelAllNotificationsForItem(it.id) }

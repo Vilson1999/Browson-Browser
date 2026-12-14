@@ -141,6 +141,8 @@ fun HomeScreen(
     onAddRecentToSpeedDial: ((HistoryItem) -> Unit)? = null,
     onAddRecentToBookmark: ((HistoryItem) -> Unit)? = null,
     onDeleteRecentItem: ((HistoryItem) -> Unit)? = null,
+    selectedPillType: Int = 0,
+    onSelectPillType: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -301,13 +303,25 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             key(pages) {
-                                val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
+                                val initialPageIndex = remember(pages) {
+                                    pages.indexOf(selectedPillType).coerceAtLeast(0)
+                                }
+                                val pagerState = rememberPagerState(initialPage = initialPageIndex, pageCount = { pages.size })
+
+                                LaunchedEffect(pagerState.settledPage, pages) {
+                                    pages.getOrNull(pagerState.settledPage)?.let { settledType ->
+                                        if (settledType != selectedPillType) {
+                                            onSelectPillType(settledType)
+                                        }
+                                    }
+                                }
 
                                 if (pages.size > 1) {
                                     HomeThreePillMenuBar(
                                         pages = pages,
                                         selectedIndex = pagerState.currentPage,
                                         onSelectIndex = { idx ->
+                                            pages.getOrNull(idx)?.let { onSelectPillType(it) }
                                             coroutineScope.launch {
                                                 if (!appTheme.isAnimationEnabled) {
                                                     pagerState.scrollToPage(idx)

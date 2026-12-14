@@ -918,7 +918,17 @@ class MainActivity : FragmentActivity() {
                                         onBack = { viewModel.closeTab(uiState.activeTabId) },
                                         modifier = Modifier.fillMaxSize()
                                     ) {
+                                        val selectedHomePillState = remember {
+                                            androidx.compose.runtime.mutableIntStateOf(
+                                                com.example.data.BrowserPreferencesStore.loadSelectedHomePill()
+                                            )
+                                        }
                                         HomeScreen(
+                                            selectedPillType = selectedHomePillState.intValue,
+                                            onSelectPillType = { pillType ->
+                                                selectedHomePillState.intValue = pillType
+                                                com.example.data.BrowserPreferencesStore.saveSelectedHomePill(pillType)
+                                            },
                                             searchQuery = uiState.searchInput,
                                             speedDials = uiState.speedDials,
                                             bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
@@ -1440,6 +1450,8 @@ class MainActivity : FragmentActivity() {
                             onStartNow = { viewModel.startDownloadNow(it) },
                             onRetryDownload = { viewModel.retryDownload(it) },
                             onDeleteDownload = { viewModel.deleteDownload(it) },
+                            onDeleteDownloads = { viewModel.deleteDownloads(it) },
+                            onRemoveDownloads = { viewModel.removeDownloadsFromList(it) },
                             onPauseAll = { viewModel.pauseAllDownloads() },
                             onResumeAll = { viewModel.resumeAllDownloads() },
                             onClearCompleted = { viewModel.clearCompletedDownloads() },

@@ -200,20 +200,20 @@ class TabGroupFolderTest {
     }
 
     @Test
-    fun `tab drag hover uses 20-60-20 zones and turns off facing 20 percent edge by drag direction`() {
+    fun `tab drag hover uses 30-40-30 zones and turns off facing 30 percent edge by drag direction`() {
         // Grabbed tab moved LEFT onto a tab on its left:
-        // left 20% works (LEFT_20), center 60% works (CENTER_60), right 20% is turned off (null).
+        // left 30% works (LEFT_20), center 40% works (CENTER_60), right 30% is turned off (null).
         assertEquals(
             DragHoverZone.LEFT_20,
             resolveDirectionalDragHoverZone(0.05f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.LEFT_20,
-            resolveDirectionalDragHoverZone(0.19f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.29f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.CENTER_60,
-            resolveDirectionalDragHoverZone(0.20f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.30f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.CENTER_60,
@@ -221,10 +221,10 @@ class TabGroupFolderTest {
         )
         assertEquals(
             DragHoverZone.CENTER_60,
-            resolveDirectionalDragHoverZone(0.80f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.70f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
         )
         assertNull(
-            resolveDirectionalDragHoverZone(0.81f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.71f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
         )
         assertNull(
             resolveDirectionalDragHoverZone(0.95f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true)
@@ -238,16 +238,16 @@ class TabGroupFolderTest {
         )
 
         // Grabbed tab moved RIGHT onto a tab on its right:
-        // left 20% is turned off (null), center 60% works (CENTER_60), right 20% works (RIGHT_20).
+        // left 30% is turned off (null), center 40% works (CENTER_60), right 30% works (RIGHT_20).
         assertNull(
             resolveDirectionalDragHoverZone(0.05f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
         )
         assertNull(
-            resolveDirectionalDragHoverZone(0.19f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.29f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.CENTER_60,
-            resolveDirectionalDragHoverZone(0.20f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.30f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.CENTER_60,
@@ -255,11 +255,11 @@ class TabGroupFolderTest {
         )
         assertEquals(
             DragHoverZone.CENTER_60,
-            resolveDirectionalDragHoverZone(0.80f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.70f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.RIGHT_20,
-            resolveDirectionalDragHoverZone(0.81f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
+            resolveDirectionalDragHoverZone(0.71f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true)
         )
         assertEquals(
             DragHoverZone.RIGHT_20,

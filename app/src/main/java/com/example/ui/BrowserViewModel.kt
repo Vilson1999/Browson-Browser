@@ -424,7 +424,7 @@ class BrowserViewModel(
     }
 
     private fun persistSettings() {
-        BrowserPreferencesStore.saveSettings(_uiState.value, sync = true)
+        BrowserPreferencesStore.saveSettings(_uiState.value, sync = false)
     }
 
     private fun persistNormalTabs() {
@@ -1495,6 +1495,38 @@ class BrowserViewModel(
             viewModelScope.launch(Dispatchers.IO) { mgr.deleteDownload(target) }
         } else {
             viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteById(id) }
+        }
+    }
+
+    fun deleteDownloads(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val targets = _uiState.value.downloadItems.filter { it.id in ids }
+        _uiState.update { it.copy(downloadItems = it.downloadItems.filterNot { d -> d.id in ids }) }
+        val mgr = downloadManager
+        viewModelScope.launch(Dispatchers.IO) {
+            if (mgr != null) {
+                targets.forEach { mgr.deleteDownload(it) }
+                val remaining = ids - targets.map { it.id }.toSet()
+                remaining.forEach { downloadRepository?.deleteById(it) }
+            } else {
+                ids.forEach { downloadRepository?.deleteById(it) }
+            }
+        }
+    }
+
+    fun removeDownloadsFromList(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val targets = _uiState.value.downloadItems.filter { it.id in ids }
+        _uiState.update { it.copy(downloadItems = it.downloadItems.filterNot { d -> d.id in ids }) }
+        val mgr = downloadManager
+        viewModelScope.launch(Dispatchers.IO) {
+            if (mgr != null) {
+                targets.forEach { mgr.removeFromList(it) }
+                val remaining = ids - targets.map { it.id }.toSet()
+                remaining.forEach { downloadRepository?.deleteById(it) }
+            } else {
+                ids.forEach { downloadRepository?.deleteById(it) }
+            }
         }
     }
 

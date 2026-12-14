@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.AnimatedVisibility
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoFile
@@ -131,21 +134,28 @@ fun DownloadScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onRetryDownload: (String) -> Unit = onPauseOrResume,
-    onStartNow: (String) -> Unit = {}
+    onStartNow: (String) -> Unit = {},
+    onDeleteDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
+    onRemoveDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) }
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<DownloadCategory?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingUndo by remember { mutableStateOf<PendingDownloadUndo?>(null) }
     var pendingUndoSeq by remember { mutableIntStateOf(0) }
 
     val currentOnDeleteDownload by rememberUpdatedState(onDeleteDownload)
+    val currentOnDeleteDownloads by rememberUpdatedState(onDeleteDownloads)
+    val currentOnRemoveDownloads by rememberUpdatedState(onRemoveDownloads)
     val currentOnClearCompleted by rememberUpdatedState(onClearCompleted)
     val currentOnClearAllDownloads by rememberUpdatedState(onClearAllDownloads)
 
     fun commitUndo(action: PendingDownloadUndo) {
         when (action) {
             is PendingDownloadUndo.DeleteOne -> currentOnDeleteDownload(action.id)
+            is PendingDownloadUndo.DeleteSelected -> currentOnDeleteDownloads(action.ids)
+            is PendingDownloadUndo.RemoveSelected -> currentOnRemoveDownloads(action.ids)
             is PendingDownloadUndo.ClearCompleted -> currentOnClearCompleted()
             is PendingDownloadUndo.ClearAll -> currentOnClearAllDownloads()
         }
@@ -218,30 +228,85 @@ fun DownloadScreen(
     val appTheme = LocalAppTheme.current
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    val activeSelectedIds = remember(selectedIds, visibleDownloadItems) {
+        val valid = visibleDownloadItems.mapTo(HashSet()) { it.id }
+        selectedIds.filterTo(LinkedHashSet()) { it in valid }
+    }
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
     PredictiveBackSurface(
         enabled = true,
-        onBack = onClose,
+        onBack = {
+            if (isSelectionMode) {
+                selectedIds = emptySet()
+            } else {
+                onClose()
+            }
+        },
         modifier = modifier.fillMaxSize()
     ) {
     Surface(modifier = Modifier.fillMaxSize(), color = appTheme.background, tonalElevation = 0.dp) {
         Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             LiteTopAppBar(
-                title = stringResource(R.string.downloads_title),
-                onBack = onClose,
-                backContentDescription = "Back",
+                title = if (isSelectionMode) "${activeSelectedIds.size} selected" else stringResource(R.string.downloads_title),
+                onBack = {
+                    if (isSelectionMode) {
+                        selectedIds = emptySet()
+                    } else {
+                        onClose()
+                    }
+                },
+                backContentDescription = if (isSelectionMode) "Cancel selection" else "Back",
                 backButtonTestTag = "download_back_button",
                 actions = {
-                    BouncyIconButton(
-                        onClick = {
-                            val ids = visibleDownloadItems.map { it.id }.toSet()
-                            if (ids.isNotEmpty()) {
-                                scheduleUndo(PendingDownloadUndo.ClearAll(ids))
-                            }
-                        },
-                        modifier = Modifier.size(48.dp).testTag("download_clear_all_top_button")
-                    ) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear all downloads", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
+                    if (isSelectionMode) {
+                        BouncyIconButton(
+                            onClick = {
+                                val ids = activeSelectedIds.toSet()
+                                selectedIds = emptySet()
+                                if (ids.isNotEmpty()) {
+                                    scheduleUndo(PendingDownloadUndo.DeleteSelected(ids))
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("download_selected_delete_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete selected files",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        BouncyIconButton(
+                            onClick = {
+                                val ids = activeSelectedIds.toSet()
+                                selectedIds = emptySet()
+                                if (ids.isNotEmpty()) {
+                                    scheduleUndo(PendingDownloadUndo.RemoveSelected(ids))
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("download_selected_remove_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RemoveCircleOutline,
+                                contentDescription = "Remove selected from list",
+                                tint = appTheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        BouncyIconButton(
+                            onClick = {
+                                val ids = visibleDownloadItems.map { it.id }.toSet()
+                                if (ids.isNotEmpty()) {
+                                    scheduleUndo(PendingDownloadUndo.ClearAll(ids))
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("download_clear_all_top_button")
+                        ) {
+                            Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear all downloads", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
+                        }
                     }
                     Box {
                         BouncyIconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(48.dp).testTag("download_overflow_menu_btn")) {
@@ -438,12 +503,18 @@ fun DownloadScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("download_items_list"),
-                    contentPadding = PaddingValues(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 8.dp + navBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + navBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(filteredItems, key = { it.id }) { item ->
+                        val isSelected = item.id in activeSelectedIds
                         DownloadItemCard(
                             item = item,
+                            isSelected = isSelected,
+                            isSelectionMode = isSelectionMode,
+                            onSelectToggle = {
+                                selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                            },
                             onTogglePause = { onPauseOrResume(item.id) },
                             onStartNow = { onStartNow(item.id) },
                             onRetry = { onRetryDownload(item.id) },
@@ -543,6 +614,14 @@ private sealed class PendingDownloadUndo {
         override val label: String = "Deleted"
     }
 
+    data class DeleteSelected(override val ids: Set<String>) : PendingDownloadUndo() {
+        override val label: String = "Deleted"
+    }
+
+    data class RemoveSelected(override val ids: Set<String>) : PendingDownloadUndo() {
+        override val label: String = "Removed"
+    }
+
     data class ClearCompleted(override val ids: Set<String>) : PendingDownloadUndo() {
         override val label: String = "Cleared"
     }
@@ -575,9 +654,13 @@ private fun ExtensionPill(text: String, isSelected: Boolean, onClick: () -> Unit
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadItemCard(
     item: DownloadItem,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
+    onSelectToggle: () -> Unit = {},
     onTogglePause: () -> Unit,
     onStartNow: () -> Unit,
     onRetry: () -> Unit,
@@ -594,8 +677,6 @@ private fun DownloadItemCard(
     val isFailed = item.status == DownloadStatus.FAILED
     val isActive = item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED || item.isDownloading
     var showItemMenu by remember { mutableStateOf(false) }
-    var sha256Checksum by remember(item.id) { mutableStateOf<String?>(null) }
-    var isHashingSha256 by remember(item.id) { mutableStateOf(false) }
     val progress = if (item.totalBytes > 0) (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val resolvedExt = item.extension.lowercase().ifBlank { BrowserDownloadManager.extractDownloadExtension(item.fileName) }
     val (fileIcon, iconTint) = when {
@@ -619,29 +700,54 @@ private fun DownloadItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .bouncyClickable(enabled = isComplete, pressedScale = 0.96f, onClick = onOpenFile)
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        onSelectToggle()
+                    } else if (isComplete) {
+                        onOpenFile()
+                    }
+                },
+                onLongClick = { onSelectToggle() }
+            )
             .testTag("download_card_${item.id}"),
-        color = appTheme.cardBg,
+        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, appTheme.cardBorder),
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else appTheme.cardBorder
+        ),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(iconTint.copy(alpha = 0.15f)).testTag("download_file_icon_${item.id}"),
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) MaterialTheme.colorScheme.primary else iconTint.copy(alpha = 0.15f))
+                        .testTag("download_file_icon_${item.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(fileIcon, contentDescription = item.extension, tint = iconTint, modifier = Modifier.size(24.dp))
+                    if (isSelected) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    } else {
+                        Icon(fileIcon, contentDescription = item.extension, tint = iconTint, modifier = Modifier.size(24.dp))
+                    }
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     ExtensionPreservingFileNameText(
                         fileName = item.fileName,
@@ -700,7 +806,7 @@ private fun DownloadItemCard(
                     if (!isComplete) {
                         CompactBouncyActionIcon(
                             onClick = if (isFailed) onRetry else onTogglePause,
-                            modifier = Modifier.width(34.dp).height(44.dp).testTag("download_pause_resume_${item.id}")
+                            modifier = Modifier.width(34.dp).height(34.dp).testTag("download_pause_resume_${item.id}")
                         ) {
                             Icon(
                                 imageVector = when {
@@ -720,7 +826,7 @@ private fun DownloadItemCard(
                     } else {
                         CompactBouncyActionIcon(
                             onClick = onOpenFile,
-                            modifier = Modifier.width(34.dp).height(44.dp).testTag("download_open_${item.id}")
+                            modifier = Modifier.width(34.dp).height(34.dp).testTag("download_open_${item.id}")
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.download_open_file), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                         }
@@ -728,7 +834,7 @@ private fun DownloadItemCard(
                     Box {
                         CompactBouncyActionIcon(
                             onClick = { showItemMenu = true },
-                            modifier = Modifier.width(32.dp).height(44.dp).testTag("download_item_menu_${item.id}")
+                            modifier = Modifier.width(32.dp).height(34.dp).testTag("download_item_menu_${item.id}")
                         ) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Download options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
@@ -738,24 +844,6 @@ private fun DownloadItemCard(
                                     text = { Text(stringResource(R.string.download_open_file)) },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                     onClick = { showItemMenu = false; onOpenFile() }
-                                )
-                                BouncyDropdownMenuItem(
-                                    text = { Text("Verify SHA-256") },
-                                    leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
-                                    modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
-                                    onClick = {
-                                        showItemMenu = false
-                                        scope.launch {
-                                            isHashingSha256 = true
-                                            val digest = BrowserDownloadManager.computeFileSha256(context, item)
-                                            isHashingSha256 = false
-                                            if (digest != null) {
-                                                sha256Checksum = digest
-                                            } else {
-                                                AppNotificationBus.show("Unable to read downloaded file", isError = true, sizeScale = 1.3f)
-                                            }
-                                        }
-                                    }
                                 )
                             } else {
                                 val isQueued = item.status == DownloadStatus.QUEUED
@@ -833,67 +921,21 @@ private fun DownloadItemCard(
 
             if (!isComplete) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 ) {
                     if (item.totalBytes > 0L) {
                         LinearProgressIndicator(
                             progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(1.5.dp)),
                             color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     } else if (isActive) {
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(1.5.dp)),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
-                    }
-                }
-            } else if (isHashingSha256 || sha256Checksum != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isHashingSha256) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = "Calculating SHA-256...",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            val digest = sha256Checksum.orEmpty()
-                            Text(
-                                text = "SHA-256: $digest",
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).testTag("download_sha256_text_${item.id}")
-                            )
-                            BouncyIconButton(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(digest))
-                                    AppNotificationBus.show("SHA-256 copied", sizeScale = 1.3f)
-                                },
-                                modifier = Modifier.size(32.dp).testTag("download_sha256_copy_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = "Copy SHA-256",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }

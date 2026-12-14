@@ -505,7 +505,7 @@ object FilterListParser {
             trimmed.startsWith("::1 ") || trimmed.startsWith("::1\t")
         ) {
             val withoutComment = trimmed.substringBefore('#').trim()
-            val parts = withoutComment.split(Regex("\\s+"))
+            val parts = withoutComment.split(WHITESPACE_REGEX)
             for (i in 1 until parts.size) {
                 bucket.addDomainRule(parts[i], thirdPartyOnly = false, isPopup = false)
             }
@@ -728,6 +728,7 @@ object FilterListParser {
         }
     }
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
     private val PLAIN_DOMAIN_REGEX = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
     private val ASSET_FILE_EXTENSIONS = setOf(
         "js", "mjs", "css", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico",

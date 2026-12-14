@@ -864,26 +864,8 @@ fun BrowserScreen(
             )
     }
 
-    DisposableEffect(effectiveTabKey) {
-        onDispose {
-            val session = pool.get(effectiveTabKey)
-            if (!isIncognitoMode && session != null && !session.isDestroyed && !isWebViewDestroyed) {
-                val fallback = session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
-                    ?: session.loadedUrl.takeUnless { isBlankOrAboutBlank(it) }
-                    ?: pageUrlHolder.get().takeUnless { isBlankOrAboutBlank(it) }
-                    ?: ""
-                if (fallback.isNotBlank()) {
-                    WebViewTabStateStore.saveWebViewState(
-                        context = context,
-                        tabId = effectiveTabKey,
-                        isIncognito = false,
-                        webView = session.webView,
-                        fallbackUrl = fallback
-                    )
-                }
-            }
-        }
-    }
+    // Live WebView sessions stay warm in TabWebViewPool; state is saved asynchronously on
+    // page finish, pool eviction, and app backgrounding rather than synchronously on dispose.
 
     DisposableEffect(Unit) {
         onDispose {
@@ -2512,6 +2494,7 @@ fun BrowserScreen(
                                         view?.postDelayed({
                                             if (!session.isDestroyed && !isWebViewDestroyed &&
                                                 session.previewCaptureGeneration == gen &&
+                                                (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS &&
                                                 view.scrollY <= 4
                                             ) {
                                                 captureTopPreviewForPage(
@@ -2773,13 +2756,19 @@ fun BrowserScreen(
                                     }
                                 }
                                 if (!isIncognitoMode && session.pageError == null && session.blockedSecurityTarget == null && view != null) {
-                                    WebViewTabStateStore.saveWebViewState(
-                                        context = ctx,
-                                        tabId = tabKeyForClient,
-                                        isIncognito = false,
-                                        webView = view,
-                                        fallbackUrl = targetUrl
-                                    )
+                                    val saveSig = "${session.loadedNavId}|$targetUrl|${session.pageTitle}"
+                                    if (session.lastSavedStateSignature != saveSig) {
+                                        val saved = WebViewTabStateStore.saveWebViewStateAsync(
+                                            context = ctx,
+                                            tabId = tabKeyForClient,
+                                            isIncognito = false,
+                                            webView = view,
+                                            fallbackUrl = targetUrl
+                                        )
+                                        if (saved) {
+                                            session.lastSavedStateSignature = saveSig
+                                        }
+                                    }
                                 }
                             }
 

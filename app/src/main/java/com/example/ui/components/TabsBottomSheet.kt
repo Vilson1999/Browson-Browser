@@ -118,8 +118,8 @@ internal fun resolveDirectionalDragHoverZone(
 ): DragHoverZone? {
     val pos = relativePos.coerceIn(0f, 1f)
     return when {
-        pos < 0.20f -> if (isHoveredOnRight) null else DragHoverZone.LEFT_20
-        pos > 0.80f -> if (isHoveredOnLeft) null else DragHoverZone.RIGHT_20
+        pos < 0.30f -> if (isHoveredOnRight) null else DragHoverZone.LEFT_20
+        pos > 0.70f -> if (isHoveredOnLeft) null else DragHoverZone.RIGHT_20
         allowCenterGrouping -> DragHoverZone.CENTER_60
         isHoveredOnLeft -> DragHoverZone.LEFT_20
         isHoveredOnRight -> DragHoverZone.RIGHT_20
@@ -201,7 +201,7 @@ fun TabsBottomSheet(
     var showClosedTabsList by remember { mutableStateOf(false) }
     var renamingFolder by remember { mutableStateOf<TabMenuEntry.GroupFolder?>(null) }
 
-    // Drag-to-reposition (20% left/right) & drag-to-group (60% center) state
+    // Drag-to-reposition (30% left/right) & drag-to-group (40% center) state
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }

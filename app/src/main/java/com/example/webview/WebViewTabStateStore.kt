@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Parcel
 import android.webkit.WebView
 import java.io.File
+import java.util.concurrent.Executors
 
 object WebViewTabStateStore {
     private const val DIR_NAME = "webview_tab_states"
@@ -15,6 +16,10 @@ object WebViewTabStateStore {
     private const val KEY_WEBVIEW_BUNDLE = "wv_bundle"
     internal const val MAX_STATE_BYTES = 4 * 1024 * 1024 // 4 MB cap per tab
     internal const val MAX_STORED_STATE_FILES = 25
+
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "browson-tab-state-io").apply { isDaemon = true }
+    }
 
     internal fun stateDir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
@@ -116,6 +121,55 @@ object WebViewTabStateStore {
             pruneOldStateFiles(dir)
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Captures the WebView back/forward bundle on the calling (main) thread, then performs
+     * Parcel marshaling, disk I/O, and directory pruning asynchronously on a background thread.
+     */
+    fun saveWebViewStateAsync(
+        context: Context,
+        tabId: String,
+        isIncognito: Boolean,
+        webView: WebView,
+        fallbackUrl: String? = null
+    ): Boolean {
+        val appContext = context.applicationContext
+        val resolvedUrl = webView.url?.takeIf { it.isNotBlank() } ?: fallbackUrl
+        if (!isSaveEligible(tabId, isIncognito, resolvedUrl)) {
+            ioExecutor.execute { deleteTabState(appContext, tabId) }
+            return false
+        }
+        val targetFile = stateFileForTab(appContext, tabId) ?: return false
+        val webViewBundle = Bundle()
+        val savedList = runCatching { webView.saveState(webViewBundle) }.getOrNull()
+        if (savedList == null || webViewBundle.isEmpty) {
+            return false
+        }
+        val outerBundle = Bundle().apply {
+            putString(KEY_URL, resolvedUrl?.trim().orEmpty())
+            putLong(KEY_SAVED_AT, System.currentTimeMillis())
+            putBundle(KEY_WEBVIEW_BUNDLE, webViewBundle)
+        }
+        ioExecutor.execute {
+            val bytes = marshalBundleToBytes(outerBundle) ?: return@execute
+            if (bytes.isEmpty() || bytes.size > MAX_STATE_BYTES) return@execute
+            runCatching {
+                val dir = stateDir(appContext)
+                if (!dir.exists()) dir.mkdirs()
+                val tmpFile = File(dir, "${targetFile.name}.tmp")
+                tmpFile.writeBytes(bytes)
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                pruneOldStateFiles(dir)
+            }
+        }
+        return true
     }
 
     fun restoreWebViewState(
