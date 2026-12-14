@@ -62,6 +62,8 @@ import com.example.R
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.CustomSearchEngine
 import com.example.data.SessionRestoreMode
+import com.example.data.SiteRule
+import com.example.data.SiteSettingsStore
 import com.example.data.SuggestionsPrivacyMode
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
@@ -199,7 +201,17 @@ fun SettingsScreen(
     onRunningTabLimitCountChange: (Int) -> Unit = {},
     onToggleTabGrouping: (Boolean) -> Unit = {},
     onToggleTabFreeze: (Boolean) -> Unit = {},
-    onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {}
+    onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {},
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
+        SiteSettingsStore.updateRule(domain, transform)
+    },
+    onResetSiteRule: (String) -> Unit = { domain ->
+        SiteSettingsStore.clearRule(domain)
+    },
+    onClearAllSiteData: () -> Unit = {
+        uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
+        SiteSettingsStore.clearVisitedDomains()
+    }
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -358,7 +370,10 @@ fun SettingsScreen(
                 onToggleBlockThirdPartyCookies = onToggleBlockThirdPartyCookies,
                 onToggleJavaScript = onToggleJavaScript,
                 onClearBrowsingData = onClearBrowsingData,
-                onClearSiteDataForDomain = onClearSiteDataForDomain
+                onClearSiteDataForDomain = onClearSiteDataForDomain,
+                onUpdateSiteRule = onUpdateSiteRule,
+                onResetSiteRule = onResetSiteRule,
+                onClearAllSiteData = onClearAllSiteData
             )
             SettingsMenuPage.BROWSER_CONTROLS -> settingsBrowserControlsSubPage(
                 uiState = uiState,

@@ -32,11 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,6 +76,7 @@ import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.ui.components.BookmarkSection
+import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.FaviconImage
 import com.example.ui.components.HomeFolderPopupDialog
@@ -83,6 +87,7 @@ import com.example.ui.components.TopAddressBar
 import com.example.ui.components.adaptiveHomeGridColumns
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
+import com.example.ui.components.bouncyCombinedClickable
 import com.example.ui.components.bouncyScale
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractClipboardNavigableUrl
@@ -131,6 +136,11 @@ fun HomeScreen(
     onQrScanClick: (() -> Unit)? = null,
     onVoiceSearchClick: (() -> Unit)? = null,
     showStatusBarSpacer: Boolean = true,
+    onAddSpeedDialToBookmark: ((SpeedDialItem) -> Unit)? = null,
+    onAddBookmarkToSpeedDial: ((BookmarkItem) -> Unit)? = null,
+    onAddRecentToSpeedDial: ((HistoryItem) -> Unit)? = null,
+    onAddRecentToBookmark: ((HistoryItem) -> Unit)? = null,
+    onDeleteRecentItem: ((HistoryItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -352,7 +362,8 @@ fun HomeScreen(
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.SPEED_DIAL)
                                                     },
                                                     onDragActiveChange = { isDraggingHomeIcon = it },
-                                                    columns = gridColumns
+                                                    columns = gridColumns,
+                                                    onAddToBookmarkClick = onAddSpeedDialToBookmark
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
@@ -369,11 +380,15 @@ fun HomeScreen(
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.BOOKMARK)
                                                     },
                                                     onDragActiveChange = { isDraggingHomeIcon = it },
-                                                    columns = gridColumns
+                                                    columns = gridColumns,
+                                                    onAddToSpeedDialClick = onAddBookmarkToSpeedDial
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
                                                     onItemClick = onHistoryItemClick,
+                                                    onAddToSpeedDialClick = onAddRecentToSpeedDial,
+                                                    onAddToBookmarkClick = onAddRecentToBookmark,
+                                                    onDeleteClick = onDeleteRecentItem,
                                                     columns = gridColumns
                                                 )
                                             }
@@ -494,6 +509,18 @@ fun HomeScreen(
                     },
                     onRemoveFromFolder = { visual ->
                         onRemoveFromHomeFolder(folder.id, visual.id, section)
+                    },
+                    onSecondaryAction = when (section) {
+                        HomeFolderSection.SPEED_DIAL -> onAddSpeedDialToBookmark?.let { handler ->
+                            { visual -> speedDials.firstOrNull { it.id == visual.id }?.let(handler) }
+                        }
+                        HomeFolderSection.BOOKMARK -> onAddBookmarkToSpeedDial?.let { handler ->
+                            { visual -> bookmarks.firstOrNull { it.id == visual.id }?.let(handler) }
+                        }
+                    },
+                    secondaryActionLabel = when (section) {
+                        HomeFolderSection.SPEED_DIAL -> if (onAddSpeedDialToBookmark != null) "Add to Bookmark" else null
+                        HomeFolderSection.BOOKMARK -> if (onAddBookmarkToSpeedDial != null) "Add to Speed Dial" else null
                     }
                 )
             } else {
@@ -640,6 +667,9 @@ private fun NarrowPillItem(
 private fun RecentVisitedIconsSection(
     recentHistory: List<HistoryItem>,
     onItemClick: (HistoryItem) -> Unit,
+    onAddToSpeedDialClick: ((HistoryItem) -> Unit)? = null,
+    onAddToBookmarkClick: ((HistoryItem) -> Unit)? = null,
+    onDeleteClick: ((HistoryItem) -> Unit)? = null,
     columns: Int = 5
 ) {
     val appTheme = LocalAppTheme.current
@@ -669,7 +699,14 @@ private fun RecentVisitedIconsSection(
                 uniqueHistory.chunked(resolvedColumns).forEach { rowItems ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowItems.forEach { item ->
-                            RecentWebsiteIconItem(item = item, onClick = { onItemClick(item) }, modifier = Modifier.weight(1f))
+                            RecentWebsiteIconItem(
+                                item = item,
+                                onClick = { onItemClick(item) },
+                                onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
+                                onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
+                                onDelete = onDeleteClick?.let { handler -> { handler(item) } },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         repeat(resolvedColumns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
@@ -683,8 +720,13 @@ private fun RecentVisitedIconsSection(
 private fun RecentWebsiteIconItem(
     item: HistoryItem,
     onClick: () -> Unit,
+    onAddToSpeedDial: (() -> Unit)? = null,
+    onAddToBookmark: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var showContextMenu by remember { mutableStateOf(false) }
+    val hasContextMenu = onAddToSpeedDial != null || onAddToBookmark != null || onDelete != null
     val appTheme = LocalAppTheme.current
     val host = extractDomain(item.url)
     val isDark = appTheme.isDark || appTheme.isAmoled
@@ -694,24 +736,67 @@ private fun RecentWebsiteIconItem(
         modifier = modifier.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .size(50.dp)
-                .clip(tileShape)
-                .background(appTheme.surfaceVariant)
-                .border(1.dp, appTheme.cardBorder, tileShape)
-                .bouncyClickable(pressedScale = 0.88f, onClick = onClick)
-                .padding(8.dp)
-                .testTag("recent_icon_${host.lowercase()}"),
-            contentAlignment = Alignment.Center
-        ) {
-            FaviconImage(
-                url = faviconForUrl(item.url, sizePx = 64),
-                contentDescription = "${item.title} Logo",
-                fallbackText = item.title.ifBlank { host }.take(1),
-                fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
-                iconSize = 28.dp
-            )
+        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(tileShape)
+                    .background(appTheme.surfaceVariant)
+                    .border(1.dp, appTheme.cardBorder, tileShape)
+                    .bouncyCombinedClickable(
+                        pressedScale = 0.88f,
+                        onLongClick = if (hasContextMenu) {
+                            { showContextMenu = true }
+                        } else {
+                            null
+                        },
+                        onClick = onClick
+                    )
+                    .padding(8.dp)
+                    .testTag("recent_icon_${host.lowercase()}"),
+                contentAlignment = Alignment.Center
+            ) {
+                FaviconImage(
+                    url = faviconForUrl(item.url, sizePx = 64),
+                    contentDescription = "${item.title} Logo",
+                    fallbackText = item.title.ifBlank { host }.take(1),
+                    fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
+                    iconSize = 28.dp
+                )
+            }
+
+            if (hasContextMenu) {
+                DropdownMenu(
+                    expanded = showContextMenu,
+                    onDismissRequest = { showContextMenu = false },
+                    modifier = Modifier.testTag("recent_context_menu")
+                ) {
+                    if (onAddToSpeedDial != null) {
+                        BouncyDropdownMenuItem(
+                            text = { Text("Add to Speed Dial", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Add to Speed Dial", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
+                            onClick = { showContextMenu = false; onAddToSpeedDial() },
+                            modifier = Modifier.testTag("menu_action_recent_add_speed_dial")
+                        )
+                    }
+                    if (onAddToBookmark != null) {
+                        BouncyDropdownMenuItem(
+                            text = { Text("Add to Bookmark", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, contentDescription = "Add to Bookmark", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
+                            onClick = { showContextMenu = false; onAddToBookmark() },
+                            modifier = Modifier.testTag("menu_action_recent_add_bookmark")
+                        )
+                    }
+                    if (onDelete != null) {
+                        BouncyDropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_delete), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                            onClick = { showContextMenu = false; onDelete() },
+                            modifier = Modifier.testTag("menu_action_recent_delete")
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(5.dp))

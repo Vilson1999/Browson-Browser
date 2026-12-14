@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -114,7 +116,9 @@ internal fun BrowserHeaderBar(
     onWebZoomChange: (Int) -> Unit,
     onOpenZoomSettings: () -> Unit,
     onCloseZoomBar: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStartElementZapper: (() -> Unit)? = null,
+    onOpenPageMedia: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     Column(modifier = modifier) {
@@ -374,6 +378,42 @@ internal fun BrowserHeaderBar(
                             },
                             modifier = Modifier.testTag("menu_option_save_offline")
                         )
+                        if (onStartElementZapper != null) {
+                            BouncyDropdownMenuItem(
+                                text = { Text("Hide Page Element", fontSize = 14.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.TouchApp,
+                                        contentDescription = "Hide Page Element",
+                                        tint = Color(0xFFEF4444),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    onMenuExpandedChange(false)
+                                    onStartElementZapper()
+                                },
+                                modifier = Modifier.testTag("menu_option_element_zapper")
+                            )
+                        }
+                        if (onOpenPageMedia != null) {
+                            BouncyDropdownMenuItem(
+                                text = { Text("Page Media & Videos", fontSize = 14.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.VideoLibrary,
+                                        contentDescription = "Page Media & Videos",
+                                        tint = Color(0xFF7C3AED),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    onMenuExpandedChange(false)
+                                    onOpenPageMedia()
+                                },
+                                modifier = Modifier.testTag("menu_option_page_media")
+                            )
+                        }
                         BouncyDropdownMenuItem(
                             text = { Text("Copy Link", fontSize = 14.sp) },
                             leadingIcon = {

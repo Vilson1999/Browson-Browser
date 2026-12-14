@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +61,8 @@ fun BookmarkSection(
     onOpenFolder: (HomeIconFolder) -> Unit = {},
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {},
-    columns: Int = 5
+    columns: Int = 5,
+    onAddToSpeedDialClick: ((BookmarkItem) -> Unit)? = null
 ) {
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
@@ -92,6 +94,7 @@ fun BookmarkSection(
                                         onRemove = { onRemoveClick(item.id) },
                                         onDropOnTarget = onMergeToFolder,
                                         onDragActiveChange = onDragActiveChange,
+                                        onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -129,7 +132,8 @@ fun BookmarkIconItem(
     modifier: Modifier = Modifier,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
     onDropOnTarget: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
-    onDragActiveChange: (Boolean) -> Unit = {}
+    onDragActiveChange: (Boolean) -> Unit = {},
+    onAddToSpeedDial: (() -> Unit)? = null
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
@@ -191,6 +195,14 @@ fun BookmarkIconItem(
                 onDismissRequest = { showContextMenu = false },
                 modifier = Modifier.testTag("bookmark_context_menu")
             ) {
+                if (onAddToSpeedDial != null) {
+                    BouncyDropdownMenuItem(
+                        text = { Text("Add to Speed Dial", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Add to Speed Dial", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
+                        onClick = { showContextMenu = false; onAddToSpeedDial() },
+                        modifier = Modifier.testTag("menu_action_bookmark_add_speed_dial")
+                    )
+                }
                 BouncyDropdownMenuItem(
                     text = { Text(stringResource(R.string.action_edit), fontSize = 14.sp, fontWeight = FontWeight.Medium) },
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },

@@ -21,10 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Cookie
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RestartAlt
@@ -128,7 +130,8 @@ fun PerSiteShieldSheet(
     onSelectCustomDns: (String) -> Unit,
     onOpenPrivacyDashboard: () -> Unit,
     onDismiss: () -> Unit,
-    certificateSummary: SslCertificateSummary? = null
+    certificateSummary: SslCertificateSummary? = null,
+    onOpenElementZapper: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     val effectiveHost = host.ifBlank { "this page" }
@@ -477,10 +480,71 @@ fun PerSiteShieldSheet(
                                 )
                             }
 
+                            val hiddenCount = siteRule?.hiddenSelectors?.size ?: 0
+                            if (hiddenCount > 0 || onOpenElementZapper != null) {
+                                HorizontalDivider(color = appTheme.cardBorder)
+                                if (hiddenCount > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.LayersClear,
+                                                contentDescription = null,
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Hidden elements ($hiddenCount)",
+                                                fontSize = 12.sp,
+                                                color = appTheme.onSurface
+                                            )
+                                        }
+                                        BouncyTextButton(
+                                            onClick = {
+                                                onUpdateSiteRule { it.copy(hiddenSelectors = emptyList()) }
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("site_clear_hidden_btn")
+                                        ) {
+                                            Text("Clear Hidden", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                if (onOpenElementZapper != null) {
+                                    BouncyOutlinedButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenElementZapper()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("site_open_zapper_btn"),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.size(6.dp))
+                                        Text("Zap / Hide Page Element", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
                             BouncyOutlinedButton(
                                 onClick = onClearSiteData,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .testTag("site_clear_cookies_btn"),
                                 shape = RoundedCornerShape(10.dp)
                             ) {

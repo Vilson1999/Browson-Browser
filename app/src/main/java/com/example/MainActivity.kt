@@ -69,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -117,6 +118,7 @@ import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
+import com.example.ui.components.FloatingDownloadProgressPill
 import com.example.ui.components.GlobalStatusNotificationPill
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.PredictiveBackSurface
@@ -737,6 +739,19 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
+                                var lastWebTabUrl by remember { mutableStateOf("") }
+                                var lastWebTabId by remember { mutableStateOf("") }
+                                var lastWebTabNavId by remember { mutableLongStateOf(0L) }
+                                var lastWebTabIncognito by remember { mutableStateOf(false) }
+                                if (uiState.isViewingWeb && uiState.currentUrl.isNotBlank() &&
+                                    !uiState.currentUrl.equals("about:blank", ignoreCase = true)
+                                ) {
+                                    lastWebTabUrl = uiState.currentUrl
+                                    lastWebTabId = uiState.activeTabId
+                                    lastWebTabNavId = uiState.activeTabNavId
+                                    lastWebTabIncognito = uiState.isIncognitoMode
+                                }
+
                                 AnimatedContent(
                                     targetState = uiState.isViewingWeb,
                                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -761,8 +776,12 @@ class MainActivity : FragmentActivity() {
                                     label = "home_web_transition"
                                 ) { viewingWeb ->
                                 if (viewingWeb) {
+                                    val renderedWebUrl = if (uiState.isViewingWeb) uiState.currentUrl else lastWebTabUrl
+                                    val renderedWebTabId = if (uiState.isViewingWeb) uiState.activeTabId else lastWebTabId
+                                    val renderedWebTabNavId = if (uiState.isViewingWeb) uiState.activeTabNavId else lastWebTabNavId
+                                    val renderedWebIncognito = if (uiState.isViewingWeb) uiState.isIncognitoMode else lastWebTabIncognito
                                     BrowserScreen(
-                                        url = uiState.currentUrl,
+                                        url = renderedWebUrl,
                                         navigationTriggerId = uiState.navigationTriggerId,
                                         webCommand = uiState.webCommand,
                                         onWebCommandHandled = { viewModel.clearWebCommand() },
@@ -776,7 +795,7 @@ class MainActivity : FragmentActivity() {
                                         activeCustomDns = if (uiState.dnsEnabled) uiState.activeCustomDns else null,
                                         safeBrowsingEnabled = uiState.safeBrowsingEnabled,
                                         httpsOnlyMode = uiState.httpsOnlyMode,
-                                        isIncognitoMode = uiState.isIncognitoMode,
+                                        isIncognitoMode = renderedWebIncognito,
                                         forceDarkWeb = uiState.forceDarkWeb,
                                         readerModeActive = uiState.readerModeActive,
                                         textZoomPercent = uiState.textZoomPercent,
@@ -802,7 +821,14 @@ class MainActivity : FragmentActivity() {
                                         lastResolvedIp = uiState.lastResolvedIp,
                                         lastDnsLatencyMs = uiState.lastDnsLatencyMs,
                                         onNavigationUpdate = { url, title, canBack, canFwd, record ->
-                                            viewModel.onWebPageNavigated(url, title, canBack, canFwd, record)
+                                            viewModel.onWebPageNavigated(
+                                                url,
+                                                title,
+                                                canBack,
+                                                canFwd,
+                                                record,
+                                                sourceTabId = renderedWebTabId
+                                            )
                                         },
                                         onAdBlocked = { viewModel.incrementAdsBlocked() },
                                         onDnsBlocked = { viewModel.incrementDnsBlocked() },
@@ -821,20 +847,20 @@ class MainActivity : FragmentActivity() {
                                                 contentDisposition = cd,
                                                 mimeType = mime,
                                                 contentLength = len,
-                                                referer = uiState.currentUrl
+                                                referer = renderedWebUrl
                                             )
                                         },
                                         onClose = { viewModel.goHome() },
-                                        onCloseTab = { viewModel.closeTab(uiState.activeTabId) },
+                                        onCloseTab = { viewModel.closeTab(renderedWebTabId) },
                                         onBackAtWebStart = { viewModel.handleBackAtWebStart() },
                                         onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
                                         onAddToSpeedDial = { title, url ->
                                              viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
                                          },
-                                        activeTabId = uiState.activeTabId,
-                                        tabNavId = uiState.activeTabNavId,
+                                        activeTabId = renderedWebTabId,
+                                        tabNavId = renderedWebTabNavId,
                                         tabWebViewPool = tabWebViewPool,
-                                        isScreenActive = !isSecondaryScreenOpen,
+                                        isScreenActive = !isSecondaryScreenOpen && uiState.isViewingWeb,
                                         capturePreviewSignal = uiState.showTabsSheet,
                                         onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) },
                                         onTabPreviewCapturedForPage = { tabId, pageUrl, bmp -> viewModel.updateTabPreview(tabId, bmp, pageUrl) },
@@ -873,7 +899,17 @@ class MainActivity : FragmentActivity() {
                                         externalAppLinkMode = uiState.externalAppLinkMode,
                                         pullToRefreshEnabled = uiState.pullToRefreshEnabled,
                                         smartCacheEnabled = uiState.smartCacheEnabled,
-                                        showStatusBarSpacer = !showTabletTabStrip
+                                        showStatusBarSpacer = !showTabletTabStrip,
+                                        onTabNavigationUpdate = { sourceTabId, navUrl, title, canBack, canFwd, record ->
+                                            viewModel.onWebPageNavigated(
+                                                navUrl,
+                                                title,
+                                                canBack,
+                                                canFwd,
+                                                record,
+                                                sourceTabId = sourceTabId
+                                            )
+                                        }
                                     )
                                 } else {
                                     val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
@@ -926,7 +962,35 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onQrScanClick = { showQrScanner = true },
                                             onVoiceSearchClick = launchVoiceSearch,
-                                            showStatusBarSpacer = !showTabletTabStrip
+                                            showStatusBarSpacer = !showTabletTabStrip,
+                                            onAddSpeedDialToBookmark = { item ->
+                                                val added = viewModel.addCurrentPageToBookmarks(item.title, item.url)
+                                                AppNotificationBus.show(
+                                                    if (added) "Added to Bookmarks" else "Already in Bookmarks"
+                                                )
+                                            },
+                                            onAddBookmarkToSpeedDial = { item ->
+                                                val added = viewModel.addBookmarkToSpeedDial(item)
+                                                AppNotificationBus.show(
+                                                    if (added) "Added to Speed Dial" else "Already in Speed Dial"
+                                                )
+                                            },
+                                            onAddRecentToSpeedDial = { item ->
+                                                val added = viewModel.addCurrentPageToSpeedDial(item.title, item.url)
+                                                AppNotificationBus.show(
+                                                    if (added) "Added to Speed Dial" else "Already in Speed Dial"
+                                                )
+                                            },
+                                            onAddRecentToBookmark = { item ->
+                                                val added = viewModel.addCurrentPageToBookmarks(item.title, item.url)
+                                                AppNotificationBus.show(
+                                                    if (added) "Added to Bookmarks" else "Already in Bookmarks"
+                                                )
+                                            },
+                                            onDeleteRecentItem = { item ->
+                                                viewModel.removeRecentSiteByUrl(item.url)
+                                                AppNotificationBus.show("Removed from recent")
+                                            }
                                         )
                                     }
                                 }
@@ -1290,6 +1354,9 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             onClearSiteDataForDomain = { viewModel.clearSiteDataForDomain(it) },
+                            onUpdateSiteRule = { domain, transform -> viewModel.updateSiteRule(domain, transform) },
+                            onResetSiteRule = { viewModel.resetSiteRule(it) },
+                            onClearAllSiteData = { viewModel.clearAllSiteData() },
                             onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
                             onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
                             onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
@@ -1560,6 +1627,13 @@ class MainActivity : FragmentActivity() {
                             .padding(bottom = globalNotificationBottomPadding, start = 16.dp, end = 16.dp)
                             .zIndex(100f)
                     ) {
+                        FloatingDownloadProgressPill(
+                            downloadItems = uiState.downloadItems,
+                            onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
+                            onOpenDownloads = { viewModel.openDownloadScreen() },
+                            visible = !isSecondaryScreenOpen && !isInPipMode && !activeVideoFullscreen
+                        )
+
                         ClosedTabUndoPill(
                             visible = uiState.showClosedTabPopup,
                             onUndo = { viewModel.undoCloseTab() }

@@ -43,7 +43,8 @@ data class SiteRule(
     val zoomPercent: Int? = null,
     val cameraAllowed: Boolean? = null,
     val micAllowed: Boolean? = null,
-    val locationAllowed: Boolean? = null
+    val locationAllowed: Boolean? = null,
+    val hiddenSelectors: List<String> = emptyList()
 ) {
     fun hasAnyOverride(): Boolean =
         adBlockEnabled != null ||
@@ -52,7 +53,8 @@ data class SiteRule(
             zoomPercent != null ||
             cameraAllowed != null ||
             micAllowed != null ||
-            locationAllowed != null
+            locationAllowed != null ||
+            hiddenSelectors.isNotEmpty()
 }
 
 object SiteSettingsStore {
@@ -113,7 +115,8 @@ object SiteSettingsStore {
                         zoomPercent = if (obj.has("zoomPercent") && !obj.isNull("zoomPercent")) obj.optInt("zoomPercent") else null,
                         cameraAllowed = obj.optNullableBoolean("cameraAllowed"),
                         micAllowed = obj.optNullableBoolean("micAllowed"),
-                        locationAllowed = obj.optNullableBoolean("locationAllowed")
+                        locationAllowed = obj.optNullableBoolean("locationAllowed"),
+                        hiddenSelectors = decodeHiddenSelectors(obj.optJSONArray("hiddenSelectors"))
                     )
                     if (rule.hasAnyOverride()) {
                         inMemoryRules[domain] = rule
@@ -238,6 +241,28 @@ object SiteSettingsStore {
         persistRules()
     }
 
+    fun addHiddenSelector(urlOrHost: String?, selector: String): SiteRule? {
+        val clean = selector.trim()
+        if (clean.isEmpty()) return getRule(urlOrHost)
+        return updateRule(urlOrHost) { rule ->
+            val updated = (rule.hiddenSelectors.filterNot { it == clean } + clean).takeLast(64)
+            rule.copy(hiddenSelectors = updated)
+        }
+    }
+
+    fun removeLastHiddenSelector(urlOrHost: String?): SiteRule? {
+        return updateRule(urlOrHost) { rule ->
+            if (rule.hiddenSelectors.isEmpty()) rule
+            else rule.copy(hiddenSelectors = rule.hiddenSelectors.dropLast(1))
+        }
+    }
+
+    fun clearHiddenSelectors(urlOrHost: String?): SiteRule? {
+        return updateRule(urlOrHost) { rule ->
+            rule.copy(hiddenSelectors = emptyList())
+        }
+    }
+
     fun recordVisitedDomain(urlOrHost: String?) {
         val host = normalizeHost(urlOrHost)
         if (host.isBlank() || !host.contains('.')) return
@@ -295,6 +320,9 @@ object SiteSettingsStore {
                     rule.cameraAllowed?.let { put("cameraAllowed", it) }
                     rule.micAllowed?.let { put("micAllowed", it) }
                     rule.locationAllowed?.let { put("locationAllowed", it) }
+                    if (rule.hiddenSelectors.isNotEmpty()) {
+                        put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
+                    }
                 }
             )
         }
@@ -411,4 +439,16 @@ object SiteSettingsStore {
 
     private fun JSONObject.optNullableBoolean(key: String): Boolean? =
         if (has(key) && !isNull(key)) optBoolean(key) else null
+
+    private fun decodeHiddenSelectors(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val sel = arr.optString(i).trim()
+                if (sel.isNotBlank() && sel !in this && size < 64) {
+                    add(sel)
+                }
+            }
+        }
+    }
 }

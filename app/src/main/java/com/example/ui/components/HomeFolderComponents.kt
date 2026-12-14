@@ -28,11 +28,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -500,7 +502,9 @@ fun HomeFolderPopupDialog(
     onItemClick: (HomeTileVisualData) -> Unit,
     onEditItem: (HomeTileVisualData) -> Unit,
     onDeleteItem: (HomeTileVisualData) -> Unit,
-    onRemoveFromFolder: (HomeTileVisualData) -> Unit
+    onRemoveFromFolder: (HomeTileVisualData) -> Unit,
+    onSecondaryAction: ((HomeTileVisualData) -> Unit)? = null,
+    secondaryActionLabel: String? = null
 ) {
     val appTheme = LocalAppTheme.current
     var isRenaming by remember(folder.id) { mutableStateOf(false) }
@@ -702,6 +706,30 @@ fun HomeFolderPopupDialog(
                                             onDismissRequest = { activeItemMenuId = null },
                                             modifier = Modifier.testTag("folder_item_context_menu")
                                         ) {
+                                            if (onSecondaryAction != null && !secondaryActionLabel.isNullOrBlank()) {
+                                                BouncyDropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = secondaryActionLabel,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            if (folder.section == com.example.model.HomeFolderSection.SPEED_DIAL) Icons.Filled.BookmarkAdd else Icons.Filled.Speed,
+                                                            contentDescription = secondaryActionLabel,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        activeItemMenuId = null
+                                                        onSecondaryAction(item)
+                                                    },
+                                                    modifier = Modifier.testTag("folder_menu_secondary_action")
+                                                )
+                                            }
                                             BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(

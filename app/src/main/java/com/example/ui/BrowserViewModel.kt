@@ -661,45 +661,78 @@ class BrowserViewModel(
         }
     }
 
+    private fun sanitizeTabForDisplay(tab: BrowserTab): BrowserTab {
+        val cleanUrl = tab.url.trim().takeUnless { it.equals("about:blank", ignoreCase = true) }.orEmpty()
+        val resolvedHome = tab.isHome || cleanUrl.isBlank()
+        return if (resolvedHome) {
+            val cleanTitle = tab.title.takeUnless { it.equals("about:blank", ignoreCase = true) }.orEmpty().ifBlank { "Home" }
+            tab.copy(title = cleanTitle, url = "", isHome = true)
+        } else if (cleanUrl != tab.url) {
+            tab.copy(url = cleanUrl)
+        } else {
+            tab
+        }
+    }
+
     fun onWebPageNavigated(
         url: String,
         title: String?,
         canGoBack: Boolean,
         canGoForward: Boolean,
-        recordHistory: Boolean
+        recordHistory: Boolean,
+        sourceTabId: String? = null
     ) {
-        if (url.isBlank()) return
-        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: extractDomain(url)
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank() || cleanUrl.equals("about:blank", ignoreCase = true)) return
+        val resolvedTitle = title?.takeIf {
+            it.isNotBlank() && !it.equals("about:blank", ignoreCase = true)
+        } ?: extractDomain(cleanUrl)
         var shouldRecord = false
+        var didUpdateAnyState = false
         _uiState.update { state ->
-            shouldRecord = recordHistory && !state.isIncognitoMode
+            val targetTabId = sourceTabId ?: state.activeTabId
+            val existingTarget = (state.tabs + state.incognitoTabs).firstOrNull { it.id == targetTabId }
+            if (sourceTabId != null && existingTarget == null) {
+                return@update state
+            }
+            if (sourceTabId != null && existingTarget != null && existingTarget.isHome &&
+                (state.activeTabId != sourceTabId || !state.isViewingWeb)
+            ) {
+                return@update state
+            }
+            val isTargetActiveWeb = targetTabId == state.activeTabId &&
+                (sourceTabId == null || state.isViewingWeb)
+            val isTargetIncognito = existingTarget?.isIncognito ?: state.isIncognitoMode
+            shouldRecord = recordHistory && !isTargetIncognito
+            didUpdateAnyState = true
             val updatedHistory = if (shouldRecord) {
-                listOf(HistoryItem(UUID.randomUUID().toString(), resolvedTitle, url)) +
-                    state.historyItems.filterNot { it.url == url }
+                listOf(HistoryItem(UUID.randomUUID().toString(), resolvedTitle, cleanUrl)) +
+                    state.historyItems.filterNot { it.url == cleanUrl }
             } else {
                 state.historyItems
             }
             val updateTab: (BrowserTab) -> BrowserTab = { tab ->
-                if (tab.id == state.activeTabId) tab.copy(title = resolvedTitle, url = url, isHome = false) else tab
+                if (tab.id == targetTabId) tab.copy(title = resolvedTitle, url = cleanUrl, isHome = false) else tab
             }
             state.copy(
-                currentUrl = url,
-                searchInput = url,
-                webPageTitle = resolvedTitle,
-                canGoBack = canGoBack || state.isViewingWeb,
-                canGoForward = canGoForward,
+                currentUrl = if (isTargetActiveWeb) cleanUrl else state.currentUrl,
+                searchInput = if (isTargetActiveWeb) cleanUrl else state.searchInput,
+                webPageTitle = if (isTargetActiveWeb) resolvedTitle else state.webPageTitle,
+                canGoBack = if (isTargetActiveWeb) (canGoBack || state.isViewingWeb) else state.canGoBack,
+                canGoForward = if (isTargetActiveWeb) canGoForward else state.canGoForward,
                 historyItems = updatedHistory,
-                tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(updateTab),
-                incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs
+                tabs = if (isTargetIncognito) state.tabs else state.tabs.map(updateTab),
+                incognitoTabs = if (isTargetIncognito) state.incognitoTabs.map(updateTab) else state.incognitoTabs
             )
         }
+        if (!didUpdateAnyState) return
         persistNormalTabs()
         if (shouldRecord) {
-            SiteSettingsStore.recordVisitedDomain(url)
+            SiteSettingsStore.recordVisitedDomain(cleanUrl)
             val updatedDomains = SiteSettingsStore.getVisitedDomains()
             _uiState.update { it.copy(visitedDomains = updatedDomains) }
             viewModelScope.launch(Dispatchers.IO) {
-                historyRepository?.recordVisit(url, resolvedTitle)
+                historyRepository?.recordVisit(cleanUrl, resolvedTitle)
             }
         }
     }
@@ -1436,6 +1469,18 @@ class BrowserViewModel(
         }
     }
 
+    fun removeRecentSiteByUrl(url: String) {
+        val target = url.trim()
+        if (target.isEmpty()) return
+        val matchingIds = _uiState.value.historyItems
+            .filter { it.url.equals(target, ignoreCase = true) }
+            .map { it.id }
+            .toSet()
+        if (matchingIds.isNotEmpty()) {
+            deleteHistory(matchingIds)
+        }
+    }
+
     fun openDownloadScreen() = _uiState.update {
         it.copy(showDownloadScreen = true, showMenuSheet = false, showTabsSheet = false)
     }
@@ -1581,7 +1626,7 @@ class BrowserViewModel(
     }
 
     fun setWifiOnlyDownloads(enabled: Boolean) {
-        downloadManager?.wifiOnlyDownloads = enabled
+        downloadManager?.setWifiOnlyEnabled(enabled)
         _uiState.update { it.copy(wifiOnlyDownloads = enabled) }
         persistSettings()
     }
@@ -1938,15 +1983,22 @@ class BrowserViewModel(
         _uiState.update { state ->
             val prevActiveId = state.activeTabId
             val targetTabs = if (isIncognito) state.incognitoTabs else state.tabs
-            val targetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
+            val rawTargetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
+            val targetTab = rawTargetTab?.let(::sanitizeTabForDisplay)
             val updated = if (targetTab != null) {
                 state.copy(
                     isIncognitoMode = isIncognito,
                     activeTabId = targetTab.id,
-                    isViewingWeb = !targetTab.isHome,
-                    currentUrl = targetTab.url,
-                    searchInput = targetTab.url,
+                    isViewingWeb = !targetTab.isHome && targetTab.url.isNotBlank(),
+                    currentUrl = if (targetTab.isHome) "" else targetTab.url,
+                    searchInput = if (targetTab.isHome) "" else targetTab.url,
                     webPageTitle = targetTab.title,
+                    tabs = if (!isIncognito && targetTab != rawTargetTab) {
+                        state.tabs.map { if (it.id == targetTab.id) targetTab else it }
+                    } else state.tabs,
+                    incognitoTabs = if (isIncognito && targetTab != rawTargetTab) {
+                        state.incognitoTabs.map { if (it.id == targetTab.id) targetTab else it }
+                    } else state.incognitoTabs,
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1
                 )
@@ -2051,19 +2103,26 @@ class BrowserViewModel(
     fun selectTab(tabId: String) {
         val state = _uiState.value
         val activeList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
-        val tab = activeList.firstOrNull { it.id == tabId }
+        val rawTab = activeList.firstOrNull { it.id == tabId }
             ?: state.tabs.firstOrNull { it.id == tabId }
             ?: state.incognitoTabs.firstOrNull { it.id == tabId }
             ?: return
+        val tab = sanitizeTabForDisplay(rawTab)
         _uiState.update {
             val prevActiveId = it.activeTabId
             val updated = it.copy(
                 activeTabId = tabId,
                 isIncognitoMode = tab.isIncognito,
-                isViewingWeb = !tab.isHome,
-                currentUrl = tab.url,
-                searchInput = tab.url,
+                isViewingWeb = !tab.isHome && tab.url.isNotBlank(),
+                currentUrl = if (tab.isHome) "" else tab.url,
+                searchInput = if (tab.isHome) "" else tab.url,
                 webPageTitle = tab.title,
+                tabs = if (!tab.isIncognito && tab != rawTab) {
+                    it.tabs.map { entry -> if (entry.id == tab.id) tab else entry }
+                } else it.tabs,
+                incognitoTabs = if (tab.isIncognito && tab != rawTab) {
+                    it.incognitoTabs.map { entry -> if (entry.id == tab.id) tab else entry }
+                } else it.incognitoTabs,
                 areWebBarsVisible = true,
                 navigationTriggerId = it.navigationTriggerId + 1,
                 showTabsSheet = false
@@ -2105,16 +2164,18 @@ class BrowserViewModel(
                 val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
                 if (remaining.isEmpty()) {
                     val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                    val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
+                    val ensuredTab = sanitizeTabForDisplay(
+                        existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                    )
+                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
                     state.copy(
                         tabs = ensuredTabs,
                         incognitoTabs = emptyList(),
                         activeTabId = ensuredTab.id,
                         isIncognitoMode = false,
-                        isViewingWeb = !ensuredTab.isHome,
-                        currentUrl = ensuredTab.url,
-                        searchInput = ensuredTab.url,
+                        isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
+                        currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
+                        searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
                         webPageTitle = ensuredTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
@@ -2124,20 +2185,21 @@ class BrowserViewModel(
                         tabPreviews = prunedPreviews
                     )
                 } else {
-                    val nextActiveTab = if (state.activeTabId == tabId) {
+                    val rawNextActive = if (state.activeTabId == tabId) {
                         val remainingIds = remaining.mapTo(HashSet()) { it.id }
                         val prevId = state.recentTabOrder.firstOrNull { it != tabId && it in remainingIds }
                         prevId?.let { id -> remaining.firstOrNull { it.id == id } } ?: remaining.last()
                     } else {
                         remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
                     }
+                    val nextActiveTab = sanitizeTabForDisplay(rawNextActive)
                     state.copy(
-                        incognitoTabs = remaining,
+                        incognitoTabs = remaining.map(::sanitizeTabForDisplay),
                         activeTabId = nextActiveTab.id,
                         isIncognitoMode = true,
-                        isViewingWeb = !nextActiveTab.isHome,
-                        currentUrl = nextActiveTab.url,
-                        searchInput = nextActiveTab.url,
+                        isViewingWeb = !nextActiveTab.isHome && nextActiveTab.url.isNotBlank(),
+                        currentUrl = if (nextActiveTab.isHome) "" else nextActiveTab.url,
+                        searchInput = if (nextActiveTab.isHome) "" else nextActiveTab.url,
                         webPageTitle = nextActiveTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
@@ -2166,19 +2228,20 @@ class BrowserViewModel(
                         tabPreviews = prunedPreviews
                     )
                 } else {
-                    val activeTab = if (state.activeTabId == tabId) {
+                    val rawActiveTab = if (state.activeTabId == tabId) {
                         val remainingIds = remaining.mapTo(HashSet()) { it.id }
                         val prevId = state.recentTabOrder.firstOrNull { it != tabId && it in remainingIds }
                         prevId?.let { id -> remaining.firstOrNull { it.id == id } } ?: remaining.last()
                     } else {
                         remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
                     }
+                    val activeTab = sanitizeTabForDisplay(rawActiveTab)
                     state.copy(
-                        tabs = remaining,
+                        tabs = remaining.map(::sanitizeTabForDisplay),
                         activeTabId = activeTab.id,
-                        isViewingWeb = !activeTab.isHome,
-                        currentUrl = activeTab.url,
-                        searchInput = activeTab.url,
+                        isViewingWeb = !activeTab.isHome && activeTab.url.isNotBlank(),
+                        currentUrl = if (activeTab.isHome) "" else activeTab.url,
+                        searchInput = if (activeTab.isHome) "" else activeTab.url,
                         webPageTitle = activeTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
@@ -2211,15 +2274,15 @@ class BrowserViewModel(
             ?: return
         _uiState.update { state ->
             val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == closed.id }
-            val reopenedTab = closed.copy(navId = closed.navId + 1L)
+            val reopenedTab = sanitizeTabForDisplay(closed.copy(navId = closed.navId + 1L))
             val updated = state.copy(
                 incognitoTabs = if (reopenedTab.isIncognito) (state.incognitoTabs.filterNot { it.id == reopenedTab.id } + reopenedTab) else state.incognitoTabs,
                 tabs = if (reopenedTab.isIncognito) state.tabs else (state.tabs.filterNot { it.id == reopenedTab.id } + reopenedTab),
                 activeTabId = reopenedTab.id,
                 isIncognitoMode = reopenedTab.isIncognito,
-                isViewingWeb = !reopenedTab.isHome,
-                currentUrl = reopenedTab.url,
-                searchInput = reopenedTab.url,
+                isViewingWeb = !reopenedTab.isHome && reopenedTab.url.isNotBlank(),
+                currentUrl = if (reopenedTab.isHome) "" else reopenedTab.url,
+                searchInput = if (reopenedTab.isHome) "" else reopenedTab.url,
                 webPageTitle = reopenedTab.title,
                 areWebBarsVisible = true,
                 navigationTriggerId = state.navigationTriggerId + 1,
@@ -3000,13 +3063,47 @@ class BrowserViewModel(
     fun clearSiteDataForDomain(domain: String) {
         val cleanDomain = SiteSettingsStore.normalizeHost(domain)
         if (cleanDomain.isBlank()) return
+        clearOriginWebDataForDomain(cleanDomain)
+        SiteSettingsStore.removeVisitedDomain(cleanDomain)
+        _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
+    }
+
+    fun clearAllSiteData() {
+        val domains = (uiState.value.visitedDomains + SiteSettingsStore.getAllRules().map { it.domain }).distinct()
+        domains.forEach { clearOriginWebDataForDomain(it) }
         runCatching {
-            android.webkit.WebStorage.getInstance().deleteOrigin("https://$cleanDomain")
-            android.webkit.WebStorage.getInstance().deleteOrigin("http://$cleanDomain")
+            android.webkit.GeolocationPermissions.getInstance().clearAll()
+        }
+        runCatching {
+            android.webkit.WebStorage.getInstance().deleteAllData()
         }
         runCatching {
             val cm = android.webkit.CookieManager.getInstance()
-            listOf("https://$cleanDomain", "http://$cleanDomain", "https://www.$cleanDomain").forEach { origin ->
+            cm.removeAllCookies(null)
+            cm.flush()
+        }
+        SiteSettingsStore.clearVisitedDomains()
+        _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
+    }
+
+    private fun clearOriginWebDataForDomain(cleanDomain: String) {
+        val origins = listOf(
+            "https://$cleanDomain",
+            "http://$cleanDomain",
+            "https://www.$cleanDomain",
+            "http://www.$cleanDomain"
+        )
+        runCatching {
+            val ws = android.webkit.WebStorage.getInstance()
+            origins.forEach { ws.deleteOrigin(it) }
+        }
+        runCatching {
+            val gp = android.webkit.GeolocationPermissions.getInstance()
+            origins.forEach { gp.clear(it) }
+        }
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            origins.forEach { origin ->
                 val raw = cm.getCookie(origin).orEmpty()
                 raw.split(";").forEach { pair ->
                     val name = pair.substringBefore("=").trim()
@@ -3018,8 +3115,6 @@ class BrowserViewModel(
             }
             cm.flush()
         }
-        SiteSettingsStore.removeVisitedDomain(cleanDomain)
-        _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
     }
 
     fun resetAllSettings() {
@@ -3126,15 +3221,16 @@ class BrowserViewModel(
         stashedRestoreTabs = emptyList()
         stashedRestoreActiveTabId = null
         if (restore && saved.isNotEmpty()) {
-            val targetTab = saved.firstOrNull { it.id == savedActive } ?: saved.last()
+            val sanitizedSaved = saved.map(::sanitizeTabForDisplay)
+            val targetTab = sanitizedSaved.firstOrNull { it.id == savedActive } ?: sanitizedSaved.last()
             _uiState.update { state ->
                 state.copy(
-                    tabs = saved,
+                    tabs = sanitizedSaved,
                     activeTabId = targetTab.id,
                     isIncognitoMode = false,
                     isViewingWeb = !targetTab.isHome && targetTab.url.isNotBlank(),
-                    currentUrl = targetTab.url,
-                    searchInput = targetTab.url,
+                    currentUrl = if (targetTab.isHome) "" else targetTab.url,
+                    searchInput = if (targetTab.isHome) "" else targetTab.url,
                     webPageTitle = targetTab.title,
                     navigationTriggerId = state.navigationTriggerId + 1,
                     showRestoreSessionPrompt = false,
@@ -3218,12 +3314,60 @@ class BrowserViewModel(
     }
 
     fun updateSiteRule(urlOrHost: String, transform: (SiteRule) -> SiteRule) {
-        SiteSettingsStore.updateRule(urlOrHost, transform)
-        _uiState.update { it.copy(siteRulesVersion = it.siteRulesVersion + 1) }
+        val updated = SiteSettingsStore.updateRule(urlOrHost, transform)
+        val cleanDomain = SiteSettingsStore.normalizeHost(urlOrHost)
+        if (cleanDomain.isNotBlank() && updated?.locationAllowed != true) {
+            runCatching {
+                val gp = android.webkit.GeolocationPermissions.getInstance()
+                gp.clear("https://$cleanDomain")
+                gp.clear("http://$cleanDomain")
+                gp.clear("https://www.$cleanDomain")
+            }
+        }
+        _uiState.update {
+            it.copy(
+                visitedDomains = SiteSettingsStore.getVisitedDomains(),
+                siteRulesVersion = it.siteRulesVersion + 1
+            )
+        }
     }
 
     fun resetSiteRule(urlOrHost: String) {
+        val cleanDomain = SiteSettingsStore.normalizeHost(urlOrHost)
         SiteSettingsStore.clearRule(urlOrHost)
+        if (cleanDomain.isNotBlank()) {
+            runCatching {
+                val gp = android.webkit.GeolocationPermissions.getInstance()
+                gp.clear("https://$cleanDomain")
+                gp.clear("http://$cleanDomain")
+                gp.clear("https://www.$cleanDomain")
+            }
+        }
+        _uiState.update {
+            it.copy(
+                visitedDomains = SiteSettingsStore.getVisitedDomains(),
+                siteRulesVersion = it.siteRulesVersion + 1
+            )
+        }
+    }
+
+    fun addHiddenSelectorForSite(urlOrHost: String, selector: String) {
+        SiteSettingsStore.addHiddenSelector(urlOrHost, selector)
+        _uiState.update {
+            it.copy(
+                visitedDomains = SiteSettingsStore.getVisitedDomains(),
+                siteRulesVersion = it.siteRulesVersion + 1
+            )
+        }
+    }
+
+    fun undoLastHiddenSelectorForSite(urlOrHost: String) {
+        SiteSettingsStore.removeLastHiddenSelector(urlOrHost)
+        _uiState.update { it.copy(siteRulesVersion = it.siteRulesVersion + 1) }
+    }
+
+    fun clearHiddenSelectorsForSite(urlOrHost: String) {
+        SiteSettingsStore.clearHiddenSelectors(urlOrHost)
         _uiState.update { it.copy(siteRulesVersion = it.siteRulesVersion + 1) }
     }
 
@@ -3488,10 +3632,11 @@ class BrowserViewModel(
     fun duplicateTab(tabId: String) {
         val state = _uiState.value
         val activeList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
-        val source = activeList.firstOrNull { it.id == tabId }
+        val rawSource = activeList.firstOrNull { it.id == tabId }
             ?: state.tabs.firstOrNull { it.id == tabId }
             ?: state.incognitoTabs.firstOrNull { it.id == tabId }
             ?: return
+        val source = sanitizeTabForDisplay(rawSource)
         val existingIds = (state.tabs + state.incognitoTabs).map { it.id }.toSet()
         val prefix = if (source.isIncognito) "incog-tab" else "tab"
         var newId: String
@@ -3524,8 +3669,8 @@ class BrowserViewModel(
                 activeTabId = clone.id,
                 isIncognitoMode = clone.isIncognito,
                 isViewingWeb = !clone.isHome && clone.url.isNotBlank(),
-                currentUrl = clone.url,
-                searchInput = clone.url,
+                currentUrl = if (clone.isHome) "" else clone.url,
+                searchInput = if (clone.isHome) "" else clone.url,
                 webPageTitle = clone.title,
                 areWebBarsVisible = true,
                 navigationTriggerId = current.navigationTriggerId + 1L,
@@ -3539,8 +3684,10 @@ class BrowserViewModel(
     fun closeOtherTabs(keepTabId: String) {
         _uiState.update { state ->
             val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
-            val target = currentList.firstOrNull { it.id == keepTabId } ?: return@update state
+            val rawTarget = currentList.firstOrNull { it.id == keepTabId } ?: return@update state
+            val target = sanitizeTabForDisplay(rawTarget)
             val kept = dissolveSingleTabGroups(currentList.filter { it.id == target.id || it.isPinned })
+                .map { if (it.id == target.id) target else it }
             val toClose = currentList.filterNot { it.id == target.id || it.isPinned }
             if (toClose.isEmpty()) return@update state
             val baseMillis = maxOf(
@@ -3558,8 +3705,8 @@ class BrowserViewModel(
                     incognitoTabs = kept,
                     activeTabId = target.id,
                     isViewingWeb = !target.isHome && target.url.isNotBlank(),
-                    currentUrl = target.url,
-                    searchInput = target.url,
+                    currentUrl = if (target.isHome) "" else target.url,
+                    searchInput = if (target.isHome) "" else target.url,
                     webPageTitle = target.title,
                     lastClosedTab = toClose.lastOrNull(),
                     closedTabsHistory = mergedClosed,
@@ -3570,8 +3717,8 @@ class BrowserViewModel(
                     tabs = kept,
                     activeTabId = target.id,
                     isViewingWeb = !target.isHome && target.url.isNotBlank(),
-                    currentUrl = target.url,
-                    searchInput = target.url,
+                    currentUrl = if (target.isHome) "" else target.url,
+                    searchInput = if (target.isHome) "" else target.url,
                     webPageTitle = target.title,
                     lastClosedTab = toClose.lastOrNull(),
                     closedTabsHistory = mergedClosed,
@@ -3616,16 +3763,18 @@ class BrowserViewModel(
             val updated = if (state.isIncognitoMode) {
                 if (remaining.isEmpty()) {
                     val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                    val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
+                    val ensuredTab = sanitizeTabForDisplay(
+                        existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                    )
+                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
                     state.copy(
                         tabs = ensuredTabs,
                         incognitoTabs = emptyList(),
                         activeTabId = ensuredTab.id,
                         isIncognitoMode = false,
-                        isViewingWeb = !ensuredTab.isHome,
-                        currentUrl = ensuredTab.url,
-                        searchInput = ensuredTab.url,
+                        isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
+                        currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
+                        searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
                         webPageTitle = ensuredTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
@@ -3634,13 +3783,13 @@ class BrowserViewModel(
                         showClosedTabPopup = true
                     )
                 } else {
-                    val nextActive = remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    val nextActive = sanitizeTabForDisplay(remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last())
                     state.copy(
-                        incognitoTabs = remaining,
+                        incognitoTabs = remaining.map(::sanitizeTabForDisplay),
                         activeTabId = nextActive.id,
-                        isViewingWeb = !nextActive.isHome,
-                        currentUrl = nextActive.url,
-                        searchInput = nextActive.url,
+                        isViewingWeb = !nextActive.isHome && nextActive.url.isNotBlank(),
+                        currentUrl = if (nextActive.isHome) "" else nextActive.url,
+                        searchInput = if (nextActive.isHome) "" else nextActive.url,
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
@@ -3667,13 +3816,13 @@ class BrowserViewModel(
                         showClosedTabPopup = true
                     )
                 } else {
-                    val nextActive = remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    val nextActive = sanitizeTabForDisplay(remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last())
                     state.copy(
-                        tabs = remaining,
+                        tabs = remaining.map(::sanitizeTabForDisplay),
                         activeTabId = nextActive.id,
-                        isViewingWeb = !nextActive.isHome,
-                        currentUrl = nextActive.url,
-                        searchInput = nextActive.url,
+                        isViewingWeb = !nextActive.isHome && nextActive.url.isNotBlank(),
+                        currentUrl = if (nextActive.isHome) "" else nextActive.url,
+                        searchInput = if (nextActive.isHome) "" else nextActive.url,
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
@@ -3723,16 +3872,18 @@ class BrowserViewModel(
 
             val updated = if (state.isIncognitoMode) {
                 val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                val ensuredTab = existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs
+                val ensuredTab = sanitizeTabForDisplay(
+                    existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
+                )
+                val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
                 state.copy(
                     tabs = ensuredTabs,
                     incognitoTabs = emptyList(),
                     activeTabId = ensuredTab.id,
                     isIncognitoMode = false,
-                    isViewingWeb = !ensuredTab.isHome,
-                    currentUrl = ensuredTab.url,
-                    searchInput = ensuredTab.url,
+                    isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
+                    currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
+                    searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
                     webPageTitle = ensuredTab.title,
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1,

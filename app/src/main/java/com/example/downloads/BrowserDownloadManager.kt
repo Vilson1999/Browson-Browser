@@ -98,6 +98,7 @@ class BrowserDownloadManager(
     }
     private data class MultiThreadMeta(val totalBytes: Long, val segments: List<DownloadSegment>)
     private class FallbackToSingleThreadException : Exception()
+    private class PauseForWifiException : Exception()
 
     private class ActiveDownloadHandle(
         val id: String,
@@ -153,12 +154,22 @@ class BrowserDownloadManager(
     private val progressMutexes = ConcurrentHashMap<String, Mutex>()
     private val jobLock = Any()
     private val userTouchedIds = ConcurrentHashMap.newKeySet<String>()
+    private val wifiWaiters = ConcurrentHashMap.newKeySet<() -> Unit>()
 
     private fun controlMutexFor(id: String): Mutex = controlMutexes.getOrPut(id) { Mutex() }
     private fun progressMutexFor(id: String): Mutex = progressMutexes.getOrPut(id) { Mutex() }
 
     @Volatile
     var wifiOnlyDownloads: Boolean = false
+
+    fun setWifiOnlyEnabled(enabled: Boolean) {
+        wifiOnlyDownloads = enabled
+        if (!enabled) {
+            val waiters = wifiWaiters.toList()
+            wifiWaiters.clear()
+            waiters.forEach { waiter -> runCatching { waiter.invoke() } }
+        }
+    }
 
     @Volatile
     var maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_DOWNLOADS
@@ -544,58 +555,64 @@ class BrowserDownloadManager(
         val destination = destinationsById[currentItem.id]
         val downloadsDir = getDownloadsDirectoryForType(appContext, destination?.directoryType).apply { mkdirs() }
 
-        if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
-            currentCoroutineContext().ensureActive()
-            if (!isHandleStillValid(handle)) return
-            val waiting = currentItem.copy(
-                isDownloading = true,
-                status = DownloadStatus.QUEUED,
-                speedBytesPerSec = 0L,
-                errorReason = "Waiting for Wi-Fi"
-            )
-            currentItem = waiting
-            if (!runIfHandleActive(handle) {
-                    repository.upsert(waiting)
-                    postProgressNotification(waiting)
-                }
-            ) return
-            awaitUnmeteredWifiConnected(appContext) { wifiOnlyDownloads && isHandleStillValid(handle) }
-        }
-
-        if (!isHandleStillValid(handle)) return
-        if (currentItem.errorReason == "Waiting for Wi-Fi") {
-            currentItem = currentItem.copy(errorReason = null)
-            if (!runIfHandleActive(handle) { repository.upsert(currentItem) }) return
-        }
-
-        val initialPartFile = partFileFor(downloadsDir, currentItem.fileName)
-        var existingBytes = if (initialPartFile.exists()) initialPartFile.length() else 0L
-        if (existingBytes == 0L) {
-            val completedCandidate = File(downloadsDir, currentItem.fileName)
-            if (completedCandidate.exists() && currentItem.downloadedBytes > 0L && currentItem.status != DownloadStatus.COMPLETED) {
-                completedCandidate.renameTo(initialPartFile)
-                existingBytes = if (initialPartFile.exists()) initialPartFile.length() else 0L
+        while (true) {
+            if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                currentCoroutineContext().ensureActive()
+                if (!isHandleStillValid(handle)) return
+                val waiting = currentItem.copy(
+                    isDownloading = true,
+                    status = DownloadStatus.QUEUED,
+                    speedBytesPerSec = 0L,
+                    errorReason = "Waiting for Wi-Fi"
+                )
+                currentItem = waiting
+                if (!runIfHandleActive(handle) {
+                        repository.upsert(waiting)
+                        postProgressNotification(waiting)
+                    }
+                ) return
+                awaitUnmeteredWifiConnected(
+                    context = appContext,
+                    isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                    onRegisterWaiter = { wifiWaiters.add(it) },
+                    onUnregisterWaiter = { wifiWaiters.remove(it) }
+                )
             }
-        }
 
-        val targetThreads = if (multiThreadEnabled) {
-            sanitizeMultiThreadCount(multiThreadCount)
-        } else {
-            MIN_MULTI_THREAD_COUNT
-        }
-        var existingMeta = if (existingBytes == 0L) {
-            readMultiThreadMetadata(multiThreadMetaFileFor(downloadsDir, currentItem.fileName))
-        } else {
-            null
-        }
-        if (existingMeta != null && !multiThreadEnabled) {
-            cleanupMultiThreadTempFiles(downloadsDir, currentItem.fileName)
-            existingMeta = null
-        }
-
-        var response: Response? = null
-        try {
             if (!isHandleStillValid(handle)) return
+            if (currentItem.errorReason == "Waiting for Wi-Fi") {
+                currentItem = currentItem.copy(errorReason = null)
+                if (!runIfHandleActive(handle) { repository.upsert(currentItem) }) return
+            }
+
+            val initialPartFile = partFileFor(downloadsDir, currentItem.fileName)
+            var existingBytes = if (initialPartFile.exists()) initialPartFile.length() else 0L
+            if (existingBytes == 0L) {
+                val completedCandidate = File(downloadsDir, currentItem.fileName)
+                if (completedCandidate.exists() && currentItem.downloadedBytes > 0L && currentItem.status != DownloadStatus.COMPLETED) {
+                    completedCandidate.renameTo(initialPartFile)
+                    existingBytes = if (initialPartFile.exists()) initialPartFile.length() else 0L
+                }
+            }
+
+            val targetThreads = if (multiThreadEnabled) {
+                sanitizeMultiThreadCount(multiThreadCount)
+            } else {
+                MIN_MULTI_THREAD_COUNT
+            }
+            var existingMeta = if (existingBytes == 0L) {
+                readMultiThreadMetadata(multiThreadMetaFileFor(downloadsDir, currentItem.fileName))
+            } else {
+                null
+            }
+            if (existingMeta != null && !multiThreadEnabled) {
+                cleanupMultiThreadTempFiles(downloadsDir, currentItem.fileName)
+                existingMeta = null
+            }
+
+            var response: Response? = null
+            try {
+                if (!isHandleStillValid(handle)) return
             var resolvedFileName = currentItem.fileName
             var resolvedExt = currentItem.extension
             var finalMime = currentItem.mimeType
@@ -932,6 +949,9 @@ class BrowserDownloadManager(
                                         )
                                     }
                                     if (!wrote) return
+                                    if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                                        throw PauseForWifiException()
+                                    }
                                     lastReportTimeMs = now
                                     lastReportedBytes = downloaded
                                 }
@@ -953,6 +973,33 @@ class BrowserDownloadManager(
                 resolvedTotalBytes = resolvedTotalBytes,
                 downloaded = downloaded
             )
+            return
+        } catch (_: PauseForWifiException) {
+            handle.cancelAllResources()
+            runCatching { response?.close() }
+            response = null
+            if (!isHandleStillValid(handle)) return
+            val diskBytes = downloadedBytesOnDisk(downloadsDir, currentItem.fileName).coerceAtLeast(currentItem.downloadedBytes)
+            currentItem = currentItem.copy(
+                downloadedBytes = diskBytes,
+                isDownloading = true,
+                status = DownloadStatus.QUEUED,
+                speedBytesPerSec = 0L,
+                errorReason = "Waiting for Wi-Fi"
+            )
+            if (!runIfHandleActive(handle) {
+                    repository.upsert(currentItem)
+                    postProgressNotification(currentItem)
+                }
+            ) return
+            awaitUnmeteredWifiConnected(
+                context = appContext,
+                isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                onRegisterWaiter = { wifiWaiters.add(it) },
+                onUnregisterWaiter = { wifiWaiters.remove(it) }
+            )
+            if (!isHandleStillValid(handle)) return
+            continue
         } catch (ce: CancellationException) {
             debugStage = "cancelled:$debugStage:${ce.message}"
             throw ce
@@ -969,9 +1016,11 @@ class BrowserDownloadManager(
                 downloadedBytesOnDisk(downloadsDir, currentItem.fileName).coerceAtLeast(existingBytes),
                 friendlyNetworkError(err)
             )
+            return
         } finally {
             handle.cancelAllResources()
             runCatching { response?.close() }
+        }
         }
     }
 
@@ -1110,6 +1159,9 @@ class BrowserDownloadManager(
                                         )
                                     }
                                     if (!wrote) throw CancellationException("Download paused or cancelled")
+                                    if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                                        throw PauseForWifiException()
+                                    }
                                 }
                             }
                         }
@@ -2111,15 +2163,19 @@ class BrowserDownloadManager(
 
         private suspend fun awaitUnmeteredWifiConnected(
             context: Context,
-            isWifiOnlyStillEnabled: () -> Boolean
+            isWifiOnlyStillEnabled: () -> Boolean,
+            onRegisterWaiter: ((() -> Unit) -> Unit)? = null,
+            onUnregisterWaiter: ((() -> Unit) -> Unit)? = null
         ) {
             if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) return
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             suspendCancellableCoroutine { continuation ->
+                var wakeAction: (() -> Unit)? = null
                 val callback = object : ConnectivityManager.NetworkCallback() {
-                    private fun checkAndResume() {
+                    fun checkAndResume() {
                         if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) {
                             if (continuation.isActive) {
+                                wakeAction?.let { onUnregisterWaiter?.invoke(it) }
                                 runCatching { cm.unregisterNetworkCallback(this) }
                                 continuation.resume(Unit)
                             }
@@ -2129,20 +2185,26 @@ class BrowserDownloadManager(
                     override fun onAvailable(network: Network) = checkAndResume()
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = checkAndResume()
                 }
+                val action = { callback.checkAndResume() }
+                wakeAction = action
+                onRegisterWaiter?.invoke(action)
                 val registered = runCatching {
                     cm.registerDefaultNetworkCallback(callback)
                     true
                 }.getOrDefault(false)
                 if (!registered) {
+                    onUnregisterWaiter?.invoke(action)
                     if (continuation.isActive) continuation.resume(Unit)
                     return@suspendCancellableCoroutine
                 }
                 if (!isWifiOnlyStillEnabled() || isUnmeteredWifiConnected(context)) {
+                    onUnregisterWaiter?.invoke(action)
                     runCatching { cm.unregisterNetworkCallback(callback) }
                     if (continuation.isActive) continuation.resume(Unit)
                     return@suspendCancellableCoroutine
                 }
                 continuation.invokeOnCancellation {
+                    onUnregisterWaiter?.invoke(action)
                     runCatching { cm.unregisterNetworkCallback(callback) }
                 }
             }

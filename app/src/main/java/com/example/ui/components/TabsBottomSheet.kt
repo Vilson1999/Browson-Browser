@@ -105,9 +105,9 @@ import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
 
 internal enum class DragHoverZone {
-    LEFT_15,
-    CENTER_70,
-    RIGHT_15
+    LEFT_20,
+    CENTER_60,
+    RIGHT_20
 }
 
 internal fun resolveDirectionalDragHoverZone(
@@ -118,13 +118,13 @@ internal fun resolveDirectionalDragHoverZone(
 ): DragHoverZone? {
     val pos = relativePos.coerceIn(0f, 1f)
     return when {
-        pos < 0.15f -> if (isHoveredOnLeft) null else DragHoverZone.LEFT_15
-        pos > 0.85f -> if (isHoveredOnRight) null else DragHoverZone.RIGHT_15
-        allowCenterGrouping -> DragHoverZone.CENTER_70
-        isHoveredOnLeft -> DragHoverZone.LEFT_15
-        isHoveredOnRight -> DragHoverZone.RIGHT_15
-        pos < 0.5f -> DragHoverZone.LEFT_15
-        else -> DragHoverZone.RIGHT_15
+        pos < 0.20f -> if (isHoveredOnRight) null else DragHoverZone.LEFT_20
+        pos > 0.80f -> if (isHoveredOnLeft) null else DragHoverZone.RIGHT_20
+        allowCenterGrouping -> DragHoverZone.CENTER_60
+        isHoveredOnLeft -> DragHoverZone.LEFT_20
+        isHoveredOnRight -> DragHoverZone.RIGHT_20
+        pos < 0.5f -> DragHoverZone.LEFT_20
+        else -> DragHoverZone.RIGHT_20
     }
 }
 
@@ -201,7 +201,7 @@ fun TabsBottomSheet(
     var showClosedTabsList by remember { mutableStateOf(false) }
     var renamingFolder by remember { mutableStateOf<TabMenuEntry.GroupFolder?>(null) }
 
-    // Drag-to-reposition (15% left/right) & drag-to-group (70% center) state
+    // Drag-to-reposition (20% left/right) & drag-to-group (60% center) state
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -365,15 +365,15 @@ fun TabsBottomSheet(
                 when {
                     firstOther != null &&
                         draggedCenterX < firstOther.offset - halfGap &&
-                        firstOther.offset >= draggedInfo.offset -> {
+                        firstOther.offset < draggedInfo.offset -> {
                         hoverTargetKey = firstOther.key as? String
-                        hoverZone = DragHoverZone.LEFT_15
+                        hoverZone = DragHoverZone.LEFT_20
                     }
                     lastOther != null &&
                         draggedCenterX > lastOther.offset + lastOther.size + halfGap &&
-                        lastOther.offset <= draggedInfo.offset -> {
+                        lastOther.offset > draggedInfo.offset -> {
                         hoverTargetKey = lastOther.key as? String
-                        hoverZone = DragHoverZone.RIGHT_15
+                        hoverZone = DragHoverZone.RIGHT_20
                     }
                     else -> {
                         hoverTargetKey = null
@@ -390,9 +390,9 @@ fun TabsBottomSheet(
             clearDragState()
             if (src != null && tgt != null && src != tgt && zone != null) {
                 when (zone) {
-                    DragHoverZone.LEFT_15 -> handleReorder(src, tgt, placeAfter = false)
-                    DragHoverZone.RIGHT_15 -> handleReorder(src, tgt, placeAfter = true)
-                    DragHoverZone.CENTER_70 -> if (allowCenterGrouping) handleGroup(src, tgt)
+                    DragHoverZone.LEFT_20 -> handleReorder(src, tgt, placeAfter = false)
+                    DragHoverZone.RIGHT_20 -> handleReorder(src, tgt, placeAfter = true)
+                    DragHoverZone.CENTER_60 -> if (allowCenterGrouping) handleGroup(src, tgt)
                 }
             }
         }
@@ -571,8 +571,8 @@ fun TabsBottomSheet(
                                 val isBeingDragged = draggedKey == itemKey
                                 val targetShiftX = when {
                                     isBeingDragged -> 0f
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_15 -> shiftDistancePx
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_15 -> -shiftDistancePx
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_20 -> shiftDistancePx
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_20 -> -shiftDistancePx
                                     else -> 0f
                                 }
                                 val animatedShiftX by animateFloatAsState(
@@ -585,8 +585,8 @@ fun TabsBottomSheet(
                                     label = "folder_tab_shift"
                                 )
                                 val dropEdgeSide = when {
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_15 -> DragHoverZone.LEFT_15
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_15 -> DragHoverZone.RIGHT_15
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
+                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
                                     else -> null
                                 }
 
@@ -653,17 +653,17 @@ fun TabsBottomSheet(
                                 val itemKey = entry.key
                                 val isBeingDragged = draggedKey == itemKey
                                 val isHoverTarget = !isBeingDragged && hoverTargetKey == itemKey
-                                val isGroupTarget = isHoverTarget && hoverZone == DragHoverZone.CENTER_70
+                                val isGroupTarget = isHoverTarget && hoverZone == DragHoverZone.CENTER_60
                                 val canDropGroup = isGroupTarget && draggedKey?.let { canGroupPair(it, itemKey) } == true
                                 val dropEdgeSide = when {
-                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_15 -> DragHoverZone.LEFT_15
-                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_15 -> DragHoverZone.RIGHT_15
+                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
+                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
                                     else -> null
                                 }
                                 val targetShiftX = when {
                                     isBeingDragged -> 0f
-                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_15 -> shiftDistancePx
-                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_15 -> -shiftDistancePx
+                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_20 -> shiftDistancePx
+                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_20 -> -shiftDistancePx
                                     else -> 0f
                                 }
                                 val animatedShiftX by animateFloatAsState(
@@ -1228,7 +1228,7 @@ private fun TabGroupFolderCard(
         if (dropSpaceEdge != null) {
             Box(
                 modifier = Modifier
-                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_15) Alignment.CenterStart else Alignment.CenterEnd)
+                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_20) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(vertical = verticalInset + 10.dp)
                     .width(4.dp)
                     .fillMaxHeight()
@@ -1823,7 +1823,7 @@ private fun TabPosterView(
         if (dropSpaceEdge != null) {
             Box(
                 modifier = Modifier
-                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_15) Alignment.CenterStart else Alignment.CenterEnd)
+                    .align(if (dropSpaceEdge == DragHoverZone.LEFT_20) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(vertical = verticalInset + 10.dp)
                     .width(4.dp)
                     .fillMaxHeight()

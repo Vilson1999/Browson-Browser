@@ -86,12 +86,15 @@ import androidx.compose.animation.core.spring
 import com.example.R
 import com.example.blocker.BlockerSettingsState
 import com.example.blocker.ContentBlockerEngine
+import com.example.data.SiteRule
+import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
 import com.example.model.AnimationType
 import com.example.network.DnsProvider
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.PerSiteSettingsStorageCard
 import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
@@ -613,7 +616,17 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
     onToggleBlockThirdPartyCookies: (Boolean) -> Unit,
     onToggleJavaScript: (Boolean) -> Unit,
     onClearBrowsingData: () -> Unit,
-    onClearSiteDataForDomain: (String) -> Unit
+    onClearSiteDataForDomain: (String) -> Unit,
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
+        SiteSettingsStore.updateRule(domain, transform)
+    },
+    onResetSiteRule: (String) -> Unit = { domain ->
+        SiteSettingsStore.clearRule(domain)
+    },
+    onClearAllSiteData: () -> Unit = {
+        uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
+        SiteSettingsStore.clearVisitedDomains()
+    }
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -733,58 +746,18 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
         }
     }
     item {
-        val appTheme = LocalAppTheme.current
-        SettingsOptionCard(
-            title = "Site Cookies & Storage",
-            icon = Icons.Filled.Storage,
-            iconTint = Color(0xFFF59E0B)
-        ) {
-            Text(
-                text = "Manage per-site cookies and local web storage saved while browsing.",
-                fontSize = 12.sp,
-                color = appTheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            if (uiState.visitedDomains.isEmpty()) {
-                Text(
-                    text = "No site storage recorded yet.",
-                    fontSize = 12.sp,
-                    color = appTheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("site_storage_empty_text")
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    uiState.visitedDomains.forEachIndexed { idx, domain ->
-                        if (idx > 0) HorizontalDivider(color = appTheme.cardBorder)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = domain,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = appTheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BouncyTextButton(
-                                onClick = {
-                                    onClearSiteDataForDomain(domain)
-                                    AppNotificationBus.show("Cleared storage for $domain")
-                                },
-                                modifier = Modifier.testTag("clear_site_storage_$domain")
-                            ) {
-                                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        PerSiteSettingsStorageCard(
+            visitedDomains = uiState.visitedDomains,
+            siteRulesVersion = uiState.siteRulesVersion,
+            globalAdBlockEnabled = uiState.adBlockEnabled,
+            globalJavaScriptEnabled = uiState.javaScriptEnabled,
+            globalDesktopMode = uiState.desktopMode,
+            globalWebZoomPercent = uiState.webZoomPercent,
+            onUpdateSiteRule = onUpdateSiteRule,
+            onResetSiteRule = onResetSiteRule,
+            onClearSiteDataForDomain = onClearSiteDataForDomain,
+            onClearAllSiteData = onClearAllSiteData
+        )
     }
 }
 

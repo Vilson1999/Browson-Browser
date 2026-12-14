@@ -546,6 +546,16 @@ object BrowserPreferencesStore {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id")
                     if (id.isBlank()) continue
+                    val rawUrl = obj.optString("url", "").trim()
+                    val isAboutBlank = rawUrl.equals("about:blank", ignoreCase = true)
+                    val isHomeFlag = obj.optBoolean("isHome", true) || rawUrl.isBlank() || isAboutBlank
+                    val sanitizedUrl = if (isHomeFlag) "" else rawUrl
+                    val rawTitle = obj.optString("title", "Home")
+                    val sanitizedTitle = if (isHomeFlag && rawTitle.equals("about:blank", ignoreCase = true)) {
+                        "Home"
+                    } else {
+                        rawTitle.ifBlank { if (isHomeFlag) "Home" else sanitizedUrl }
+                    }
                     val groupName = obj.optString("groupName").trim().takeIf { it.isNotBlank() }
                     val groupColorHex = if (obj.has("groupColorHex") && !obj.isNull("groupColorHex")) {
                         obj.optLong("groupColorHex")
@@ -555,9 +565,9 @@ object BrowserPreferencesStore {
                     add(
                         BrowserTab(
                             id = id,
-                            title = obj.optString("title", "Home"),
-                            url = obj.optString("url", ""),
-                            isHome = obj.optBoolean("isHome", true),
+                            title = sanitizedTitle,
+                            url = sanitizedUrl,
+                            isHome = isHomeFlag,
                             isIncognito = false,
                             groupName = groupName,
                             groupColorHex = groupColorHex,

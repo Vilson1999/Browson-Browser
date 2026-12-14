@@ -357,12 +357,24 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts)"))
         assertTrue(script.contains("docEl.classList.remove('browson-yt-watch')"))
         assertTrue(script.contains("docEl.style.removeProperty('--browson-player-pb')"))
+        assertTrue(script.contains("yt-navigate-start"))
         assertTrue(script.contains("yt-navigate-finish"))
         assertTrue(script.contains("browson-yt-preconnect"))
         assertTrue(script.contains("redirector.googlevideo.com"))
         assertTrue(script.contains("video.preload = 'auto'"))
         assertTrue(script.contains("lastFitKey"))
         assertTrue(script.contains("__browsonYtSync"))
+
+        // Shorts pages without a populated pivot bar collapse empty pivot shells and fill full viewport height
+        val shortsJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/shorts/dQw4w9WgXcQ")
+        assertNotNull(shortsJs)
+        val shortsScript = shortsJs!!
+        assertTrue(shortsScript.contains("syncPivotBarState"))
+        assertTrue(shortsScript.contains("browson-yt-empty-pivot"))
+        assertTrue(shortsScript.contains("browson-yt-shorts-no-pivot"))
+        assertTrue(shortsScript.contains("--ytm-pivot-bar-height: 0px !important"))
+        assertTrue(shortsScript.contains("--browson-shorts-h"))
+        assertTrue(shortsScript.contains("ytm-reel-watch-sequence-renderer"))
 
         // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))

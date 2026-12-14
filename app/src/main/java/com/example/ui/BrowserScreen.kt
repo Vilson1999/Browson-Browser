@@ -11,6 +11,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -178,6 +179,7 @@ import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerResourceType
 import com.example.blocker.ContentBlockerEngine
+import com.example.blocker.ElementZapper
 import com.example.blocker.FilterListParser
 import com.example.blocker.YouTubeAdBlocker
 import com.example.data.CustomSearchEngine
@@ -200,6 +202,8 @@ import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.BlockedPopupNotice
 import com.example.ui.components.BlockedPopupPill
+import com.example.ui.components.ElementZapperControlBar
+import com.example.ui.components.PageMediaSheet
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.ReaderModeBar
@@ -213,6 +217,8 @@ import com.example.ui.components.bouncyClickable
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.OfflinePageItem
+import com.example.webview.PageMediaSniffer
+import com.example.webview.SniffedMediaItem
 import com.example.webview.SiteThemeColorExtractor
 import com.example.webview.SmartCacheManager
 import com.example.webview.SystemWebViewEngine
@@ -367,7 +373,8 @@ fun BrowserScreen(
     smartCacheEnabled: Boolean = true,
     isInPipMode: Boolean = false,
     onExitFullscreen: () -> Unit = {},
-    showStatusBarSpacer: Boolean = true
+    showStatusBarSpacer: Boolean = true,
+    onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val smartCacheIoScope = rememberCoroutineScope()
@@ -443,6 +450,8 @@ fun BrowserScreen(
     val latestShowFindInPage by rememberUpdatedState(showFindInPage)
     val latestShowZoomBar by rememberUpdatedState(showZoomBar)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
+    val latestOnNavigationUpdate by rememberUpdatedState(onNavigationUpdate)
+    val latestOnTabNavigationUpdate by rememberUpdatedState(onTabNavigationUpdate)
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
     val latestOnTabPreviewCapturedForPage by rememberUpdatedState(onTabPreviewCapturedForPage)
     val latestOnRestoreCachedTabPreview by rememberUpdatedState(onRestoreCachedTabPreview)
@@ -461,6 +470,30 @@ fun BrowserScreen(
     val latestExternalAppLinkMode by rememberUpdatedState(externalAppLinkMode)
     val latestPullToRefreshEnabled by rememberUpdatedState(pullToRefreshEnabled)
     val currentCommittedTabId = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+
+    fun isBlankOrAboutBlank(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        return trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)
+    }
+
+    fun dispatchNavigationUpdate(
+        sourceTabId: String,
+        navUrl: String?,
+        navTitle: String?,
+        canBack: Boolean,
+        canFwd: Boolean,
+        recordHistory: Boolean
+    ) {
+        val cleanUrl = navUrl?.trim().orEmpty()
+        if (isBlankOrAboutBlank(cleanUrl)) return
+        val cleanTitle = navTitle?.trim()?.takeUnless { it.equals("about:blank", ignoreCase = true) }
+        val tabAwareCallback = latestOnTabNavigationUpdate
+        if (tabAwareCallback != null) {
+            tabAwareCallback(sourceTabId, cleanUrl, cleanTitle, canBack, canFwd, recordHistory)
+        } else if (latestActiveTabId.ifBlank { "default-single-tab" } == sourceTabId) {
+            latestOnNavigationUpdate(cleanUrl, cleanTitle, canBack, canFwd, recordHistory)
+        }
+    }
     val addressFocusRequester = remember { FocusRequester() }
     var isWebViewDestroyed by remember { mutableStateOf(false) }
     var longPressTarget by remember { mutableStateOf<WebLongPressTarget?>(null) }
@@ -514,6 +547,99 @@ fun BrowserScreen(
     var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pendingPermissionPrompt by remember { mutableStateOf<PendingWebPermissionPrompt?>(null) }
     var pendingRuntimePermissionPrompt by remember { mutableStateOf<PendingWebPermissionPrompt?>(null) }
+    var deniedRuntimePermissionKind by remember { mutableStateOf<WebPermissionKind?>(null) }
+    var isZapperActive by remember(effectiveTabKey) { mutableStateOf(false) }
+    var zapperSelectedSelector by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
+    var zapperSelectedLabel by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
+    var zapperCanExpandParent by remember(effectiveTabKey) { mutableStateOf(false) }
+    var showPageMediaSheet by remember { mutableStateOf(false) }
+    var sniffedMediaByTab by remember { mutableStateOf<Map<String, List<SniffedMediaItem>>>(emptyMap()) }
+
+    fun applyCustomHiddenCssNow(wv: WebView?, targetUrl: String?) {
+        if (wv == null || isWebViewDestroyed || activeSession?.isDestroyed == true) return
+        val selectors = SiteSettingsStore.getRule(targetUrl)?.hiddenSelectors.orEmpty()
+        runCatching {
+            wv.evaluateJavascript(ElementZapper.buildApplyCustomHideCssJs(selectors), null)
+        }
+    }
+
+    fun startZapperMode() {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
+        isZapperActive = true
+        zapperSelectedSelector = null
+        zapperSelectedLabel = null
+        zapperCanExpandParent = false
+        runCatching { wv.evaluateJavascript(ElementZapper.buildStartZapperJs(), null) }
+    }
+
+    fun stopZapperMode() {
+        isZapperActive = false
+        zapperSelectedSelector = null
+        zapperSelectedLabel = null
+        zapperCanExpandParent = false
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
+        runCatching { wv?.evaluateJavascript(ElementZapper.buildStopZapperJs(), null) }
+    }
+
+    fun refreshDomMediaScan() {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
+        val tabKeySnapshot = effectiveTabKey
+        val pageTitleSnapshot = pageTitle
+        runCatching {
+            wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
+                val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
+                if (domItems.isNotEmpty()) {
+                    sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
+                        put(
+                            tabKeySnapshot,
+                            PageMediaSniffer.mergeMediaLists(this[tabKeySnapshot].orEmpty(), domItems)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun triggerDownloadForMediaUrl(mediaUrl: String, suggestedMime: String?) {
+        val ua = webViewInstance?.settings?.userAgentString.orEmpty()
+        val cleanUrl = mediaUrl.trim()
+        if (cleanUrl.isBlank()) return
+        if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
+            val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+            val escapedUrl = org.json.JSONObject.quote(cleanUrl)
+            val escapedName = org.json.JSONObject.quote(fileName)
+            val escapedMime = org.json.JSONObject.quote(suggestedMime.orEmpty())
+            val blobScript = """
+                (function() {
+                    try {
+                        fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+                            var reader = new FileReader();
+                            reader.onloadend = function() {
+                                if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
+                                    window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                }
+                            };
+                            reader.readAsDataURL(blob);
+                        }).catch(function() {});
+                    } catch (e) {}
+                })();
+            """.trimIndent()
+            runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
+            if (latestOnEnqueueDownload == null) {
+                AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
+            }
+        } else {
+            val enqueueHandler = latestOnEnqueueDownload
+            val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+            if (enqueueHandler != null) {
+                enqueueHandler(cleanUrl, ua, null, suggestedMime, -1L)
+            } else {
+                val ext = guessedName.substringAfterLast('.', "bin").lowercase()
+                latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
+                AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
+            }
+        }
+    }
 
     val singleFileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -536,17 +662,23 @@ fun BrowserScreen(
         val prompt = pendingRuntimePermissionPrompt
         pendingRuntimePermissionPrompt = null
         if (prompt != null) {
+            var grantedAnyDenied = false
             prompt.permissionRequest?.let { req ->
                 val allOk = grants.values.all { it }
                 if (allOk) {
                     runCatching { req.grant(req.resources) }
                 } else {
+                    grantedAnyDenied = true
                     runCatching { req.deny() }
                 }
             }
             prompt.geoCallback?.let { cb ->
                 val locGranted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                if (!locGranted) grantedAnyDenied = true
                 cb.invoke(prompt.origin, locGranted, false)
+            }
+            if (grantedAnyDenied) {
+                deniedRuntimePermissionKind = prompt.kind
             }
         }
     }
@@ -644,8 +776,10 @@ fun BrowserScreen(
         if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
         if (wv.scrollY > 4) return
 
-        val resolvedUrl = rawUrl?.takeIf { it.isNotBlank() }
-            ?: poolSession.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+        val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
+            ?: poolSession.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+            ?: pageUrlHolder.get().takeUnless { isBlankOrAboutBlank(it) }
+            ?: return
         val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
         if (pageKey.isBlank()) return
 
@@ -734,14 +868,19 @@ fun BrowserScreen(
         onDispose {
             val session = pool.get(effectiveTabKey)
             if (!isIncognitoMode && session != null && !session.isDestroyed && !isWebViewDestroyed) {
-                val fallback = session.currentDisplayUrl.ifBlank { session.loadedUrl.ifBlank { pageUrlHolder.get() } }
-                WebViewTabStateStore.saveWebViewState(
-                    context = context,
-                    tabId = effectiveTabKey,
-                    isIncognito = false,
-                    webView = session.webView,
-                    fallbackUrl = fallback
-                )
+                val fallback = session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+                    ?: session.loadedUrl.takeUnless { isBlankOrAboutBlank(it) }
+                    ?: pageUrlHolder.get().takeUnless { isBlankOrAboutBlank(it) }
+                    ?: ""
+                if (fallback.isNotBlank()) {
+                    WebViewTabStateStore.saveWebViewState(
+                        context = context,
+                        tabId = effectiveTabKey,
+                        isIncognito = false,
+                        webView = session.webView,
+                        fallbackUrl = fallback
+                    )
+                }
             }
         }
     }
@@ -771,6 +910,7 @@ fun BrowserScreen(
         targetView: WebView?,
         session: TabWebViewSession? = activeSession
     ) {
+        if (isBlankOrAboutBlank(targetUrl)) return
         val securityDecision = ContentBlockerEngine.shouldBlockMainFrameSecurity(targetUrl)
         if (securityDecision != null) {
             targetView?.visibility = View.INVISIBLE
@@ -865,7 +1005,7 @@ fun BrowserScreen(
         } else {
             url
         }
-        if (target.isNotBlank() && session.loadedNavId != tabNavId) {
+        if (!isBlankOrAboutBlank(target) && session.loadedNavId != tabNavId) {
             session.loadedNavId = tabNavId
             navigateWebViewSafely(target, wv, session)
         }
@@ -1045,7 +1185,11 @@ fun BrowserScreen(
         }
     }
 
-    val hasOverlayBackTarget = isVideoFullscreenActive || isEditingUrl || showZoomBar || showFindInPage
+    LaunchedEffect(siteRulesVersion, currentDisplayUrl, webViewInstance) {
+        applyCustomHiddenCssNow(webViewInstance, currentDisplayUrl)
+    }
+
+    val hasOverlayBackTarget = isVideoFullscreenActive || isZapperActive || isEditingUrl || showZoomBar || showFindInPage
     BackHandler(enabled = isScreenActive && hasOverlayBackTarget) {
         when {
             isVideoFullscreenActive -> {
@@ -1059,6 +1203,9 @@ fun BrowserScreen(
                     webViewInstance?.evaluateJavascript(SystemWebViewEngine.buildExitFullscreenJs(), null)
                 }
                 latestOnVideoFullscreenChange(false)
+            }
+            isZapperActive -> {
+                stopZapperMode()
             }
             isEditingUrl -> {
                 isEditingUrl = false
@@ -1309,6 +1456,13 @@ fun BrowserScreen(
                             onOpenZoomSettings()
                         },
                         onCloseZoomBar = { showZoomBar = false },
+                        onStartElementZapper = {
+                            if (isZapperActive) stopZapperMode() else startZapperMode()
+                        },
+                        onOpenPageMedia = {
+                            refreshDomMediaScan()
+                            showPageMediaSheet = true
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1469,6 +1623,26 @@ fun BrowserScreen(
                                 }
                             },
                             "BrowsonVideoBridge"
+                        )
+
+                        runCatching { removeJavascriptInterface("BrowsonZapperBridge") }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onElementSelected(selector: String?, label: String?, canExpandParent: Boolean) {
+                                    val cleanSelector = ElementZapper.sanitizeSelector(selector)
+                                    post {
+                                        if (!session.isDestroyed && !isWebViewDestroyed &&
+                                            latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                        ) {
+                                            zapperSelectedSelector = cleanSelector
+                                            zapperSelectedLabel = label?.trim()
+                                            zapperCanExpandParent = canExpandParent
+                                        }
+                                    }
+                                }
+                            },
+                            "BrowsonZapperBridge"
                         )
 
                         var accumulatedScrollDy = 0
@@ -1756,7 +1930,7 @@ fun BrowserScreen(
                                                     session.currentDisplayUrl = reqUrl
                                                     session.isLoading = false
                                                     session.hasPageCommitted = true
-                                                    onNavigationUpdate(reqUrl, null, view.canGoBack(), view.canGoForward(), false)
+                                                    dispatchNavigationUpdate(tabKeyForClient, reqUrl, null, view.canGoBack(), view.canGoForward(), false)
                                                 }
                                             } else {
                                                 view?.post {
@@ -2058,6 +2232,23 @@ fun BrowserScreen(
                                         }
                                     }
                                 }
+                                if (!request.isForMainFrame) {
+                                    PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
+                                        view?.post {
+                                            if (!session.isDestroyed && !isWebViewDestroyed) {
+                                                sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
+                                                    put(
+                                                        tabKeyForClient,
+                                                        PageMediaSniffer.mergeMediaLists(
+                                                            this[tabKeyForClient].orEmpty(),
+                                                            listOf(mediaItem)
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 return super.shouldInterceptRequest(view, request)
                             }
 
@@ -2082,7 +2273,8 @@ fun BrowserScreen(
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                if (url != null && (url.startsWith("chrome-error://", ignoreCase = true) ||
+                                if (url != null && (isBlankOrAboutBlank(url) ||
+                                        url.startsWith("chrome-error://", ignoreCase = true) ||
                                         url.contains("chromewebdata", ignoreCase = true))
                                 ) {
                                     return
@@ -2139,7 +2331,12 @@ fun BrowserScreen(
                                         view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                     }
                                 }
-                                if (!isCurrentTab) return
+                                if (!isCurrentTab) {
+                                    url?.let {
+                                        dispatchNavigationUpdate(tabKeyForClient, it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    }
+                                    return
+                                }
 
                                 isLoading = true
                                 pageError = null
@@ -2154,12 +2351,19 @@ fun BrowserScreen(
                                     hasPageCommitted = false
                                     progress = 0f
                                     onBarsVisibilityChange(true)
+                                    isZapperActive = false
+                                    zapperSelectedSelector = null
+                                    zapperSelectedLabel = null
+                                    zapperCanExpandParent = false
+                                    sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
+                                        remove(tabKeyForClient)
+                                    }
                                 }
                                 url?.let {
                                     pageUrlHolder.set(it)
                                     pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                     currentDisplayUrl = it
-                                    onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    dispatchNavigationUpdate(tabKeyForClient, it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
                                 }
                             }
 
@@ -2204,7 +2408,8 @@ fun BrowserScreen(
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
                                 if (session.isDestroyed || isWebViewDestroyed) return
-                                if (url != null && (url.startsWith("chrome-error://", ignoreCase = true) ||
+                                if (url != null && (isBlankOrAboutBlank(url) ||
+                                        url.startsWith("chrome-error://", ignoreCase = true) ||
                                         url.contains("chromewebdata", ignoreCase = true))
                                 ) {
                                     return
@@ -2245,6 +2450,7 @@ fun BrowserScreen(
                                         null
                                     )
                                 }
+                                applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
                                 val commitPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
                                 if (session.pendingBackForwardPreviewUpdate &&
@@ -2260,6 +2466,12 @@ fun BrowserScreen(
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                 if (session.isDestroyed || isWebViewDestroyed) return
+                                if (url != null && (isBlankOrAboutBlank(url) ||
+                                        url.startsWith("chrome-error://", ignoreCase = true) ||
+                                        url.contains("chromewebdata", ignoreCase = true))
+                                ) {
+                                    return
+                                }
                                 val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 val previousHistoryUrl = lastHistoryUrlHolder.getAndSet(targetUrl)
@@ -2269,18 +2481,22 @@ fun BrowserScreen(
                                     session.currentDisplayUrl = it
                                     SystemWebViewEngine.updateActivePageUrl(it)
                                 }
-                                view?.title?.let { session.pageTitle = it }
+                                view?.title?.takeUnless { isBlankOrAboutBlank(it) }?.let { session.pageTitle = it }
 
-                                if (isCurrentTab && url != null) {
-                                    pageUrlHolder.set(url)
+                                if (url != null) {
                                     val nowMs = android.os.SystemClock.uptimeMillis()
                                     val shouldNotifyUi = baseChanged ||
                                         (nowMs - lastSpaNavUpdateMsHolder.get()) >= 200L
-                                    if (shouldNotifyUi) {
-                                        lastSpaNavUpdateMsHolder.set(nowMs)
-                                        pageHostHolder.set(runCatching { Uri.parse(url).host }.getOrNull())
-                                        currentDisplayUrl = url
-                                        onNavigationUpdate(url, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    if (isCurrentTab) {
+                                        pageUrlHolder.set(url)
+                                        if (shouldNotifyUi) {
+                                            lastSpaNavUpdateMsHolder.set(nowMs)
+                                            pageHostHolder.set(runCatching { Uri.parse(url).host }.getOrNull())
+                                            currentDisplayUrl = url
+                                            dispatchNavigationUpdate(tabKeyForClient, url, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                        }
+                                    } else if (shouldNotifyUi) {
+                                        dispatchNavigationUpdate(tabKeyForClient, url, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
                                     }
                                 }
                                 if (session.pendingBackForwardPreviewUpdate && url != null) {
@@ -2331,6 +2547,7 @@ fun BrowserScreen(
                                             )
                                         }
                                     }
+                                    applyCustomHiddenCssNow(view, targetUrl)
                                     if (!isIncognitoMode && latestKeepWebsitesLoggedIn) {
                                         SystemWebViewEngine.flushCookies()
                                     }
@@ -2374,7 +2591,8 @@ fun BrowserScreen(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (session.isDestroyed || isWebViewDestroyed) return
-                                if (url != null && (url.startsWith("chrome-error://", ignoreCase = true) ||
+                                if (url != null && (isBlankOrAboutBlank(url) ||
+                                        url.startsWith("chrome-error://", ignoreCase = true) ||
                                         url.contains("chromewebdata", ignoreCase = true))
                                 ) {
                                     return
@@ -2383,7 +2601,7 @@ fun BrowserScreen(
                                 session.isLoading = false
                                 session.hasPageCommitted = true
                                 url?.let { session.currentDisplayUrl = it }
-                                view?.title?.let { session.pageTitle = it }
+                                view?.title?.takeUnless { isBlankOrAboutBlank(it) }?.let { session.pageTitle = it }
                                 if (isCurrentTab) {
                                     isLoading = false
                                     hasPageCommitted = true
@@ -2393,9 +2611,13 @@ fun BrowserScreen(
                                         pageUrlHolder.set(it)
                                         pageHostHolder.set(runCatching { Uri.parse(it).host }.getOrNull())
                                         currentDisplayUrl = it
-                                        onNavigationUpdate(it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
+                                        dispatchNavigationUpdate(tabKeyForClient, it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
                                     }
-                                    view?.title?.let { pageTitle = it }
+                                    view?.title?.takeUnless { isBlankOrAboutBlank(it) }?.let { pageTitle = it }
+                                } else {
+                                    url?.let {
+                                        dispatchNavigationUpdate(tabKeyForClient, it, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, true)
+                                    }
                                 }
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 val isPureBenchmark = SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
@@ -2434,6 +2656,7 @@ fun BrowserScreen(
                                         null
                                     )
                                 }
+                                applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
                                 view?.postDelayed({
                                     if (!session.isDestroyed && !isWebViewDestroyed) {
@@ -2760,7 +2983,9 @@ fun BrowserScreen(
                                 val camSaved = rule?.cameraAllowed
                                 val micSaved = rule?.micAllowed
                                 val explicitlyBlocked = (wantsCam && camSaved == false) || (wantsMic && micSaved == false)
-                                val explicitlyAllowed = (!wantsCam || camSaved == true) && (!wantsMic || micSaved == true)
+                                val explicitlyAllowed = !isIncognitoMode &&
+                                    (!wantsCam || camSaved == true) &&
+                                    (!wantsMic || micSaved == true)
                                 val prompt = PendingWebPermissionPrompt(
                                     host = reqHost,
                                     origin = reqOrigin,
@@ -2793,10 +3018,10 @@ fun BrowserScreen(
                                     geoCallback = callback
                                 )
                                 post {
-                                    when (saved) {
-                                        false -> callback.invoke(origin, false, false)
-                                        true -> fulfillWebPermissionPrompt(prompt, persistAllow = false)
-                                        null -> pendingPermissionPrompt = prompt
+                                    when {
+                                        saved == false -> callback.invoke(origin, false, false)
+                                        saved == true && !isIncognitoMode -> fulfillWebPermissionPrompt(prompt, persistAllow = false)
+                                        else -> pendingPermissionPrompt = prompt
                                     }
                                 }
                             }
@@ -2888,7 +3113,7 @@ fun BrowserScreen(
                             }
 
                             override fun onReceivedTitle(view: WebView?, title: String?) {
-                                title?.let {
+                                title?.takeUnless { isBlankOrAboutBlank(it) }?.let {
                                     session.pageTitle = it
                                     if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
                                         pageTitle = it
@@ -3212,10 +3437,14 @@ fun BrowserScreen(
                             url
                         }
                         val alreadyLoaded = session.loadedNavId == tabNavId &&
-                            (this.url != null || session.loadedUrl.isNotBlank())
+                            (this.url?.let { !isBlankOrAboutBlank(it) } == true || !isBlankOrAboutBlank(session.loadedUrl))
                         if (alreadyLoaded && !session.wasStoppedBeforeCommit) {
-                            val restoredUrl = session.currentDisplayUrl.ifBlank { this.url ?: startUrl }
-                            val restoredTitle = session.pageTitle.ifBlank { this.title ?: restoredUrl }
+                            val restoredUrl = session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+                                ?: this.url?.takeUnless { isBlankOrAboutBlank(it) }
+                                ?: startUrl
+                            val restoredTitle = session.pageTitle.takeUnless { isBlankOrAboutBlank(it) }
+                                ?: this.title?.takeUnless { isBlankOrAboutBlank(it) }
+                                ?: restoredUrl
                             session.isFrozen = false
                             session.lastTouchedAtMs = System.currentTimeMillis()
                             currentDisplayUrl = restoredUrl
@@ -3225,7 +3454,7 @@ fun BrowserScreen(
                             lastCommittedUrlHolder.set(restoredUrl)
                             progress = session.progress
                             isLoading = session.isLoading
-                            hasPageCommitted = session.hasPageCommitted || this.url != null
+                            hasPageCommitted = session.hasPageCommitted || !isBlankOrAboutBlank(this.url)
                             pageError = session.pageError
                             blockedSecurityTarget = session.blockedSecurityTarget
                             visibility = if (session.pageError != null || session.blockedSecurityTarget != null) {
@@ -3238,11 +3467,13 @@ fun BrowserScreen(
                             currentCommittedTabId.set(tabKeyForClient)
                             runCatching { onResume() }
                             post {
-                                onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                                if (!session.isDestroyed && !isWebViewDestroyed) {
+                                    dispatchNavigationUpdate(tabKeyForClient, restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                                }
                             }
                         } else {
                             val restoredState = !isIncognitoMode &&
-                                startUrl.isNotBlank() &&
+                                !isBlankOrAboutBlank(startUrl) &&
                                 WebViewTabStateStore.restoreWebViewState(
                                     context = ctx,
                                     tabId = tabKeyForClient,
@@ -3256,9 +3487,10 @@ fun BrowserScreen(
                             session.loadedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
                             if (restoredState) {
-                                val restoredUrl = this.url?.takeIf { it.isNotBlank() } ?: startUrl
-                                val restoredTitle = this.title?.takeIf { it.isNotBlank() }
-                                    ?: session.pageTitle.ifBlank { extractDomain(restoredUrl) }
+                                val restoredUrl = this.url?.takeUnless { isBlankOrAboutBlank(it) } ?: startUrl
+                                val restoredTitle = this.title?.takeUnless { isBlankOrAboutBlank(it) }
+                                    ?: session.pageTitle.takeUnless { isBlankOrAboutBlank(it) }
+                                    ?: extractDomain(restoredUrl)
                                 session.loadedUrl = restoredUrl
                                 session.currentDisplayUrl = restoredUrl
                                 session.pageTitle = restoredTitle
@@ -3281,9 +3513,11 @@ fun BrowserScreen(
                                 currentCommittedTabId.set(tabKeyForClient)
                                 runCatching { onResume() }
                                 post {
-                                    onNavigationUpdate(restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                                    if (!session.isDestroyed && !isWebViewDestroyed) {
+                                        dispatchNavigationUpdate(tabKeyForClient, restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
+                                    }
                                 }
-                            } else {
+                            } else if (!isBlankOrAboutBlank(startUrl)) {
                                 navigateWebViewSafely(startUrl, this, session)
                             }
                         }
@@ -3496,6 +3730,58 @@ fun BrowserScreen(
                 )
             }
 
+            if (isZapperActive && !effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
+                val zapperHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
+                    .ifBlank { extractDomain(currentDisplayUrl) }
+                ElementZapperControlBar(
+                    host = zapperHost,
+                    selectedSelector = zapperSelectedSelector,
+                    selectedLabel = zapperSelectedLabel,
+                    canExpandParent = zapperCanExpandParent,
+                    hiddenCount = activeSiteRule?.hiddenSelectors?.size ?: 0,
+                    onWidenSelection = {
+                        runCatching {
+                            webViewInstance?.evaluateJavascript(ElementZapper.buildSelectParentZapperJs(), null)
+                        }
+                    },
+                    onHideSelected = {
+                        val selector = zapperSelectedSelector?.let { ElementZapper.sanitizeSelector(it) }
+                        if (!selector.isNullOrBlank() && zapperHost.isNotBlank()) {
+                            latestOnUpdateSiteRule(zapperHost) { rule ->
+                                val updated = (rule.hiddenSelectors.filterNot { it == selector } + selector).takeLast(64)
+                                rule.copy(hiddenSelectors = updated)
+                            }
+                            zapperSelectedSelector = null
+                            zapperSelectedLabel = null
+                            zapperCanExpandParent = false
+                            AppNotificationBus.show("Element hidden on $zapperHost")
+                        }
+                    },
+                    onUndoLastHide = {
+                        if (zapperHost.isNotBlank()) {
+                            latestOnUpdateSiteRule(zapperHost) { rule ->
+                                if (rule.hiddenSelectors.isEmpty()) rule
+                                else rule.copy(hiddenSelectors = rule.hiddenSelectors.dropLast(1))
+                            }
+                            AppNotificationBus.show("Restored last hidden element")
+                        }
+                    },
+                    onClearAllHidden = {
+                        if (zapperHost.isNotBlank()) {
+                            latestOnUpdateSiteRule(zapperHost) { rule ->
+                                rule.copy(hiddenSelectors = emptyList())
+                            }
+                            AppNotificationBus.show("Cleared hidden elements for $zapperHost")
+                        }
+                    },
+                    onDone = { stopZapperMode() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = popupPillBottomPadding)
+                        .zIndex(12f)
+                )
+            }
+
             BrowserExitFullscreenButton(
                 visible = effectiveFullscreen && !isInPipMode,
                 isVideoFullscreenActive = isVideoFullscreenActive,
@@ -3643,6 +3929,7 @@ fun BrowserScreen(
                     val uri = Uri.parse(currentDisplayUrl)
                     val origin = "${uri.scheme ?: "https"}://${uri.host ?: shieldHost}"
                     WebStorage.getInstance().deleteOrigin(origin)
+                    GeolocationPermissions.getInstance().clear(origin)
                     val cm = CookieManager.getInstance()
                     val existing = cm.getCookie(currentDisplayUrl).orEmpty()
                     existing.split(';').forEach { pair ->
@@ -3669,7 +3956,83 @@ fun BrowserScreen(
                 showProtectionDialog = false
                 onOpenPrivacyDashboard()
             },
-            onDismiss = { showProtectionDialog = false }
+            onDismiss = { showProtectionDialog = false },
+            onOpenElementZapper = {
+                startZapperMode()
+            }
+        )
+    }
+
+    if (showPageMediaSheet) {
+        val mediaHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
+            .ifBlank { extractDomain(currentDisplayUrl) }
+        PageMediaSheet(
+            host = mediaHost,
+            items = sniffedMediaByTab[effectiveTabKey].orEmpty(),
+            onRescan = { refreshDomMediaScan() },
+            onDownloadItem = { item ->
+                triggerDownloadForMediaUrl(item.url, item.mimeHint)
+                showPageMediaSheet = false
+            },
+            onCopyUrl = { item ->
+                clipboardManager.setText(AnnotatedString(item.url))
+                AppNotificationBus.show("Media URL copied")
+            },
+            onOpenInNewTab = { item ->
+                latestOnOpenUrlInNewTab(item.url, isIncognitoMode)
+            },
+            onDismiss = { showPageMediaSheet = false }
+        )
+    }
+
+    deniedRuntimePermissionKind?.let { deniedKind ->
+        val deniedTitle = when (deniedKind) {
+            WebPermissionKind.CAMERA -> "Camera Permission Required"
+            WebPermissionKind.MICROPHONE -> "Microphone Permission Required"
+            WebPermissionKind.CAMERA_AND_MICROPHONE -> "Camera & Mic Permissions Required"
+            WebPermissionKind.LOCATION -> "Location Permission Required"
+        }
+        AlertDialog(
+            onDismissRequest = { deniedRuntimePermissionKind = null },
+            containerColor = appTheme.surface,
+            title = {
+                Text(
+                    text = deniedTitle,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "Android blocked access for this website. You can allow the permission in Browson App Settings.",
+                    fontSize = 13.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                BouncyButton(
+                    onClick = {
+                        deniedRuntimePermissionKind = null
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("runtime_permission_open_settings_btn")
+                ) {
+                    Text("App Settings")
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(onClick = { deniedRuntimePermissionKind = null }) {
+                    Text("Dismiss")
+                }
+            }
         )
     }
 

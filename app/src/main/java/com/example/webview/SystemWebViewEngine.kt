@@ -1768,9 +1768,17 @@ object SystemWebViewEngine {
                         'html.browson-yt-watch .player-container, html.browson-yt-watch .player-container.sticky-player, html.browson-yt-watch #player-container-id { left: 0 !important; right: 0 !important; width: 100% !important; max-width: none !important; height: auto !important; min-height: var(--browson-player-h, 0px) !important; max-height: none !important; overflow: visible !important; z-index: 25 !important; }',
                         '#header-bar, ytm-mobile-topbar-renderer, ytm-header { z-index: 40 !important; }',
                         'ytm-pivot-bar-renderer { z-index: 35 !important; }',
+                        'html.browson-yt-empty-pivot ytm-pivot-bar-renderer { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }',
                         'html.browson-yt-watch #player, html.browson-yt-watch ytm-player, html.browson-yt-watch ytm-watch .player-size, html.browson-yt-watch .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player ytm-watch .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .mweb-phone-metadata-split-view .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .mweb-phone-metadata-split-view ytm-watch .player-size { width: 100% !important; max-width: none !important; max-height: none !important; aspect-ratio: auto !important; padding-bottom: var(--browson-player-pb, 56.25%) !important; height: var(--browson-player-h, auto) !important; overflow: hidden !important; }',
                         'html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) #player-container-id[hidden], html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container[hidden], html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) ytm-watch[hidden] { display: none !important; height: 0 !important; min-height: 0 !important; padding: 0 !important; }',
                         'html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) #player-container-id:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]), html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container.sticky-player:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]), html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]) .player-size { min-height: 0 !important; padding-bottom: 0 !important; }',
+                        'html.browson-yt-shorts, html.browson-yt-shorts body, html.browson-yt-shorts ytm-app, html.browson-yt-shorts page-container, html.browson-yt-shorts .page-container, html.browson-yt-shorts ytm-shorts, html.browson-yt-shorts ytm-reel-watch-sequence-renderer { background-color: #000000 !important; background-image: none !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot, html.browson-yt-shorts.browson-yt-shorts-no-pivot body, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-app { --ytm-pivot-bar-height: 0px !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-pivot-bar-renderer { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot page-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot .page-container { padding-bottom: 0 !important; margin-bottom: 0 !important; bottom: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-shorts, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-watch-sequence-renderer { height: var(--browson-shorts-h, 100dvh) !important; min-height: var(--browson-shorts-h, 100dvh) !important; max-height: var(--browson-shorts-h, 100dvh) !important; bottom: 0 !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-renderer { height: var(--browson-shorts-h, 100dvh) !important; min-height: var(--browson-shorts-h, 100dvh) !important; max-height: var(--browson-shorts-h, 100dvh) !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer .player-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer #player-container-id, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer ytm-player { height: 100% !important; max-height: 100% !important; bottom: 0 !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }',
                         'body.page-shorts .player-container, body.page-shorts #player-container-id, html.browson-yt-shorts .player-container, html.browson-yt-shorts #player-container-id { min-height: 0 !important; z-index: auto !important; }',
                         'body.page-shorts .player-container .player-size, body.page-shorts ytm-watch .player-size, html.browson-yt-shorts .player-container .player-size, html.browson-yt-shorts ytm-watch .player-size { padding-bottom: 0 !important; height: 100% !important; }',
                         'html.browson-yt-watch .player-container .html5-video-player, html.browson-yt-watch .player-container .html5-video-container, html.browson-yt-watch #player-container-id .html5-video-player, html.browson-yt-watch #player-container-id .html5-video-container { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; }',
@@ -2131,6 +2139,72 @@ object SystemWebViewEngine {
                         } catch (e) {}
                     }
 
+                    function syncPivotBarState(isShortsPage) {
+                        var docEl = document.documentElement;
+                        if (!docEl) return false;
+                        var pivots = document.querySelectorAll('ytm-pivot-bar-renderer');
+                        if (pivots.length > 0 && (docEl.classList.contains('browson-yt-empty-pivot') || docEl.classList.contains('browson-yt-shorts-no-pivot'))) {
+                            docEl.classList.remove('browson-yt-empty-pivot');
+                            docEl.classList.remove('browson-yt-shorts-no-pivot');
+                        }
+                        var hasVisiblePivot = false;
+                        for (var p = 0; p < pivots.length; p++) {
+                            var pivot = pivots[p];
+                            if (!isVisibleHost(pivot)) continue;
+                            var pRect = pivot.getBoundingClientRect();
+                            if (!pRect || pRect.height < 16 || pRect.width < 40) continue;
+                            var items = pivot.querySelectorAll('ytm-pivot-bar-item-renderer, a[href], button, [role="tab"], [role="button"]');
+                            for (var i = 0; i < items.length; i++) {
+                                var item = items[i];
+                                if (!isVisibleHost(item)) continue;
+                                var iRect = item.getBoundingClientRect();
+                                if (!iRect || iRect.width < 8 || iRect.height < 8) continue;
+                                var iconEl = item.querySelector('svg, img, yt-icon, c3-icon');
+                                var iconRect = iconEl ? iconEl.getBoundingClientRect() : null;
+                                var hasRenderedIcon = !!(iconEl && isVisibleHost(iconEl) && iconRect && iconRect.width >= 6 && iconRect.height >= 6);
+                                var label = (item.textContent || '').replace(/\s+/g, '').trim();
+                                if (hasRenderedIcon || label.length > 0) {
+                                    hasVisiblePivot = true;
+                                    break;
+                                }
+                            }
+                            if (hasVisiblePivot) break;
+                        }
+                        docEl.classList.toggle('browson-yt-empty-pivot', !!(pivots.length > 0 && !hasVisiblePivot));
+                        if (isShortsPage) {
+                            var shortsNoPivot = !hasVisiblePivot;
+                            docEl.classList.toggle('browson-yt-shorts-no-pivot', shortsNoPivot);
+                            if (shortsNoPivot) {
+                                var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
+                                var header = document.querySelector('#header-bar, ytm-mobile-topbar-renderer header, ytm-mobile-topbar-renderer');
+                                var headerVisible = !!(header && isVisibleHost(header));
+                                var headerPos = headerVisible ? getComputedStyle(header).position : '';
+                                var headerRect = headerVisible ? header.getBoundingClientRect() : null;
+                                var inFlowHeaderH = (headerVisible && headerPos !== 'fixed' && headerPos !== 'sticky' && headerPos !== 'absolute' && headerRect && headerRect.height > 0)
+                                    ? Math.round(headerRect.height)
+                                    : 0;
+                                var shortsRoot = document.querySelector('ytm-shorts, ytm-reel-watch-sequence-renderer');
+                                var shortsTop = 0;
+                                if (shortsRoot) {
+                                    var srTop = Math.round(shortsRoot.getBoundingClientRect().top || 0);
+                                    if (srTop > 0 && srTop < vh * 0.3) {
+                                        shortsTop = srTop;
+                                    }
+                                } else if (inFlowHeaderH > 0) {
+                                    shortsTop = inFlowHeaderH;
+                                }
+                                var shortsH = Math.max(240, vh - shortsTop);
+                                docEl.style.setProperty('--browson-shorts-h', shortsH + 'px');
+                            } else {
+                                docEl.style.removeProperty('--browson-shorts-h');
+                            }
+                        } else {
+                            docEl.classList.remove('browson-yt-shorts-no-pivot');
+                            docEl.style.removeProperty('--browson-shorts-h');
+                        }
+                        return hasVisiblePivot;
+                    }
+
                     var lastFitKey = '';
                     function applyPlayerFit(forceSpacing) {
                         var docEl = document.documentElement;
@@ -2139,6 +2213,7 @@ object SystemWebViewEngine {
                         var isShortsPage = (document.body && document.body.classList.contains('page-shorts')) ||
                             path.indexOf('/shorts') === 0;
                         docEl.classList.toggle('browson-yt-shorts', !!isShortsPage);
+                        syncPivotBarState(!!isShortsPage);
 
                         var inFs = !!(document.fullscreenElement || document.webkitFullscreenElement ||
                             (document.body && document.body.hasAttribute('faux-fullscreen') && document.body.getAttribute('faux-fullscreen') !== 'false') ||
@@ -2262,8 +2337,8 @@ object SystemWebViewEngine {
 
                     if (!window.__browsonYtLayoutHooked) {
                         window.__browsonYtLayoutHooked = true;
-                        ['resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'hashchange'].forEach(function(evt) {
-                            var fullSync = evt === 'yt-navigate-finish' || evt === 'yt-page-data-updated' || evt === 'popstate' || evt === 'hashchange';
+                        ['resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'yt-navigate-start', 'yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'hashchange'].forEach(function(evt) {
+                            var fullSync = evt === 'yt-navigate-start' || evt === 'yt-navigate-finish' || evt === 'yt-page-data-updated' || evt === 'popstate' || evt === 'hashchange';
                             var fn = function() {
                                 hideOpenAppButtons();
                                 applyPlayerFit(fullSync);

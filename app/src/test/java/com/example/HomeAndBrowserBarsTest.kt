@@ -520,5 +520,62 @@ class HomeAndBrowserBarsTest {
         )
         composeRule.onNodeWithTag("toolbar_btn_tabs").assertIsDisplayed()
     }
+
+    @Test
+    fun `opening new home tab and switching tabs never populates about_blank`() {
+        val viewModel = BrowserViewModel()
+        viewModel.navigateToUrl("https://m.youtube.com/shorts/abc", "YouTube Shorts")
+        val webTabId = viewModel.uiState.value.activeTabId
+        assertTrue(viewModel.uiState.value.isViewingWeb)
+
+        // Open a new Home tab while a web tab was active
+        viewModel.addNewTab(isIncognito = false)
+        val homeTabId = viewModel.uiState.value.activeTabId
+        assertFalse(viewModel.uiState.value.isViewingWeb)
+        assertEquals("", viewModel.uiState.value.currentUrl)
+        assertEquals("", viewModel.uiState.value.searchInput)
+
+        // Stale about:blank or departing web tab callbacks must not corrupt the active Home tab
+        viewModel.onWebPageNavigated("about:blank", "about:blank", canGoBack = false, canGoForward = false, recordHistory = false)
+        viewModel.onWebPageNavigated("about:blank", "about:blank", canGoBack = false, canGoForward = false, recordHistory = false, sourceTabId = homeTabId)
+        viewModel.onWebPageNavigated("https://m.youtube.com/watch?v=123", "YouTube", canGoBack = true, canGoForward = false, recordHistory = false, sourceTabId = webTabId)
+
+        val stateAfterStale = viewModel.uiState.value
+        assertFalse(stateAfterStale.isViewingWeb)
+        assertEquals("", stateAfterStale.currentUrl)
+        assertEquals("", stateAfterStale.searchInput)
+        val homeTab = stateAfterStale.tabs.first { it.id == homeTabId }
+        assertTrue(homeTab.isHome)
+        assertEquals("", homeTab.url)
+        assertEquals("New Tab", homeTab.title)
+
+        // Switching back and forth between web tab and home tab keeps Home tab clean
+        viewModel.selectTab(webTabId)
+        assertTrue(viewModel.uiState.value.isViewingWeb)
+        assertEquals("https://m.youtube.com/watch?v=123", viewModel.uiState.value.currentUrl)
+
+        viewModel.selectTab(homeTabId)
+        assertFalse(viewModel.uiState.value.isViewingWeb)
+        assertEquals("", viewModel.uiState.value.currentUrl)
+        assertEquals("", viewModel.uiState.value.searchInput)
+    }
+
+    @Test
+    fun `browser screen ignores blank and about_blank urls without reporting navigation`() {
+        val reportedUrls = mutableListOf<String>()
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserScreen(
+                    url = "",
+                    activeTabId = "tab-home",
+                    onNavigationUpdate = { url, _, _, _, _ -> reportedUrls.add(url) },
+                    onTabNavigationUpdate = { _, url, _, _, _, _ -> reportedUrls.add(url) },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected no about:blank navigation callbacks, got $reportedUrls", reportedUrls.isEmpty())
+    }
 }
 

@@ -1,7 +1,10 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -254,6 +257,23 @@ fun QrScannerDialog(
                         modifier = Modifier.testTag("qr_grant_camera_button")
                     ) {
                         Text("Allow Camera")
+                    }
+                    if (permissionDeniedOnce) {
+                        BouncyOutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null)
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("qr_open_settings_button")
+                        ) {
+                            Text("App Settings", color = Color.White)
+                        }
                     }
                 }
             }

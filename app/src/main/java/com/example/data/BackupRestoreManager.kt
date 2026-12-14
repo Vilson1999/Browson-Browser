@@ -159,6 +159,9 @@ object BackupRestoreManager {
                         rule.cameraAllowed?.let { put("cameraAllowed", it) }
                         rule.micAllowed?.let { put("micAllowed", it) }
                         rule.locationAllowed?.let { put("locationAllowed", it) }
+                        if (rule.hiddenSelectors.isNotEmpty()) {
+                            put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
+                        }
                     }
                 )
             }
@@ -324,7 +327,16 @@ object BackupRestoreManager {
                 zoomPercent = if (o.has("zoomPercent") && !o.isNull("zoomPercent")) o.optInt("zoomPercent") else null,
                 cameraAllowed = if (o.has("cameraAllowed") && !o.isNull("cameraAllowed")) o.optBoolean("cameraAllowed") else null,
                 micAllowed = if (o.has("micAllowed") && !o.isNull("micAllowed")) o.optBoolean("micAllowed") else null,
-                locationAllowed = if (o.has("locationAllowed") && !o.isNull("locationAllowed")) o.optBoolean("locationAllowed") else null
+                locationAllowed = if (o.has("locationAllowed") && !o.isNull("locationAllowed")) o.optBoolean("locationAllowed") else null,
+                hiddenSelectors = buildList {
+                    val selArr = o.optJSONArray("hiddenSelectors")
+                    if (selArr != null) {
+                        for (j in 0 until selArr.length()) {
+                            val s = selArr.optString(j).trim()
+                            if (s.isNotBlank() && s !in this && size < 64) add(s)
+                        }
+                    }
+                }
             )
             if (rule.hasAnyOverride()) siteRules.add(rule)
         }
