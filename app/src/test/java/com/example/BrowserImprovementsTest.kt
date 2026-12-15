@@ -421,7 +421,6 @@ class BrowserImprovementsTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

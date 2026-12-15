@@ -98,25 +98,3 @@ val NormalColorPresets = listOf(
     NormalColorPreset("indigo", "Electric Indigo", Color(0xFF4F46E5), 0xFF4F46E5),
     NormalColorPreset("lime", "Lime Mint", Color(0xFF84CC16), 0xFF84CC16)
 )
-
-data class DualColorPreset(
-    val id: String,
-    val name: String,
-    val darkColor: Color,
-    val darkHex: Long,
-    val lightColor: Color,
-    val lightHex: Long
-)
-
-val DualColorPresets = listOf(
-    DualColorPreset("crimson_blush", "Crimson & Blush", Color(0xFFB71C1C), 0xFFB71C1C, Color(0xFFFFCDD2), 0xFFFFCDD2),
-    DualColorPreset("navy_sky", "Navy & Sky", Color(0xFF1E3A8A), 0xFF1E3A8A, Color(0xFFBFDBFE), 0xFFBFDBFE),
-    DualColorPreset("forest_mint", "Forest & Mint", Color(0xFF065F46), 0xFF065F46, Color(0xFFA7F3D0), 0xFFA7F3D0),
-    DualColorPreset("violet_lavender", "Violet & Lavender", Color(0xFF581C87), 0xFF581C87, Color(0xFFDDD6FE), 0xFFDDD6FE),
-    DualColorPreset("bronze_amber", "Bronze & Amber", Color(0xFFB45309), 0xFFB45309, Color(0xFFFDE68A), 0xFFFDE68A),
-    DualColorPreset("dark_teal", "Teal & Aqua", Color(0xFF115E59), 0xFF115E59, Color(0xFF99F6E4), 0xFF99F6E4),
-    DualColorPreset("wine_rose", "Wine & Rose", Color(0xFF831843), 0xFF831843, Color(0xFFFBCFE8), 0xFFFBCFE8),
-    DualColorPreset("burnt_peach", "Orange & Peach", Color(0xFF9A3412), 0xFF9A3412, Color(0xFFFED7AA), 0xFFFED7AA),
-    DualColorPreset("indigo_periwinkle", "Indigo & Periwinkle", Color(0xFF312E81), 0xFF312E81, Color(0xFFC7D2FE), 0xFFC7D2FE),
-    DualColorPreset("moss_lime", "Moss & Lime", Color(0xFF365314), 0xFF365314, Color(0xFFD9F99D), 0xFFD9F99D)
-)

@@ -41,7 +41,8 @@ data class BookmarkItem(
 
 enum class HomeFolderSection {
     SPEED_DIAL,
-    BOOKMARK
+    BOOKMARK,
+    RECENT
 }
 
 data class HomeIconFolder(
@@ -54,6 +55,69 @@ data class HomeIconFolder(
 sealed class HomeGridEntry<out T> {
     data class Single<T>(val item: T, val id: String) : HomeGridEntry<T>()
     data class Folder<T>(val folder: HomeIconFolder, val items: List<T>) : HomeGridEntry<T>()
+}
+
+fun <T> applyCustomItemOrder(
+    items: List<T>,
+    customOrderKeys: List<String>,
+    keySelector: (T) -> String,
+    prependNewItems: Boolean = true
+): List<T> {
+    if (items.isEmpty() || customOrderKeys.isEmpty()) return items
+    val orderIndex = HashMap<String, Int>(customOrderKeys.size)
+    customOrderKeys.forEachIndexed { idx, key ->
+        if (key.isNotBlank() && key !in orderIndex) {
+            orderIndex[key] = idx
+        }
+    }
+    if (orderIndex.isEmpty()) return items
+    val orderedExisting = mutableListOf<Pair<Int, T>>()
+    val newItems = mutableListOf<T>()
+    items.forEach { item ->
+        val idx = orderIndex[keySelector(item)]
+        if (idx != null) {
+            orderedExisting.add(idx to item)
+        } else {
+            newItems.add(item)
+        }
+    }
+    orderedExisting.sortBy { it.first }
+    val sortedExisting = orderedExisting.map { it.second }
+    return if (prependNewItems) newItems + sortedExisting else sortedExisting + newItems
+}
+
+fun <T> reorderHomeGridItems(
+    items: List<T>,
+    folders: List<HomeIconFolder>,
+    sourceKey: String,
+    targetKey: String,
+    placeAfter: Boolean,
+    keySelector: (T) -> String
+): List<T> {
+    if (items.isEmpty() || sourceKey.isBlank() || targetKey.isBlank() || sourceKey == targetKey) return items
+    val folderById = folders.associateBy { it.id }
+    val folderByItemKey = buildMap<String, HomeIconFolder> {
+        folders.forEach { folder ->
+            folder.itemIds.forEach { itemId ->
+                putIfAbsent(itemId, folder)
+            }
+        }
+    }
+
+    val sourceKeysSet = folderById[sourceKey]?.itemIds?.toSet() ?: setOf(sourceKey)
+    val sourceBlock = items.filter { keySelector(it) in sourceKeysSet }
+    if (sourceBlock.isEmpty()) return items
+
+    val targetKeysSet = (folderById[targetKey] ?: folderByItemKey[targetKey])?.itemIds?.toSet() ?: setOf(targetKey)
+    if (targetKeysSet.any { it in sourceKeysSet }) return items
+
+    val remaining = items.filterNot { keySelector(it) in sourceKeysSet }.toMutableList()
+    val anchorIdx = remaining.indexOfFirst { keySelector(it) in targetKeysSet }
+    if (anchorIdx < 0) return items
+
+    val insertIdx = if (placeAfter) anchorIdx + 1 else anchorIdx
+    remaining.addAll(insertIdx.coerceIn(0, remaining.size), sourceBlock)
+    return remaining
 }
 
 fun <T> buildHomeGridEntries(

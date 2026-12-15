@@ -148,7 +148,6 @@ class SkeletonZoomAndYouTubeTest {
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},
@@ -365,16 +364,33 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("lastFitKey"))
         assertTrue(script.contains("__browsonYtSync"))
 
-        // Shorts pages without a populated pivot bar collapse empty pivot shells and fill full viewport height
+        // Shorts pages without a populated pivot bar collapse empty pivot shells and fill full viewport height down to toolbar
         val shortsJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/shorts/dQw4w9WgXcQ")
         assertNotNull(shortsJs)
         val shortsScript = shortsJs!!
         assertTrue(shortsScript.contains("syncPivotBarState"))
+        assertTrue(shortsScript.contains("syncShortsStretch"))
+        assertTrue(shortsScript.contains("isEffectivelyVisible"))
         assertTrue(shortsScript.contains("browson-yt-empty-pivot"))
         assertTrue(shortsScript.contains("browson-yt-shorts-no-pivot"))
         assertTrue(shortsScript.contains("--ytm-pivot-bar-height: 0px !important"))
         assertTrue(shortsScript.contains("--browson-shorts-h"))
         assertTrue(shortsScript.contains("ytm-reel-watch-sequence-renderer"))
+        assertTrue(shortsScript.contains("ytm-reel-player-overlay-renderer"))
+        assertTrue(shortsScript.contains("html.browson-yt-shorts:not(.browson-yt-shorts-landscape) .html5-video-player video.video-stream"))
+        assertFalse(shortsScript.contains("padding: 2px 1px !important"))
+
+        // Single-row horizontal Shorts shelf at YouTube Home (handling both ytm-reel-shelf-renderer and grid-shelf-view-model)
+        val homeJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/")
+        assertNotNull(homeJs)
+        val homeScript = homeJs!!
+        assertTrue(homeScript.contains("html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items"))
+        assertTrue(homeScript.contains("[data-browson-shorts-track=\"1\"]"))
+        assertTrue(homeScript.contains("[data-browson-shorts-flatten=\"1\"]"))
+        assertTrue(homeScript.contains("[data-browson-shorts-card=\"1\"]"))
+        assertTrue(homeScript.contains("grid-shelf-view-model"))
+        assertTrue(homeScript.contains("ytm-rich-section-renderer"))
+        assertTrue(homeScript.contains("applyShortsAndCards()"))
 
         // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))

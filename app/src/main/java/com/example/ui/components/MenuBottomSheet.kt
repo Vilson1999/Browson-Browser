@@ -151,7 +151,7 @@ fun MenuBottomSheet(
             shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 390.dp)
                 .offset { IntOffset(0, effectiveOffsetY.roundToInt()) }
                 .pointerInput(Unit) { detectTapGestures { } }
                 .testTag("tool_menu_bottom_sheet")
@@ -262,20 +262,21 @@ fun MenuBottomSheet(
                         }
                     )
                 }
+                val closeBgShape = RoundedCornerShape(10.dp)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(12.dp))
                         .bouncyClickable(role = Role.Button, pressedScale = 0.86f, onClick = onCloseApp)
                         .testTag("tool_menu_close_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(29.4.dp)
-                            .clip(CircleShape)
+                            .size(40.dp)
+                            .clip(closeBgShape)
                             .background(closeAppColor.copy(alpha = 0.12f))
-                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), CircleShape)
+                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), closeBgShape)
                             .testTag("tool_menu_close_button_background"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -284,7 +285,7 @@ fun MenuBottomSheet(
                             contentDescription = stringResource(R.string.tool_close_app),
                             tint = closeAppColor,
                             modifier = Modifier
-                                .size(23.4.dp)
+                                .size(22.dp)
                                 .testTag("tool_menu_close_button_icon")
                         )
                     }

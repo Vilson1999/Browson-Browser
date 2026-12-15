@@ -42,7 +42,7 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_desc">Theme, colors &amp; motion</string>
     <string name="settings_app_colour">Colour</string>
-    <string name="settings_app_colour_desc">Normal &amp; dual-tone colors</string>
+    <string name="settings_app_colour_desc">Solid accent colors</string>
     <string name="settings_animation_scale">Animation Scale</string>
     <string name="settings_animation_scale_desc">Animation speed</string>
     <string name="settings_animation_type">Animation Type</string>

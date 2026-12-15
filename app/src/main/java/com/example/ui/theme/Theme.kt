@@ -71,8 +71,7 @@ data class AppThemeColors(
     val animationType: AnimationType = AnimationType.NORMAL,
     val uiGradientId: String? = null,
     val uiGradientColors: List<Color>? = null,
-    val customPrimaryColor: Color? = null,
-    val customIconBgColor: Color? = null
+    val customPrimaryColor: Color? = null
 ) {
     val uiGradientBrush: Brush?
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }
@@ -215,7 +214,6 @@ fun BrowsonTheme(
     animationType: AnimationType = AnimationType.NORMAL,
     uiGradientId: String? = null,
     customPrimaryHex: Long? = null,
-    customIconBgHex: Long? = null,
     useTopBarForStatusBar: Boolean = false,
     statusBarColorOverride: Color? = null,
     content: @Composable () -> Unit
@@ -274,14 +272,13 @@ fun BrowsonTheme(
     }
 
     val customPrimary = customPrimaryHex?.let { Color(it) }
-    val customIconBg = customIconBgHex?.let { Color(it) }
     val effectivePrimary = customPrimary
         ?: dynamicScheme?.primary
         ?: if (isAmoled) AmoledPrimary else BrowsonRed
     val effectiveSecondary = dynamicScheme?.secondary
         ?: if (isAmoled) AmoledSecondary else BrowsonGreen
-    val effectiveIconBg = customIconBg ?: baseIconBg
-    val effectiveIconBorder = customIconBg?.let { effectivePrimary.copy(alpha = 0.35f) } ?: baseIconBorder
+    val effectiveIconBg = baseIconBg
+    val effectiveIconBorder = baseIconBorder
 
     val cardBgResolved = when {
         isAmoled -> SectionCardBgAmoled
@@ -352,8 +349,7 @@ fun BrowsonTheme(
         animationType = animationType,
         uiGradientId = uiGradientId,
         uiGradientColors = resolvedGradient,
-        customPrimaryColor = customPrimary,
-        customIconBgColor = customIconBg
+        customPrimaryColor = customPrimary
     )
 
     val colorScheme = when {

@@ -312,7 +312,6 @@ class SearchSuggestionTest {
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

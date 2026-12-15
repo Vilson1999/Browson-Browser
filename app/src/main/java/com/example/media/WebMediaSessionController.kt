@@ -35,6 +35,8 @@ class WebMediaSessionController(
     private var lastSubtitle: String = ""
     private var lastPosterBitmap: Bitmap? = null
     private var isPausedState: Boolean = false
+    @Volatile
+    private var isReleased: Boolean = false
 
     init {
         activeControllerRef = WeakReference(this)
@@ -46,6 +48,7 @@ class WebMediaSessionController(
         subtitle: String,
         posterBitmap: Bitmap? = null
     ) {
+        if (isReleased) return
         if (!isPlayingWebVideo) {
             hide()
             return
@@ -63,7 +66,7 @@ class WebMediaSessionController(
     }
 
     fun setPausedDisplay() {
-        if (!isCurrentlyShowing) return
+        if (isReleased || !isCurrentlyShowing) return
         isPausedState = true
         updateSessionMetadataAndState(
             lastTitle.ifBlank { "Web Video" },
@@ -80,14 +83,13 @@ class WebMediaSessionController(
 
     fun hide() {
         MediaPlaybackForegroundService.stop(appContext, clearNotificationState = true)
-        if (isCurrentlyShowing) {
-            runCatching { NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID) }
-        }
+        runCatching { NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID) }
         isCurrentlyShowing = false
         mediaSession?.isActive = false
     }
 
     fun release() {
+        isReleased = true
         hide()
         runCatching { mediaSession?.release() }
         mediaSession = null

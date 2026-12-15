@@ -61,7 +61,10 @@ data class BackupPayload(
     val clearUnnecessaryCacheOnExit: Boolean = true,
     val maxConcurrentDownloads: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     val multiThreadEnabled: Boolean = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
-    val multiThreadCount: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT
+    val multiThreadCount: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
+    val homeRecentFolders: List<HomeIconFolder> = emptyList(),
+    val homeBookmarkOrder: List<String> = emptyList(),
+    val homeRecentOrder: List<String> = emptyList()
 )
 
 data class BackupRestoreSummary(
@@ -95,6 +98,9 @@ object BackupRestoreManager {
 
         root.put("speedDialFolders", encodeHomeFolders(uiState.speedDialFolders))
         root.put("homeBookmarkFolders", encodeHomeFolders(uiState.homeBookmarkFolders))
+        root.put("homeRecentFolders", encodeHomeFolders(uiState.homeRecentFolders))
+        root.put("homeBookmarkOrder", JSONArray(uiState.homeBookmarkOrder))
+        root.put("homeRecentOrder", JSONArray(uiState.homeRecentOrder))
 
         root.put("bookmarkFolders", JSONArray().apply {
             uiState.bookmarkFolders.forEach { f ->
@@ -244,6 +250,9 @@ object BackupRestoreManager {
 
         val speedDialFolders = decodeHomeFolders(root.optJSONArray("speedDialFolders"), HomeFolderSection.SPEED_DIAL)
         val homeBookmarkFolders = decodeHomeFolders(root.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK)
+        val homeRecentFolders = decodeHomeFolders(root.optJSONArray("homeRecentFolders"), HomeFolderSection.RECENT)
+        val homeBookmarkOrder = decodeStringList(root.optJSONArray("homeBookmarkOrder"))
+        val homeRecentOrder = decodeStringList(root.optJSONArray("homeRecentOrder"))
 
         val bookmarkFolders = mutableListOf<BookmarkFolder>()
         val bfArr = root.optJSONArray("bookmarkFolders") ?: JSONArray()
@@ -412,7 +421,10 @@ object BackupRestoreManager {
                     "multiThreadCount",
                     com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT
                 )
-            )
+            ),
+            homeRecentFolders = homeRecentFolders,
+            homeBookmarkOrder = homeBookmarkOrder,
+            homeRecentOrder = homeRecentOrder
         )
     }
 
@@ -446,5 +458,15 @@ object BackupRestoreManager {
                 }
             }
         }
+    }
+
+    private fun decodeStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val value = arr.optString(i).trim()
+                if (value.isNotEmpty()) add(value)
+            }
+        }.distinct()
     }
 }

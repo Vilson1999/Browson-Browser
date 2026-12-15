@@ -2,16 +2,16 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,6 +71,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
@@ -85,12 +87,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import com.example.R
 import com.example.model.BookmarkItem
+import com.example.model.HistoryItem
+import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.ui.theme.LocalAppTheme
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal val HomeContextMenuModifier: Modifier
+    get() = Modifier.widthIn(min = 144.dp, max = 188.dp)
+
+internal val HomeContextMenuItemPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
 
 data class HomeTileVisualData(
     val id: String,
@@ -119,6 +132,18 @@ fun BookmarkItem.toTileVisual(): HomeTileVisualData = HomeTileVisualData(
     useAccentTileBackground = false
 )
 
+fun HistoryItem.toTileVisual(isDark: Boolean): HomeTileVisualData {
+    val host = extractDomain(url)
+    return HomeTileVisualData(
+        id = url,
+        title = title.ifBlank { host },
+        faviconUrl = faviconForUrl(url, sizePx = 64),
+        initial = title.ifBlank { host }.take(1),
+        colorHex = if (isDark) 0xFF0F766EL else 0xFF14B8A6L,
+        useAccentTileBackground = false
+    )
+}
+
 @Stable
 class HomeGridDragState {
     var containerRootOrigin by mutableStateOf(Offset.Zero)
@@ -128,25 +153,42 @@ class HomeGridDragState {
         private set
     var draggedVisual by mutableStateOf<HomeTileVisualData?>(null)
         private set
+    var draggedFolderVisuals by mutableStateOf<List<HomeTileVisualData>>(emptyList())
+        private set
+    var draggedStartRect by mutableStateOf<Rect?>(null)
+        private set
     var pointerRootPos by mutableStateOf(Offset.Zero)
         private set
     var hoveredTargetId by mutableStateOf<String?>(null)
+        private set
+    internal var hoverZone by mutableStateOf<DragHoverZone?>(null)
         private set
 
     val isDragging: Boolean
         get() = draggedItemId != null
 
-    fun startDrag(itemId: String, visual: HomeTileVisualData, rootPos: Offset) {
+    fun startDrag(
+        itemId: String,
+        visual: HomeTileVisualData,
+        rootPos: Offset,
+        folderVisuals: List<HomeTileVisualData> = emptyList()
+    ) {
         draggedItemId = itemId
         draggedVisual = visual
+        draggedFolderVisuals = folderVisuals
+        draggedStartRect = tileBoundsMap[itemId]
         pointerRootPos = rootPos
         hoveredTargetId = null
+        hoverZone = null
     }
 
     fun updateDrag(rootPos: Offset, expandMarginPx: Float) {
         pointerRootPos = rootPos
         val sourceId = draggedItemId ?: return
+        val startRect = draggedStartRect ?: tileBoundsMap[sourceId]
+
         var bestTargetId: String? = null
+        var bestRect: Rect? = null
         var bestDistSq = Float.MAX_VALUE
         for ((targetId, rect) in tileBoundsMap) {
             if (targetId == sourceId) continue
@@ -164,16 +206,71 @@ class HomeGridDragState {
                 if (distSq < bestDistSq) {
                     bestDistSq = distSq
                     bestTargetId = targetId
+                    bestRect = rect
                 }
             }
         }
-        hoveredTargetId = bestTargetId
+
+        if (bestTargetId != null && bestRect != null && bestRect.width > 0f) {
+            val relativePos = ((rootPos.x - bestRect.left) / bestRect.width).coerceIn(0f, 1f)
+            val sameRow = startRect != null && abs(bestRect.center.y - startRect.center.y) < (bestRect.height * 0.65f)
+            val isHoveredOnLeft = sameRow && bestRect.center.x < startRect!!.center.x
+            val isHoveredOnRight = sameRow && bestRect.center.x > startRect!!.center.x
+            val nextZone = resolveDirectionalDragHoverZone(
+                relativePos = relativePos,
+                isHoveredOnLeft = isHoveredOnLeft,
+                isHoveredOnRight = isHoveredOnRight,
+                allowCenterGrouping = true
+            )
+            if (nextZone != null) {
+                hoveredTargetId = bestTargetId
+                hoverZone = nextZone
+            } else {
+                hoveredTargetId = null
+                hoverZone = null
+            }
+            return
+        }
+
+        val rowCandidates = tileBoundsMap.entries.filter { (targetId, rect) ->
+            targetId != sourceId &&
+                rootPos.y >= rect.top - expandMarginPx &&
+                rootPos.y <= rect.bottom + expandMarginPx
+        }
+        val firstOnRow = rowCandidates.minByOrNull { it.value.left }
+        val lastOnRow = rowCandidates.maxByOrNull { it.value.right }
+        val firstSameRow = firstOnRow != null && startRect != null &&
+            abs(firstOnRow.value.center.y - startRect.center.y) < (firstOnRow.value.height * 0.65f)
+        val lastSameRow = lastOnRow != null && startRect != null &&
+            abs(lastOnRow.value.center.y - startRect.center.y) < (lastOnRow.value.height * 0.65f)
+
+        when {
+            firstOnRow != null &&
+                rootPos.x < firstOnRow.value.left &&
+                (!firstSameRow || firstOnRow.value.center.x < startRect!!.center.x) -> {
+                hoveredTargetId = firstOnRow.key
+                hoverZone = DragHoverZone.LEFT_20
+            }
+            lastOnRow != null &&
+                rootPos.x > lastOnRow.value.right &&
+                (!lastSameRow || lastOnRow.value.center.x > startRect!!.center.x) -> {
+                hoveredTargetId = lastOnRow.key
+                hoverZone = DragHoverZone.RIGHT_20
+            }
+            else -> {
+                hoveredTargetId = null
+                hoverZone = null
+            }
+        }
     }
 
     fun endDrag() {
         draggedItemId = null
         draggedVisual = null
+        draggedFolderVisuals = emptyList()
+        draggedStartRect = null
         hoveredTargetId = null
+        hoverZone = null
     }
 }
 
@@ -194,23 +291,30 @@ fun Modifier.registerHomeDropTarget(
     }
 }
 
-fun Modifier.homeIconGrabDropGesture(
+internal fun Modifier.homeIconGrabDropGesture(
     itemId: String,
     visual: HomeTileVisualData,
     dragState: HomeGridDragState,
+    folderVisuals: List<HomeTileVisualData> = emptyList(),
     onTap: () -> Unit,
     onStationaryLongPress: () -> Unit,
-    onDropOnTarget: (sourceId: String, targetId: String) -> Unit,
+    onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit,
     onDragActiveChange: (Boolean) -> Unit
 ): Modifier = composed {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnLongPress by rememberUpdatedState(onStationaryLongPress)
-    val currentOnDrop by rememberUpdatedState(onDropOnTarget)
+    val currentOnDrop by rememberUpdatedState(onDrop)
     val currentOnDragActive by rememberUpdatedState(onDragActiveChange)
     val currentVisual by rememberUpdatedState(visual)
+    val currentFolderVisuals by rememberUpdatedState(folderVisuals)
+    var gestureRootOrigin by remember(itemId) { mutableStateOf(Offset.Zero) }
 
     this
+        .onGloballyPositioned { coords ->
+            gestureRootOrigin = coords.positionInRoot()
+        }
         .semantics(mergeDescendants = true) {
             onClick {
                 currentOnTap()
@@ -222,16 +326,19 @@ fun Modifier.homeIconGrabDropGesture(
             }
         }
         .pointerInput(itemId, dragState) {
-            val dragTriggerDistancePx = with(density) { 14.dp.toPx() }
+            val dragMoveThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 8.dp.toPx() })
             val expandMarginPx = with(density) { 6.dp.toPx() }
+            val armDelayMs = 1000L
+            val menuHoldDelayMs = 2000L
+
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val touchSlop = viewConfiguration.touchSlop
-                val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                 var exitedEarly = false
                 var tapped = false
 
-                this@awaitEachGesture.withTimeoutOrNull(longPressTimeout) {
+                // Phase 1: 0ms .. 1000ms (tap vs scroll vs hold still to arm drag)
+                this@awaitEachGesture.withTimeoutOrNull(armDelayMs) {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id }
@@ -262,33 +369,72 @@ fun Modifier.homeIconGrabDropGesture(
                     return@awaitEachGesture
                 }
 
-                val startOrigin = dragState.tileBoundsMap[itemId]?.topLeft ?: Offset.Zero
-                dragState.startDrag(itemId, currentVisual, startOrigin + down.position)
+                // Phase 2: 1000ms reached without scrolling -> arm drag; move between 1s-2s enters drag-and-drop, hold still to 2s opens menu.
+                val startOrigin = gestureRootOrigin
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                dragState.startDrag(
+                    itemId = itemId,
+                    visual = currentVisual,
+                    rootPos = startOrigin + down.position,
+                    folderVisuals = currentFolderVisuals
+                )
                 currentOnDragActive(true)
-                var maxDisplacement = 0f
+
+                var hasMovedToDrag = false
+                val menuDeadlineUptimeMs = down.uptimeMillis + menuHoldDelayMs
+                var lastEventUptimeMs = down.uptimeMillis + armDelayMs
 
                 try {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || change.changedToUpIgnoreConsumed()) {
-                            change?.consume()
-                            val dropTarget = dragState.hoveredTargetId
-                            if (dropTarget != null && maxDisplacement >= dragTriggerDistancePx) {
-                                currentOnDrop(itemId, dropTarget)
-                            } else if (maxDisplacement < dragTriggerDistancePx) {
-                                currentOnLongPress()
+                        if (!hasMovedToDrag) {
+                            val remainingToMenuMs = (menuDeadlineUptimeMs - lastEventUptimeMs).coerceAtLeast(1L)
+                            val timedEvent = this@awaitEachGesture.withTimeoutOrNull(remainingToMenuMs) {
+                                awaitPointerEvent(PointerEventPass.Main)
                             }
-                            break
+                            if (timedEvent == null) {
+                                // Held stationary for 2s -> end armed drag and open context menu
+                                dragState.endDrag()
+                                currentOnDragActive(false)
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnLongPress()
+                                break
+                            }
+                            val change = timedEvent.changes.firstOrNull { it.id == down.id }
+                            if (change == null || change.changedToUpIgnoreConsumed()) {
+                                change?.consume()
+                                // Released between 1s and 2s without moving -> cancel cleanly
+                                break
+                            }
+                            lastEventUptimeMs = maxOf(lastEventUptimeMs, change.uptimeMillis)
+                            val dist = (change.position - down.position).getDistance()
+                            change.consume()
+                            if (dist >= dragMoveThresholdPx) {
+                                hasMovedToDrag = true
+                                val currentOrigin = if (gestureRootOrigin != Offset.Zero) gestureRootOrigin else startOrigin
+                                dragState.updateDrag(
+                                    rootPos = currentOrigin + change.position,
+                                    expandMarginPx = expandMarginPx
+                                )
+                            }
+                        } else {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || change.changedToUpIgnoreConsumed()) {
+                                change?.consume()
+                                val dropTarget = dragState.hoveredTargetId
+                                val dropZone = dragState.hoverZone
+                                if (dropTarget != null && dropTarget != itemId && dropZone != null) {
+                                    currentOnDrop(itemId, dropTarget, dropZone)
+                                }
+                                break
+                            }
+                            val currentOrigin = if (gestureRootOrigin != Offset.Zero) gestureRootOrigin else startOrigin
+                            change.consume()
+                            dragState.updateDrag(
+                                rootPos = currentOrigin + change.position,
+                                expandMarginPx = expandMarginPx
+                            )
                         }
-                        val currentOrigin = dragState.tileBoundsMap[itemId]?.topLeft ?: startOrigin
-                        val rootPos = currentOrigin + change.position
-                        val dist = (change.position - down.position).getDistance()
-                        if (dist > maxDisplacement) {
-                            maxDisplacement = dist
-                        }
-                        change.consume()
-                        dragState.updateDrag(rootPos = rootPos, expandMarginPx = expandMarginPx)
                     }
                 } finally {
                     dragState.endDrag()
@@ -301,13 +447,14 @@ fun Modifier.homeIconGrabDropGesture(
 @Composable
 fun BoxScope.FloatingHomeDragOverlay(dragState: HomeGridDragState) {
     val visual = dragState.draggedVisual ?: return
+    val folderVisuals = dragState.draggedFolderVisuals
     val appTheme = LocalAppTheme.current
     val density = LocalDensity.current
     val tileSizePx = with(density) { 50.dp.toPx() }
     val localOffset = dragState.pointerRootPos - dragState.containerRootOrigin
     val itemColor = Color(visual.colorHex)
     val tileShape = RoundedCornerShape(14.dp)
-    val tileBg = if (visual.useAccentTileBackground && appTheme.isMaterialDesignUi) {
+    val tileBg = if (folderVisuals.isEmpty() && visual.useAccentTileBackground && appTheme.isMaterialDesignUi) {
         itemColor.copy(alpha = if (appTheme.isDark) 0.24f else 0.14f)
     } else {
         appTheme.surfaceVariant
@@ -333,73 +480,9 @@ fun BoxScope.FloatingHomeDragOverlay(dragState: HomeGridDragState) {
             .zIndex(20f)
             .testTag("home_drag_floating_tile")
     ) {
-        Box(
-            modifier = Modifier.padding(8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            FaviconImage(
-                url = visual.faviconUrl,
-                contentDescription = null,
-                fallbackText = visual.initial,
-                fallbackColor = itemColor,
-                iconSize = 28.dp
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun HomeFolderTile(
-    folder: HomeIconFolder,
-    items: List<HomeTileVisualData>,
-    isDropTarget: Boolean,
-    dragState: HomeGridDragState,
-    onOpenFolder: () -> Unit,
-    onUngroupFolder: () -> Unit,
-    tileTagPrefix: String,
-    modifier: Modifier = Modifier
-) {
-    var showFolderMenu by remember { mutableStateOf(false) }
-    val appTheme = LocalAppTheme.current
-    val tileBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
-    val tileShape = RoundedCornerShape(14.dp)
-    val tileBg = if (isDropTarget) {
-        appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
-    } else {
-        appTheme.surfaceVariant
-    }
-    val tileBorderColor = if (isDropTarget) appTheme.primary else appTheme.cardBorder
-    val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
-
-    Column(
-        modifier = modifier.padding(horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(50.dp)
-                    .registerHomeDropTarget(folder.id, dragState)
-                    .graphicsLayer {
-                        val s = (if (isDropTarget) 1.08f else 1f) * tileBounce.scale
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(tileShape)
-                    .background(tileBg)
-                    .border(tileBorderWidth, tileBorderColor, tileShape)
-                    .combinedClickable(
-                        interactionSource = tileBounce.interactionSource,
-                        indication = LocalIndication.current,
-                        onClick = tileBounce.wrap(onOpenFolder),
-                        onLongClick = { showFolderMenu = true }
-                    )
-                    .padding(5.dp)
-                    .testTag("${tileTagPrefix}_folder_${folder.id}"),
-                contentAlignment = Alignment.Center
-            ) {
-                val preview = items.take(4)
+        if (folderVisuals.isNotEmpty()) {
+            Box(modifier = Modifier.padding(5.dp), contentAlignment = Alignment.Center) {
+                val preview = folderVisuals.take(4)
                 Column(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -407,26 +490,23 @@ fun HomeFolderTile(
                     for (rowIdx in 0..1) {
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             for (colIdx in 0..1) {
-                                val visual = preview.getOrNull(rowIdx * 2 + colIdx)
+                                val cell = preview.getOrNull(rowIdx * 2 + colIdx)
                                 Box(
                                     modifier = Modifier
                                         .size(18.dp)
                                         .clip(RoundedCornerShape(5.dp))
                                         .background(
-                                            if (visual != null) {
-                                                appTheme.cardBg.copy(alpha = 0.85f)
-                                            } else {
-                                                Color.Transparent
-                                            }
+                                            if (cell != null) appTheme.cardBg.copy(alpha = 0.85f)
+                                            else Color.Transparent
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (visual != null) {
+                                    if (cell != null) {
                                         FaviconImage(
-                                            url = visual.faviconUrl,
+                                            url = cell.faviconUrl,
                                             contentDescription = null,
-                                            fallbackText = visual.initial,
-                                            fallbackColor = Color(visual.colorHex),
+                                            fallbackText = cell.initial,
+                                            fallbackColor = Color(cell.colorHex),
                                             iconSize = 14.dp,
                                             fallbackCornerRadius = 4.dp
                                         )
@@ -437,58 +517,255 @@ fun HomeFolderTile(
                     }
                 }
             }
-
-            DropdownMenu(
-                expanded = showFolderMenu,
-                onDismissRequest = { showFolderMenu = false },
-                modifier = Modifier.testTag("home_folder_context_menu")
+        } else {
+            Box(
+                modifier = Modifier.padding(8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                BouncyDropdownMenuItem(
-                    text = { Text("Open folder", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.FolderOpen,
-                            contentDescription = "Open folder",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    onClick = {
-                        showFolderMenu = false
-                        onOpenFolder()
-                    },
-                    modifier = Modifier.testTag("folder_menu_open")
-                )
-                BouncyDropdownMenuItem(
-                    text = { Text("Ungroup folder", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "Ungroup folder",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    onClick = {
-                        showFolderMenu = false
-                        onUngroupFolder()
-                    },
-                    modifier = Modifier.testTag("folder_menu_ungroup")
+                FaviconImage(
+                    url = visual.faviconUrl,
+                    contentDescription = null,
+                    fallbackText = visual.initial,
+                    fallbackColor = itemColor,
+                    iconSize = 28.dp
                 )
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(5.dp))
+@Composable
+internal fun HomeGridSlotDropWrapper(
+    targetId: String,
+    dragState: HomeGridDragState,
+    modifier: Modifier = Modifier,
+    content: @Composable (
+        isBeingDragged: Boolean,
+        isGroupDropTarget: Boolean
+    ) -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val density = LocalDensity.current
+    val shiftDistancePx = with(density) { 14.dp.toPx() }
+    val isBeingDragged = dragState.draggedItemId == targetId
+    val isHoverTarget = !isBeingDragged && dragState.hoveredTargetId == targetId
+    val zone = if (isHoverTarget) dragState.hoverZone else null
+    val isGroupDropTarget = zone == DragHoverZone.CENTER_60
+    val dropEdgeSide = when (zone) {
+        DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
+        DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
+        else -> null
+    }
+    val targetShiftX = when (zone) {
+        DragHoverZone.LEFT_20 -> shiftDistancePx
+        DragHoverZone.RIGHT_20 -> -shiftDistancePx
+        else -> 0f
+    }
+    val animatedShiftX by animateFloatAsState(
+        targetValue = if (isBeingDragged) 0f else targetShiftX,
+        animationSpec = if (appTheme.isAnimationEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = 480f)
+        } else {
+            snap()
+        },
+        label = "home_grid_slot_shift"
+    )
 
-        Text(
-            text = folder.name,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = appTheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+    Box(
+        modifier = modifier
+            .padding(horizontal = 2.dp)
+            .registerHomeDropTarget(targetId, dragState)
+    ) {
+        if (dropEdgeSide != null) {
+            Box(
+                modifier = Modifier
+                    .align(if (dropEdgeSide == DragHoverZone.LEFT_20) Alignment.TopStart else Alignment.TopEnd)
+                    .padding(top = 6.dp)
+                    .width(4.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(appTheme.primary)
+                    .zIndex(2f)
+                    .testTag("home_drop_edge_${targetId}_${dropEdgeSide.name}")
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = if (isBeingDragged) 0f else animatedShiftX
+                }
+                .alpha(if (isBeingDragged) 0.25f else 1f)
+        ) {
+            content(isBeingDragged, isGroupDropTarget)
+        }
+    }
+}
+
+@Composable
+internal fun HomeFolderTile(
+    folder: HomeIconFolder,
+    items: List<HomeTileVisualData>,
+    dragState: HomeGridDragState,
+    onOpenFolder: () -> Unit,
+    onUngroupFolder: () -> Unit,
+    onDropAction: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
+    onDragActiveChange: (Boolean) -> Unit = {},
+    tileTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var showFolderMenu by remember { mutableStateOf(false) }
+    val appTheme = LocalAppTheme.current
+    val tileBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
+    val tileShape = RoundedCornerShape(14.dp)
+    val folderVisual = remember(folder.id, folder.name, items) {
+        items.firstOrNull()?.copy(id = folder.id, title = folder.name)
+            ?: HomeTileVisualData(
+                id = folder.id,
+                title = folder.name,
+                faviconUrl = "",
+                initial = folder.name.take(1).uppercase(),
+                colorHex = 0xFF6366F1L
+            )
+    }
+
+    HomeGridSlotDropWrapper(
+        targetId = folder.id,
+        dragState = dragState,
+        modifier = modifier
+    ) { _, isDropTarget ->
+        val tileBg = if (isDropTarget) {
+            appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
+        } else {
+            appTheme.surfaceVariant
+        }
+        val tileBorderColor = if (isDropTarget) appTheme.primary else appTheme.cardBorder
+        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .graphicsLayer {
+                            val s = (if (isDropTarget) 1.08f else 1f) * tileBounce.scale
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(tileShape)
+                        .background(tileBg)
+                        .border(tileBorderWidth, tileBorderColor, tileShape)
+                        .homeIconGrabDropGesture(
+                            itemId = folder.id,
+                            visual = folderVisual,
+                            dragState = dragState,
+                            folderVisuals = items,
+                            onTap = tileBounce.wrap(onOpenFolder),
+                            onStationaryLongPress = { showFolderMenu = true },
+                            onDrop = onDropAction,
+                            onDragActiveChange = onDragActiveChange
+                        )
+                        .padding(5.dp)
+                        .testTag("${tileTagPrefix}_folder_${folder.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val preview = items.take(4)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        for (rowIdx in 0..1) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (colIdx in 0..1) {
+                                    val visual = preview.getOrNull(rowIdx * 2 + colIdx)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(
+                                                if (visual != null) {
+                                                    appTheme.cardBg.copy(alpha = 0.85f)
+                                                } else {
+                                                    Color.Transparent
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (visual != null) {
+                                            FaviconImage(
+                                                url = visual.faviconUrl,
+                                                contentDescription = null,
+                                                fallbackText = visual.initial,
+                                                fallbackColor = Color(visual.colorHex),
+                                                iconSize = 14.dp,
+                                                fallbackCornerRadius = 4.dp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = showFolderMenu,
+                    onDismissRequest = { showFolderMenu = false },
+                    modifier = HomeContextMenuModifier.testTag("home_folder_context_menu")
+                ) {
+                    BouncyDropdownMenuItem(
+                        text = { Text("Open folder", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.FolderOpen,
+                                contentDescription = "Open folder",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        contentPadding = HomeContextMenuItemPadding,
+                        onClick = {
+                            showFolderMenu = false
+                            onOpenFolder()
+                        },
+                        modifier = Modifier.testTag("folder_menu_open")
+                    )
+                    BouncyDropdownMenuItem(
+                        text = { Text("Ungroup folder", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Ungroup folder",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        contentPadding = HomeContextMenuItemPadding,
+                        onClick = {
+                            showFolderMenu = false
+                            onUngroupFolder()
+                        },
+                        modifier = Modifier.testTag("folder_menu_ungroup")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            Text(
+                text = folder.name,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -500,11 +777,13 @@ fun HomeFolderPopupDialog(
     onDismiss: () -> Unit,
     onRenameFolder: (String) -> Unit,
     onItemClick: (HomeTileVisualData) -> Unit,
-    onEditItem: (HomeTileVisualData) -> Unit,
+    onEditItem: ((HomeTileVisualData) -> Unit)? = null,
     onDeleteItem: (HomeTileVisualData) -> Unit,
     onRemoveFromFolder: (HomeTileVisualData) -> Unit,
     onSecondaryAction: ((HomeTileVisualData) -> Unit)? = null,
-    secondaryActionLabel: String? = null
+    secondaryActionLabel: String? = null,
+    onTertiaryAction: ((HomeTileVisualData) -> Unit)? = null,
+    tertiaryActionLabel: String? = null
 ) {
     val appTheme = LocalAppTheme.current
     var isRenaming by remember(folder.id) { mutableStateOf(false) }
@@ -524,11 +803,10 @@ fun HomeFolderPopupDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 360.dp)
+                .fillMaxWidth(0.84f)
+                .widthIn(min = 248.dp, max = 304.dp)
                 .testTag("home_folder_popup"),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(22.dp),
             color = appTheme.surface,
             border = BorderStroke(1.dp, appTheme.cardBorder),
             tonalElevation = 0.dp,
@@ -537,7 +815,7 @@ fun HomeFolderPopupDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -587,7 +865,7 @@ fun HomeFolderPopupDialog(
                     } else {
                         Text(
                             text = folder.name,
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = appTheme.onSurface,
                             maxLines = 1,
@@ -635,7 +913,7 @@ fun HomeFolderPopupDialog(
                 }
 
                 HorizontalDivider(color = appTheme.cardBorder)
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 val columns = 4
                 Column(
@@ -644,7 +922,7 @@ fun HomeFolderPopupDialog(
                         .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState())
                         .testTag("home_folder_grid"),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items.chunked(columns).forEachIndexed { rowIdx, rowItems ->
                         Row(
@@ -670,7 +948,7 @@ fun HomeFolderPopupDialog(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(horizontal = 4.dp),
+                                        .padding(horizontal = 3.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
@@ -704,25 +982,26 @@ fun HomeFolderPopupDialog(
                                         DropdownMenu(
                                             expanded = activeItemMenuId == item.id,
                                             onDismissRequest = { activeItemMenuId = null },
-                                            modifier = Modifier.testTag("folder_item_context_menu")
+                                            modifier = HomeContextMenuModifier.testTag("folder_item_context_menu")
                                         ) {
                                             if (onSecondaryAction != null && !secondaryActionLabel.isNullOrBlank()) {
                                                 BouncyDropdownMenuItem(
                                                     text = {
                                                         Text(
                                                             text = secondaryActionLabel,
-                                                            fontSize = 14.sp,
+                                                            fontSize = 13.sp,
                                                             fontWeight = FontWeight.Medium
                                                         )
                                                     },
                                                     leadingIcon = {
                                                         Icon(
-                                                            if (folder.section == com.example.model.HomeFolderSection.SPEED_DIAL) Icons.Filled.BookmarkAdd else Icons.Filled.Speed,
+                                                            if (folder.section == HomeFolderSection.SPEED_DIAL) Icons.Filled.BookmarkAdd else Icons.Filled.Speed,
                                                             contentDescription = secondaryActionLabel,
                                                             tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
+                                                            modifier = Modifier.size(16.dp)
                                                         )
                                                     },
+                                                    contentPadding = HomeContextMenuItemPadding,
                                                     onClick = {
                                                         activeItemMenuId = null
                                                         onSecondaryAction(item)
@@ -730,11 +1009,36 @@ fun HomeFolderPopupDialog(
                                                     modifier = Modifier.testTag("folder_menu_secondary_action")
                                                 )
                                             }
+                                            if (onTertiaryAction != null && !tertiaryActionLabel.isNullOrBlank()) {
+                                                BouncyDropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = tertiaryActionLabel,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Filled.BookmarkAdd,
+                                                            contentDescription = tertiaryActionLabel,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    contentPadding = HomeContextMenuItemPadding,
+                                                    onClick = {
+                                                        activeItemMenuId = null
+                                                        onTertiaryAction(item)
+                                                    },
+                                                    modifier = Modifier.testTag("folder_menu_tertiary_action")
+                                                )
+                                            }
                                             BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = "Remove from folder",
-                                                        fontSize = 14.sp,
+                                                        fontSize = 13.sp,
                                                         fontWeight = FontWeight.Medium
                                                     )
                                                 },
@@ -743,42 +1047,46 @@ fun HomeFolderPopupDialog(
                                                         Icons.AutoMirrored.Filled.DriveFileMove,
                                                         contentDescription = "Remove from folder",
                                                         tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 },
+                                                contentPadding = HomeContextMenuItemPadding,
                                                 onClick = {
                                                     activeItemMenuId = null
                                                     onRemoveFromFolder(item)
                                                 },
                                                 modifier = Modifier.testTag("folder_menu_remove_out")
                                             )
-                                            BouncyDropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = stringResource(R.string.action_edit),
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        Icons.Filled.Edit,
-                                                        contentDescription = "Edit",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                },
-                                                onClick = {
-                                                    activeItemMenuId = null
-                                                    onEditItem(item)
-                                                },
-                                                modifier = Modifier.testTag("folder_menu_edit")
-                                            )
+                                            if (onEditItem != null) {
+                                                BouncyDropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = stringResource(R.string.action_edit),
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Filled.Edit,
+                                                            contentDescription = "Edit",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    contentPadding = HomeContextMenuItemPadding,
+                                                    onClick = {
+                                                        activeItemMenuId = null
+                                                        onEditItem(item)
+                                                    },
+                                                    modifier = Modifier.testTag("folder_menu_edit")
+                                                )
+                                            }
                                             BouncyDropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         text = stringResource(R.string.action_delete),
-                                                        fontSize = 14.sp,
+                                                        fontSize = 13.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         color = MaterialTheme.colorScheme.error
                                                     )
@@ -788,9 +1096,10 @@ fun HomeFolderPopupDialog(
                                                         Icons.Filled.Delete,
                                                         contentDescription = "Delete",
                                                         tint = MaterialTheme.colorScheme.error,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 },
+                                                contentPadding = HomeContextMenuItemPadding,
                                                 onClick = {
                                                     activeItemMenuId = null
                                                     onDeleteItem(item)

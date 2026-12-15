@@ -11,9 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.ElementZapper
 import com.example.data.BackupRestoreManager
@@ -435,34 +436,54 @@ class FeaturePackAndHomeActionsTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Speed Dial long-press -> Add to Bookmark
-        composeRule.onNodeWithTag("speed_dial_docs").performTouchInput { longClick() }
+        // 1. Speed Dial long-press (2s hold) -> Add to Bookmark
+        composeRule.onNodeWithTag("speed_dial_docs").performTouchInput {
+            down(center)
+            advanceEventTime(2100L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_action_speed_dial_add_bookmark").performClick()
         assertEquals(dial.id, speedDialBookmarked?.id)
 
-        // 2. Switch to Bookmark tab -> long-press -> Add to Speed Dial
+        // 2. Switch to Bookmark tab -> long-press (2s hold) -> Add to Speed Dial
         composeRule.onNodeWithTag("pill_menu_bookmark").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bookmark_wiki").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("bookmark_wiki").performTouchInput {
+            down(center)
+            advanceEventTime(2100L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_action_bookmark_add_speed_dial").performClick()
         assertEquals(bookmark.id, bookmarkAddedToSpeedDial?.id)
 
-        // 3. Switch to Recent tab -> long-press -> Add to Speed Dial, Add to Bookmark, Delete
+        // 3. Switch to Recent tab -> long-press (2s hold) -> Add to Speed Dial, Add to Bookmark, Delete
         composeRule.onNodeWithTag("pill_menu_recent").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput {
+            down(center)
+            advanceEventTime(2100L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_action_recent_add_speed_dial").performClick()
         assertEquals("https://portal.example.net", recentAddedToSpeedDial?.url)
 
-        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput {
+            down(center)
+            advanceEventTime(2100L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_action_recent_add_bookmark").performClick()
         assertEquals("https://portal.example.net", recentAddedToBookmark?.url)
 
-        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("recent_icon_portal.example.net").performTouchInput {
+            down(center)
+            advanceEventTime(2100L)
+            up()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_action_recent_delete").performClick()
         assertEquals("https://portal.example.net", recentDeleted?.url)

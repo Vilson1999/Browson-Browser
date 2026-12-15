@@ -246,10 +246,8 @@ class HomeFoldersAndPillTest {
             SpeedDialItem("sd-b", "Beta", "https://beta.example")
         )
         var mergedPair: Pair<String, String>? = null
-        var longPressTimeoutMs = 500L
 
         composeRule.setContent {
-            longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 Box(modifier = Modifier.width(360.dp).height(640.dp)) {
                     HomeScreen(
@@ -292,7 +290,7 @@ class HomeFoldersAndPillTest {
 
         alphaNode.performTouchInput {
             down(center)
-            advanceEventTime(longPressTimeoutMs + 100L)
+            advanceEventTime(1150L)
             moveBy(Offset(deltaX / 2f, deltaY / 2f))
             advanceEventTime(32L)
             moveBy(Offset(deltaX / 2f, deltaY / 2f))

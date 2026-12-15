@@ -148,7 +148,6 @@ class WholeBrowserAuditTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = onToggleDesktopMode,
                     onToggleJavaScript = {},
@@ -220,7 +219,6 @@ class WholeBrowserAuditTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},
@@ -576,7 +574,6 @@ class WholeBrowserAuditTest {
         vm.setAnimationType(AnimationType.LITE)
         vm.setAnimationScale(0.5f)
         vm.setSingleAppColor(0xFF2563EB)
-        vm.setDualAppColor(0xFF1E3A8A, 0xFF3B82F6)
         vm.resetAppColor()
 
         // Home sections, scroll bars & search settings

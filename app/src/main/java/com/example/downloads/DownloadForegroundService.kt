@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
@@ -66,6 +67,12 @@ class DownloadForegroundService : Service() {
         stopSelf(startId)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopForegroundSafely()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         stopForegroundSafely()
         super.onDestroy()
@@ -116,6 +123,9 @@ class DownloadForegroundService : Service() {
             val appCtx = context.applicationContext ?: context
             runCatching {
                 appCtx.stopService(Intent(appCtx, DownloadForegroundService::class.java))
+            }
+            runCatching {
+                NotificationManagerCompat.from(appCtx).cancel(FOREGROUND_NOTIFICATION_ID)
             }
         }
 

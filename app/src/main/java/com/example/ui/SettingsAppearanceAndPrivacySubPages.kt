@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,7 +101,6 @@ import com.example.ui.components.adBlockerSettingsItems
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.dnsSettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
-import com.example.ui.theme.DualColorPresets
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
 import kotlinx.coroutines.CoroutineScope
@@ -119,7 +117,6 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onThemeModeChange: (ThemeMode) -> Unit,
     onToggleAmoledMode: (Boolean) -> Unit,
     onSelectNormalColor: (Long) -> Unit,
-    onSelectDualColor: (Long, Long) -> Unit,
     onResetColor: () -> Unit,
     onToggleSiteThemeColorBar: (Boolean) -> Unit,
     onToggleForceDarkWeb: (Boolean) -> Unit,
@@ -199,7 +196,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 NormalColorPresets.forEach { preset ->
-                    val selected = !uiState.isDualColorActive && uiState.customPrimaryHex == preset.colorHex
+                    val selected = uiState.customPrimaryHex == preset.colorHex
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSelectNormalColor(preset.colorHex) }) {
                         Box(
                             modifier = Modifier
@@ -217,38 +214,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                 }
             }
 
-            HorizontalDivider(color = appTheme.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
-            Text("Dual-Tone Colors", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = appTheme.onSurface)
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DualColorPresets.forEach { preset ->
-                    val selected = uiState.isDualColorActive && uiState.customPrimaryHex == preset.darkHex && uiState.customIconBgHex == preset.lightHex
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSelectDualColor(preset.darkHex, preset.lightHex) }) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .border(if (selected) 3.dp else 1.5.dp, if (selected) appTheme.onSurface else appTheme.cardBorder, CircleShape)
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawArc(preset.darkColor, 90f, 180f, true)
-                                drawArc(preset.lightColor, 270f, 180f, true)
-                            }
-                            if (selected) {
-                                Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.size(24.dp).align(Alignment.Center)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(preset.name.split(" ").first(), fontSize = 10.sp, color = appTheme.onSurface, maxLines = 1)
-                    }
-                }
-            }
-
-            if (uiState.customPrimaryHex != null || uiState.isDualColorActive) {
+            if (uiState.customPrimaryHex != null) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.clip(RoundedCornerShape(8.dp)).bouncyClickable(onClick = onResetColor)) {

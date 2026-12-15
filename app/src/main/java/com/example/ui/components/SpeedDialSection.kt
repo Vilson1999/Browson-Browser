@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,6 +55,7 @@ fun SpeedDialSection(
     modifier: Modifier = Modifier,
     folders: List<HomeIconFolder> = emptyList(),
     onMergeToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onReorderItem: (sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit = { _, _, _ -> },
     onOpenFolder: (HomeIconFolder) -> Unit = {},
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {},
@@ -65,6 +65,13 @@ fun SpeedDialSection(
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
+    }
+    val handleDrop: (String, String, DragHoverZone) -> Unit = { sourceId, targetId, zone ->
+        when (zone) {
+            DragHoverZone.LEFT_20 -> onReorderItem(sourceId, targetId, false)
+            DragHoverZone.RIGHT_20 -> onReorderItem(sourceId, targetId, true)
+            DragHoverZone.CENTER_60 -> onMergeToFolder(sourceId, targetId)
+        }
     }
 
     Box(
@@ -89,7 +96,7 @@ fun SpeedDialSection(
                                         onClick = { onItemClick(item) },
                                         onEdit = { onEditClick(item) },
                                         onDelete = { onRemoveClick(item.id) },
-                                        onDropOnTarget = onMergeToFolder,
+                                        onDrop = handleDrop,
                                         onDragActiveChange = onDragActiveChange,
                                         onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
                                         modifier = Modifier.weight(1f)
@@ -99,10 +106,11 @@ fun SpeedDialSection(
                                     HomeFolderTile(
                                         folder = entry.folder,
                                         items = remember(entry.items) { entry.items.map { it.toTileVisual() } },
-                                        isDropTarget = dragState.hoveredTargetId == entry.folder.id,
                                         dragState = dragState,
                                         onOpenFolder = { onOpenFolder(entry.folder) },
                                         onUngroupFolder = { onUngroupFolder(entry.folder.id) },
+                                        onDropAction = handleDrop,
+                                        onDragActiveChange = onDragActiveChange,
                                         tileTagPrefix = "speed_dial",
                                         modifier = Modifier.weight(1f)
                                     )
@@ -120,14 +128,14 @@ fun SpeedDialSection(
 }
 
 @Composable
-fun SquareRoundedSpeedDialItem(
+internal fun SquareRoundedSpeedDialItem(
     item: SpeedDialItem,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
-    onDropOnTarget: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
     onAddToBookmark: (() -> Unit)? = null
 ) {
@@ -135,100 +143,133 @@ fun SquareRoundedSpeedDialItem(
     val appTheme = LocalAppTheme.current
     val itemColor = Color(item.colorHex)
     val tileShape = RoundedCornerShape(14.dp)
-    val isBeingDragged = dragState.draggedItemId == item.id
-    val isDropTarget = dragState.hoveredTargetId == item.id
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
-    val tileBg = when {
-        isDropTarget -> appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
-        appTheme.isMaterialDesignUi -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
-        else -> appTheme.surfaceVariant
-    }
-    val tileBorder = when {
-        isDropTarget -> appTheme.primary
-        appTheme.isMaterialDesignUi -> itemColor.copy(alpha = 0.28f)
-        else -> appTheme.cardBorder
-    }
-    val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
 
-    Column(
+    HomeGridSlotDropWrapper(
+        targetId = item.id,
+        dragState = dragState,
         modifier = modifier
-            .padding(horizontal = 2.dp)
-            .alpha(if (isBeingDragged) 0.25f else 1f),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(50.dp)
-                    .registerHomeDropTarget(item.id, dragState)
-                    .graphicsLayer {
-                        val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(tileShape)
-                    .background(tileBg)
-                    .border(tileBorderWidth, tileBorder, tileShape)
-                    .homeIconGrabDropGesture(
-                        itemId = item.id,
-                        visual = item.toTileVisual(),
-                        dragState = dragState,
-                        onTap = tapBounce.wrap(onClick),
-                        onStationaryLongPress = { showContextMenu = true },
-                        onDropOnTarget = onDropOnTarget,
-                        onDragActiveChange = onDragActiveChange
-                    )
-                    .padding(8.dp)
-                    .testTag("speed_dial_${item.title.lowercase()}"),
-                contentAlignment = Alignment.Center
-            ) {
-                FaviconImage(
-                    url = item.faviconUrl,
-                    contentDescription = "${item.title} Logo",
-                    fallbackText = item.initial,
-                    fallbackColor = itemColor,
-                    iconSize = 28.dp
-                )
-            }
+    ) { _, isDropTarget ->
+        val tileBg = when {
+            isDropTarget -> appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
+            appTheme.isMaterialDesignUi -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
+            else -> appTheme.surfaceVariant
+        }
+        val tileBorder = when {
+            isDropTarget -> appTheme.primary
+            appTheme.isMaterialDesignUi -> itemColor.copy(alpha = 0.28f)
+            else -> appTheme.cardBorder
+        }
+        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
 
-            DropdownMenu(
-                expanded = showContextMenu,
-                onDismissRequest = { showContextMenu = false },
-                modifier = Modifier.testTag("speed_dial_context_menu")
-            ) {
-                if (onAddToBookmark != null) {
-                    BouncyDropdownMenuItem(
-                        text = { Text("Add to Bookmark", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Icons.Filled.BookmarkAdd, contentDescription = "Add to Bookmark", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
-                        onClick = { showContextMenu = false; onAddToBookmark() },
-                        modifier = Modifier.testTag("menu_action_speed_dial_add_bookmark")
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .graphicsLayer {
+                            val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(tileShape)
+                        .background(tileBg)
+                        .border(tileBorderWidth, tileBorder, tileShape)
+                        .homeIconGrabDropGesture(
+                            itemId = item.id,
+                            visual = item.toTileVisual(),
+                            dragState = dragState,
+                            onTap = tapBounce.wrap(onClick),
+                            onStationaryLongPress = { showContextMenu = true },
+                            onDrop = onDrop,
+                            onDragActiveChange = onDragActiveChange
+                        )
+                        .padding(8.dp)
+                        .testTag("speed_dial_${item.title.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FaviconImage(
+                        url = item.faviconUrl,
+                        contentDescription = "${item.title} Logo",
+                        fallbackText = item.initial,
+                        fallbackColor = itemColor,
+                        iconSize = 28.dp
                     )
                 }
-                BouncyDropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_edit), fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
-                    onClick = { showContextMenu = false; onEdit() },
-                    modifier = Modifier.testTag("menu_action_edit")
-                )
-                BouncyDropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_delete), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
-                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                    onClick = { showContextMenu = false; onDelete() },
-                    modifier = Modifier.testTag("menu_action_delete")
-                )
+
+                DropdownMenu(
+                    expanded = showContextMenu,
+                    onDismissRequest = { showContextMenu = false },
+                    modifier = HomeContextMenuModifier.testTag("speed_dial_context_menu")
+                ) {
+                    if (onAddToBookmark != null) {
+                        BouncyDropdownMenuItem(
+                            text = { Text("Add to Bookmark", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.BookmarkAdd,
+                                    contentDescription = "Add to Bookmark",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            contentPadding = HomeContextMenuItemPadding,
+                            onClick = { showContextMenu = false; onAddToBookmark() },
+                            modifier = Modifier.testTag("menu_action_speed_dial_add_bookmark")
+                        )
+                    }
+                    BouncyDropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_edit), fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        contentPadding = HomeContextMenuItemPadding,
+                        onClick = { showContextMenu = false; onEdit() },
+                        modifier = Modifier.testTag("menu_action_edit")
+                    )
+                    BouncyDropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(R.string.action_delete),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "Delete",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        contentPadding = HomeContextMenuItemPadding,
+                        onClick = { showContextMenu = false; onDelete() },
+                        modifier = Modifier.testTag("menu_action_delete")
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            Text(
+                text = item.title,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Text(
-            text = item.title,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = appTheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
     }
 }

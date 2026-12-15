@@ -257,7 +257,6 @@ class SavedLoginAndPersistenceTest {
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

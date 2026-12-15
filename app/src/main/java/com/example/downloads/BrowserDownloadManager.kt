@@ -47,6 +47,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -209,8 +210,30 @@ class BrowserDownloadManager(
 
     @Volatile
     private var foregroundServiceRunning: Boolean = false
+    private val isReleased = AtomicBoolean(false)
+
+    fun shutdownForAppExit() {
+        isReleased.set(true)
+        val handlesSnapshot = synchronized(jobLock) {
+            waitingQueue.clear()
+            activeHandles.values.toList()
+        }
+        handlesSnapshot.forEach { handle ->
+            abortHandleAsync(handle)
+            cancelProgressNotification(handle.id)
+        }
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(800L) {
+                    pauseAll()
+                }
+            }
+        }
+        release()
+    }
 
     fun release() {
+        isReleased.set(true)
         if (activeManagerRef?.get() === this) {
             activeManagerRef = null
         }
@@ -219,16 +242,22 @@ class BrowserDownloadManager(
             waitingQueue.clear()
             activeHandles.values.toList().also { activeHandles.clear() }
         }
-        handlesToCancel.forEach { abortHandleAsync(it) }
-        speedTracker.clear()
-        if (foregroundServiceRunning) {
-            foregroundServiceRunning = false
-            DownloadForegroundService.stop(appContext)
+        handlesToCancel.forEach {
+            abortHandleAsync(it)
+            cancelProgressNotification(it.id)
         }
+        speedTracker.clear()
+        foregroundServiceRunning = false
+        DownloadForegroundService.stop(appContext)
         scope.cancel()
     }
 
     private fun syncForegroundDownloadService(latestItem: DownloadItem? = null) {
+        if (isReleased.get()) {
+            foregroundServiceRunning = false
+            DownloadForegroundService.stop(appContext)
+            return
+        }
         val activeCount = synchronized(jobLock) {
             activeHandles.size + waitingQueue.size
         }
@@ -1875,11 +1904,13 @@ class BrowserDownloadManager(
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(appContext)
-                .notify(progressNotificationId(item.id), notification)
+        if (!isReleased.get()) {
+            runCatching {
+                NotificationManagerCompat.from(appContext)
+                    .notify(progressNotificationId(item.id), notification)
+            }
+            syncForegroundDownloadService(item)
         }
-        syncForegroundDownloadService(item)
     }
 
     @SuppressLint("MissingPermission", "NotificationPermission")

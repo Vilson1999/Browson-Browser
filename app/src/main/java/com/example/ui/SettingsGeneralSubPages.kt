@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,23 +69,31 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -1499,6 +1510,29 @@ private fun ToolCustomizationBox(
     }
 }
 
+internal enum class ToolDragSide {
+    LEFT,
+    RIGHT
+}
+
+internal fun resolveToolDragHoverSide(relativePos: Float): ToolDragSide =
+    if (relativePos.coerceIn(0f, 1f) < 0.5f) ToolDragSide.LEFT else ToolDragSide.RIGHT
+
+internal fun computeToolReorderTargetIndex(
+    fromIndex: Int,
+    targetIndex: Int,
+    side: ToolDragSide,
+    itemCount: Int
+): Int? {
+    if (itemCount <= 1 || fromIndex !in 0 until itemCount || targetIndex !in 0 until itemCount || fromIndex == targetIndex) {
+        return null
+    }
+    val remainingTargetIdx = if (fromIndex < targetIndex) targetIndex - 1 else targetIndex
+    val insertIdx = (if (side == ToolDragSide.RIGHT) remainingTargetIdx + 1 else remainingTargetIdx)
+        .coerceIn(0, itemCount - 1)
+    return insertIdx.takeIf { it != fromIndex }
+}
+
 @Composable
 private fun ReorderableToolGrid(
     toolIds: List<String>,
@@ -1515,105 +1549,288 @@ private fun ReorderableToolGrid(
     enableDragReorder: Boolean = true,
     tagPrefix: String
 ) {
+    val appTheme = LocalAppTheme.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val currentToolIds by rememberUpdatedState(toolIds)
+    val currentOnReorder by rememberUpdatedState(onReorder)
+
+    val tileBoundsMap = remember { mutableMapOf<String, Rect>() }
     var draggedToolId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var cellWidthPx by remember { mutableFloatStateOf(0f) }
-    var cellHeightPx by remember { mutableFloatStateOf(0f) }
+    var hoveredTargetId by remember { mutableStateOf<String?>(null) }
+    var hoverSide by remember { mutableStateOf<ToolDragSide?>(null) }
+
+    val expandMarginPx = with(density) { 6.dp.toPx() }
+    val shiftDistancePx = with(density) { 10.dp.toPx() }
+
+    fun clearDragState() {
+        draggedToolId = null
+        dragOffset = Offset.Zero
+        hoveredTargetId = null
+        hoverSide = null
+    }
+
+    fun updateHoverTarget(sourceId: String, rootPos: Offset) {
+        val ids = currentToolIds
+        val fromIdx = ids.indexOf(sourceId)
+        if (fromIdx == -1) {
+            hoveredTargetId = null
+            hoverSide = null
+            return
+        }
+
+        var bestTargetId: String? = null
+        var bestRect: Rect? = null
+        var bestDistSq = Float.MAX_VALUE
+        for ((targetId, rect) in tileBoundsMap) {
+            if (targetId == sourceId || targetId !in ids) continue
+            val expanded = Rect(
+                left = rect.left - expandMarginPx,
+                top = rect.top - expandMarginPx,
+                right = rect.right + expandMarginPx,
+                bottom = rect.bottom + expandMarginPx
+            )
+            if (expanded.contains(rootPos)) {
+                val dx = rootPos.x - rect.center.x
+                val dy = rootPos.y - rect.center.y
+                val distSq = dx * dx + dy * dy
+                if (distSq < bestDistSq) {
+                    bestDistSq = distSq
+                    bestTargetId = targetId
+                    bestRect = rect
+                }
+            }
+        }
+
+        if (bestTargetId != null && bestRect != null && bestRect.width > 0f) {
+            val relativePos = ((rootPos.x - bestRect.left) / bestRect.width).coerceIn(0f, 1f)
+            val candidateSide = resolveToolDragHoverSide(relativePos)
+            val tgtIdx = ids.indexOf(bestTargetId)
+            val resolvedToIdx = computeToolReorderTargetIndex(
+                fromIndex = fromIdx,
+                targetIndex = tgtIdx,
+                side = candidateSide,
+                itemCount = ids.size
+            )
+            if (resolvedToIdx != null) {
+                hoveredTargetId = bestTargetId
+                hoverSide = candidateSide
+            } else {
+                hoveredTargetId = null
+                hoverSide = null
+            }
+            return
+        }
+
+        val rowCandidates = tileBoundsMap.entries.filter { (targetId, rect) ->
+            targetId != sourceId &&
+                targetId in ids &&
+                rootPos.y >= rect.top - expandMarginPx &&
+                rootPos.y <= rect.bottom + expandMarginPx
+        }
+        val firstOnRow = rowCandidates.minByOrNull { it.value.left }
+        val lastOnRow = rowCandidates.maxByOrNull { it.value.right }
+        when {
+            firstOnRow != null && rootPos.x < firstOnRow.value.left -> {
+                val tgtIdx = ids.indexOf(firstOnRow.key)
+                if (computeToolReorderTargetIndex(fromIdx, tgtIdx, ToolDragSide.LEFT, ids.size) != null) {
+                    hoveredTargetId = firstOnRow.key
+                    hoverSide = ToolDragSide.LEFT
+                } else {
+                    hoveredTargetId = null
+                    hoverSide = null
+                }
+            }
+            lastOnRow != null && rootPos.x > lastOnRow.value.right -> {
+                val tgtIdx = ids.indexOf(lastOnRow.key)
+                if (computeToolReorderTargetIndex(fromIdx, tgtIdx, ToolDragSide.RIGHT, ids.size) != null) {
+                    hoveredTargetId = lastOnRow.key
+                    hoverSide = ToolDragSide.RIGHT
+                } else {
+                    hoveredTargetId = null
+                    hoverSide = null
+                }
+            }
+            else -> {
+                hoveredTargetId = null
+                hoverSide = null
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         toolIds.chunked(3).forEach { rowIds ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val rowHasDragged = draggedToolId != null && draggedToolId in rowIds
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (rowHasDragged) 10f else 1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 rowIds.forEach { toolId ->
                     val tool = BrowserToolCatalog.getTool(toolId)
                     val isBeingDragged = draggedToolId == toolId
+                    val isHoverTarget = !isBeingDragged && hoveredTargetId == toolId
+                    val activeHoverSide = if (isHoverTarget) hoverSide else null
+                    val targetShiftX = when (activeHoverSide) {
+                        ToolDragSide.LEFT -> shiftDistancePx
+                        ToolDragSide.RIGHT -> -shiftDistancePx
+                        null -> 0f
+                    }
+                    val animatedShiftX by animateFloatAsState(
+                        targetValue = if (isBeingDragged) 0f else targetShiftX,
+                        animationSpec = if (appTheme.isAnimationEnabled) {
+                            spring(dampingRatio = 0.78f, stiffness = 480f)
+                        } else {
+                            snap()
+                        },
+                        label = "tool_grid_slot_shift"
+                    )
+                    var slotRootOrigin by remember(toolId) { mutableStateOf(Offset.Zero) }
+
+                    DisposableEffect(toolId) {
+                        onDispose {
+                            tileBoundsMap.remove(toolId)
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .onGloballyPositioned {
-                                if (it.size.width > 0) cellWidthPx = it.size.width.toFloat()
-                                if (it.size.height > 0) cellHeightPx = it.size.height.toFloat()
-                            }
-                            .zIndex(if (isBeingDragged) 10f else 1f)
-                            .graphicsLayer {
-                                translationX = if (isBeingDragged) dragOffset.x else 0f
-                                translationY = if (isBeingDragged) dragOffset.y else 0f
-                                scaleX = if (isBeingDragged) 1.08f else 1f
-                                scaleY = if (isBeingDragged) 1.08f else 1f
-                                shadowElevation = if (isBeingDragged) 12f else 0f
+                            .zIndex(if (isBeingDragged) 20f else 1f)
+                            .onGloballyPositioned { coords ->
+                                slotRootOrigin = coords.positionInRoot()
+                                tileBoundsMap[toolId] = coords.boundsInRoot()
                             }
                             .then(
                                 if (enableDragReorder) {
-                                    Modifier.pointerInput(toolIds) {
+                                    Modifier.pointerInput(toolId, enableDragReorder) {
                                         detectDragGesturesAfterLongPress(
-                                            onDragStart = { draggedToolId = toolId; dragOffset = Offset.Zero },
+                                            onDragStart = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggedToolId = toolId
+                                                dragOffset = Offset.Zero
+                                                hoveredTargetId = null
+                                                hoverSide = null
+                                            },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
                                                 dragOffset += dragAmount
-                                                if (cellWidthPx > 0f && cellHeightPx > 0f) {
-                                                    val cur = toolIds.indexOf(draggedToolId)
-                                                    if (cur != -1) {
-                                                        val curRow = cur / 3
-                                                        val curCol = cur % 3
-                                                        val colDelta = (dragOffset.x / cellWidthPx).roundToInt()
-                                                        val rowDelta = (dragOffset.y / cellHeightPx).roundToInt()
-                                                        if (colDelta != 0 || rowDelta != 0) {
-                                                            val totalRows = (toolIds.size + 2) / 3
-                                                            val targetIdx = ((curRow + rowDelta).coerceIn(0, totalRows - 1) * 3 + (curCol + colDelta).coerceIn(0, 2)).coerceIn(0, toolIds.size - 1)
-                                                            if (targetIdx != cur) {
-                                                                onReorder(cur, targetIdx)
-                                                                dragOffset = Offset(dragOffset.x - ((targetIdx % 3) - curCol) * cellWidthPx, dragOffset.y - ((targetIdx / 3) - curRow) * cellHeightPx)
-                                                            }
-                                                        }
+                                                val currentId = draggedToolId ?: return@detectDragGesturesAfterLongPress
+                                                updateHoverTarget(
+                                                    sourceId = currentId,
+                                                    rootPos = slotRootOrigin + change.position
+                                                )
+                                            },
+                                            onDragEnd = {
+                                                val sourceId = draggedToolId
+                                                val targetId = hoveredTargetId
+                                                val side = hoverSide
+                                                val ids = currentToolIds
+                                                clearDragState()
+                                                if (sourceId != null && targetId != null && side != null) {
+                                                    val fromIdx = ids.indexOf(sourceId)
+                                                    val tgtIdx = ids.indexOf(targetId)
+                                                    val toIdx = computeToolReorderTargetIndex(
+                                                        fromIndex = fromIdx,
+                                                        targetIndex = tgtIdx,
+                                                        side = side,
+                                                        itemCount = ids.size
+                                                    )
+                                                    if (toIdx != null && toIdx != fromIdx) {
+                                                        currentOnReorder(fromIdx, toIdx)
                                                     }
                                                 }
                                             },
-                                            onDragEnd = { draggedToolId = null; dragOffset = Offset.Zero },
-                                            onDragCancel = { draggedToolId = null; dragOffset = Offset.Zero }
+                                            onDragCancel = {
+                                                clearDragState()
+                                            }
                                         )
                                     }
                                 } else Modifier
                             )
                             .testTag("${tagPrefix}_${tool.id}")
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(if (isBeingDragged) 2.dp else 1.dp, if (isBeingDragged) Color(0xFF43A047) else accentTint.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                                .let { if (onCardClick != null) it.bouncyClickable { onCardClick(toolId) } else it },
-                            color = if (isBeingDragged) accentTint.copy(alpha = 0.22f) else cardBgColor,
-                            shape = RoundedCornerShape(14.dp),
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                SettingsIconBadge(
-                                    icon = tool.icon,
-                                    tint = accentTint,
-                                    size = 38.dp,
-                                    iconSize = 20.dp,
-                                    cornerRadius = 11.dp
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(tool.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                            }
+                        if (activeHoverSide != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(
+                                        if (activeHoverSide == ToolDragSide.LEFT) Alignment.CenterStart
+                                        else Alignment.CenterEnd
+                                    )
+                                    .width(4.dp)
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(accentTint)
+                                    .zIndex(2f)
+                                    .testTag("tool_drop_edge_${tool.id}_${activeHoverSide.name}")
+                            )
                         }
 
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(badgeColor)
-                                .bouncyClickable(pressedScale = 0.84f) { onBadgeClick(toolId) }
-                                .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationX = if (isBeingDragged) dragOffset.x else animatedShiftX
+                                    translationY = if (isBeingDragged) dragOffset.y else 0f
+                                    scaleX = if (isBeingDragged) 1.08f else 1f
+                                    scaleY = if (isBeingDragged) 1.08f else 1f
+                                    shadowElevation = if (isBeingDragged) 12f else 0f
+                                }
                         ) {
-                            Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        if (isBeingDragged) 2.dp else 1.dp,
+                                        if (isBeingDragged) accentTint else accentTint.copy(alpha = 0.28f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .let { if (onCardClick != null) it.bouncyClickable { onCardClick(toolId) } else it },
+                                color = if (isBeingDragged) accentTint.copy(alpha = 0.22f) else cardBgColor,
+                                shape = RoundedCornerShape(14.dp),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    SettingsIconBadge(
+                                        icon = tool.icon,
+                                        tint = accentTint,
+                                        size = 38.dp,
+                                        iconSize = 20.dp,
+                                        cornerRadius = 11.dp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        tool.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryTextColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor)
+                                    .bouncyClickable(pressedScale = 0.84f) { onBadgeClick(toolId) }
+                                    .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
                         }
                     }
                 }

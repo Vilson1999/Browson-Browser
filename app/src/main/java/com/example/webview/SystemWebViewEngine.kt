@@ -589,6 +589,7 @@ class TabWebViewPool(
         runCatching {
             val wv = session.webView
             (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.onPause()
             wv.stopLoading()
             wv.destroy()
         }
@@ -1809,21 +1810,22 @@ object SystemWebViewEngine {
                         'html.browson-yt-watch #player, html.browson-yt-watch ytm-player, html.browson-yt-watch ytm-watch .player-size, html.browson-yt-watch .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player ytm-watch .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .mweb-phone-metadata-split-view .player-container .player-size, html.browson-yt-watch .mweb-landscape-full-size-player .mweb-phone-metadata-split-view ytm-watch .player-size { width: 100% !important; max-width: none !important; max-height: none !important; aspect-ratio: auto !important; padding-bottom: var(--browson-player-pb, 56.25%) !important; height: var(--browson-player-h, auto) !important; overflow: hidden !important; }',
                         'html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) #player-container-id[hidden], html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container[hidden], html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) ytm-watch[hidden] { display: none !important; height: 0 !important; min-height: 0 !important; padding: 0 !important; }',
                         'html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) #player-container-id:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]), html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container.sticky-player:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]), html:not(.browson-yt-watch):not(.browson-yt-fs):not(.browson-yt-shorts) .player-container:not(.ytp-miniplayer):not(.miniplayer):not([miniplayer]) .player-size { min-height: 0 !important; padding-bottom: 0 !important; }',
-                        'html.browson-yt-shorts, html.browson-yt-shorts body, html.browson-yt-shorts ytm-app, html.browson-yt-shorts page-container, html.browson-yt-shorts .page-container, html.browson-yt-shorts ytm-shorts, html.browson-yt-shorts ytm-reel-watch-sequence-renderer { background-color: #000000 !important; background-image: none !important; margin: 0 !important; }',
-                        'html.browson-yt-shorts ytm-shorts, html.browson-yt-shorts ytm-reel-watch-sequence-renderer { box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; padding: 2px 1px !important; margin: 0 !important; }',
+                        'html.browson-yt-shorts, html.browson-yt-shorts body { width: 100% !important; height: 100% !important; min-height: 100% !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; background-color: #000000 !important; background-image: none !important; }',
+                        'html.browson-yt-shorts ytm-app, html.browson-yt-shorts page-container, html.browson-yt-shorts .page-container, html.browson-yt-shorts #app, html.browson-yt-shorts ytm-shorts, html.browson-yt-shorts ytm-shorts-page, html.browson-yt-shorts ytm-reel-watch-sequence-renderer, html.browson-yt-shorts .reel-watch-sequence-renderer, html.browson-yt-shorts .reel-watch-sequence, html.browson-yt-shorts reel-watch-sequence, html.browson-yt-shorts #shorts-container, html.browson-yt-shorts #shorts-inner-container, html.browson-yt-shorts .shorts-container { background-color: #000000 !important; background-image: none !important; box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; padding: 0 !important; margin: 0 !important; }',
                         'html.browson-yt-shorts.browson-yt-shorts-no-pivot, html.browson-yt-shorts.browson-yt-shorts-no-pivot body, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-app { --ytm-pivot-bar-height: 0px !important; padding-bottom: 0 !important; margin-bottom: 0 !important; }',
                         'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-pivot-bar-renderer { display: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }',
-                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot page-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot .page-container { padding: 0 !important; margin: 0 !important; bottom: 0 !important; }',
-                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-shorts, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-watch-sequence-renderer { height: var(--browson-shorts-h, 100dvh) !important; min-height: var(--browson-shorts-h, 100dvh) !important; max-height: var(--browson-shorts-h, 100dvh) !important; bottom: 0 !important; top: 0 !important; padding: 2px 1px !important; margin: 0 !important; box-sizing: border-box !important; }',
-                        'html.browson-yt-shorts reel-video-in-sequence, html.browson-yt-shorts .reel-video-in-sequence, html.browson-yt-shorts .reel-video-in-sequence-renderer, html.browson-yt-shorts ytm-reel-video-renderer, html.browson-yt-shorts .reel-video-renderer { width: 100% !important; max-width: 100% !important; left: 0 !important; right: 0 !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box !important; }',
-                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-renderer { height: 100% !important; min-height: 100% !important; max-height: 100% !important; padding: 0 !important; margin: 0 !important; }',
-                        'html.browson-yt-shorts ytm-reel-video-renderer .player-container, html.browson-yt-shorts ytm-reel-video-renderer #player-container-id, html.browson-yt-shorts ytm-reel-video-renderer ytm-player { width: 100% !important; max-width: 100% !important; height: 100% !important; max-height: 100% !important; left: 0 !important; right: 0 !important; bottom: 0 !important; padding: 0 !important; margin: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-app, html.browson-yt-shorts.browson-yt-shorts-no-pivot page-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot .page-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot #app { height: var(--browson-shorts-h, 100dvh) !important; min-height: var(--browson-shorts-h, 100dvh) !important; max-height: var(--browson-shorts-h, 100dvh) !important; top: 0 !important; bottom: 0 !important; padding: 0 !important; margin: 0 !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-shorts, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-shorts-page, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-watch-sequence-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-watch-sequence-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-watch-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot reel-watch-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot #shorts-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot #shorts-inner-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot .shorts-container { height: var(--browson-shorts-h, 100dvh) !important; min-height: var(--browson-shorts-h, 100dvh) !important; max-height: var(--browson-shorts-h, 100dvh) !important; bottom: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box !important; }',
+                        'html.browson-yt-shorts reel-video-in-sequence, html.browson-yt-shorts .reel-video-in-sequence, html.browson-yt-shorts .reel-video-in-sequence-renderer, html.browson-yt-shorts .reel-video-in-sequence-container, html.browson-yt-shorts ytm-reel-video-renderer, html.browson-yt-shorts .reel-video-renderer, html.browson-yt-shorts ytw-reel-video-renderer { width: 100% !important; max-width: 100% !important; left: 0 !important; right: 0 !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-in-sequence-container, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-video-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-video-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytw-reel-video-renderer { height: var(--browson-shorts-h, 100%) !important; min-height: var(--browson-shorts-h, 100%) !important; max-height: none !important; padding: 0 !important; margin: 0 !important; }',
+                        'html.browson-yt-shorts ytm-reel-video-renderer .player-wrapper, html.browson-yt-shorts ytm-reel-video-renderer .player-container, html.browson-yt-shorts ytm-reel-video-renderer #player-container-id, html.browson-yt-shorts ytm-reel-video-renderer #player, html.browson-yt-shorts ytm-reel-video-renderer ytm-player, html.browson-yt-shorts ytm-reel-video-renderer #shorts-player, html.browson-yt-shorts ytm-reel-video-renderer .html5-video-player, html.browson-yt-shorts ytm-reel-video-renderer .html5-video-container, html.browson-yt-shorts ytm-reel-video-renderer .player-size, html.browson-yt-shorts .reel-video-renderer .player-wrapper, html.browson-yt-shorts .reel-video-renderer .player-container, html.browson-yt-shorts .reel-video-renderer .html5-video-player, html.browson-yt-shorts .reel-video-renderer .html5-video-container, html.browson-yt-shorts .reel-video-renderer .player-size { width: 100% !important; max-width: 100% !important; height: 100% !important; min-height: 100% !important; max-height: 100% !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; padding: 0 !important; margin: 0 !important; aspect-ratio: auto !important; }',
+                        'html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-reel-player-overlay-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-player-overlay-renderer, html.browson-yt-shorts.browson-yt-shorts-no-pivot ytm-shorts-player-controls, html.browson-yt-shorts.browson-yt-shorts-no-pivot .reel-player-overlay-main-content { bottom: 0 !important; margin-bottom: 0 !important; }',
                         'body.page-shorts .player-container, body.page-shorts #player-container-id, html.browson-yt-shorts .player-container, html.browson-yt-shorts #player-container-id { min-height: 0 !important; z-index: auto !important; }',
                         'body.page-shorts .player-container .player-size, body.page-shorts ytm-watch .player-size, html.browson-yt-shorts .player-container .player-size, html.browson-yt-shorts ytm-watch .player-size { padding-bottom: 0 !important; height: 100% !important; }',
                         'html.browson-yt-watch .player-container .html5-video-player, html.browson-yt-watch .player-container .html5-video-container, html.browson-yt-watch #player-container-id .html5-video-player, html.browson-yt-watch #player-container-id .html5-video-container { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; }',
                         '@media (orientation: portrait) { html.browson-yt-watch:not(.browson-yt-fs) #player-container-id, html.browson-yt-watch:not(.browson-yt-fs) .player-container { padding-bottom: 2px !important; } html.browson-yt-watch:not(.browson-yt-fs) .html5-video-player:not(.ytp-fullscreen) .ytp-chrome-bottom, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-bottom { bottom: 0 !important; padding-bottom: 2px !important; margin-bottom: 0 !important; } html.browson-yt-watch:not(.browson-yt-fs) .player-controls-middle { top: auto !important; bottom: 18% !important; transform: translateY(0) !important; } html.browson-yt-watch:not(.browson-yt-fs) .player-controls-middle button, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-middle .icon-button, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-bottom button, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-bottom .icon-button, html.browson-yt-watch:not(.browson-yt-fs) .html5-video-player:not(.ytp-fullscreen) .ytp-chrome-bottom .ytp-button, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-top button, html.browson-yt-watch:not(.browson-yt-fs) .player-controls-top .icon-button { transform: scale(0.7) !important; transform-origin: center bottom !important; } }',
                         '.html5-video-player video.video-stream, ytm-watch video.video-stream, ytd-player video.video-stream, #movie_player video.video-stream { position: absolute !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: auto !important; object-fit: contain !important; transform: none !important; }',
-                        'html.browson-yt-shorts ytm-reel-video-renderer video, html.browson-yt-shorts .reel-video-renderer video, ytm-reel-video-renderer video { position: absolute !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; object-fit: cover !important; transform: none !important; }',
+                        'html.browson-yt-shorts:not(.browson-yt-shorts-landscape) .html5-video-player video.video-stream, html.browson-yt-shorts:not(.browson-yt-shorts-landscape) ytm-reel-video-renderer .html5-video-player video.video-stream, html.browson-yt-shorts:not(.browson-yt-shorts-landscape) ytm-reel-video-renderer video, html.browson-yt-shorts:not(.browson-yt-shorts-landscape) .reel-video-renderer video, ytm-reel-video-renderer video { position: absolute !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; object-fit: cover !important; transform: none !important; }',
                         'ytm-watch, ytm-single-column-watch-next-results-renderer, ytm-watch-next-secondary-results-renderer, .watch-below-the-player, ytm-playlist-panel-renderer, .playlist-panel, ytm-search, ytm-section-list-renderer { width: 100% !important; max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; }',
                         '.watch-below-the-player, ytm-single-column-watch-next-results-renderer, ytm-watch-next-secondary-results-renderer { position: relative !important; z-index: 1 !important; clear: both !important; }',
                         'ytm-playlist-panel-renderer, .playlist-panel { z-index: 10 !important; clear: both !important; }',
@@ -1843,15 +1845,17 @@ object SystemWebViewEngine {
                         'html.browson-yt-fs .player-container .player-size, html.browson-yt-fs #player-container-id .player-size { height: 100% !important; padding-bottom: 0 !important; }',
                         '#player-theater-container, ytd-watch-flexy[theater] #player-wide-container, ytd-watch-flexy[full-bleed-player] #full-bleed-container { max-height: none !important; }',
                         '',
-                        '/* Clean scrollbar-free horizontal Shorts & chip carousels while preserving native 2-column Home Shorts grid */',
-                        'ytm-reel-shelf-renderer .reel-shelf-items, ytm-feed-filter-chip-bar-renderer .chip-bar-contents, .chip-bar-contents { scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; }',
-                        'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; box-sizing: border-box !important; margin: 0 !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; height: auto !important; display: block !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html.browson-yt-watch ytm-reel-shelf-renderer .reel-item-thumbnail-container, html.browson-yt-watch ytm-reel-shelf-renderer .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnail img, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer > img, html.browson-yt-watch ytm-reel-shelf-renderer .reel-item-thumbnail-container img, html.browson-yt-watch ytm-reel-shelf-renderer .ytThumbnailViewModelImage img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }',
-                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostOutsideMetadataContainer, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostMetadata { width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; }',
+                        '/* Clean scrollbar-free single-row horizontal Shorts & chip carousels across YouTube Home, Browse, and Watch */',
+                        'ytm-reel-shelf-renderer .reel-shelf-items, [data-browson-shorts-track="1"], ytm-feed-filter-chip-bar-renderer .chip-bar-contents, .chip-bar-contents { scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; }',
+                        'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, [data-browson-shorts-track="1"]::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-shelf="1"] { height: auto !important; max-height: none !important; overflow: visible !important; }',
+                        'html:not(.browson-yt-shorts) [data-browson-shorts-flatten="1"] { display: contents !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-reel-item-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none !important; height: auto !important; display: block !important; margin: 0 !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .yt-thumbnail-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .ytThumbnailViewModelImage img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .ytThumbnailViewModelImage img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostOutsideMetadataContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostMetadata, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostOutsideMetadataContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostMetadata { width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; }',
                         '.shortsLockupViewModelHostThumbnailContainer, .reel-item-thumbnail-container { border-radius: 10px !important; overflow: hidden !important; }',
                         '.shortsLockupViewModelHost img, ytm-reel-item-renderer img, .reel-item-thumbnail-container img { object-fit: cover !important; }',
                         '/* Keep related playlist thumbnails crisp and aligned */',
@@ -2184,29 +2188,68 @@ object SystemWebViewEngine {
                         } catch (e) {}
                     }
 
+                    function clearShortsStretch() {
+                        var docEl = document.documentElement;
+                        if (docEl) {
+                            docEl.classList.remove('browson-yt-shorts-landscape');
+                        }
+                        var stretched = document.querySelectorAll('[data-browson-shorts-stretched="1"]');
+                        for (var i = 0; i < stretched.length; i++) {
+                            var el = stretched[i];
+                            el.style.removeProperty('height');
+                            el.style.removeProperty('min-height');
+                            el.style.removeProperty('max-height');
+                            el.style.removeProperty('bottom');
+                            el.style.removeProperty('padding-bottom');
+                            el.style.removeProperty('margin-bottom');
+                            delete el.dataset.browsonShortsStretched;
+                        }
+                    }
+
+                    function isEffectivelyVisible(el) {
+                        var cur = el;
+                        var steps = 0;
+                        while (cur && steps < 10 && cur !== document.documentElement) {
+                            if (cur.hasAttribute && cur.hasAttribute('hidden')) return false;
+                            var st = getComputedStyle(cur);
+                            if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.02) {
+                                return false;
+                            }
+                            cur = cur.parentElement;
+                            steps++;
+                        }
+                        return !!(el && el.getClientRects && el.getClientRects().length > 0);
+                    }
+
                     function syncPivotBarState(isShortsPage) {
                         var docEl = document.documentElement;
                         if (!docEl) return false;
+                        var vw = Math.max(1, docEl.clientWidth || window.innerWidth || 360);
+                        var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
                         var pivots = document.querySelectorAll('ytm-pivot-bar-renderer');
-                        if (pivots.length > 0 && (docEl.classList.contains('browson-yt-empty-pivot') || docEl.classList.contains('browson-yt-shorts-no-pivot'))) {
+                        var hadEmptyPivot = docEl.classList.contains('browson-yt-empty-pivot');
+                        var hadNoPivot = docEl.classList.contains('browson-yt-shorts-no-pivot');
+                        if (pivots.length > 0 && (hadEmptyPivot || hadNoPivot)) {
                             docEl.classList.remove('browson-yt-empty-pivot');
                             docEl.classList.remove('browson-yt-shorts-no-pivot');
                         }
                         var hasVisiblePivot = false;
                         for (var p = 0; p < pivots.length; p++) {
                             var pivot = pivots[p];
-                            if (!isVisibleHost(pivot)) continue;
+                            if (!isEffectivelyVisible(pivot)) continue;
                             var pRect = pivot.getBoundingClientRect();
                             if (!pRect || pRect.height < 16 || pRect.width < 40) continue;
+                            if (pRect.bottom <= 4 || pRect.top >= vh - 2 || pRect.right <= 4 || pRect.left >= vw - 2) continue;
                             var items = pivot.querySelectorAll('ytm-pivot-bar-item-renderer, a[href], button, [role="tab"], [role="button"]');
                             for (var i = 0; i < items.length; i++) {
                                 var item = items[i];
-                                if (!isVisibleHost(item)) continue;
+                                if (!isEffectivelyVisible(item)) continue;
                                 var iRect = item.getBoundingClientRect();
                                 if (!iRect || iRect.width < 8 || iRect.height < 8) continue;
+                                if (iRect.bottom <= 4 || iRect.top >= vh - 2 || iRect.right <= 4 || iRect.left >= vw - 2) continue;
                                 var iconEl = item.querySelector('svg, img, yt-icon, c3-icon');
                                 var iconRect = iconEl ? iconEl.getBoundingClientRect() : null;
-                                var hasRenderedIcon = !!(iconEl && isVisibleHost(iconEl) && iconRect && iconRect.width >= 6 && iconRect.height >= 6);
+                                var hasRenderedIcon = !!(iconEl && isEffectivelyVisible(iconEl) && iconRect && iconRect.width >= 6 && iconRect.height >= 6);
                                 var label = (item.textContent || '').replace(/\s+/g, '').trim();
                                 if (hasRenderedIcon || label.length > 0) {
                                     hasVisiblePivot = true;
@@ -2220,25 +2263,14 @@ object SystemWebViewEngine {
                             var shortsNoPivot = !hasVisiblePivot;
                             docEl.classList.toggle('browson-yt-shorts-no-pivot', shortsNoPivot);
                             if (shortsNoPivot) {
-                                var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
                                 var header = document.querySelector('#header-bar, ytm-mobile-topbar-renderer header, ytm-mobile-topbar-renderer');
-                                var headerVisible = !!(header && isVisibleHost(header));
+                                var headerVisible = !!(header && isEffectivelyVisible(header));
                                 var headerPos = headerVisible ? getComputedStyle(header).position : '';
                                 var headerRect = headerVisible ? header.getBoundingClientRect() : null;
-                                var inFlowHeaderH = (headerVisible && headerPos !== 'fixed' && headerPos !== 'sticky' && headerPos !== 'absolute' && headerRect && headerRect.height > 0)
+                                var inFlowHeaderH = (headerVisible && headerPos !== 'fixed' && headerPos !== 'sticky' && headerPos !== 'absolute' && headerRect && headerRect.height > 0 && headerRect.top <= 4)
                                     ? Math.round(headerRect.height)
                                     : 0;
-                                var shortsRoot = document.querySelector('ytm-shorts, ytm-reel-watch-sequence-renderer');
-                                var shortsTop = 0;
-                                if (shortsRoot) {
-                                    var srTop = Math.round(shortsRoot.getBoundingClientRect().top || 0);
-                                    if (srTop > 0 && srTop < vh * 0.3) {
-                                        shortsTop = srTop;
-                                    }
-                                } else if (inFlowHeaderH > 0) {
-                                    shortsTop = inFlowHeaderH;
-                                }
-                                var shortsH = Math.max(240, vh);
+                                var shortsH = Math.max(240, vh - inFlowHeaderH);
                                 docEl.style.setProperty('--browson-shorts-h', shortsH + 'px');
                             } else {
                                 docEl.style.removeProperty('--browson-shorts-h');
@@ -2248,6 +2280,61 @@ object SystemWebViewEngine {
                             docEl.style.removeProperty('--browson-shorts-h');
                         }
                         return hasVisiblePivot;
+                    }
+
+                    function syncShortsStretch() {
+                        var docEl = document.documentElement;
+                        if (!docEl) return;
+                        var vw = Math.max(1, docEl.clientWidth || window.innerWidth || 360);
+                        var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
+                        var videos = document.querySelectorAll('ytm-reel-video-renderer video, .reel-video-renderer video, ytm-shorts video');
+                        var activeVideo = null;
+                        var bestScore = -1;
+                        for (var v = 0; v < videos.length; v++) {
+                            var vid = videos[v];
+                            if (!vid.dataset.browsonShortsBound) {
+                                vid.dataset.browsonShortsBound = '1';
+                                ['loadedmetadata', 'resize', 'playing'].forEach(function(evt) {
+                                    vid.addEventListener(evt, function() { applyPlayerFit(true); }, { passive: true });
+                                });
+                            }
+                            var vr = vid.getBoundingClientRect();
+                            var visH = Math.max(0, Math.min(vh, vr.bottom) - Math.max(0, vr.top));
+                            var visW = Math.max(0, Math.min(vw, vr.right) - Math.max(0, vr.left));
+                            var area = visH * visW;
+                            if (area > bestScore) {
+                                bestScore = area;
+                                activeVideo = vid;
+                            }
+                        }
+                        if (activeVideo && activeVideo.videoWidth > 0 && activeVideo.videoHeight > 0) {
+                            var isLandscapeShort = activeVideo.videoWidth > activeVideo.videoHeight * 1.05;
+                            docEl.classList.toggle('browson-yt-shorts-landscape', isLandscapeShort);
+                        } else {
+                            docEl.classList.remove('browson-yt-shorts-landscape');
+                        }
+                        if (!docEl.classList.contains('browson-yt-shorts-no-pivot')) return;
+                        var targetRoot = activeVideo || document.querySelector('ytm-reel-video-renderer, .reel-video-renderer, ytm-reel-watch-sequence-renderer, ytm-shorts');
+                        var cur = targetRoot;
+                        var steps = 0;
+                        while (cur && steps < 12 && cur !== document.body && cur !== docEl) {
+                            var tag = (cur.tagName || '').toUpperCase();
+                            var r = cur.getBoundingClientRect();
+                            var isSequenceSlide = tag === 'REEL-VIDEO-IN-SEQUENCE' || tag === 'YTM-REEL-VIDEO-RENDERER' || tag === 'YTW-REEL-VIDEO-RENDERER';
+                            if (r && r.height > vh * 0.45 && r.top >= -vh && r.top <= 48 && r.bottom < vh - 2) {
+                                cur.dataset.browsonShortsStretched = '1';
+                                cur.style.setProperty('height', 'var(--browson-shorts-h, 100%)', 'important');
+                                cur.style.setProperty('min-height', 'var(--browson-shorts-h, 100%)', 'important');
+                                cur.style.setProperty('max-height', 'none', 'important');
+                                cur.style.setProperty('padding-bottom', '0', 'important');
+                                cur.style.setProperty('margin-bottom', '0', 'important');
+                                if (!isSequenceSlide) {
+                                    cur.style.setProperty('bottom', '0', 'important');
+                                }
+                            }
+                            cur = cur.parentElement;
+                            steps++;
+                        }
                     }
 
                     var lastFitKey = '';
@@ -2281,8 +2368,10 @@ object SystemWebViewEngine {
                                 docEl.style.removeProperty('--browson-player-pb');
                                 clearBelowPlayerSpacer();
                             }
+                            syncShortsStretch();
                             return;
                         }
+                        clearShortsStretch();
 
                         var isWatchRoute = path.indexOf('/watch') === 0 ||
                             path.indexOf('/live/') === 0 ||
@@ -2368,13 +2457,145 @@ object SystemWebViewEngine {
                     }
 
                     function applyShortsAndCards() {
-                        // Intentionally no-op: YouTube's native mobile layout matches Opera's clean 2-column Home Shorts grid
-                        // and horizontal Watch Shorts carousel without DOM restructuring or forced reflows.
+                        try {
+                            var docEl = document.documentElement;
+                            if (!docEl || docEl.classList.contains('browson-yt-shorts')) return;
+                            var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
+                            for (var s = 0; s < shelves.length; s++) {
+                                var shelf = shelves[s];
+                                if (!shelf || !shelf.isConnected) continue;
+                                var tag = (shelf.tagName || '').toUpperCase();
+                                if (tag === 'YTM-RICH-SECTION-RENDERER' &&
+                                    shelf.querySelector('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost')) {
+                                    continue;
+                                }
+                                if (shelf.querySelector('ytm-video-with-context-renderer, a[href*="/watch?v="]')) {
+                                    continue;
+                                }
+                                var rawCards = shelf.querySelectorAll('ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, yt-shorts-lockup-view-model, .shortsLockupViewModelHost, ytm-reel-item-renderer');
+                                var cards = [];
+                                for (var c = 0; c < rawCards.length; c++) {
+                                    var node = rawCards[c];
+                                    var richWrapper = node.closest ? node.closest('ytm-rich-item-renderer') : null;
+                                    var cardEl = (richWrapper && shelf.contains(richWrapper)) ? richWrapper : node;
+                                    if (cardEl.parentElement && cardEl.parentElement.closest &&
+                                        cardEl.parentElement.closest('ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, yt-shorts-lockup-view-model, .shortsLockupViewModelHost, ytm-reel-item-renderer')) {
+                                        continue;
+                                    }
+                                    if (cards.indexOf(cardEl) === -1) {
+                                        cards.push(cardEl);
+                                    }
+                                }
+                                if (cards.length < 2 &&
+                                    (tag === 'GRID-SHELF-VIEW-MODEL' || tag === 'YTM-GRID-SHELF-VIEW-MODEL' || tag === 'YT-GRID-SHELF-VIEW-MODEL' || tag === 'YTM-REEL-SHELF-RENDERER' ||
+                                        (shelf.classList && shelf.classList.contains('ytGridShelfViewModelHost')))) {
+                                    var fallbackNodes = shelf.querySelectorAll('.ytGridShelfViewModelGridShelfRow > *, .reel-shelf-items > *');
+                                    for (var fnIdx = 0; fnIdx < fallbackNodes.length; fnIdx++) {
+                                        var fNode = fallbackNodes[fnIdx];
+                                        if (fNode && fNode.querySelector && fNode.querySelector('a[href*="/shorts/"]') && cards.indexOf(fNode) === -1) {
+                                            cards.push(fNode);
+                                        }
+                                    }
+                                }
+                                if (cards.length < 2) continue;
+
+                                shelf.dataset.browsonShortsShelf = '1';
+                                var track = null;
+                                if (tag === 'YTM-REEL-SHELF-RENDERER') {
+                                    track = shelf.querySelector('.reel-shelf-items');
+                                }
+                                if (!track) {
+                                    var existingTrack = shelf.querySelector('[data-browson-shorts-track="1"]');
+                                    if (existingTrack && existingTrack.contains(cards[0]) && existingTrack.contains(cards[cards.length - 1])) {
+                                        track = existingTrack;
+                                    }
+                                }
+                                if (!track) {
+                                    var cand = shelf.querySelector('.ytGridShelfViewModelGridContainer, .ytGridShelfViewModelGridShelfContainer, .yt-grid-shelf-view-model__grid-container, #contents');
+                                    if (cand && cand.contains(cards[0]) && cand.contains(cards[cards.length - 1]) &&
+                                        !cand.querySelector('yt-shelf-header-layout, .ytShelfHeaderLayoutHost, .ytGridShelfViewModelGridShelfHeader, ytm-shelf-header-renderer, .reel-shelf-header, #rich-shelf-header')) {
+                                        track = cand;
+                                    }
+                                }
+                                if (!track) {
+                                    var lca = cards[0].parentElement;
+                                    while (lca && lca !== shelf) {
+                                        var containsAll = true;
+                                        for (var k = 1; k < cards.length; k++) {
+                                            if (!lca.contains(cards[k])) {
+                                                containsAll = false;
+                                                break;
+                                            }
+                                        }
+                                        if (containsAll) break;
+                                        lca = lca.parentElement;
+                                    }
+                                    if (lca && lca !== shelf &&
+                                        !lca.querySelector('yt-shelf-header-layout, .ytShelfHeaderLayoutHost, .ytGridShelfViewModelGridShelfHeader, ytm-shelf-header-renderer, .reel-shelf-header, #rich-shelf-header')) {
+                                        track = lca;
+                                    } else {
+                                        var rowBuckets = [];
+                                        for (var rIdx = 0; rIdx < cards.length; rIdx++) {
+                                            var curChild = cards[rIdx];
+                                            while (curChild && curChild.parentElement !== shelf) {
+                                                curChild = curChild.parentElement;
+                                            }
+                                            if (curChild && rowBuckets.indexOf(curChild) === -1) {
+                                                rowBuckets.push(curChild);
+                                            }
+                                        }
+                                        if (rowBuckets.length === 1 && cards.indexOf(rowBuckets[0]) === -1) {
+                                            track = rowBuckets[0];
+                                        } else if (rowBuckets.length >= 1) {
+                                            var customTrack = shelf.querySelector(':scope > .browson-yt-shorts-track');
+                                            if (!customTrack) {
+                                                customTrack = document.createElement('div');
+                                                customTrack.className = 'browson-yt-shorts-track';
+                                                shelf.insertBefore(customTrack, rowBuckets[0]);
+                                            }
+                                            for (var b = 0; b < rowBuckets.length; b++) {
+                                                var bucket = rowBuckets[b];
+                                                if (bucket !== customTrack) {
+                                                    if (cards.indexOf(bucket) === -1) {
+                                                        bucket.dataset.browsonShortsFlatten = '1';
+                                                    }
+                                                    if (bucket.parentElement !== customTrack) {
+                                                        customTrack.appendChild(bucket);
+                                                    }
+                                                }
+                                            }
+                                            track = customTrack;
+                                        }
+                                    }
+                                }
+                                if (track) {
+                                    track.dataset.browsonShortsTrack = '1';
+                                    var firstCardRect = cards[0].getBoundingClientRect();
+                                    var trackPadL = parseFloat(getComputedStyle(track).paddingLeft || '0') || 0;
+                                    if (firstCardRect && firstCardRect.left < 4 && trackPadL < 4) {
+                                        track.style.setProperty('padding-left', '12px', 'important');
+                                        track.style.setProperty('padding-right', '12px', 'important');
+                                    }
+                                    for (var m = 0; m < cards.length; m++) {
+                                        var card = cards[m];
+                                        card.dataset.browsonShortsCard = '1';
+                                        var p = card.parentElement;
+                                        var hops = 0;
+                                        while (p && p !== track && hops < 4) {
+                                            p.dataset.browsonShortsFlatten = '1';
+                                            p = p.parentElement;
+                                            hops++;
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e) {}
                     }
 
                     function syncAll() {
                         hideOpenAppButtons();
                         applyPlayerFit(false);
+                        applyShortsAndCards();
                     }
                     window.__browsonYtSync = syncAll;
 
@@ -2387,6 +2608,7 @@ object SystemWebViewEngine {
                             var fn = function() {
                                 hideOpenAppButtons();
                                 applyPlayerFit(fullSync);
+                                applyShortsAndCards();
                             };
                             window.addEventListener(evt, fn, { passive: true });
                             document.addEventListener(evt, fn, true);
@@ -2425,6 +2647,7 @@ object SystemWebViewEngine {
                                     timer = null;
                                     hideOpenAppButtons();
                                     applyPlayerFit(false);
+                                    applyShortsAndCards();
                                 }, 400);
                             });
                             mo.observe(document.documentElement || document.body, {

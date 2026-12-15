@@ -18,8 +18,10 @@ import com.example.data.SuggestionsPrivacyMode
 import com.example.data.bookmarks.BookmarkRepository
 import com.example.data.downloads.DownloadRepository
 import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadForegroundService
 import com.example.data.history.BrowsonDatabase
 import com.example.data.history.HistoryRepository
+import com.example.media.MediaPlaybackForegroundService
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsStore
 import com.example.dns.CustomDnsValidator
@@ -40,6 +42,8 @@ import com.example.model.PendingDownloadRequest
 import com.example.model.PendingSaveLoginPrompt
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
+import com.example.model.applyCustomItemOrder
+import com.example.model.reorderHomeGridItems
 import com.example.network.DnsProvider
 import com.example.network.SearchSettingsStore
 import com.example.network.SearchSuggestionService
@@ -92,6 +96,9 @@ data class BrowserUiState(
     val speedDialFolders: List<HomeIconFolder> = emptyList(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val homeBookmarkFolders: List<HomeIconFolder> = emptyList(),
+    val homeRecentFolders: List<HomeIconFolder> = emptyList(),
+    val homeBookmarkOrder: List<String> = emptyList(),
+    val homeRecentOrder: List<String> = emptyList(),
     val bookmarkFolders: List<BookmarkFolder> = DEFAULT_BOOKMARK_FOLDERS,
     val selectedBookmarkFolderId: String = "folder-all",
     val tabs: List<BrowserTab> = emptyList(),
@@ -133,8 +140,6 @@ data class BrowserUiState(
     val isLoadingSuggestions: Boolean = false,
     val uiGradientId: String? = null,
     val customPrimaryHex: Long? = null,
-    val customIconBgHex: Long? = null,
-    val isDualColorActive: Boolean = false,
     val showSpeedDialsOnHome: Boolean = true,
     val showBookmarksOnHome: Boolean = true,
     val showRecentOnHome: Boolean = true,
@@ -962,10 +967,12 @@ class BrowserViewModel(
             val validHomeIds = remaining.filter { it.showOnHomeScreen }.map { it.id }.toSet()
             state.copy(
                 bookmarks = remaining,
-                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id))
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id)),
+                homeBookmarkOrder = state.homeBookmarkOrder.filterNot { it == id }
             )
         }
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
             bookmarkRepository?.deleteBookmarkById(id)
         }
@@ -983,10 +990,12 @@ class BrowserViewModel(
             val validHomeIds = remaining.filter { it.showOnHomeScreen }.map { it.id }.toSet()
             state.copy(
                 bookmarks = remaining,
-                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, ids.orEmpty())
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, ids.orEmpty()),
+                homeBookmarkOrder = state.homeBookmarkOrder.filter { it in validHomeIds }
             )
         }
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
             if (ids == null) {
                 if (currentFolderId == "folder-all") bookmarkRepository?.clearAllBookmarks()
@@ -1191,16 +1200,80 @@ class BrowserViewModel(
             val validHomeIds = updated.filter { it.showOnHomeScreen }.map { it.id }.toSet()
             state.copy(
                 bookmarks = updated,
-                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id))
+                homeBookmarkFolders = pruneFolders(state.homeBookmarkFolders, validHomeIds, setOf(id)),
+                homeBookmarkOrder = state.homeBookmarkOrder.filterNot { it == id }
             )
         }
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+        BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
             bookmarkRepository?.setShowOnHomeScreen(id, false)
         }
     }
 
-    // Home Speed Dial & Bookmark Folder Management
+    // Home Speed Dial, Bookmark & Recent Folder / Order Management
+    fun reorderSpeedDialEntry(sourceKey: String, targetKey: String, placeAfter: Boolean) {
+        if (sourceKey == targetKey) return
+        _uiState.update { state ->
+            val reordered = reorderHomeGridItems(
+                items = state.speedDials,
+                folders = state.speedDialFolders,
+                sourceKey = sourceKey,
+                targetKey = targetKey,
+                placeAfter = placeAfter,
+                keySelector = { it.id }
+            )
+            if (reordered == state.speedDials) state else state.copy(speedDials = reordered)
+        }
+        BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+    }
+
+    fun reorderHomeBookmarkEntry(sourceKey: String, targetKey: String, placeAfter: Boolean) {
+        if (sourceKey == targetKey) return
+        _uiState.update { state ->
+            val homeBookmarks = state.bookmarks.filter { it.showOnHomeScreen }
+            val orderedBookmarks = applyCustomItemOrder(
+                items = homeBookmarks,
+                customOrderKeys = state.homeBookmarkOrder,
+                keySelector = { it.id }
+            )
+            val reordered = reorderHomeGridItems(
+                items = orderedBookmarks,
+                folders = state.homeBookmarkFolders,
+                sourceKey = sourceKey,
+                targetKey = targetKey,
+                placeAfter = placeAfter,
+                keySelector = { it.id }
+            )
+            val nextOrder = reordered.map { it.id }
+            if (nextOrder == state.homeBookmarkOrder) state else state.copy(homeBookmarkOrder = nextOrder)
+        }
+        BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
+    }
+
+    fun reorderHomeRecentEntry(sourceKey: String, targetKey: String, placeAfter: Boolean) {
+        if (sourceKey == targetKey) return
+        _uiState.update { state ->
+            val uniqueRecent = state.historyItems.distinctBy { it.url }
+            val orderedRecent = applyCustomItemOrder(
+                items = uniqueRecent,
+                customOrderKeys = state.homeRecentOrder,
+                keySelector = { it.url }
+            )
+            val reordered = reorderHomeGridItems(
+                items = orderedRecent,
+                folders = state.homeRecentFolders,
+                sourceKey = sourceKey,
+                targetKey = targetKey,
+                placeAfter = placeAfter,
+                keySelector = { it.url }
+            )
+            val nextOrder = reordered.map { it.url }
+            if (nextOrder == state.homeRecentOrder) state else state.copy(homeRecentOrder = nextOrder)
+        }
+        BrowserPreferencesStore.saveHomeRecentOrder(_uiState.value.homeRecentOrder)
+    }
+
     fun mergeSpeedDialsIntoFolder(sourceId: String, targetId: String): String? {
         var resultFolderId: String? = null
         _uiState.update { state ->
@@ -1241,6 +1314,26 @@ class BrowserViewModel(
         return resultFolderId
     }
 
+    fun mergeHomeRecentIntoFolder(sourceUrl: String, targetUrl: String): String? {
+        var resultFolderId: String? = null
+        _uiState.update { state ->
+            val validUrls = state.historyItems.map { it.url }.toSet()
+            val (updatedFolders, createdOrUpdatedId) = mergeIntoHomeFolders(
+                existingFolders = state.homeRecentFolders,
+                validItemIds = validUrls,
+                sourceId = sourceUrl,
+                targetId = targetUrl,
+                section = HomeFolderSection.RECENT
+            )
+            resultFolderId = createdOrUpdatedId
+            if (createdOrUpdatedId == null) state else state.copy(homeRecentFolders = updatedFolders)
+        }
+        if (resultFolderId != null) {
+            BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
+        }
+        return resultFolderId
+    }
+
     fun renameHomeFolder(folderId: String, section: HomeFolderSection, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
@@ -1256,11 +1349,17 @@ class BrowserViewModel(
                         if (it.id == folderId) it.copy(name = trimmed) else it
                     }
                 )
+                HomeFolderSection.RECENT -> state.copy(
+                    homeRecentFolders = state.homeRecentFolders.map {
+                        if (it.id == folderId) it.copy(name = trimmed) else it
+                    }
+                )
             }
         }
         when (section) {
             HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
             HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+            HomeFolderSection.RECENT -> BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
         }
     }
 
@@ -1279,11 +1378,13 @@ class BrowserViewModel(
             when (section) {
                 HomeFolderSection.SPEED_DIAL -> state.copy(speedDialFolders = update(state.speedDialFolders))
                 HomeFolderSection.BOOKMARK -> state.copy(homeBookmarkFolders = update(state.homeBookmarkFolders))
+                HomeFolderSection.RECENT -> state.copy(homeRecentFolders = update(state.homeRecentFolders))
             }
         }
         when (section) {
             HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
             HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+            HomeFolderSection.RECENT -> BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
         }
     }
 
@@ -1296,11 +1397,15 @@ class BrowserViewModel(
                 HomeFolderSection.BOOKMARK -> state.copy(
                     homeBookmarkFolders = state.homeBookmarkFolders.filterNot { it.id == folderId }
                 )
+                HomeFolderSection.RECENT -> state.copy(
+                    homeRecentFolders = state.homeRecentFolders.filterNot { it.id == folderId }
+                )
             }
         }
         when (section) {
             HomeFolderSection.SPEED_DIAL -> BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
             HomeFolderSection.BOOKMARK -> BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+            HomeFolderSection.RECENT -> BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
         }
     }
 
@@ -1321,20 +1426,34 @@ class BrowserViewModel(
         section: HomeFolderSection
     ): Pair<List<HomeIconFolder>, String?> {
         if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return existingFolders to null
-        if (sourceId !in validItemIds) return existingFolders to null
+
+        val sourceOwningFolder = existingFolders.firstOrNull { it.id == sourceId }
+        val sourceItemIds: List<String> = if (sourceOwningFolder != null) {
+            sourceOwningFolder.itemIds.filter { it in validItemIds }
+        } else if (sourceId in validItemIds) {
+            listOf(sourceId)
+        } else {
+            emptyList()
+        }
+        if (sourceItemIds.isEmpty()) return existingFolders to null
+        val sourceItemSet = sourceItemIds.toSet()
 
         val targetIsFolder = existingFolders.any { it.id == targetId }
         val targetOwningFolder = existingFolders.firstOrNull { targetId in it.itemIds }
         if (!targetIsFolder && targetId !in validItemIds) return existingFolders to null
-        if (targetOwningFolder != null && sourceId in targetOwningFolder.itemIds) return existingFolders to null
+        if (targetOwningFolder != null && sourceItemSet.any { it in targetOwningFolder.itemIds }) return existingFolders to null
 
-        // Remove sourceId from any prior folder before adding to destination
+        // Remove source items / source folder from any prior folder before adding to destination
         val stripped = existingFolders.mapNotNull { folder ->
-            val remaining = folder.itemIds.filterNot { it == sourceId }
-            if (remaining.size >= 2 || folder.id == targetId || folder.id == targetOwningFolder?.id) {
-                folder.copy(itemIds = remaining)
-            } else {
+            if (sourceOwningFolder != null && folder.id == sourceOwningFolder.id && targetIsFolder && folder.id != targetId) {
                 null
+            } else {
+                val remaining = folder.itemIds.filterNot { it in sourceItemSet }
+                if (remaining.size >= 2 || folder.id == targetId || folder.id == targetOwningFolder?.id) {
+                    folder.copy(itemIds = remaining)
+                } else {
+                    null
+                }
             }
         }
 
@@ -1347,21 +1466,34 @@ class BrowserViewModel(
         if (destFolderId != null) {
             val updated = stripped.mapNotNull { folder ->
                 val nextIds = if (folder.id == destFolderId) {
-                    (folder.itemIds + sourceId).filter { it in validItemIds }.distinct()
+                    (folder.itemIds + sourceItemIds).filter { it in validItemIds }.distinct()
                 } else {
                     folder.itemIds.filter { it in validItemIds }.distinct()
                 }
                 if (nextIds.size >= 2) folder.copy(itemIds = nextIds) else null
             }
-            return if (updated.any { it.id == destFolderId && sourceId in it.itemIds }) {
+            return if (updated.any { it.id == destFolderId && sourceItemIds.all { id -> id in it.itemIds } }) {
                 updated to destFolderId
             } else {
                 existingFolders to null
             }
         }
 
+        // If a folder was dropped onto a single ungrouped item, add the item into that folder
+        if (sourceOwningFolder != null) {
+            val nextIds = (sourceItemIds + targetId).filter { it in validItemIds }.distinct()
+            if (nextIds.size < 2) return existingFolders to null
+            val updatedFolder = sourceOwningFolder.copy(itemIds = nextIds)
+            val cleaned = stripped.filter { it.id != sourceOwningFolder.id && it.itemIds.size >= 2 } + updatedFolder
+            return cleaned to updatedFolder.id
+        }
+
         // Creating a brand-new folder from two single icons
-        val prefix = if (section == HomeFolderSection.SPEED_DIAL) "sd-folder" else "bm-folder"
+        val prefix = when (section) {
+            HomeFolderSection.SPEED_DIAL -> "sd-folder"
+            HomeFolderSection.BOOKMARK -> "bm-folder"
+            HomeFolderSection.RECENT -> "rc-folder"
+        }
         val baseName = "Folder"
         val existingNames = stripped.map { it.name }.toSet()
         val folderName = if (baseName !in existingNames) {
@@ -1461,9 +1593,25 @@ class BrowserViewModel(
 
     fun deleteHistory(selectedIds: Set<String>? = null) {
         _uiState.update { state ->
-            if (selectedIds.isNullOrEmpty()) state.copy(historyItems = emptyList())
-            else state.copy(historyItems = state.historyItems.filterNot { it.id in selectedIds })
+            if (selectedIds.isNullOrEmpty()) {
+                state.copy(
+                    historyItems = emptyList(),
+                    homeRecentFolders = emptyList(),
+                    homeRecentOrder = emptyList()
+                )
+            } else {
+                val remaining = state.historyItems.filterNot { it.id in selectedIds }
+                val validUrls = remaining.map { it.url }.toSet()
+                val removedUrls = state.historyItems.filter { it.id in selectedIds }.map { it.url }.toSet() - validUrls
+                state.copy(
+                    historyItems = remaining,
+                    homeRecentFolders = pruneFolders(state.homeRecentFolders, validUrls, removedUrls),
+                    homeRecentOrder = state.homeRecentOrder.filterNot { it in removedUrls }
+                )
+            }
         }
+        BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
+        BrowserPreferencesStore.saveHomeRecentOrder(_uiState.value.homeRecentOrder)
         viewModelScope.launch(Dispatchers.IO) {
             if (selectedIds.isNullOrEmpty()) historyRepository?.clearAll()
             else historyRepository?.deleteByIds(selectedIds)
@@ -2507,21 +2655,14 @@ class BrowserViewModel(
 
     fun setSingleAppColor(colorHex: Long) {
         _uiState.update {
-            it.copy(customPrimaryHex = colorHex, customIconBgHex = null, isDualColorActive = false)
-        }
-        persistSettings()
-    }
-
-    fun setDualAppColor(darkHex: Long, lightHex: Long) {
-        _uiState.update {
-            it.copy(customPrimaryHex = darkHex, customIconBgHex = lightHex, isDualColorActive = true)
+            it.copy(customPrimaryHex = colorHex)
         }
         persistSettings()
     }
 
     fun resetAppColor() {
         _uiState.update {
-            it.copy(customPrimaryHex = null, customIconBgHex = null, isDualColorActive = false)
+            it.copy(customPrimaryHex = null)
         }
         persistSettings()
     }
@@ -2806,8 +2947,11 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveHomeFolders(
             speedDialFolders = state.speedDialFolders,
             homeBookmarkFolders = state.homeBookmarkFolders,
+            homeRecentFolders = state.homeRecentFolders,
             sync = sync
         )
+        BrowserPreferencesStore.saveHomeBookmarkOrder(state.homeBookmarkOrder, sync = sync)
+        BrowserPreferencesStore.saveHomeRecentOrder(state.homeRecentOrder, sync = sync)
         BrowserPreferencesStore.saveNormalTabs(
             tabs = state.tabs,
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null,
@@ -2927,6 +3071,19 @@ class BrowserViewModel(
         } else {
             viewModelScope.launch(Dispatchers.IO) { action() }
         }
+    }
+
+    fun shutdownAppCompletely() {
+        _uiState.update { it.copy(showMenuSheet = false, isPlayingWebVideo = false) }
+        tabFreezeTickerJob?.cancel()
+        tabFreezeTickerJob = null
+        downloadManager?.shutdownForAppExit()
+        downloadManager = null
+        appContextRef?.let { ctx ->
+            DownloadForegroundService.stop(ctx)
+            MediaPlaybackForegroundService.stop(ctx, clearNotificationState = true)
+        }
+        cleanupCacheOnExit(sync = true)
     }
 
     private fun formatSmartBytes(bytes: Long): String {
@@ -3189,8 +3346,6 @@ class BrowserViewModel(
                 isLoadingSuggestions = false,
                 uiGradientId = null,
                 customPrimaryHex = null,
-                customIconBgHex = null,
-                isDualColorActive = false,
                 showSpeedDialsOnHome = true,
                 showBookmarksOnHome = true,
                 showRecentOnHome = true,
@@ -4273,6 +4428,9 @@ class BrowserViewModel(
                 speedDials = if (payload.speedDials.isNotEmpty()) payload.speedDials else state.speedDials,
                 speedDialFolders = payload.speedDialFolders,
                 homeBookmarkFolders = payload.homeBookmarkFolders,
+                homeRecentFolders = payload.homeRecentFolders,
+                homeBookmarkOrder = payload.homeBookmarkOrder,
+                homeRecentOrder = payload.homeRecentOrder,
                 bookmarks = payload.bookmarks,
                 bookmarkFolders = if (payload.bookmarkFolders.isNotEmpty()) payload.bookmarkFolders else DEFAULT_BOOKMARK_FOLDERS,
                 customDnsServers = payload.customDnsServers,
@@ -4332,8 +4490,11 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveHomeFolders(
             speedDialFolders = current.speedDialFolders,
             homeBookmarkFolders = current.homeBookmarkFolders,
+            homeRecentFolders = current.homeRecentFolders,
             sync = true
         )
+        BrowserPreferencesStore.saveHomeBookmarkOrder(current.homeBookmarkOrder, sync = true)
+        BrowserPreferencesStore.saveHomeRecentOrder(current.homeRecentOrder, sync = true)
 
         val bmRepo = bookmarkRepository
         if (bmRepo != null) {

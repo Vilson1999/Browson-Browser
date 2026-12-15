@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.speech.RecognizerIntent
 import android.util.Rational
 import android.view.WindowManager
@@ -92,6 +95,8 @@ import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadForegroundService
+import com.example.media.MediaPlaybackForegroundService
 import com.example.media.WebMediaSessionController
 import com.example.network.SearchSettingsStore
 import com.example.model.AnimationType
@@ -140,6 +145,7 @@ class MainActivity : FragmentActivity() {
     private val tabWebViewPool = TabWebViewPool()
     private var allowPipForActiveVideo: Boolean = false
     private val isInPipModeState = mutableStateOf(false)
+    private var explicitAppExitRequested: Boolean = false
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
@@ -633,7 +639,6 @@ class MainActivity : FragmentActivity() {
                 animationType = uiState.animationType,
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
-                customIconBgHex = uiState.customIconBgHex,
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
                 statusBarColorOverride = statusBarSiteColor
             ) {
@@ -955,11 +960,26 @@ class MainActivity : FragmentActivity() {
                                             onClearRecentSearches = { viewModel.clearRecentSearches() },
                                             speedDialFolders = uiState.speedDialFolders,
                                             bookmarkFoldersOnHome = uiState.homeBookmarkFolders,
+                                            recentFolders = uiState.homeRecentFolders,
+                                            homeBookmarkOrder = uiState.homeBookmarkOrder,
+                                            homeRecentOrder = uiState.homeRecentOrder,
                                             onMergeSpeedDialsToFolder = { sourceId, targetId ->
                                                 viewModel.mergeSpeedDialsIntoFolder(sourceId, targetId)
                                             },
                                             onMergeBookmarksToFolder = { sourceId, targetId ->
                                                 viewModel.mergeHomeBookmarksIntoFolder(sourceId, targetId)
+                                            },
+                                            onMergeRecentToFolder = { sourceUrl, targetUrl ->
+                                                viewModel.mergeHomeRecentIntoFolder(sourceUrl, targetUrl)
+                                            },
+                                            onReorderSpeedDial = { sourceKey, targetKey, placeAfter ->
+                                                viewModel.reorderSpeedDialEntry(sourceKey, targetKey, placeAfter)
+                                            },
+                                            onReorderHomeBookmark = { sourceKey, targetKey, placeAfter ->
+                                                viewModel.reorderHomeBookmarkEntry(sourceKey, targetKey, placeAfter)
+                                            },
+                                            onReorderRecent = { sourceKey, targetKey, placeAfter ->
+                                                viewModel.reorderHomeRecentEntry(sourceKey, targetKey, placeAfter)
                                             },
                                             onRenameHomeFolder = { folderId, section, newName ->
                                                 viewModel.renameHomeFolder(folderId, section, newName)
@@ -1248,10 +1268,16 @@ class MainActivity : FragmentActivity() {
                             blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                             onCloseApp = {
-                                viewModel.closeMenuSheet()
-                                viewModel.cleanupCacheOnExit(sync = true)
+                                explicitAppExitRequested = true
+                                val state = viewModel.uiState.value
+                                val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+                                tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
+                                mediaSessionController.release()
                                 tabWebViewPool.destroyAll()
-                                runCatching { CookieManager.getInstance().flush() }
+                                viewModel.shutdownAppCompletely()
+                                DownloadForegroundService.stop(applicationContext)
+                                MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+                                SystemWebViewEngine.flushCookies()
                                 finishAndRemoveTask()
                             },
                             onDismiss = { viewModel.closeMenuSheet() },
@@ -1291,7 +1317,6 @@ class MainActivity : FragmentActivity() {
                             onClearAllDownloads = { viewModel.clearAllDownloads() },
                             onSelectUiGradient = { viewModel.setUiGradient(it) },
                             onSelectNormalColor = { viewModel.setSingleAppColor(it) },
-                            onSelectDualColor = { dark, light -> viewModel.setDualAppColor(dark, light) },
                             onResetColor = { viewModel.resetAppColor() },
                             onToggleDesktopMode = { viewModel.setDesktopMode(it) },
                             onToggleJavaScript = { viewModel.setJavaScriptEnabled(it) },
@@ -1836,9 +1861,20 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        val shouldKillProcess = explicitAppExitRequested &&
+            !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         viewModel.cleanupCacheOnExit(sync = true)
         SystemWebViewEngine.flushCookies()
         tabWebViewPool.destroyAll()
+        if (explicitAppExitRequested) {
+            DownloadForegroundService.stop(applicationContext)
+            MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+        }
         super.onDestroy()
+        if (shouldKillProcess) {
+            Handler(Looper.getMainLooper()).post {
+                Process.killProcess(Process.myPid())
+            }
+        }
     }
 }

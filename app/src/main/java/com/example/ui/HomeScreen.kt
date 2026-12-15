@@ -73,13 +73,23 @@ import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
 import com.example.model.HomeFolderSection
+import com.example.model.HomeGridEntry
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
+import com.example.model.applyCustomItemOrder
+import com.example.model.buildHomeGridEntries
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.DragHoverZone
 import com.example.ui.components.FaviconImage
+import com.example.ui.components.FloatingHomeDragOverlay
+import com.example.ui.components.HomeContextMenuItemPadding
+import com.example.ui.components.HomeContextMenuModifier
 import com.example.ui.components.HomeFolderPopupDialog
+import com.example.ui.components.HomeFolderTile
+import com.example.ui.components.HomeGridDragState
+import com.example.ui.components.HomeGridSlotDropWrapper
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
@@ -87,16 +97,19 @@ import com.example.ui.components.TopAddressBar
 import com.example.ui.components.adaptiveHomeGridColumns
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
-import com.example.ui.components.bouncyCombinedClickable
 import com.example.ui.components.bouncyScale
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
 import com.example.ui.components.faviconForUrl
+import com.example.ui.components.homeIconGrabDropGesture
 import com.example.ui.components.rememberBouncyClickAnimation
+import com.example.ui.components.rememberHomeGridDragState
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -128,8 +141,15 @@ fun HomeScreen(
     onClearRecentSearches: () -> Unit = {},
     speedDialFolders: List<HomeIconFolder> = emptyList(),
     bookmarkFoldersOnHome: List<HomeIconFolder> = emptyList(),
+    recentFolders: List<HomeIconFolder> = emptyList(),
+    homeBookmarkOrder: List<String> = emptyList(),
+    homeRecentOrder: List<String> = emptyList(),
     onMergeSpeedDialsToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
     onMergeBookmarksToFolder: (sourceId: String, targetId: String) -> Unit = { _, _ -> },
+    onMergeRecentToFolder: (sourceUrl: String, targetUrl: String) -> Unit = { _, _ -> },
+    onReorderSpeedDial: (sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit = { _, _, _ -> },
+    onReorderHomeBookmark: (sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit = { _, _, _ -> },
+    onReorderRecent: (sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit = { _, _, _ -> },
     onRenameHomeFolder: (folderId: String, section: HomeFolderSection, newName: String) -> Unit = { _, _, _ -> },
     onRemoveFromHomeFolder: (folderId: String, itemId: String, section: HomeFolderSection) -> Unit = { _, _, _ -> },
     onUngroupHomeFolder: (folderId: String, section: HomeFolderSection) -> Unit = { _, _ -> },
@@ -369,6 +389,7 @@ fun HomeScreen(
                                                     onRemoveClick = onRemoveSpeedDial,
                                                     folders = speedDialFolders,
                                                     onMergeToFolder = onMergeSpeedDialsToFolder,
+                                                    onReorderItem = onReorderSpeedDial,
                                                     onOpenFolder = { folder ->
                                                         openedFolderRef = HomeFolderSection.SPEED_DIAL to folder.id
                                                     },
@@ -386,7 +407,9 @@ fun HomeScreen(
                                                     onDeleteClick = onDeleteBookmark,
                                                     onRemoveClick = onRemoveBookmark,
                                                     folders = bookmarkFoldersOnHome,
+                                                    customOrder = homeBookmarkOrder,
                                                     onMergeToFolder = onMergeBookmarksToFolder,
+                                                    onReorderItem = onReorderHomeBookmark,
                                                     onOpenFolder = { folder ->
                                                         openedFolderRef = HomeFolderSection.BOOKMARK to folder.id
                                                     },
@@ -399,7 +422,18 @@ fun HomeScreen(
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
+                                                    recentOrder = homeRecentOrder,
+                                                    folders = recentFolders,
                                                     onItemClick = onHistoryItemClick,
+                                                    onMergeToFolder = onMergeRecentToFolder,
+                                                    onReorderItem = onReorderRecent,
+                                                    onOpenFolder = { folder ->
+                                                        openedFolderRef = HomeFolderSection.RECENT to folder.id
+                                                    },
+                                                    onUngroupFolder = { folderId ->
+                                                        onUngroupHomeFolder(folderId, HomeFolderSection.RECENT)
+                                                    },
+                                                    onDragActiveChange = { isDraggingHomeIcon = it },
                                                     onAddToSpeedDialClick = onAddRecentToSpeedDial,
                                                     onAddToBookmarkClick = onAddRecentToBookmark,
                                                     onDeleteClick = onDeleteRecentItem,
@@ -485,7 +519,10 @@ fun HomeScreen(
         val folder = when (section) {
             HomeFolderSection.SPEED_DIAL -> speedDialFolders.firstOrNull { it.id == folderId }
             HomeFolderSection.BOOKMARK -> bookmarkFoldersOnHome.firstOrNull { it.id == folderId }
+            HomeFolderSection.RECENT -> recentFolders.firstOrNull { it.id == folderId }
         }
+        val recentMap = remember(recentHistory) { recentHistory.distinctBy { it.url }.associateBy { it.url } }
+        val isDarkTheme = appTheme.isDark || appTheme.isAmoled
         if (folder != null) {
             val visualItems = when (section) {
                 HomeFolderSection.SPEED_DIAL -> {
@@ -495,6 +532,9 @@ fun HomeScreen(
                 HomeFolderSection.BOOKMARK -> {
                     val map = bookmarks.associateBy { it.id }
                     folder.itemIds.mapNotNull { map[it]?.toTileVisual() }
+                }
+                HomeFolderSection.RECENT -> {
+                    folder.itemIds.mapNotNull { recentMap[it]?.toTileVisual(isDarkTheme) }
                 }
             }
             if (visualItems.size >= 2) {
@@ -507,18 +547,23 @@ fun HomeScreen(
                         when (section) {
                             HomeFolderSection.SPEED_DIAL -> speedDials.firstOrNull { it.id == visual.id }?.let(onSpeedDialClick)
                             HomeFolderSection.BOOKMARK -> bookmarks.firstOrNull { it.id == visual.id }?.let(onBookmarkClick)
+                            HomeFolderSection.RECENT -> recentMap[visual.id]?.let(onHistoryItemClick)
                         }
                     },
-                    onEditItem = { visual ->
-                        when (section) {
-                            HomeFolderSection.SPEED_DIAL -> speedDials.firstOrNull { it.id == visual.id }?.let(onEditSpeedDial)
-                            HomeFolderSection.BOOKMARK -> bookmarks.firstOrNull { it.id == visual.id }?.let(onEditBookmark)
+                    onEditItem = if (section == HomeFolderSection.RECENT) null else {
+                        { visual ->
+                            when (section) {
+                                HomeFolderSection.SPEED_DIAL -> speedDials.firstOrNull { it.id == visual.id }?.let(onEditSpeedDial)
+                                HomeFolderSection.BOOKMARK -> bookmarks.firstOrNull { it.id == visual.id }?.let(onEditBookmark)
+                                HomeFolderSection.RECENT -> Unit
+                            }
                         }
                     },
                     onDeleteItem = { visual ->
                         when (section) {
                             HomeFolderSection.SPEED_DIAL -> onRemoveSpeedDial(visual.id)
                             HomeFolderSection.BOOKMARK -> onDeleteBookmark(visual.id)
+                            HomeFolderSection.RECENT -> recentMap[visual.id]?.let { onDeleteRecentItem?.invoke(it) }
                         }
                     },
                     onRemoveFromFolder = { visual ->
@@ -531,11 +576,23 @@ fun HomeScreen(
                         HomeFolderSection.BOOKMARK -> onAddBookmarkToSpeedDial?.let { handler ->
                             { visual -> bookmarks.firstOrNull { it.id == visual.id }?.let(handler) }
                         }
+                        HomeFolderSection.RECENT -> onAddRecentToSpeedDial?.let { handler ->
+                            { visual -> recentMap[visual.id]?.let(handler) }
+                        }
                     },
                     secondaryActionLabel = when (section) {
                         HomeFolderSection.SPEED_DIAL -> if (onAddSpeedDialToBookmark != null) "Add to Bookmark" else null
                         HomeFolderSection.BOOKMARK -> if (onAddBookmarkToSpeedDial != null) "Add to Speed Dial" else null
-                    }
+                        HomeFolderSection.RECENT -> if (onAddRecentToSpeedDial != null) "Add to Speed Dial" else null
+                    },
+                    onTertiaryAction = if (section == HomeFolderSection.RECENT) {
+                        onAddRecentToBookmark?.let { handler ->
+                            { visual -> recentMap[visual.id]?.let(handler) }
+                        }
+                    } else null,
+                    tertiaryActionLabel = if (section == HomeFolderSection.RECENT && onAddRecentToBookmark != null) {
+                        "Add to Bookmark"
+                    } else null
                 )
             } else {
                 LaunchedEffect(folderId, visualItems.size) {
@@ -680,60 +737,123 @@ private fun NarrowPillItem(
 @Composable
 private fun RecentVisitedIconsSection(
     recentHistory: List<HistoryItem>,
+    recentOrder: List<String> = emptyList(),
+    folders: List<HomeIconFolder> = emptyList(),
     onItemClick: (HistoryItem) -> Unit,
+    onMergeToFolder: (sourceUrl: String, targetUrl: String) -> Unit = { _, _ -> },
+    onReorderItem: (sourceKey: String, targetKey: String, placeAfter: Boolean) -> Unit = { _, _, _ -> },
+    onOpenFolder: (HomeIconFolder) -> Unit = {},
+    onUngroupFolder: (String) -> Unit = {},
+    onDragActiveChange: (Boolean) -> Unit = {},
     onAddToSpeedDialClick: ((HistoryItem) -> Unit)? = null,
     onAddToBookmarkClick: ((HistoryItem) -> Unit)? = null,
     onDeleteClick: ((HistoryItem) -> Unit)? = null,
     columns: Int = 5
 ) {
     val appTheme = LocalAppTheme.current
+    val isDark = appTheme.isDark || appTheme.isAmoled
     val resolvedColumns = columns.coerceAtLeast(1)
+    val dragState = rememberHomeGridDragState()
+    val orderedUnique = remember(recentHistory, recentOrder) {
+        applyCustomItemOrder(
+            items = recentHistory.distinctBy { it.url },
+            customOrderKeys = recentOrder,
+            keySelector = { it.url }
+        )
+    }
+    val gridEntries = remember(orderedUnique, folders, resolvedColumns) {
+        buildHomeGridEntries(
+            items = orderedUnique,
+            folders = folders,
+            idSelector = { it.url }
+        ).take((resolvedColumns * 3).coerceAtLeast(15))
+    }
+    val handleDrop: (String, String, DragHoverZone) -> Unit = { sourceId, targetId, zone ->
+        when (zone) {
+            DragHoverZone.LEFT_20 -> onReorderItem(sourceId, targetId, false)
+            DragHoverZone.RIGHT_20 -> onReorderItem(sourceId, targetId, true)
+            DragHoverZone.CENTER_60 -> onMergeToFolder(sourceId, targetId)
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (recentHistory.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(appTheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("No recent websites visited yet", style = MaterialTheme.typography.bodyMedium, color = appTheme.onSurfaceVariant)
-                    Text("Browse pages or search to see icons here", style = MaterialTheme.typography.labelSmall, color = appTheme.onSurfaceVariant.copy(alpha = 0.7f))
-                }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                dragState.containerRootOrigin = coords.positionInRoot()
             }
-        } else {
-            val uniqueHistory = recentHistory.distinctBy { it.url }.take((resolvedColumns * 3).coerceAtLeast(15))
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                uniqueHistory.chunked(resolvedColumns).forEach { rowItems ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        rowItems.forEach { item ->
-                            RecentWebsiteIconItem(
-                                item = item,
-                                onClick = { onItemClick(item) },
-                                onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
-                                onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
-                                onDelete = onDeleteClick?.let { handler -> { handler(item) } },
-                                modifier = Modifier.weight(1f)
-                            )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (gridEntries.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(appTheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = appTheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
-                        repeat(resolvedColumns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("No recent websites visited yet", style = MaterialTheme.typography.bodyMedium, color = appTheme.onSurfaceVariant)
+                        Text("Browse pages or search to see icons here", style = MaterialTheme.typography.labelSmall, color = appTheme.onSurfaceVariant.copy(alpha = 0.7f))
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            rowEntries.forEach { entry ->
+                                when (entry) {
+                                    is HomeGridEntry.Single -> {
+                                        val item = entry.item
+                                        RecentWebsiteIconItem(
+                                            item = item,
+                                            dragState = dragState,
+                                            onClick = { onItemClick(item) },
+                                            onDrop = handleDrop,
+                                            onDragActiveChange = onDragActiveChange,
+                                            onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
+                                            onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
+                                            onDelete = onDeleteClick?.let { handler -> { handler(item) } },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    is HomeGridEntry.Folder -> {
+                                        HomeFolderTile(
+                                            folder = entry.folder,
+                                            items = remember(entry.items, isDark) { entry.items.map { it.toTileVisual(isDark) } },
+                                            dragState = dragState,
+                                            onOpenFolder = { onOpenFolder(entry.folder) },
+                                            onUngroupFolder = { onUngroupFolder(entry.folder.id) },
+                                            onDropAction = handleDrop,
+                                            onDragActiveChange = onDragActiveChange,
+                                            tileTagPrefix = "recent",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(resolvedColumns - rowEntries.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        }
                     }
                 }
             }
         }
+
+        FloatingHomeDragOverlay(dragState = dragState)
     }
 }
 
 @Composable
 private fun RecentWebsiteIconItem(
     item: HistoryItem,
+    dragState: HomeGridDragState,
     onClick: () -> Unit,
+    onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit,
+    onDragActiveChange: (Boolean) -> Unit,
     onAddToSpeedDial: (() -> Unit)? = null,
     onAddToBookmark: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
@@ -745,84 +865,140 @@ private fun RecentWebsiteIconItem(
     val host = extractDomain(item.url)
     val isDark = appTheme.isDark || appTheme.isAmoled
     val tileShape = RoundedCornerShape(14.dp)
+    val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
+    val visual = remember(item.url, item.title, isDark) { item.toTileVisual(isDark) }
 
-    Column(
-        modifier = modifier.padding(horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(50.dp)
-                    .clip(tileShape)
-                    .background(appTheme.surfaceVariant)
-                    .border(1.dp, appTheme.cardBorder, tileShape)
-                    .bouncyCombinedClickable(
-                        pressedScale = 0.88f,
-                        onLongClick = if (hasContextMenu) {
-                            { showContextMenu = true }
-                        } else {
-                            null
-                        },
-                        onClick = onClick
-                    )
-                    .padding(8.dp)
-                    .testTag("recent_icon_${host.lowercase()}"),
-                contentAlignment = Alignment.Center
-            ) {
-                FaviconImage(
-                    url = faviconForUrl(item.url, sizePx = 64),
-                    contentDescription = "${item.title} Logo",
-                    fallbackText = item.title.ifBlank { host }.take(1),
-                    fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
-                    iconSize = 28.dp
-                )
-            }
+    HomeGridSlotDropWrapper(
+        targetId = item.url,
+        dragState = dragState,
+        modifier = modifier
+    ) { _, isDropTarget ->
+        val tileBg = if (isDropTarget) {
+            appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
+        } else {
+            appTheme.surfaceVariant
+        }
+        val tileBorder = if (isDropTarget) appTheme.primary else appTheme.cardBorder
+        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
 
-            if (hasContextMenu) {
-                DropdownMenu(
-                    expanded = showContextMenu,
-                    onDismissRequest = { showContextMenu = false },
-                    modifier = Modifier.testTag("recent_context_menu")
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .graphicsLayer {
+                            val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(tileShape)
+                        .background(tileBg)
+                        .border(tileBorderWidth, tileBorder, tileShape)
+                        .homeIconGrabDropGesture(
+                            itemId = item.url,
+                            visual = visual,
+                            dragState = dragState,
+                            onTap = tapBounce.wrap(onClick),
+                            onStationaryLongPress = {
+                                if (hasContextMenu) {
+                                    showContextMenu = true
+                                }
+                            },
+                            onDrop = onDrop,
+                            onDragActiveChange = onDragActiveChange
+                        )
+                        .padding(8.dp)
+                        .testTag("recent_icon_${host.lowercase()}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (onAddToSpeedDial != null) {
-                        BouncyDropdownMenuItem(
-                            text = { Text("Add to Speed Dial", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = "Add to Speed Dial", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
-                            onClick = { showContextMenu = false; onAddToSpeedDial() },
-                            modifier = Modifier.testTag("menu_action_recent_add_speed_dial")
-                        )
-                    }
-                    if (onAddToBookmark != null) {
-                        BouncyDropdownMenuItem(
-                            text = { Text("Add to Bookmark", fontSize = 14.sp, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, contentDescription = "Add to Bookmark", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
-                            onClick = { showContextMenu = false; onAddToBookmark() },
-                            modifier = Modifier.testTag("menu_action_recent_add_bookmark")
-                        )
-                    }
-                    if (onDelete != null) {
-                        BouncyDropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_delete), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                            onClick = { showContextMenu = false; onDelete() },
-                            modifier = Modifier.testTag("menu_action_recent_delete")
-                        )
+                    FaviconImage(
+                        url = faviconForUrl(item.url, sizePx = 64),
+                        contentDescription = "${item.title} Logo",
+                        fallbackText = item.title.ifBlank { host }.take(1),
+                        fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
+                        iconSize = 28.dp
+                    )
+                }
+
+                if (hasContextMenu) {
+                    DropdownMenu(
+                        expanded = showContextMenu,
+                        onDismissRequest = { showContextMenu = false },
+                        modifier = HomeContextMenuModifier.testTag("recent_context_menu")
+                    ) {
+                        if (onAddToSpeedDial != null) {
+                            BouncyDropdownMenuItem(
+                                text = { Text("Add to Speed Dial", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Speed,
+                                        contentDescription = "Add to Speed Dial",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                contentPadding = HomeContextMenuItemPadding,
+                                onClick = { showContextMenu = false; onAddToSpeedDial() },
+                                modifier = Modifier.testTag("menu_action_recent_add_speed_dial")
+                            )
+                        }
+                        if (onAddToBookmark != null) {
+                            BouncyDropdownMenuItem(
+                                text = { Text("Add to Bookmark", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.BookmarkAdd,
+                                        contentDescription = "Add to Bookmark",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                contentPadding = HomeContextMenuItemPadding,
+                                onClick = { showContextMenu = false; onAddToBookmark() },
+                                modifier = Modifier.testTag("menu_action_recent_add_bookmark")
+                            )
+                        }
+                        if (onDelete != null) {
+                            BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(R.string.action_delete),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = "Delete",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                contentPadding = HomeContextMenuItemPadding,
+                                onClick = { showContextMenu = false; onDelete() },
+                                modifier = Modifier.testTag("menu_action_recent_delete")
+                            )
+                        }
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            Text(
+                text = item.title.ifBlank { host },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Text(
-            text = item.title.ifBlank { host },
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = appTheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
     }
 }

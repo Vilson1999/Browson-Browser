@@ -399,7 +399,6 @@ class MultiThreadDownloadTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

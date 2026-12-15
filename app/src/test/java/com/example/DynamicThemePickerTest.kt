@@ -59,7 +59,6 @@ class DynamicThemePickerTest {
                     onSelectUiGradient = {},
                     onToggleAmoledMode = { amoledEnabled = it },
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

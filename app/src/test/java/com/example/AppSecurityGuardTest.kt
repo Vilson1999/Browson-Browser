@@ -217,7 +217,6 @@ class AppSecurityGuardTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

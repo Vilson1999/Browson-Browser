@@ -143,7 +143,6 @@ class SiteColorAndFullscreenTest {
                     onClearCompletedDownloads = {},
                     onClearAllDownloads = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

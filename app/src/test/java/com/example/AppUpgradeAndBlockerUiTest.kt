@@ -150,7 +150,6 @@ class AppUpgradeAndBlockerUiTest {
                     onClearAllDownloads = {},
                     onSelectUiGradient = {},
                     onSelectNormalColor = {},
-                    onSelectDualColor = { _, _ -> },
                     onResetColor = {},
                     onToggleDesktopMode = {},
                     onToggleJavaScript = {},

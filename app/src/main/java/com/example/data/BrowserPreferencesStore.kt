@@ -28,8 +28,6 @@ object BrowserPreferencesStore {
     private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "search_suggestions_enabled"
     private const val KEY_UI_GRADIENT_ID = "ui_gradient_id"
     private const val KEY_CUSTOM_PRIMARY_HEX = "custom_primary_hex"
-    private const val KEY_CUSTOM_ICON_BG_HEX = "custom_icon_bg_hex"
-    private const val KEY_IS_DUAL_COLOR_ACTIVE = "is_dual_color_active"
     private const val KEY_SHOW_SPEED_DIALS = "show_speed_dials_on_home"
     private const val KEY_SHOW_BOOKMARKS = "show_bookmarks_on_home"
     private const val KEY_SHOW_RECENT = "show_recent_on_home"
@@ -57,6 +55,9 @@ object BrowserPreferencesStore {
     private const val KEY_SPEED_DIALS_SEEDED = "speed_dials_seeded"
     private const val KEY_SPEED_DIAL_FOLDERS_JSON = "speed_dial_folders_json"
     private const val KEY_HOME_BOOKMARK_FOLDERS_JSON = "home_bookmark_folders_json"
+    private const val KEY_HOME_RECENT_FOLDERS_JSON = "home_recent_folders_json"
+    private const val KEY_HOME_BOOKMARK_ORDER = "home_bookmark_order"
+    private const val KEY_HOME_RECENT_ORDER = "home_recent_order"
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
@@ -156,6 +157,12 @@ object BrowserPreferencesStore {
             ?: current.speedDialFolders
         val resolvedHomeBookmarkFolders = loadHomeFolders(p, KEY_HOME_BOOKMARK_FOLDERS_JSON, HomeFolderSection.BOOKMARK)
             ?: current.homeBookmarkFolders
+        val resolvedHomeRecentFolders = loadHomeFolders(p, KEY_HOME_RECENT_FOLDERS_JSON, HomeFolderSection.RECENT)
+            ?: current.homeRecentFolders
+        val resolvedHomeBookmarkOrder = loadPlainStringList(p, KEY_HOME_BOOKMARK_ORDER)
+            ?: current.homeBookmarkOrder
+        val resolvedHomeRecentOrder = loadPlainStringList(p, KEY_HOME_RECENT_ORDER)
+            ?: current.homeRecentOrder
 
         val savedTabs = loadTabs(p)
         val resolvedTabs = if (!savedTabs.isNullOrEmpty()) savedTabs else current.tabs
@@ -168,11 +175,6 @@ object BrowserPreferencesStore {
             safeLong(p, KEY_CUSTOM_PRIMARY_HEX, current.customPrimaryHex ?: 0L)
         } else {
             current.customPrimaryHex
-        }
-        val customIconBg = if (p.contains(KEY_CUSTOM_ICON_BG_HEX)) {
-            safeLong(p, KEY_CUSTOM_ICON_BG_HEX, current.customIconBgHex ?: 0L)
-        } else {
-            current.customIconBgHex
         }
 
         val legacyHideBars = safeBoolean(p, KEY_HIDE_BARS_ON_SCROLL, true)
@@ -200,8 +202,6 @@ object BrowserPreferencesStore {
             recentSearches = recentSearches,
             uiGradientId = safeString(p, KEY_UI_GRADIENT_ID, current.uiGradientId),
             customPrimaryHex = customPrimary,
-            customIconBgHex = customIconBg,
-            isDualColorActive = safeBoolean(p, KEY_IS_DUAL_COLOR_ACTIVE, current.isDualColorActive),
             showSpeedDialsOnHome = safeBoolean(p, KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
             showBookmarksOnHome = safeBoolean(p, KEY_SHOW_BOOKMARKS, current.showBookmarksOnHome),
             showRecentOnHome = safeBoolean(p, KEY_SHOW_RECENT, current.showRecentOnHome),
@@ -226,6 +226,9 @@ object BrowserPreferencesStore {
             speedDials = resolvedSpeedDials,
             speedDialFolders = resolvedSpeedDialFolders,
             homeBookmarkFolders = resolvedHomeBookmarkFolders,
+            homeRecentFolders = resolvedHomeRecentFolders,
+            homeBookmarkOrder = resolvedHomeBookmarkOrder,
+            homeRecentOrder = resolvedHomeRecentOrder,
             tabs = resolvedTabs,
             activeTabId = resolvedActiveTabId,
             isViewingWeb = restoreViewingWeb,
@@ -370,8 +373,6 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, state.searchSuggestionsEnabled)
             if (state.uiGradientId == null) remove(KEY_UI_GRADIENT_ID) else putString(KEY_UI_GRADIENT_ID, state.uiGradientId)
             if (state.customPrimaryHex == null) remove(KEY_CUSTOM_PRIMARY_HEX) else putLong(KEY_CUSTOM_PRIMARY_HEX, state.customPrimaryHex)
-            if (state.customIconBgHex == null) remove(KEY_CUSTOM_ICON_BG_HEX) else putLong(KEY_CUSTOM_ICON_BG_HEX, state.customIconBgHex)
-            putBoolean(KEY_IS_DUAL_COLOR_ACTIVE, state.isDualColorActive)
             putBoolean(KEY_SHOW_SPEED_DIALS, state.showSpeedDialsOnHome)
             putBoolean(KEY_SHOW_BOOKMARKS, state.showBookmarksOnHome)
             putBoolean(KEY_SHOW_RECENT, state.showRecentOnHome)
@@ -447,15 +448,36 @@ object BrowserPreferencesStore {
         saveHomeFoldersInternal(p, KEY_HOME_BOOKMARK_FOLDERS_JSON, folders, sync)
     }
 
+    fun saveHomeRecentFolders(folders: List<HomeIconFolder>, sync: Boolean = false) {
+        val p = prefs ?: return
+        saveHomeFoldersInternal(p, KEY_HOME_RECENT_FOLDERS_JSON, folders, sync)
+    }
+
+    fun saveHomeBookmarkOrder(order: List<String>, sync: Boolean = false) {
+        val p = prefs ?: return
+        val editor = p.edit().putString(KEY_HOME_BOOKMARK_ORDER, encodeStringList(order))
+        if (sync) editor.commit() else editor.apply()
+    }
+
+    fun saveHomeRecentOrder(order: List<String>, sync: Boolean = false) {
+        val p = prefs ?: return
+        val editor = p.edit().putString(KEY_HOME_RECENT_ORDER, encodeStringList(order))
+        if (sync) editor.commit() else editor.apply()
+    }
+
     fun saveHomeFolders(
         speedDialFolders: List<HomeIconFolder>,
         homeBookmarkFolders: List<HomeIconFolder>,
+        homeRecentFolders: List<HomeIconFolder>? = null,
         sync: Boolean = false
     ) {
         val p = prefs ?: return
         p.edit().apply {
             putString(KEY_SPEED_DIAL_FOLDERS_JSON, encodeHomeFolders(speedDialFolders))
             putString(KEY_HOME_BOOKMARK_FOLDERS_JSON, encodeHomeFolders(homeBookmarkFolders))
+            if (homeRecentFolders != null) {
+                putString(KEY_HOME_RECENT_FOLDERS_JSON, encodeHomeFolders(homeRecentFolders))
+            }
             if (sync) commit() else apply()
         }
     }

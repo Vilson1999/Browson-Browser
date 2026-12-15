@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
@@ -52,8 +53,15 @@ class MediaPlaybackForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        latestNotification = null
+        stopForegroundSafely(removeNotification = true)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        stopForegroundSafely(removeNotification = false)
+        stopForegroundSafely(removeNotification = latestNotification == null)
         super.onDestroy()
     }
 
@@ -105,6 +113,11 @@ class MediaPlaybackForegroundService : Service() {
             val appCtx = context.applicationContext ?: context
             runCatching {
                 appCtx.stopService(Intent(appCtx, MediaPlaybackForegroundService::class.java))
+            }
+            if (clearNotificationState) {
+                runCatching {
+                    NotificationManagerCompat.from(appCtx).cancel(WebMediaSessionController.NOTIFICATION_ID)
+                }
             }
         }
     }
