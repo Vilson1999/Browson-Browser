@@ -192,7 +192,9 @@ class TabWebViewSession(
     @Volatile var forceSmartCacheServeOnce: Boolean = false,
     @Volatile var isIncognito: Boolean = false,
     @Volatile var lastSavedStateSignature: String = "",
-    @Volatile var lastAppliedPowerState: Int = -1
+    @Volatile var lastAppliedPowerState: Int = -1,
+    @Volatile var lastSmartCacheCaptureKey: String? = null,
+    @Volatile var lastSmartCacheCaptureMs: Long = 0L
 ) {
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
@@ -382,6 +384,7 @@ class TabWebViewPool(
                                 }
                             }
                         }
+                        hasActivePanelOffset = activePanelSet.length > 0;
                     }
                 } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
                     if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
@@ -649,7 +652,7 @@ class TabWebViewPool(
                     when {
                         totalWebTabs >= 20 -> 1 to 2
                         totalWebTabs >= 10 -> 2 to 3
-                        else -> 3 to 10
+                        else -> 2 to 4
                     }
                 }
                 else -> {
@@ -689,9 +692,10 @@ object SystemWebViewEngine {
     private val documentStartScriptWebViews = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     )
+    private val lastCookieFlushMs = AtomicLong(0L)
     private val backgroundIoExecutor = ThreadPoolExecutor(
         0,
-        4,
+        6,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue()
@@ -1677,7 +1681,16 @@ object SystemWebViewEngine {
         }
     }
 
-    fun flushCookies() {
+    @JvmOverloads
+    fun flushCookies(force: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force) {
+            val prev = lastCookieFlushMs.get()
+            if (prev != 0L && now - prev < 15_000L) return
+            if (!lastCookieFlushMs.compareAndSet(prev, now)) return
+        } else {
+            lastCookieFlushMs.set(now)
+        }
         backgroundIoExecutor.execute {
             runCatching {
                 CookieManager.getInstance().flush()
@@ -1690,15 +1703,15 @@ object SystemWebViewEngine {
         val prev = lastYouTubeDnsWarmupMs.get()
         if (now - prev < 60_000L && prev != 0L) return
         if (!lastYouTubeDnsWarmupMs.compareAndSet(prev, now)) return
-        backgroundIoExecutor.execute {
-            listOf(
-                "m.youtube.com",
-                "www.youtube.com",
-                "i.ytimg.com",
-                "yt3.ggpht.com",
-                "redirector.googlevideo.com",
-                "youtubei.googleapis.com"
-            ).forEach { host ->
+        listOf(
+            "m.youtube.com",
+            "www.youtube.com",
+            "i.ytimg.com",
+            "yt3.ggpht.com",
+            "redirector.googlevideo.com",
+            "youtubei.googleapis.com"
+        ).forEach { host ->
+            backgroundIoExecutor.execute {
                 runCatching { InetAddress.getByName(host) }
             }
         }
@@ -1780,6 +1793,11 @@ object SystemWebViewEngine {
             host == "www.youtube.com" ||
             host == "youtu.be" ||
             (host.endsWith(".youtube.com") && host != "studio.youtube.com" && host != "accounts.youtube.com")
+    }
+
+    fun buildYouTubeFastSyncJs(url: String?): String? {
+        if (!isYouTubeUrl(url)) return null
+        return "(function(){if(window.__browsonYtLayoutHooked&&document.getElementById('browson-youtube-layout-css')){if(typeof window.__browsonYtSync==='function'){window.__browsonYtSync();}return '1';}return '0';})();"
     }
 
     fun buildYouTubeLayoutFixJs(url: String?): String? {
@@ -1909,7 +1927,10 @@ object SystemWebViewEngine {
                         }
                     }
 
+                    var hasActivePanelOffset = false;
+
                     function clearBelowPlayerSpacer() {
+                        hasActivePanelOffset = false;
                         var spacers = document.querySelectorAll('.browson-yt-below-spacer');
                         for (var i = 0; i < spacers.length; i++) {
                             if (spacers[i].parentNode) {
@@ -2347,9 +2368,14 @@ object SystemWebViewEngine {
                         docEl.classList.toggle('browson-yt-shorts', !!isShortsPage);
                         syncPivotBarState(!!isShortsPage);
 
+                        var ytAppEl = document.querySelector('ytm-app');
+                        var plContEl = document.getElementById('player-container-id');
+                        var movPlEl = document.getElementById('movie_player');
                         var inFs = !!(document.fullscreenElement || document.webkitFullscreenElement ||
                             (document.body && document.body.hasAttribute('faux-fullscreen') && document.body.getAttribute('faux-fullscreen') !== 'false') ||
-                            document.querySelector('[faux-fullscreen]:not([faux-fullscreen="false"])') ||
+                            (ytAppEl && ytAppEl.hasAttribute('faux-fullscreen') && ytAppEl.getAttribute('faux-fullscreen') !== 'false') ||
+                            (plContEl && plContEl.hasAttribute('faux-fullscreen') && plContEl.getAttribute('faux-fullscreen') !== 'false') ||
+                            (movPlEl && movPlEl.hasAttribute('faux-fullscreen') && movPlEl.getAttribute('faux-fullscreen') !== 'false') ||
                             document.querySelector('.html5-video-player.ytp-fullscreen'));
                         docEl.classList.toggle('browson-yt-fs', inFs);
                         if (window.__browsonLastYtFs !== inFs) {
@@ -2499,7 +2525,15 @@ object SystemWebViewEngine {
                                 }
                                 if (cards.length < 2) continue;
 
+                                var cardCountStr = String(cards.length);
+                                if (shelf.dataset.browsonShortsShelf === '1' &&
+                                    shelf.dataset.browsonShortsCardCount === cardCountStr &&
+                                    shelf.querySelector('[data-browson-shorts-track="1"]')) {
+                                    continue;
+                                }
+
                                 shelf.dataset.browsonShortsShelf = '1';
+                                shelf.dataset.browsonShortsCardCount = cardCountStr;
                                 var track = null;
                                 if (tag === 'YTM-REEL-SHELF-RENDERER') {
                                     track = shelf.querySelector('.reel-shelf-items');
@@ -2616,7 +2650,7 @@ object SystemWebViewEngine {
                         var scrollSyncRaf = 0;
                         window.addEventListener('scroll', function() {
                             if (scrollSyncRaf) return;
-                            if (!document.querySelector('[data-browson-panel-offset="1"], ytm-engagement-panel[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], body[engagement-panel-open]')) {
+                            if (!hasActivePanelOffset && !(document.body && document.body.hasAttribute('engagement-panel-open'))) {
                                 return;
                             }
                             scrollSyncRaf = (window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); })(function() {

@@ -512,8 +512,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
-
             val isSecondaryScreenOpen = uiState.showSettingsScreen ||
                 uiState.showPrivacyDashboardScreen ||
                 uiState.showHistoryScreen ||
@@ -1212,6 +1210,7 @@ class MainActivity : FragmentActivity() {
                     }
 
                     if (uiState.showMenuSheet) {
+                        val menuBlockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
                         MenuBottomSheet(
                             themeMode = uiState.themeMode,
                             onThemeModeChange = { viewModel.setThemeMode(it) },
@@ -1263,9 +1262,9 @@ class MainActivity : FragmentActivity() {
                             isFullscreen = uiState.isFullscreen,
                             blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                             forceDarkWeb = uiState.forceDarkWeb,
-                            blockedAdsCount = blockerState.blockedAdsCount,
-                            blockedTrackersCount = blockerState.blockedTrackersCount,
-                            blockedPrivacyCount = blockerState.blockedMalwareCount + uiState.dnsBlockedCount,
+                            blockedAdsCount = menuBlockerState.blockedAdsCount,
+                            blockedTrackersCount = menuBlockerState.blockedTrackersCount,
+                            blockedPrivacyCount = menuBlockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                             onCloseApp = {
                                 explicitAppExitRequested = true
@@ -1277,7 +1276,7 @@ class MainActivity : FragmentActivity() {
                                 viewModel.shutdownAppCompletely()
                                 DownloadForegroundService.stop(applicationContext)
                                 MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
-                                SystemWebViewEngine.flushCookies()
+                                SystemWebViewEngine.flushCookies(force = true)
                                 finishAndRemoveTask()
                             },
                             onDismiss = { viewModel.closeMenuSheet() },
@@ -1439,9 +1438,11 @@ class MainActivity : FragmentActivity() {
                             onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() }
                         )
 
-                        uiState.showPrivacyDashboardScreen -> PrivacyDashboardScreen(
+                        uiState.showPrivacyDashboardScreen -> {
+                            val dashboardBlockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
+                            PrivacyDashboardScreen(
                             uiState = uiState,
-                            blockerState = blockerState,
+                            blockerState = dashboardBlockerState,
                             onToggleAdBlocker = { enabled ->
                                 ContentBlockerEngine.setAdBlockerEnabled(enabled)
                                 viewModel.setAdBlockEnabled(enabled)
@@ -1458,6 +1459,7 @@ class MainActivity : FragmentActivity() {
                             onOpenDnsSettings = { viewModel.openSettingsScreen(SettingsMenuPage.DNS) },
                             onClose = { viewModel.closePrivacyDashboardScreen() }
                         )
+                        }
 
                         uiState.showHistoryScreen -> HistoryScreen(
                             historyItems = uiState.historyItems,
@@ -1844,7 +1846,7 @@ class MainActivity : FragmentActivity() {
         } else {
             viewModel.cleanupCacheOnExit(sync = true)
         }
-        SystemWebViewEngine.flushCookies()
+        SystemWebViewEngine.flushCookies(force = true)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1864,7 +1866,7 @@ class MainActivity : FragmentActivity() {
         val shouldKillProcess = explicitAppExitRequested &&
             !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         viewModel.cleanupCacheOnExit(sync = true)
-        SystemWebViewEngine.flushCookies()
+        SystemWebViewEngine.flushCookies(force = true)
         tabWebViewPool.destroyAll()
         if (explicitAppExitRequested) {
             DownloadForegroundService.stop(applicationContext)

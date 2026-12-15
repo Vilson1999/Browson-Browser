@@ -35,10 +35,10 @@ private data class CachedParsedFile(
 )
 
 private data class ActiveBucketsSnapshot(
-    val adsBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL),
-    val trackerBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL),
-    val malwareBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL),
-    val popupBucket: ParsedFilterBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
+    val adsBucket: ParsedFilterBucket,
+    val trackerBucket: ParsedFilterBucket,
+    val malwareBucket: ParsedFilterBucket,
+    val popupBucket: ParsedFilterBucket
 )
 
 object ContentBlockerEngine {
@@ -91,6 +91,7 @@ object ContentBlockerEngine {
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
     private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
     private val parsedAssetCache = ConcurrentHashMap<String, ParsedFilterBucket>()
+    private val parsedAssetRuleCounts = ConcurrentHashMap<String, Int>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
     private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
@@ -98,26 +99,43 @@ object ContentBlockerEngine {
     private val allowedPopupHostsTemporarily = ConcurrentHashMap<String, Long>()
 
     @Volatile
-    private var snapshot = ActiveBucketsSnapshot()
+    private var snapshot = buildSealedBaselineSnapshot(AdBlockerMode.NORMAL)
 
-    private val _state = MutableStateFlow(buildInitialBaselineState())
+    private val _state = MutableStateFlow(buildInitialBaselineState(snapshot))
     val state: StateFlow<BlockerSettingsState> = _state.asStateFlow()
 
-    private fun buildInitialBaselineState(): BlockerSettingsState {
-        val baseAds = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, AdBlockerMode.NORMAL)
-        val baseTrackers = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, AdBlockerMode.NORMAL)
-        val baseMalware = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, AdBlockerMode.NORMAL)
-        val basePopups = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, AdBlockerMode.NORMAL)
-        val total = baseAds.totalRuleCount + baseTrackers.totalRuleCount +
-            baseMalware.totalRuleCount + basePopups.totalRuleCount
+    private fun buildSealedBaselineSnapshot(mode: AdBlockerMode): ActiveBucketsSnapshot {
+        return ActiveBucketsSnapshot(
+            adsBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, mode).sealForRead(),
+            trackerBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, mode).sealForRead(),
+            malwareBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, mode).sealForRead(),
+            popupBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, mode).sealForRead()
+        )
+    }
+
+    private fun buildInitialBaselineState(initial: ActiveBucketsSnapshot): BlockerSettingsState {
+        val total = initial.adsBucket.totalRuleCount +
+            initial.trackerBucket.totalRuleCount +
+            initial.malwareBucket.totalRuleCount +
+            initial.popupBucket.totalRuleCount
         return BlockerSettingsState(
             totalRulesLoaded = total,
-            adsRulesCount = baseAds.totalRuleCount,
-            trackerRulesCount = baseTrackers.totalRuleCount,
-            malwareRulesCount = baseMalware.totalRuleCount,
-            popupRulesCount = basePopups.totalRuleCount,
+            adsRulesCount = initial.adsBucket.totalRuleCount,
+            trackerRulesCount = initial.trackerBucket.totalRuleCount,
+            malwareRulesCount = initial.malwareBucket.totalRuleCount,
+            popupRulesCount = initial.popupBucket.totalRuleCount,
             syncStatusMessage = "Diamond Shield active"
         )
+    }
+
+    fun trimMemory(aggressive: Boolean = false) {
+        parsedAssetCache.clear()
+        if (aggressive) {
+            parsedFileCache.clear()
+        }
+        val now = System.currentTimeMillis()
+        allowedPopupUrlsOnce.entries.removeIf { it.value < now }
+        allowedPopupHostsTemporarily.entries.removeIf { it.value < now }
     }
 
     fun init(context: Context) {
@@ -583,38 +601,52 @@ object ContentBlockerEngine {
             var xRequestedWith: String? = null
             for ((k, v) in headers) {
                 when {
-                    k.equals("Sec-Fetch-Dest", ignoreCase = true) -> fetchDest = v.lowercase(Locale.US)
-                    k.equals("Accept", ignoreCase = true) -> accept = v.lowercase(Locale.US)
+                    k.equals("Sec-Fetch-Dest", ignoreCase = true) -> fetchDest = v
+                    k.equals("Accept", ignoreCase = true) -> accept = v
                     k.equals("X-Requested-With", ignoreCase = true) -> xRequestedWith = v
                 }
             }
-            when (fetchDest) {
-                "script" -> return BlockerResourceType.SCRIPT
-                "style" -> return BlockerResourceType.STYLESHEET
-                "image" -> return BlockerResourceType.IMAGE
-                "iframe", "frame" -> return BlockerResourceType.SUBDOCUMENT
-                "empty" -> return BlockerResourceType.XHR
+            if (fetchDest != null) {
+                when {
+                    fetchDest.equals("script", ignoreCase = true) -> return BlockerResourceType.SCRIPT
+                    fetchDest.equals("style", ignoreCase = true) -> return BlockerResourceType.STYLESHEET
+                    fetchDest.equals("image", ignoreCase = true) -> return BlockerResourceType.IMAGE
+                    fetchDest.equals("iframe", ignoreCase = true) || fetchDest.equals("frame", ignoreCase = true) ->
+                        return BlockerResourceType.SUBDOCUMENT
+                    fetchDest.equals("empty", ignoreCase = true) -> return BlockerResourceType.XHR
+                }
             }
             if (!xRequestedWith.isNullOrBlank()) return BlockerResourceType.XHR
             if (accept != null) {
                 when {
-                    accept.contains("text/css") -> return BlockerResourceType.STYLESHEET
-                    accept.contains("image/") -> return BlockerResourceType.IMAGE
-                    accept.contains("application/json") -> return BlockerResourceType.XHR
-                    accept.contains("javascript") -> return BlockerResourceType.SCRIPT
+                    accept.contains("text/css", ignoreCase = true) -> return BlockerResourceType.STYLESHEET
+                    accept.contains("image/", ignoreCase = true) -> return BlockerResourceType.IMAGE
+                    accept.contains("application/json", ignoreCase = true) -> return BlockerResourceType.XHR
+                    accept.contains("javascript", ignoreCase = true) -> return BlockerResourceType.SCRIPT
                 }
             }
         }
 
-        val path = requestUrl.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        val qIdx = requestUrl.indexOf('?')
+        val hIdx = requestUrl.indexOf('#')
+        val pathEnd = when {
+            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+            qIdx >= 0 -> qIdx
+            hIdx >= 0 -> hIdx
+            else -> requestUrl.length
+        }
+        val path = requestUrl.substring(0, pathEnd)
         return when {
-            path.endsWith(".js") || path.endsWith(".mjs") -> BlockerResourceType.SCRIPT
-            path.endsWith(".css") -> BlockerResourceType.STYLESHEET
-            path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
-                path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".svg") ||
-                path.endsWith(".ico") -> BlockerResourceType.IMAGE
-            path.contains("/collect") || path.contains("/beacon") || path.contains("/telemetry") ->
-                BlockerResourceType.XHR
+            path.endsWith(".js", ignoreCase = true) || path.endsWith(".mjs", ignoreCase = true) ->
+                BlockerResourceType.SCRIPT
+            path.endsWith(".css", ignoreCase = true) -> BlockerResourceType.STYLESHEET
+            path.endsWith(".png", ignoreCase = true) || path.endsWith(".jpg", ignoreCase = true) ||
+                path.endsWith(".jpeg", ignoreCase = true) || path.endsWith(".gif", ignoreCase = true) ||
+                path.endsWith(".webp", ignoreCase = true) || path.endsWith(".svg", ignoreCase = true) ||
+                path.endsWith(".ico", ignoreCase = true) -> BlockerResourceType.IMAGE
+            path.contains("/collect", ignoreCase = true) ||
+                path.contains("/beacon", ignoreCase = true) ||
+                path.contains("/telemetry", ignoreCase = true) -> BlockerResourceType.XHR
             else -> BlockerResourceType.OTHER
         }
     }
@@ -1158,12 +1190,7 @@ object ContentBlockerEngine {
     private fun applyBaselineSnapshotSync() {
         synchronized(reloadLock) {
             val effectiveMode = _state.value.adBlockerMode
-            snapshot = ActiveBucketsSnapshot(
-                adsBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.ADS, effectiveMode),
-                trackerBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.TRACKERS, effectiveMode),
-                malwareBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.MALWARE, effectiveMode),
-                popupBucket = BuiltInBaselineFilters.buildBaseline(BlockerCategory.POPUPS, effectiveMode)
-            )
+            snapshot = buildSealedBaselineSnapshot(effectiveMode)
         }
     }
 
@@ -1305,12 +1332,23 @@ object ContentBlockerEngine {
             return effectiveMode
         }
 
+        adsBucket.sealForRead()
+        trackerBucket.sealForRead()
+        malwareBucket.sealForRead()
+        popupBucket.sealForRead()
+
         snapshot = ActiveBucketsSnapshot(
             adsBucket = adsBucket,
             trackerBucket = trackerBucket,
             malwareBucket = malwareBucket,
             popupBucket = popupBucket
         )
+
+        parsedCountsByAsset.forEach { (path, count) ->
+            parsedAssetRuleCounts[path] = count
+        }
+        // Release intermediate unmerged asset buckets once merged into the compact active snapshot
+        parsedAssetCache.clear()
 
         val adsCount = if (s.adBlockerEnabled) adsBucket.totalRuleCount else 0
         val trackerCount = if (s.trackerBlockerEnabled) trackerBucket.totalRuleCount else 0
@@ -1320,7 +1358,7 @@ object ContentBlockerEngine {
 
         val updatedStatuses = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { src ->
             val loadedCount = parsedCountsByAsset[src.assetPath]
-                ?: parsedAssetCache[src.assetPath]?.totalRuleCount
+                ?: parsedAssetRuleCounts[src.assetPath]
                 ?: 0
             FilterSourceStatus(
                 source = src,

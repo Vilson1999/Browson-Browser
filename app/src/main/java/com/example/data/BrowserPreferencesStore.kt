@@ -13,6 +13,7 @@ import com.example.ui.BrowserUiState
 import com.example.ui.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 object BrowserPreferencesStore {
     private const val PREFS_NAME = "browson_app_preferences"
@@ -90,7 +91,37 @@ object BrowserPreferencesStore {
     @Volatile
     private var boundAppContext: java.lang.ref.WeakReference<Context>? = null
 
+    private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "browson-prefs-io").apply { isDaemon = true }
+    }
+
+    fun flushPendingWrites() {
+        runCatching { persistExecutor.submit { }.get() }
+    }
+
+    private inline fun persistBatch(
+        p: SharedPreferences,
+        sync: Boolean,
+        crossinline block: SharedPreferences.Editor.() -> Unit
+    ) {
+        if (sync) {
+            flushPendingWrites()
+            val editor = p.edit()
+            editor.block()
+            editor.commit()
+        } else {
+            persistExecutor.execute {
+                runCatching {
+                    val editor = p.edit()
+                    editor.block()
+                    editor.apply()
+                }
+            }
+        }
+    }
+
     fun init(context: Context) {
+        flushPendingWrites()
         val appCtx = context.applicationContext ?: context
         if (prefs == null || boundAppContext?.get() !== appCtx) {
             synchronized(this) {
@@ -361,7 +392,12 @@ object BrowserPreferencesStore {
 
     fun saveSettings(state: BrowserUiState, sync: Boolean = true) {
         val p = prefs ?: return
-        p.edit().apply {
+        val recentSearchesSnapshot = state.recentSearches.toList()
+        val activeToolMenuSnapshot = state.activeToolMenuIds.toList()
+        val availableToolMenuSnapshot = state.availableToolMenuIds.toList()
+        val activeToolbarSnapshot = state.activeToolbarToolIds.toList()
+        val availableToolbarSnapshot = state.availableToolbarToolIds.toList()
+        persistBatch(p, sync) {
             putString(KEY_THEME_MODE, state.themeMode.name)
             putBoolean(KEY_AMOLED_MODE, state.amoledMode)
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
@@ -378,7 +414,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SHOW_RECENT, state.showRecentOnHome)
             putBoolean(KEY_HIDE_ADDRESS_BAR_ON_SCROLL, state.hideAddressBarOnScroll)
             putBoolean(KEY_HIDE_TOOLBAR_ON_SCROLL, state.hideToolbarOnScroll)
-            putString(KEY_RECENT_SEARCHES, encodeStringList(state.recentSearches))
+            putString(KEY_RECENT_SEARCHES, encodeStringList(recentSearchesSnapshot))
             putBoolean(KEY_DESKTOP_MODE, state.desktopMode)
             putBoolean(KEY_JAVASCRIPT_ENABLED, state.javaScriptEnabled)
             putBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, state.blockThirdPartyCookies)
@@ -390,10 +426,10 @@ object BrowserPreferencesStore {
             putInt(KEY_WEB_ZOOM_PERCENT, state.webZoomPercent.coerceIn(70, 150))
             putBoolean(KEY_PINCH_TO_ZOOM_ENABLED, state.pinchToZoomEnabled)
             putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
-            putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(state.activeToolMenuIds))
-            putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(state.availableToolMenuIds))
-            putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
-            putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
+            putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(activeToolMenuSnapshot))
+            putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(availableToolMenuSnapshot))
+            putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(activeToolbarSnapshot))
+            putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(availableToolbarSnapshot))
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
             putBoolean(KEY_SHOW_DOWNLOAD_PREVIEW, state.showDownloadPreview)
             putString(KEY_DOWNLOAD_DIRECTORY_TYPE, state.downloadDirectoryType)
@@ -429,7 +465,6 @@ object BrowserPreferencesStore {
             )
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
-            if (sync) commit() else apply()
         }
     }
 
@@ -455,14 +490,18 @@ object BrowserPreferencesStore {
 
     fun saveHomeBookmarkOrder(order: List<String>, sync: Boolean = false) {
         val p = prefs ?: return
-        val editor = p.edit().putString(KEY_HOME_BOOKMARK_ORDER, encodeStringList(order))
-        if (sync) editor.commit() else editor.apply()
+        val snapshot = order.toList()
+        persistBatch(p, sync) {
+            putString(KEY_HOME_BOOKMARK_ORDER, encodeStringList(snapshot))
+        }
     }
 
     fun saveHomeRecentOrder(order: List<String>, sync: Boolean = false) {
         val p = prefs ?: return
-        val editor = p.edit().putString(KEY_HOME_RECENT_ORDER, encodeStringList(order))
-        if (sync) editor.commit() else editor.apply()
+        val snapshot = order.toList()
+        persistBatch(p, sync) {
+            putString(KEY_HOME_RECENT_ORDER, encodeStringList(snapshot))
+        }
     }
 
     fun saveHomeFolders(
@@ -472,39 +511,41 @@ object BrowserPreferencesStore {
         sync: Boolean = false
     ) {
         val p = prefs ?: return
-        p.edit().apply {
-            putString(KEY_SPEED_DIAL_FOLDERS_JSON, encodeHomeFolders(speedDialFolders))
-            putString(KEY_HOME_BOOKMARK_FOLDERS_JSON, encodeHomeFolders(homeBookmarkFolders))
-            if (homeRecentFolders != null) {
-                putString(KEY_HOME_RECENT_FOLDERS_JSON, encodeHomeFolders(homeRecentFolders))
+        val sdFoldersSnapshot = speedDialFolders.toList()
+        val bmFoldersSnapshot = homeBookmarkFolders.toList()
+        val recentFoldersSnapshot = homeRecentFolders?.toList()
+        persistBatch(p, sync) {
+            putString(KEY_SPEED_DIAL_FOLDERS_JSON, encodeHomeFolders(sdFoldersSnapshot))
+            putString(KEY_HOME_BOOKMARK_FOLDERS_JSON, encodeHomeFolders(bmFoldersSnapshot))
+            if (recentFoldersSnapshot != null) {
+                putString(KEY_HOME_RECENT_FOLDERS_JSON, encodeHomeFolders(recentFoldersSnapshot))
             }
-            if (sync) commit() else apply()
         }
     }
 
     fun saveNormalTabs(tabs: List<BrowserTab>, activeTabId: String?, sync: Boolean = false) {
         val p = prefs ?: return
-        val arr = JSONArray()
-        tabs.filterNot { it.isIncognito }.forEach { tab ->
-            arr.put(
-                JSONObject()
-                    .put("id", tab.id)
-                    .put("title", tab.title)
-                    .put("url", tab.url)
-                    .put("isHome", tab.isHome)
-                    .put("isPinned", tab.isPinned)
-                    .apply {
-                        if (!tab.groupName.isNullOrBlank()) put("groupName", tab.groupName)
-                        if (tab.groupColorHex != null) put("groupColorHex", tab.groupColorHex)
-                    }
-            )
-        }
-        p.edit().apply {
+        val normalTabsSnapshot = tabs.filterNot { it.isIncognito }
+        persistBatch(p, sync) {
+            val arr = JSONArray()
+            normalTabsSnapshot.forEach { tab ->
+                arr.put(
+                    JSONObject()
+                        .put("id", tab.id)
+                        .put("title", tab.title)
+                        .put("url", tab.url)
+                        .put("isHome", tab.isHome)
+                        .put("isPinned", tab.isPinned)
+                        .apply {
+                            if (!tab.groupName.isNullOrBlank()) put("groupName", tab.groupName)
+                            if (tab.groupColorHex != null) put("groupColorHex", tab.groupColorHex)
+                        }
+                )
+            }
             putString(KEY_NORMAL_TABS_JSON, arr.toString())
             if (!activeTabId.isNullOrBlank()) {
                 putString(KEY_ACTIVE_NORMAL_TAB_ID, activeTabId)
             }
-            if (sync) commit() else apply()
         }
     }
 
@@ -513,24 +554,25 @@ object BrowserPreferencesStore {
         speedDials: List<SpeedDialItem>,
         sync: Boolean = false
     ) {
-        val arr = JSONArray()
-        speedDials.forEach { item ->
-            arr.put(
-                JSONObject()
-                    .put("id", item.id)
-                    .put("title", item.title)
-                    .put("url", item.url)
-                    .put("initial", item.initial)
-                    .put("colorHex", item.colorHex)
-                    .apply {
-                        if (item.customIconUrl != null) put("customIconUrl", item.customIconUrl)
-                    }
-            )
+        val speedDialsSnapshot = speedDials.toList()
+        persistBatch(p, sync) {
+            val arr = JSONArray()
+            speedDialsSnapshot.forEach { item ->
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("title", item.title)
+                        .put("url", item.url)
+                        .put("initial", item.initial)
+                        .put("colorHex", item.colorHex)
+                        .apply {
+                            if (item.customIconUrl != null) put("customIconUrl", item.customIconUrl)
+                        }
+                )
+            }
+            putBoolean(KEY_SPEED_DIALS_SEEDED, true)
+            putString(KEY_SPEED_DIALS_JSON, arr.toString())
         }
-        val editor = p.edit()
-            .putBoolean(KEY_SPEED_DIALS_SEEDED, true)
-            .putString(KEY_SPEED_DIALS_JSON, arr.toString())
-        if (sync) editor.commit() else editor.apply()
     }
 
     private fun loadSpeedDials(p: SharedPreferences): List<SpeedDialItem>? {
@@ -645,8 +687,10 @@ object BrowserPreferencesStore {
         folders: List<HomeIconFolder>,
         sync: Boolean
     ) {
-        val editor = p.edit().putString(key, encodeHomeFolders(folders))
-        if (sync) editor.commit() else editor.apply()
+        val snapshot = folders.toList()
+        persistBatch(p, sync) {
+            putString(key, encodeHomeFolders(snapshot))
+        }
     }
 
     private fun encodeHomeFolders(folders: List<HomeIconFolder>): String {

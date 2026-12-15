@@ -172,6 +172,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.util.concurrent.ConcurrentHashMap
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.R
@@ -381,7 +384,9 @@ fun BrowserScreen(
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
-    val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
+    val popupBlockerEnabled by remember {
+        ContentBlockerEngine.state.map { it.popupBlockerEnabled }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = ContentBlockerEngine.state.value.popupBlockerEnabled)
 
     var currentDisplayUrl by remember { mutableStateOf(url) }
     val activeSiteRule = remember(currentDisplayUrl, siteRulesVersion) {
@@ -394,7 +399,7 @@ fun BrowserScreen(
 
     val latestAdBlock by rememberUpdatedState(effectiveAdBlockEnabled)
     val latestJavaScriptEnabled by rememberUpdatedState(effectiveJavaScriptEnabled)
-    val latestPopupBlock by rememberUpdatedState(blockerState.popupBlockerEnabled)
+    val latestPopupBlock by rememberUpdatedState(popupBlockerEnabled)
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
@@ -553,7 +558,8 @@ fun BrowserScreen(
     var zapperSelectedLabel by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
     var zapperCanExpandParent by remember(effectiveTabKey) { mutableStateOf(false) }
     var showPageMediaSheet by remember { mutableStateOf(false) }
-    var sniffedMediaByTab by remember { mutableStateOf<Map<String, List<SniffedMediaItem>>>(emptyMap()) }
+    val sniffedMediaByTab = remember { ConcurrentHashMap<String, List<SniffedMediaItem>>() }
+    var pageMediaSheetItems by remember { mutableStateOf<List<SniffedMediaItem>>(emptyList()) }
 
     fun applyCustomHiddenCssNow(wv: WebView?, targetUrl: String?) {
         if (wv == null || isWebViewDestroyed || activeSession?.isDestroyed == true) return
@@ -589,11 +595,11 @@ fun BrowserScreen(
             wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
                 val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
                 if (domItems.isNotEmpty()) {
-                    sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
-                        put(
-                            tabKeySnapshot,
-                            PageMediaSniffer.mergeMediaLists(this[tabKeySnapshot].orEmpty(), domItems)
-                        )
+                    val merged = sniffedMediaByTab.compute(tabKeySnapshot) { _, existing ->
+                        PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
+                    }.orEmpty()
+                    if (tabKeySnapshot == effectiveTabKey && showPageMediaSheet) {
+                        pageMediaSheetItems = merged
                     }
                 }
             }
@@ -740,7 +746,7 @@ fun BrowserScreen(
         httpsOnlyMode = httpsOnlyMode,
         allowFileAccess = isLocalOfflineArchive
     )
-    val shouldBlockPopups = effectiveAdBlockEnabled || blockerState.popupBlockerEnabled
+    val shouldBlockPopups = effectiveAdBlockEnabled || popupBlockerEnabled
     val latestShouldBlockPopups by rememberUpdatedState(shouldBlockPopups)
     val isVideoFullscreenActive = customFullscreenView != null || domVideoFullscreen
     val latestIsVideoFullscreen by rememberUpdatedState(isVideoFullscreenActive)
@@ -948,6 +954,7 @@ fun BrowserScreen(
             }
             onBarsVisibilityChange(true)
             SystemWebViewEngine.updateActivePageUrl(targetUrl)
+            WebViewDnsResolver.prefetchUrlHostAsync(targetUrl, latestDnsProvider, latestCustomDns)
             if (YouTubeAdBlocker.isYouTubePage(targetUrl)) {
                 SystemWebViewEngine.warmUpYouTubeHosts()
             }
@@ -1442,6 +1449,7 @@ fun BrowserScreen(
                             if (isZapperActive) stopZapperMode() else startZapperMode()
                         },
                         onOpenPageMedia = {
+                            pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
                             refreshDomMediaScan()
                             showPageMediaSheet = true
                         },
@@ -1450,49 +1458,16 @@ fun BrowserScreen(
                 }
             }
 
-            if (!effectiveFullscreen && isLoading && progress < 1f) {
-                val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
-                val shimmerShift by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "google_glowbar_shift"
-                )
-                val glowColors = remember {
-                    listOf(
-                        Color(0xFF4285F4), // Google Blue
-                        Color(0xFFEA4335), // Google Red
-                        Color(0xFFFBBC05), // Google Yellow
-                        Color(0xFF34A853), // Google Green
-                        Color(0xFF4285F4)  // Loop back to Blue
-                    )
-                }
-                Canvas(
+            if (!effectiveFullscreen && isLoading) {
+                BrowserLoadingProgressBar(
+                    progressProvider = { progress },
+                    topOffsetPxProvider = { webViewTopOffsetPx },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .align(Alignment.TopCenter)
-                        .offset { IntOffset(0, webViewTopOffsetPx) }
                         .zIndex(5f)
-                        .testTag("browser_loading_progress_bar")
-                ) {
-                    val filledWidth = size.width * progress.coerceIn(0.04f, 1f)
-                    val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
-                    val startX = (shimmerShift * spanWidth) - spanWidth
-                    val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                        colors = glowColors,
-                        startX = startX,
-                        endX = startX + spanWidth,
-                        tileMode = androidx.compose.ui.graphics.TileMode.Repeated
-                    )
-                    drawRect(
-                        brush = brush,
-                        size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
-                    )
-                }
+                )
             }
 
             val topPaddingDp = when {
@@ -2140,41 +2115,55 @@ fun BrowserScreen(
                                 val provider = latestDnsProvider
                                 val customDns = latestCustomDns
                                 val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
+                                val dnsCanBlockDomains = provider.blocksAds || customDns != null
                                 if (!host.isNullOrBlank()) {
-                                    if (!usesCustomOrDohDns) {
+                                    if (!usesCustomOrDohDns || !dnsCanBlockDomains) {
                                         if (request.isForMainFrame) {
-                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
+                                            val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                            if (cached != null) {
                                                 lastReportedHost.set(host)
-                                                onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                                onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                            } else {
+                                                WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
+                                                    lastReportedHost.set(host)
+                                                    onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                                }
                                             }
                                         }
                                     } else if (request.isForMainFrame) {
                                         val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
-                                            ?: WebViewDnsResolver.resolveHost(host, provider, customDns)
-                                        lastReportedHost.set(host)
-                                        onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
-                                        if (dnsResult.isBlocked && !ContentBlockerEngine.isUnsafeHostAllowedForSession(host)) {
-                                            val providerLabel = customDns?.name ?: provider.label
-                                            ContentBlockerEngine.recordDnsBlockedEvent(
-                                                host = host,
-                                                pageHost = pageHost.orEmpty(),
-                                                providerLabel = providerLabel
-                                            )
-                                            onDnsBlocked()
-                                            val dnsDecision = BlockDecision(BlockerCategory.MALWARE, "dns:$providerLabel", host)
-                                            view?.post {
-                                                blockedSecurityTarget = reqUrl to dnsDecision
-                                                session.blockedSecurityTarget = reqUrl to dnsDecision
-                                                isLoading = false
-                                                hasPageCommitted = true
-                                                currentDisplayUrl = reqUrl
-                                                pageUrlHolder.set(reqUrl)
-                                                pageHostHolder.set(host)
-                                                session.currentDisplayUrl = reqUrl
-                                                session.isLoading = false
-                                                session.hasPageCommitted = true
+                                            ?: WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 180L)
+                                        if (dnsResult == null) {
+                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { resolved ->
+                                                lastReportedHost.set(host)
+                                                onHostResolved(host, resolved.ips.firstOrNull(), resolved.latencyMs)
                                             }
-                                            return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
+                                        } else {
+                                            lastReportedHost.set(host)
+                                            onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                            if (dnsResult.isBlocked && !ContentBlockerEngine.isUnsafeHostAllowedForSession(host)) {
+                                                val providerLabel = customDns?.name ?: provider.label
+                                                ContentBlockerEngine.recordDnsBlockedEvent(
+                                                    host = host,
+                                                    pageHost = pageHost.orEmpty(),
+                                                    providerLabel = providerLabel
+                                                )
+                                                onDnsBlocked()
+                                                val dnsDecision = BlockDecision(BlockerCategory.MALWARE, "dns:$providerLabel", host)
+                                                view?.post {
+                                                    blockedSecurityTarget = reqUrl to dnsDecision
+                                                    session.blockedSecurityTarget = reqUrl to dnsDecision
+                                                    isLoading = false
+                                                    hasPageCommitted = true
+                                                    currentDisplayUrl = reqUrl
+                                                    pageUrlHolder.set(reqUrl)
+                                                    pageHostHolder.set(host)
+                                                    session.currentDisplayUrl = reqUrl
+                                                    session.isLoading = false
+                                                    session.hasPageCommitted = true
+                                                }
+                                                return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
+                                            }
                                         }
                                     } else if (host != pageHost) {
                                         val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
@@ -2192,7 +2181,7 @@ fun BrowserScreen(
                                                 onDnsBlocked()
                                                 return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
                                             }
-                                        } else if (provider == DnsProvider.QUAD9 || customDns != null) {
+                                        } else {
                                             val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 100L)
                                             if (brief != null) {
                                                 if (lastReportedHost.get() == null) {
@@ -2209,24 +2198,14 @@ fun BrowserScreen(
                                                     return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
                                                 }
                                             }
-                                        } else {
-                                            WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
                                         }
                                     }
                                 }
                                 if (!request.isForMainFrame) {
                                     PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
-                                        view?.post {
-                                            if (!session.isDestroyed && !isWebViewDestroyed) {
-                                                sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
-                                                    put(
-                                                        tabKeyForClient,
-                                                        PageMediaSniffer.mergeMediaLists(
-                                                            this[tabKeyForClient].orEmpty(),
-                                                            listOf(mediaItem)
-                                                        )
-                                                    )
-                                                }
+                                        if (!session.isDestroyed && !isWebViewDestroyed) {
+                                            sniffedMediaByTab.compute(tabKeyForClient) { _, existing ->
+                                                PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
                                             }
                                         }
                                     }
@@ -2337,9 +2316,9 @@ fun BrowserScreen(
                                     zapperSelectedSelector = null
                                     zapperSelectedLabel = null
                                     zapperCanExpandParent = false
-                                    sniffedMediaByTab = sniffedMediaByTab.toMutableMap().apply {
-                                        remove(tabKeyForClient)
-                                    }
+                                    sniffedMediaByTab.remove(tabKeyForClient)
+                                    session.lastSmartCacheCaptureKey = null
+                                    session.lastSmartCacheCaptureMs = 0L
                                 }
                                 url?.let {
                                     pageUrlHolder.set(it)
@@ -2511,16 +2490,28 @@ fun BrowserScreen(
                                     val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
                                     runCatching {
                                         if (inYouTube) {
-                                            YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
-                                                view?.evaluateJavascript(ytAdJs, null)
+                                            YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
+                                                view?.evaluateJavascript(ytFastAdJs) { res ->
+                                                    if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
+                                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
+                                                            runCatching { view.evaluateJavascript(ytAdJs, null) }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         } else {
                                             ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
                                                 view?.evaluateJavascript(cosmeticJs, null)
                                             }
                                         }
-                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
-                                            view?.evaluateJavascript(ytJs, null)
+                                        SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
+                                            view?.evaluateJavascript(ytFastLayoutJs) { res ->
+                                                if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
+                                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
+                                                        runCatching { view.evaluateJavascript(ytJs, null) }
+                                                    }
+                                                }
+                                            }
                                         }
                                         view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                         if (latestWebZoomPercent != 100 || !latestPinchToZoom) {
@@ -2546,7 +2537,14 @@ fun BrowserScreen(
                                             smartCacheIoScope.launch(Dispatchers.IO) {
                                                 SmartCacheManager.pruneTabWindow(ctx, tabKeyForClient, window)
                                             }
-                                            if (!session.isLoading && SmartCacheManager.normalizeCacheUrlKey(targetUrl) != null) {
+                                            val cacheUrlKey = SmartCacheManager.normalizeCacheUrlKey(targetUrl)
+                                            val nowCaptureMs = android.os.SystemClock.uptimeMillis()
+                                            if (!session.isLoading && cacheUrlKey != null &&
+                                                (session.lastSmartCacheCaptureKey != cacheUrlKey ||
+                                                    nowCaptureMs - session.lastSmartCacheCaptureMs > 8_000L)
+                                            ) {
+                                                session.lastSmartCacheCaptureKey = cacheUrlKey
+                                                session.lastSmartCacheCaptureMs = nowCaptureMs
                                                 view.postDelayed({
                                                     if (!session.isDestroyed && !isWebViewDestroyed) {
                                                         runCatching {
@@ -2607,8 +2605,14 @@ fun BrowserScreen(
                                 val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
                                 runCatching {
                                     if (inYouTube) {
-                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
-                                            view?.evaluateJavascript(ytAdJs, null)
+                                        YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
+                                            view?.evaluateJavascript(ytFastAdJs) { res ->
+                                                if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
+                                                    YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
+                                                        runCatching { view.evaluateJavascript(ytAdJs, null) }
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
@@ -2621,8 +2625,14 @@ fun BrowserScreen(
                                             }
                                         }
                                     }
-                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
-                                        view?.evaluateJavascript(ytJs, null)
+                                    SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
+                                        view?.evaluateJavascript(ytFastLayoutJs) { res ->
+                                            if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
+                                                SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
+                                                    runCatching { view.evaluateJavascript(ytJs, null) }
+                                                }
+                                            }
+                                        }
                                     }
                                     view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                     view?.evaluateJavascript(VIDEO_PLAYBACK_OBSERVER_JS, null)
@@ -2667,14 +2677,6 @@ fun BrowserScreen(
                                     session.pendingBackForwardPreviewUpdate
                                 ) {
                                     val gen = session.previewCaptureGeneration
-                                    if (view != null && view.scrollY <= 4) {
-                                        captureTopPreviewForPage(
-                                            targetTabId = tabKeyForClient,
-                                            view = view,
-                                            rawUrl = targetUrl,
-                                            lockAfterSuccess = false
-                                        )
-                                    }
                                     view?.postDelayed({
                                         if (!session.isDestroyed && !isWebViewDestroyed &&
                                             session.previewCaptureGeneration == gen
@@ -2692,20 +2694,6 @@ fun BrowserScreen(
                                             }
                                         }
                                     }, 320L)
-                                    view?.postDelayed({
-                                        if (!session.isDestroyed && !isWebViewDestroyed &&
-                                            session.previewCaptureGeneration == gen &&
-                                            !session.previewLockedForCurrentPage &&
-                                            view.scrollY <= 4
-                                        ) {
-                                            captureTopPreviewForPage(
-                                                targetTabId = tabKeyForClient,
-                                                view = view,
-                                                rawUrl = targetUrl,
-                                                lockAfterSuccess = true
-                                            )
-                                        }
-                                    }, 850L)
                                 }
 
                                 // Smart Cache Builder & Cleaner (Current + 2 Prev + 1 Forward window)
@@ -2736,7 +2724,13 @@ fun BrowserScreen(
                                             SmartCacheManager.pruneTabWindow(ctx, tabKeyForClient, window)
                                         }
                                         val cacheUrlKey = SmartCacheManager.normalizeCacheUrlKey(targetUrl)
-                                        if (cacheUrlKey != null) {
+                                        val nowCaptureMs = android.os.SystemClock.uptimeMillis()
+                                        if (cacheUrlKey != null &&
+                                            (session.lastSmartCacheCaptureKey != cacheUrlKey ||
+                                                nowCaptureMs - session.lastSmartCacheCaptureMs > 8_000L)
+                                        ) {
+                                            session.lastSmartCacheCaptureKey = cacheUrlKey
+                                            session.lastSmartCacheCaptureMs = nowCaptureMs
                                             runCatching {
                                                 view.evaluateJavascript(SmartCacheManager.buildCaptureSnapshotJs()) { jsRaw ->
                                                     smartCacheIoScope.launch(Dispatchers.IO) {
@@ -3878,6 +3872,7 @@ fun BrowserScreen(
     }
 
     if (showProtectionDialog) {
+        val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
         val shieldHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
             .ifBlank { extractDomain(currentDisplayUrl) }
         PerSiteShieldSheet(
@@ -3957,8 +3952,11 @@ fun BrowserScreen(
             .ifBlank { extractDomain(currentDisplayUrl) }
         PageMediaSheet(
             host = mediaHost,
-            items = sniffedMediaByTab[effectiveTabKey].orEmpty(),
-            onRescan = { refreshDomMediaScan() },
+            items = pageMediaSheetItems,
+            onRescan = {
+                pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
+                refreshDomMediaScan()
+            },
             onDownloadItem = { item ->
                 triggerDownloadForMediaUrl(item.url, item.mimeHint)
                 showPageMediaSheet = false
@@ -4125,5 +4123,54 @@ fun BrowserScreen(
             },
             onDismiss = { pendingExternalAppPrompt = null }
         )
+    }
+}
+
+@Composable
+private fun BrowserLoadingProgressBar(
+    progressProvider: () -> Float,
+    topOffsetPxProvider: () -> Int,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
+    val shimmerShift by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "google_glowbar_shift"
+    )
+    val glowColors = remember {
+        listOf(
+            Color(0xFF4285F4), // Google Blue
+            Color(0xFFEA4335), // Google Red
+            Color(0xFFFBBC05), // Google Yellow
+            Color(0xFF34A853), // Google Green
+            Color(0xFF4285F4)  // Loop back to Blue
+        )
+    }
+    Canvas(
+        modifier = modifier
+            .offset { IntOffset(0, topOffsetPxProvider()) }
+            .testTag("browser_loading_progress_bar")
+    ) {
+        val currentProgress = progressProvider()
+        if (currentProgress < 1f) {
+            val filledWidth = size.width * currentProgress.coerceIn(0.04f, 1f)
+            val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
+            val startX = (shimmerShift * spanWidth) - spanWidth
+            val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                colors = glowColors,
+                startX = startX,
+                endX = startX + spanWidth,
+                tileMode = androidx.compose.ui.graphics.TileMode.Repeated
+            )
+            drawRect(
+                brush = brush,
+                size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
+            )
+        }
     }
 }

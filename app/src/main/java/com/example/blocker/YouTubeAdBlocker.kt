@@ -99,6 +99,28 @@ object YouTubeAdBlocker {
     fun extractHost(url: String?): String {
         val raw = url?.trim().orEmpty()
         if (raw.isEmpty()) return ""
+        val lowerStart = raw.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+            raw.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        if (lowerStart) {
+            val schemeEnd = raw.indexOf("://")
+            val authStart = schemeEnd + 3
+            var authEnd = raw.length
+            for (i in authStart until raw.length) {
+                val c = raw[i]
+                if (c == '/' || c == '?' || c == '#') {
+                    authEnd = i
+                    break
+                }
+            }
+            if (authEnd > authStart) {
+                var hostPart = raw.substring(authStart, authEnd)
+                if ('@' !in hostPart && '[' !in hostPart) {
+                    val colon = hostPart.indexOf(':')
+                    if (colon >= 0) hostPart = hostPart.substring(0, colon)
+                    return hostPart.trimEnd('.').lowercase(Locale.US)
+                }
+            }
+        }
         val uriHost = runCatching { Uri.parse(raw).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         if (uriHost.isNotEmpty()) return uriHost.trimEnd('.')
         return raw.substringAfter("://", "")
@@ -268,6 +290,11 @@ object YouTubeAdBlocker {
     }
 
     fun buildDocumentStartScript(): String = buildYouTubeAdBlockJsInternal()
+
+    fun buildYouTubeFastSyncJs(pageUrl: String?): String? {
+        if (!isYouTubePage(pageUrl)) return null
+        return "(function(){if(window.__browsonYtAdHooked&&document.getElementById('browson-yt-ad-hide-css')){if(typeof window.__browsonYtCheckAds==='function'){window.__browsonYtCheckAds();}return '1';}return '0';})();"
+    }
 
     fun buildYouTubeAdBlockJs(pageUrl: String?): String? {
         if (!isYouTubePage(pageUrl)) return null

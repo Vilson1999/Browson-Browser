@@ -262,30 +262,30 @@ class BrowserViewModel(
     private val _uiState = MutableStateFlow(
         BrowserUiState(
             speedDials = listOf(
-                SpeedDialItem(UUID.randomUUID().toString(), "Google", "https://www.google.com", "G", 0xFF4285F4),
-                SpeedDialItem(UUID.randomUUID().toString(), "YouTube", "https://www.youtube.com", "Y", 0xFFFF0000),
-                SpeedDialItem(UUID.randomUUID().toString(), "Wikipedia", "https://www.wikipedia.org", "W", 0xFF2D3748),
-                SpeedDialItem(UUID.randomUUID().toString(), "GitHub", "https://github.com", "GH", 0xFF181717),
-                SpeedDialItem(UUID.randomUUID().toString(), "Reddit", "https://www.reddit.com", "R", 0xFFFF4500),
-                SpeedDialItem(UUID.randomUUID().toString(), "X / Twitter", "https://x.com", "X", 0xFF0F1419),
-                SpeedDialItem(UUID.randomUUID().toString(), "Amazon", "https://www.amazon.com", "A", 0xFFFF9900),
-                SpeedDialItem(UUID.randomUUID().toString(), "BBC News", "https://www.bbc.com", "B", 0xFFBB1919)
+                SpeedDialItem("dial-1", "Google", "https://www.google.com", "G", 0xFF4285F4),
+                SpeedDialItem("dial-2", "YouTube", "https://www.youtube.com", "Y", 0xFFFF0000),
+                SpeedDialItem("dial-3", "Wikipedia", "https://www.wikipedia.org", "W", 0xFF2D3748),
+                SpeedDialItem("dial-4", "GitHub", "https://github.com", "GH", 0xFF181717),
+                SpeedDialItem("dial-5", "Reddit", "https://www.reddit.com", "R", 0xFFFF4500),
+                SpeedDialItem("dial-6", "X / Twitter", "https://x.com", "X", 0xFF0F1419),
+                SpeedDialItem("dial-7", "Amazon", "https://www.amazon.com", "A", 0xFFFF9900),
+                SpeedDialItem("dial-8", "BBC News", "https://www.bbc.com", "B", 0xFFBB1919)
             ),
             bookmarks = listOf(
-                BookmarkItem(UUID.randomUUID().toString(), "Android Developers", "https://developer.android.com", "AD", 0xFF3DDC84, folderId = "folder-tools", folderName = "Work & Tools"),
-                BookmarkItem(UUID.randomUUID().toString(), "TechCrunch", "https://techcrunch.com", "TC", 0xFF0A9928, folderId = "folder-mobile", folderName = "Mobile Bookmarks"),
-                BookmarkItem(UUID.randomUUID().toString(), "Hacker News", "https://news.ycombinator.com", "HN", 0xFFFF6600, folderId = "folder-reading", folderName = "Reading List"),
-                BookmarkItem(UUID.randomUUID().toString(), "Medium", "https://medium.com", "M", 0xFF000000, folderId = "folder-reading", folderName = "Reading List"),
-                BookmarkItem(UUID.randomUUID().toString(), "Weather", "https://weather.com", "W", 0xFF1B73E8, folderId = "folder-favorites", folderName = "Favorites")
+                BookmarkItem("bm-1", "Android Developers", "https://developer.android.com", "AD", 0xFF3DDC84, folderId = "folder-tools", folderName = "Work & Tools"),
+                BookmarkItem("bm-2", "TechCrunch", "https://techcrunch.com", "TC", 0xFF0A9928, folderId = "folder-mobile", folderName = "Mobile Bookmarks"),
+                BookmarkItem("bm-3", "Hacker News", "https://news.ycombinator.com", "HN", 0xFFFF6600, folderId = "folder-reading", folderName = "Reading List"),
+                BookmarkItem("bm-4", "Medium", "https://medium.com", "M", 0xFF000000, folderId = "folder-reading", folderName = "Reading List"),
+                BookmarkItem("bm-5", "Weather", "https://weather.com", "W", 0xFF1B73E8, folderId = "folder-favorites", folderName = "Favorites")
             ),
             tabs = listOf(BrowserTab("tab-1", "Home", "", isHome = true)),
             historyItems = listOf(
-                HistoryItem(UUID.randomUUID().toString(), "Google Search", "https://www.google.com", now - 5 * 60_000),
-                HistoryItem(UUID.randomUUID().toString(), "Android Developers - Jetpack Compose", "https://developer.android.com/jetpack/compose", now - 25 * 60_000),
-                HistoryItem(UUID.randomUUID().toString(), "GitHub - Browson Source Code", "https://github.com", now - 80 * 60_000),
-                HistoryItem(UUID.randomUUID().toString(), "Wikipedia - Material Design 3", "https://en.wikipedia.org/wiki/Material_Design", now - 180 * 60_000),
-                HistoryItem(UUID.randomUUID().toString(), "Reddit - r/AndroidDev Community", "https://www.reddit.com/r/androiddev", now - 24 * 3600_000L),
-                HistoryItem(UUID.randomUUID().toString(), "YouTube - Android 15 Full Review", "https://www.youtube.com", now - 36 * 3600_000L)
+                HistoryItem("hist-1", "Google Search", "https://www.google.com", now - 5 * 60_000),
+                HistoryItem("hist-2", "Android Developers - Jetpack Compose", "https://developer.android.com/jetpack/compose", now - 25 * 60_000),
+                HistoryItem("hist-3", "GitHub - Browson Source Code", "https://github.com", now - 80 * 60_000),
+                HistoryItem("hist-4", "Wikipedia - Material Design 3", "https://en.wikipedia.org/wiki/Material_Design", now - 180 * 60_000),
+                HistoryItem("hist-5", "Reddit - r/AndroidDev Community", "https://www.reddit.com/r/androiddev", now - 24 * 3600_000L),
+                HistoryItem("hist-6", "YouTube - Android 15 Full Review", "https://www.youtube.com", now - 36 * 3600_000L)
             )
         )
     )
@@ -302,7 +302,6 @@ class BrowserViewModel(
         SiteSettingsStore.init(appContext)
         SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
 
-        val loadedOfflinePages = SystemWebViewEngine.loadOfflinePages(appContext)
         val restoreMode = SiteSettingsStore.getSessionRestoreMode()
 
         _uiState.update { state ->
@@ -316,7 +315,7 @@ class BrowserViewModel(
                 lockIncognito = SiteSettingsStore.isLockIncognitoEnabled(),
                 lockSavedLogins = SiteSettingsStore.isLockSavedLoginsEnabled(),
                 readerSettings = SiteSettingsStore.getReaderAppearance(),
-                offlinePages = loadedOfflinePages,
+                offlinePages = state.offlinePages,
                 historyItems = emptyList()
             ).also { restored ->
                 com.example.security.AppSecurityGuard.isEnabled = restored.appSecurityEnabled
@@ -381,8 +380,12 @@ class BrowserViewModel(
         val defaultBookmarks = _uiState.value.bookmarks
 
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val loadedOfflinePages = withContext(Dispatchers.IO) {
                 bmRepo.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
+                SystemWebViewEngine.loadOfflinePages(appContext)
+            }
+            if (loadedOfflinePages.isNotEmpty()) {
+                _uiState.update { it.copy(offlinePages = loadedOfflinePages) }
             }
             launch {
                 bmRepo.allFolders.collect { folders ->
@@ -2543,6 +2546,15 @@ class BrowserViewModel(
                 level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                 level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                 previewBitmapCache.clear()
+                com.example.blocker.ContentBlockerEngine.trimMemory(
+                    aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                )
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                ) {
+                    com.example.network.WebViewDnsResolver.clearCache()
+                }
                 _uiState.update { state ->
                     val activeId = state.activeTabId
                     val activePreview = state.tabPreviews[activeId]
@@ -2554,6 +2566,7 @@ class BrowserViewModel(
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
                 level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 3)
+                com.example.blocker.ContentBlockerEngine.trimMemory(aggressive = false)
             }
         }
     }
@@ -2838,7 +2851,7 @@ class BrowserViewModel(
             )
         }
         if (state.keepWebsitesLoggedIn) {
-            SystemWebViewEngine.flushCookies()
+            SystemWebViewEngine.flushCookies(force = sync)
         }
     }
 
@@ -4521,7 +4534,7 @@ class BrowserViewModel(
 
     companion object {
         private const val MAX_TAB_PREVIEW_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB cap across all tab previews
-        private const val TAB_FREEZE_CHECK_INTERVAL_MS = 10_000L
+        private const val TAB_FREEZE_CHECK_INTERVAL_MS = 30_000L
     }
 }
 
