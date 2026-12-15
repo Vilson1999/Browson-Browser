@@ -177,4 +177,24 @@ class PerformanceOptimizationUnitTest {
         assertTrue(layoutJs.contains("hasActivePanelOffset"))
         assertTrue(layoutJs.contains("browsonShortsCardCount"))
     }
+
+    @Test
+    fun `content blocker shouldBlockResource supports skipYouTubeCheck without breaking defaults`() {
+        ContentBlockerEngine.resetToDefaults()
+        assertNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://googleads.g.doubleclick.net/pagead/id",
+                pageUrl = "https://m.youtube.com/watch?v=abc",
+                resourceType = BlockerResourceType.XHR
+            )
+        )
+        assertNotNull(
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = "https://googleads.g.doubleclick.net/pagead/id",
+                pageUrl = "https://news.example.com/article",
+                resourceType = BlockerResourceType.SCRIPT,
+                skipYouTubeCheck = true
+            )
+        )
+    }
 }

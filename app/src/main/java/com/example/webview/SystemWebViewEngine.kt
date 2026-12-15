@@ -314,6 +314,7 @@ class TabWebViewPool(
             if (id == activeTabId) {
                 session.isFrozen = false
                 runCatching {
+                    session.webView.settings.offscreenPreRaster = true
                     session.webView.onResume()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -322,6 +323,7 @@ class TabWebViewPool(
             } else {
                 runCatching {
                     session.webView.keepScreenOn = false
+                    session.webView.settings.offscreenPreRaster = false
                     session.webView.onPause()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
@@ -369,6 +371,7 @@ class TabWebViewPool(
                     if (needsResume || needsReload) {
                         runCatching {
                             if (needsResume) {
+                                session.webView.settings.offscreenPreRaster = true
                                 session.webView.onResume()
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -389,6 +392,7 @@ class TabWebViewPool(
                     if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
                         runCatching {
                             session.webView.keepScreenOn = false
+                            session.webView.settings.offscreenPreRaster = false
                             session.webView.onResume()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
@@ -400,6 +404,7 @@ class TabWebViewPool(
                     if (session.lastAppliedPowerState != POWER_STATE_PAUSED_BOUND) {
                         runCatching {
                             session.webView.keepScreenOn = false
+                            session.webView.settings.offscreenPreRaster = false
                             session.webView.onPause()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
@@ -462,6 +467,7 @@ class TabWebViewPool(
             if (!keepMediaAlive) {
                 runCatching {
                     session.webView.keepScreenOn = false
+                    session.webView.settings.offscreenPreRaster = false
                     session.webView.onPause()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         val prio = if (session.isFrozen) {
@@ -493,6 +499,7 @@ class TabWebViewPool(
         val activeSession = activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed && !it.isFrozen }
         if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
             runCatching {
+                activeSession.webView.settings.offscreenPreRaster = true
                 activeSession.webView.onResume()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -571,6 +578,7 @@ class TabWebViewPool(
         }
         runCatching {
             session.webView.keepScreenOn = false
+            session.webView.settings.offscreenPreRaster = false
             session.webView.stopLoading()
             session.webView.onPause()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1698,7 +1706,7 @@ object SystemWebViewEngine {
     }
 
     fun warmUpYouTubeHosts() {
-        val now = android.os.SystemClock.uptimeMillis()
+        val now = runCatching { android.os.SystemClock.uptimeMillis() }.getOrElse { System.currentTimeMillis() }
         val prev = lastYouTubeDnsWarmupMs.get()
         if (now - prev < 60_000L && prev != 0L) return
         if (!lastYouTubeDnsWarmupMs.compareAndSet(prev, now)) return
@@ -1706,6 +1714,7 @@ object SystemWebViewEngine {
             "m.youtube.com",
             "www.youtube.com",
             "i.ytimg.com",
+            "s.ytimg.com",
             "yt3.ggpht.com",
             "redirector.googlevideo.com",
             "youtubei.googleapis.com"
@@ -2237,6 +2246,7 @@ object SystemWebViewEngine {
                     }
 
                     function isEffectivelyVisible(el) {
+                        if (!el || !el.getClientRects || el.getClientRects().length === 0) return false;
                         var cur = el;
                         var steps = 0;
                         while (cur && steps < 10 && cur !== document.documentElement) {
@@ -2248,7 +2258,7 @@ object SystemWebViewEngine {
                             cur = cur.parentElement;
                             steps++;
                         }
-                        return !!(el && el.getClientRects && el.getClientRects().length > 0);
+                        return true;
                     }
 
                     function syncPivotBarState(isShortsPage) {
@@ -2368,6 +2378,12 @@ object SystemWebViewEngine {
                     }
 
                     var lastFitKey = '';
+                    var lastPivotSyncMs = 0;
+                    var lastPivotPath = '';
+                    var cachedHeaderH = 0;
+                    var cachedHeaderBottom = 0;
+                    var lastHeaderMeasureKey = '';
+                    var lastHeaderMeasureMs = 0;
                     function applyPlayerFit(forceSpacing) {
                         var docEl = document.documentElement;
                         if (!docEl) return;
@@ -2375,7 +2391,6 @@ object SystemWebViewEngine {
                         var isShortsPage = (document.body && document.body.classList.contains('page-shorts')) ||
                             path.indexOf('/shorts') === 0;
                         docEl.classList.toggle('browson-yt-shorts', !!isShortsPage);
-                        syncPivotBarState(!!isShortsPage);
 
                         var ytAppEl = document.querySelector('ytm-app');
                         var plContEl = document.getElementById('player-container-id');
@@ -2394,6 +2409,13 @@ object SystemWebViewEngine {
                             }
                         }
 
+                        var nowMs = Date.now();
+                        if (!inFs && (forceSpacing || isShortsPage || path !== lastPivotPath || nowMs - lastPivotSyncMs > 1200)) {
+                            lastPivotSyncMs = nowMs;
+                            lastPivotPath = path;
+                            syncPivotBarState(!!isShortsPage);
+                        }
+
                         if (isShortsPage) {
                             if (lastFitKey !== 'shorts') {
                                 lastFitKey = 'shorts';
@@ -2406,7 +2428,9 @@ object SystemWebViewEngine {
                             syncShortsStretch();
                             return;
                         }
-                        clearShortsStretch();
+                        if (docEl.classList.contains('browson-yt-shorts-landscape') || lastFitKey === 'shorts') {
+                            clearShortsStretch();
+                        }
 
                         var isWatchRoute = path.indexOf('/watch') === 0 ||
                             path.indexOf('/live/') === 0 ||
@@ -2415,7 +2439,7 @@ object SystemWebViewEngine {
                             ? document.querySelector('#player video.video-stream, .html5-video-player video.video-stream, ytm-watch video, #movie_player video.video-stream')
                             : null;
                         var watchHost = isWatchRoute
-                            ? document.querySelector('#player-container-id, .player-container.sticky-player, .player-container, ytm-watch, ytd-watch-flexy')
+                            ? (plContEl || document.querySelector('.player-container.sticky-player, .player-container, ytm-watch, ytd-watch-flexy'))
                             : null;
                         var hasActiveWatchPlayer = isWatchRoute && (isVisibleHost(watchHost) || !!video);
 
@@ -2465,16 +2489,24 @@ object SystemWebViewEngine {
                         var vidW = (video && video.videoWidth > 0) ? video.videoWidth : 16;
                         var vidH = (video && video.videoHeight > 0) ? video.videoHeight : 9;
                         var aspect = Math.max(0.25, Math.min(4.0, vidW / vidH));
-                        var header = document.querySelector('#header-bar, ytm-mobile-topbar-renderer header, ytm-mobile-topbar-renderer');
-                        var headerVisible = header && getComputedStyle(header).display !== 'none' && getComputedStyle(header).visibility !== 'hidden';
-                        var headerRect = headerVisible ? header.getBoundingClientRect() : null;
-                        var headerH = headerVisible ? Math.round((headerRect && headerRect.height) || 48) : 0;
-                        var activeHeaderBottom = (headerVisible && headerRect && headerRect.bottom > 2) ? Math.round(headerRect.bottom) : 0;
+                        var viewportKey = path + '|' + vw + 'x' + vh;
+                        if (forceSpacing || viewportKey !== lastHeaderMeasureKey || nowMs - lastHeaderMeasureMs > 1500) {
+                            lastHeaderMeasureKey = viewportKey;
+                            lastHeaderMeasureMs = nowMs;
+                            var header = document.querySelector('#header-bar, ytm-mobile-topbar-renderer header, ytm-mobile-topbar-renderer');
+                            var headerSt = header ? getComputedStyle(header) : null;
+                            var headerVisible = !!(header && headerSt && headerSt.display !== 'none' && headerSt.visibility !== 'hidden');
+                            var headerRect = headerVisible ? header.getBoundingClientRect() : null;
+                            cachedHeaderH = headerVisible ? Math.round((headerRect && headerRect.height) || 48) : 0;
+                            cachedHeaderBottom = (headerVisible && headerRect && headerRect.bottom > 2) ? Math.round(headerRect.bottom) : 0;
+                        }
+                        var headerH = cachedHeaderH;
+                        var activeHeaderBottom = cachedHeaderBottom;
                         var maxWithHeader = Math.max(120, vh - headerH);
                         var fullWidthH = vw / aspect;
                         var resolvedPlayerH = Math.round(fullWidthH <= maxWithHeader ? fullWidthH : Math.min(fullWidthH, vh));
                         var edgeTall = !(fullWidthH <= maxWithHeader);
-                        var fitKey = path + '|' + vw + 'x' + vh + '|' + headerH + '|' + resolvedPlayerH + '|' + (edgeTall ? 1 : 0);
+                        var fitKey = viewportKey + '|' + headerH + '|' + resolvedPlayerH + '|' + (edgeTall ? 1 : 0);
                         var hasPlaylistOrPanel = !!(
                             (document.body && document.body.hasAttribute('engagement-panel-open')) ||
                             document.querySelector('ytm-playlist-panel-renderer, .playlist-panel, ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded')
@@ -2646,12 +2678,24 @@ object SystemWebViewEngine {
 
                     if (!window.__browsonYtLayoutHooked) {
                         window.__browsonYtLayoutHooked = true;
+                        var layoutRaf = 0;
+                        var pendingFullSync = false;
+                        function scheduleLayoutSync(fullSync) {
+                            if (fullSync) pendingFullSync = true;
+                            if (layoutRaf) return;
+                            layoutRaf = (window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); })(function() {
+                                layoutRaf = 0;
+                                var doFull = pendingFullSync;
+                                pendingFullSync = false;
+                                hideOpenAppButtons();
+                                applyPlayerFit(doFull);
+                                if (doFull) applyShortsAndCards();
+                            });
+                        }
                         ['resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'yt-navigate-start', 'yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'hashchange'].forEach(function(evt) {
                             var fullSync = evt === 'yt-navigate-start' || evt === 'yt-navigate-finish' || evt === 'yt-page-data-updated' || evt === 'popstate' || evt === 'hashchange';
                             var fn = function() {
-                                hideOpenAppButtons();
-                                applyPlayerFit(fullSync);
-                                applyShortsAndCards();
+                                scheduleLayoutSync(fullSync);
                             };
                             window.addEventListener(evt, fn, { passive: true });
                             document.addEventListener(evt, fn, true);
@@ -2668,7 +2712,7 @@ object SystemWebViewEngine {
                             });
                         }, { passive: true });
                         if (window.ResizeObserver) {
-                            var ro = new ResizeObserver(function() { applyPlayerFit(false); });
+                            var ro = new ResizeObserver(function() { scheduleLayoutSync(false); });
                             if (document.documentElement) ro.observe(document.documentElement);
                         }
                         if (window.MutationObserver) {
@@ -2679,7 +2723,7 @@ object SystemWebViewEngine {
                                     var mut = mutations[m];
                                     var target = mut.target;
                                     if (target && target.closest &&
-                                        target.closest('#movie_player, .html5-video-player, .ytp-chrome-bottom, .ytp-progress-bar, .ytp-time-display, yt-live-chat-app')) {
+                                        target.closest('#movie_player, .html5-video-player, .ytp-chrome-bottom, .ytp-progress-bar, .ytp-time-display, .ytp-tooltip, .ytp-bezel, yt-live-chat-app, ytm-comment-thread-renderer, ytd-comment-thread-renderer')) {
                                         continue;
                                     }
                                     relevant = true;
@@ -2690,8 +2734,12 @@ object SystemWebViewEngine {
                                     timer = null;
                                     hideOpenAppButtons();
                                     applyPlayerFit(false);
-                                    applyShortsAndCards();
-                                }, 400);
+                                    if (!document.documentElement ||
+                                        (!document.documentElement.classList.contains('browson-yt-fs') &&
+                                            !document.documentElement.classList.contains('browson-yt-shorts'))) {
+                                        applyShortsAndCards();
+                                    }
+                                }, 600);
                             });
                             mo.observe(document.documentElement || document.body, {
                                 childList: true,

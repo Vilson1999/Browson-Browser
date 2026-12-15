@@ -192,7 +192,20 @@ object SiteSettingsStore {
     fun normalizeHost(urlOrHost: String?): String {
         val raw = urlOrHost?.trim().orEmpty()
         if (raw.isEmpty()) return ""
-        val candidateHost = if (raw.contains("://")) {
+        val isHttps = raw.regionMatches(0, "https://", 0, 8, ignoreCase = true)
+        val isHttp = !isHttps && raw.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        val candidateHost = if (isHttps || isHttp) {
+            val authStart = if (isHttps) 8 else 7
+            var authEnd = raw.length
+            for (i in authStart until raw.length) {
+                val c = raw[i]
+                if (c == '/' || c == '?' || c == '#') {
+                    authEnd = i
+                    break
+                }
+            }
+            raw.substring(authStart, authEnd).substringAfter('@').substringBefore(':')
+        } else if (raw.contains("://")) {
             val parsed = runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
             if (parsed.isNotBlank()) {
                 parsed
@@ -212,6 +225,7 @@ object SiteSettingsStore {
     }
 
     fun getRule(urlOrHost: String?): SiteRule? {
+        if (inMemoryRules.isEmpty()) return null
         val host = normalizeHost(urlOrHost)
         if (host.isEmpty()) return null
         return inMemoryRules[host]

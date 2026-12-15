@@ -417,6 +417,7 @@ fun BrowserScreen(
     val latestOnOfflinePageSaved by rememberUpdatedState(onOfflinePageSaved)
     val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
     val latestSmartCacheEnabled by rememberUpdatedState(smartCacheEnabled)
+    val latestSiteThemeColorBarEnabled by rememberUpdatedState(siteThemeColorBarEnabled)
 
     val ownedPool = remember { if (tabWebViewPool == null) TabWebViewPool() else null }
     val pool = tabWebViewPool ?: ownedPool!!
@@ -561,9 +562,10 @@ fun BrowserScreen(
     val sniffedMediaByTab = remember { ConcurrentHashMap<String, List<SniffedMediaItem>>() }
     var pageMediaSheetItems by remember { mutableStateOf<List<SniffedMediaItem>>(emptyList()) }
 
-    fun applyCustomHiddenCssNow(wv: WebView?, targetUrl: String?) {
+    fun applyCustomHiddenCssNow(wv: WebView?, targetUrl: String?, forceWhenEmpty: Boolean = false) {
         if (wv == null || isWebViewDestroyed || activeSession?.isDestroyed == true) return
         val selectors = SiteSettingsStore.getRule(targetUrl)?.hiddenSelectors.orEmpty()
+        if (selectors.isEmpty() && !forceWhenEmpty) return
         runCatching {
             wv.evaluateJavascript(ElementZapper.buildApplyCustomHideCssJs(selectors), null)
         }
@@ -1174,8 +1176,11 @@ fun BrowserScreen(
         }
     }
 
+    var lastAppliedSiteRulesVersion by remember { mutableIntStateOf(siteRulesVersion) }
     LaunchedEffect(siteRulesVersion, currentDisplayUrl, webViewInstance) {
-        applyCustomHiddenCssNow(webViewInstance, currentDisplayUrl)
+        val rulesChanged = siteRulesVersion != lastAppliedSiteRulesVersion
+        lastAppliedSiteRulesVersion = siteRulesVersion
+        applyCustomHiddenCssNow(webViewInstance, currentDisplayUrl, forceWhenEmpty = rulesChanged)
     }
 
     val hasOverlayBackTarget = isVideoFullscreenActive || isZapperActive || isEditingUrl || showZoomBar || showFindInPage
@@ -2092,11 +2097,22 @@ fun BrowserScreen(
                                     }
                                 }
 
-                                val inferredType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
                                 val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: latestAdBlock
+                                val provider = latestDnsProvider
+                                val customDns = latestCustomDns
+                                val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
+                                val dnsCanBlockDomains = provider.blocksAds || customDns != null
+                                var inferredType: BlockerResourceType? = null
 
                                 if (blockAdsHere) {
-                                    ContentBlockerEngine.shouldInterceptWebResource(request, effectivePageUrl, inferredType)?.let { blocked ->
+                                    val resourceType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                    inferredType = resourceType
+                                    ContentBlockerEngine.shouldInterceptWebResource(
+                                        request = request,
+                                        pageUrl = effectivePageUrl,
+                                        precomputedResourceType = resourceType,
+                                        skipYouTubeCheck = true
+                                    )?.let { blocked ->
                                         onAdBlocked()
                                         return blocked
                                     }
@@ -2108,14 +2124,10 @@ fun BrowserScreen(
                                             rule = "WebViewAdBlocker"
                                         )
                                         onAdBlocked()
-                                        return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                        return WebViewAdBlocker.blockedResponse(reqUrl, resourceType)
                                     }
                                 }
 
-                                val provider = latestDnsProvider
-                                val customDns = latestCustomDns
-                                val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
-                                val dnsCanBlockDomains = provider.blocksAds || customDns != null
                                 if (!host.isNullOrBlank()) {
                                     if (!usesCustomOrDohDns || !dnsCanBlockDomains) {
                                         if (request.isForMainFrame) {
@@ -2179,24 +2191,32 @@ fun BrowserScreen(
                                                     providerLabel = customDns?.name ?: provider.label
                                                 )
                                                 onDnsBlocked()
-                                                return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
+                                                val type = inferredType ?: ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                                return WebViewAdBlocker.blockedResponse(reqUrl, type)
                                             }
                                         } else {
-                                            val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 100L)
-                                            if (brief != null) {
-                                                if (lastReportedHost.get() == null) {
-                                                    lastReportedHost.set(host)
-                                                    onHostResolved(host, brief.ips.firstOrNull(), brief.latencyMs)
+                                            val type = inferredType ?: ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                            if (type == BlockerResourceType.SCRIPT || type == BlockerResourceType.SUBDOCUMENT) {
+                                                val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 60L)
+                                                if (brief != null) {
+                                                    if (lastReportedHost.get() == null) {
+                                                        lastReportedHost.set(host)
+                                                        onHostResolved(host, brief.ips.firstOrNull(), brief.latencyMs)
+                                                    }
+                                                    if (brief.isBlocked) {
+                                                        ContentBlockerEngine.recordDnsBlockedEvent(
+                                                            host = host,
+                                                            pageHost = pageHost.orEmpty(),
+                                                            providerLabel = customDns?.name ?: provider.label
+                                                        )
+                                                        onDnsBlocked()
+                                                        return WebViewAdBlocker.blockedResponse(reqUrl, type)
+                                                    }
+                                                } else {
+                                                    WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
                                                 }
-                                                if (brief.isBlocked) {
-                                                    ContentBlockerEngine.recordDnsBlockedEvent(
-                                                        host = host,
-                                                        pageHost = pageHost.orEmpty(),
-                                                        providerLabel = customDns?.name ?: provider.label
-                                                    )
-                                                    onDnsBlocked()
-                                                    return WebViewAdBlocker.blockedResponse(reqUrl, inferredType)
-                                                }
+                                            } else {
+                                                WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
                                             }
                                         }
                                     }
@@ -2214,7 +2234,7 @@ fun BrowserScreen(
                             }
 
                             private fun extractAndApplySiteThemeColor(wv: WebView?, targetUrl: String?) {
-                                if (wv == null || session.isDestroyed || isWebViewDestroyed) {
+                                if (!latestSiteThemeColorBarEnabled || wv == null || session.isDestroyed || isWebViewDestroyed) {
                                     session.siteThemeColorArgb = null
                                     if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
                                         extractedDomSiteColorArgb = null
@@ -2281,11 +2301,12 @@ fun BrowserScreen(
                                 }
                                 if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
                                     SystemWebViewEngine.warmUpYouTubeHosts()
-                                    YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { ytAdJs ->
-                                        runCatching { view?.evaluateJavascript(ytAdJs, null) }
+                                    val ytStartJs = buildString {
+                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
+                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
                                     }
-                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { ytLayoutJs ->
-                                        runCatching { view?.evaluateJavascript(ytLayoutJs, null) }
+                                    if (ytStartJs.isNotEmpty()) {
+                                        runCatching { view?.evaluateJavascript(ytStartJs, null) }
                                     }
                                 } else {
                                     runCatching {
@@ -2386,30 +2407,24 @@ fun BrowserScreen(
                                 val targetUrl = url ?: session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
                                 val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
                                 runCatching {
-                                    if (inYouTube) {
-                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
-                                            view?.evaluateJavascript(ytAdJs, null)
-                                        }
-                                    } else {
-                                        val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
-                                        if (blockAdsHere && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
-                                            view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
-                                        }
-                                        if (blockAdsHere) {
-                                            ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
-                                                view?.evaluateJavascript(cosmeticJs, null)
+                                    val batchedCommitJs = buildString {
+                                        if (inYouTube) {
+                                            YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { append(it).append('\n') }
+                                        } else {
+                                            val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
+                                            if (blockAdsHere && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
+                                                append(WebViewAdBlocker.COSMETIC_FILTER_JS).append('\n')
+                                            }
+                                            if (blockAdsHere) {
+                                                ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { append(it).append('\n') }
                                             }
                                         }
+                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { append(it).append('\n') }
+                                        append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                                        append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                                        append(SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom))
                                     }
-                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
-                                        view?.evaluateJavascript(ytJs, null)
-                                    }
-                                    view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
-                                    view?.evaluateJavascript(VIDEO_PLAYBACK_OBSERVER_JS, null)
-                                    view?.evaluateJavascript(
-                                        SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
-                                        null
-                                    )
+                                    view?.evaluateJavascript(batchedCommitJs, null)
                                 }
                                 applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
@@ -2614,40 +2629,39 @@ fun BrowserScreen(
                                                 }
                                             }
                                         }
-                                    } else {
-                                        val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
-                                        if (blockAdsHere && !isPureBenchmark) {
-                                            view?.evaluateJavascript(WebViewAdBlocker.COSMETIC_FILTER_JS, null)
-                                        }
-                                        if (blockAdsHere) {
-                                            ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
-                                                view?.evaluateJavascript(cosmeticJs, null)
-                                            }
-                                        }
-                                    }
-                                    SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
-                                        view?.evaluateJavascript(ytFastLayoutJs) { res ->
-                                            if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
-                                                SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
-                                                    runCatching { view.evaluateJavascript(ytJs, null) }
+                                        SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
+                                            view?.evaluateJavascript(ytFastLayoutJs) { res ->
+                                                if (res != "\"1\"" && res != "1" && !session.isDestroyed && !isWebViewDestroyed) {
+                                                    SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
+                                                        runCatching { view.evaluateJavascript(ytJs, null) }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                    view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
-                                    view?.evaluateJavascript(VIDEO_PLAYBACK_OBSERVER_JS, null)
-                                    if (latestForceDark && !SystemWebViewEngine.supportsNativeForceDark()) {
-                                        view?.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(true), null)
-                                    } else {
-                                        view?.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(false), null)
+                                    val batchedFinishJs = buildString {
+                                        if (!inYouTube) {
+                                            val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: latestAdBlock
+                                            if (blockAdsHere && !isPureBenchmark) {
+                                                append(WebViewAdBlocker.COSMETIC_FILTER_JS).append('\n')
+                                            }
+                                            if (blockAdsHere) {
+                                                ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { append(it).append('\n') }
+                                            }
+                                        }
+                                        append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                                        append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                                        if (latestForceDark && !SystemWebViewEngine.supportsNativeForceDark()) {
+                                            append(SystemWebViewEngine.buildForceDarkFallbackJs(true)).append('\n')
+                                        } else {
+                                            append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildForceDarkFallbackJs(false)).append("}\n")
+                                        }
+                                        if (latestReaderMode) {
+                                            append(ReaderModeJsBuilder.buildApplyReaderJs(latestReaderSettings)).append('\n')
+                                        }
+                                        append(SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom))
                                     }
-                                    if (latestReaderMode) {
-                                        view?.evaluateJavascript(ReaderModeJsBuilder.buildApplyReaderJs(latestReaderSettings), null)
-                                    }
-                                    view?.evaluateJavascript(
-                                        SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom),
-                                        null
-                                    )
+                                    view?.evaluateJavascript(batchedFinishJs, null)
                                 }
                                 applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)

@@ -64,7 +64,11 @@ object AppUpgradeManager {
         val storedVersionCode = readLongSafely(upgradePrefs, KEY_LAST_VERSION_CODE, 0L)
         val storedSchemaVersion = readIntSafely(upgradePrefs, KEY_SCHEMA_VERSION, 0)
 
-        val hadLegacyData = hasExistingUserData(appCtx)
+        val hadLegacyData = if (storedVersionCode == 0L || storedSchemaVersion < CURRENT_SCHEMA_VERSION) {
+            hasExistingUserData(appCtx)
+        } else {
+            false
+        }
         val effectivePreviousCode = if (storedVersionCode == 0L && hadLegacyData) 1L else storedVersionCode
 
         val isUpgrade = (effectivePreviousCode in 1L until currentCode) ||

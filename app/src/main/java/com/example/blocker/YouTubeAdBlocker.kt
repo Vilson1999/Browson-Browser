@@ -143,8 +143,9 @@ object YouTubeAdBlocker {
     fun isYouTubePage(url: String?): Boolean {
         val raw = url?.trim().orEmpty()
         if (raw.isEmpty()) return false
-        val lower = raw.lowercase(Locale.US)
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val isHttp = raw.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+            raw.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        if (!isHttp) return false
         return isYouTubeHost(extractHost(raw))
     }
 
@@ -170,20 +171,37 @@ object YouTubeAdBlocker {
 
     fun isAdRequest(requestUrl: String, pageUrl: String): Boolean {
         if (!isYouTubePage(pageUrl)) return false
-        val lowerUrl = requestUrl.trim().lowercase(Locale.US)
-        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return false
-        val reqHost = extractHost(lowerUrl)
+        return isAdRequestInternal(requestUrl, preExtractedReqHost = null)
+    }
+
+    private fun isAdRequestInternal(requestUrl: String, preExtractedReqHost: String?): Boolean {
+        val trimmed = requestUrl.trim()
+        val isHttp = trimmed.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+            trimmed.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        if (!isHttp) return false
+        val reqHost = preExtractedReqHost?.takeIf { it.isNotEmpty() } ?: extractHost(trimmed)
         if (reqHost.isEmpty()) return false
 
         // Block explicit ad playback markers even on media hosts, while preserving normal video streaming, thumbnails, fonts, and sign-in
-        if ((reqHost == "googlevideo.com" || reqHost.endsWith(".googlevideo.com")) &&
-            (lowerUrl.contains("adformat=") || lowerUrl.contains("&oad=") || lowerUrl.contains("?oad=") || lowerUrl.contains("/pagead/"))
-        ) {
-            return true
+        if (reqHost == "googlevideo.com" || reqHost.endsWith(".googlevideo.com")) {
+            val lowerUrl = trimmed.lowercase(Locale.US)
+            return lowerUrl.contains("adformat=") ||
+                lowerUrl.contains("&oad=") ||
+                lowerUrl.contains("?oad=") ||
+                lowerUrl.contains("/pagead/")
         }
         if (hostMatchesDomainSet(reqHost, ESSENTIAL_NON_AD_HOSTS)) return false
 
-        val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
+        val lowerUrl = trimmed.lowercase(Locale.US)
+        val qIdx = lowerUrl.indexOf('?')
+        val hIdx = lowerUrl.indexOf('#')
+        val cleanEnd = when {
+            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+            qIdx >= 0 -> qIdx
+            hIdx >= 0 -> hIdx
+            else -> lowerUrl.length
+        }
+        val cleanPath = lowerUrl.substring(0, cleanEnd)
         if (isYouTubeHost(reqHost)) {
             if (YOUTUBE_FIRST_PARTY_AD_PATHS.any { adPath -> cleanPath.contains(adPath) || lowerUrl.contains(adPath) }) {
                 return true
@@ -212,13 +230,13 @@ object YouTubeAdBlocker {
     fun shouldBlockNavigation(targetUrl: String, currentPageUrl: String): Boolean {
         if (!isYouTubePage(currentPageUrl)) return false
         if (isYouTubePage(targetUrl)) return false
-        return isAdRequest(targetUrl, currentPageUrl)
+        return isAdRequestInternal(targetUrl, preExtractedReqHost = null)
     }
 
     fun shouldInterceptRequest(request: WebResourceRequest, pageUrl: String): WebResourceResponse? {
         if (request.isForMainFrame) return null
         val reqUri = request.url ?: return null
-        val reqHost = reqUri.host?.lowercase(Locale.US).orEmpty()
+        val reqHost = reqUri.host?.lowercase(Locale.US)?.trimEnd('.').orEmpty()
         val reqUrl = reqUri.toString()
         if (reqHost == "googlevideo.com" || reqHost.endsWith(".googlevideo.com")) {
             val lower = reqUrl.lowercase(Locale.US)
@@ -231,7 +249,7 @@ object YouTubeAdBlocker {
             }
         }
         if (!isYouTubePage(pageUrl)) return null
-        if (!isAdRequest(reqUrl, pageUrl)) return null
+        if (!isAdRequestInternal(reqUrl, reqHost)) return null
         val resourceType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
         return buildEmptyOkResponse(resourceType)
     }
@@ -427,12 +445,15 @@ object YouTubeAdBlocker {
                         formats: 1,
                         adaptiveFormats: 1,
                         storyboards: 1,
+                        playerStoryboardSpecRenderer: 1,
+                        playerLiveStoryboardSpecRenderer: 1,
                         captions: 1,
                         videoDetails: 1,
                         microformat: 1,
                         playbackTracking: 1,
                         annotations: 1,
-                        playerConfig: 1
+                        playerConfig: 1,
+                        responseContext: 1
                     };
                     var cleanedNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
 
@@ -837,6 +858,7 @@ object YouTubeAdBlocker {
 
                     var adStyleConfirmed = false;
 
+                    var observedVideo = null;
                     function handlePlayerAds() {
                         try {
                             if (!adStyleConfirmed) {
@@ -845,10 +867,17 @@ object YouTubeAdBlocker {
                             if (location && location.pathname && location.pathname.indexOf('/shorts') === 0) {
                                 skipActiveShortsAdIfAny();
                             }
-                            var player = document.querySelector('#movie_player, .html5-video-player');
-                            var video = player ? player.querySelector('video.html5-main-video, video') : document.querySelector('video.html5-main-video');
+                            var player = (observedPlayer && observedPlayer.isConnected)
+                                ? observedPlayer
+                                : document.querySelector('#movie_player, .html5-video-player');
+                            var video = (observedVideo && observedVideo.isConnected)
+                                ? observedVideo
+                                : (player ? player.querySelector('video.html5-main-video, video') : document.querySelector('video.html5-main-video'));
                             if (player) attachPlayerObserver(player);
-                            if (video) bindVideoAdEvents(video);
+                            if (video) {
+                                observedVideo = video;
+                                bindVideoAdEvents(video);
+                            }
                             if (!player || !video) return;
 
                             var isAdShowing = player.classList.contains('ad-showing') ||

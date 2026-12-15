@@ -43,6 +43,18 @@ class ParsedFilterBucket {
     @Volatile
     private var isSealed: Boolean = false
 
+    @Volatile
+    private var exceptionMatcher: CompactSubstringAutomaton? = null
+
+    @Volatile
+    private var popupMatcher: CompactSubstringAutomaton? = null
+
+    @Volatile
+    private var urlMatcher: CompactSubstringAutomaton? = null
+
+    @Volatile
+    private var ruleMatcher: CompactSubstringAutomaton? = null
+
     fun sealForRead(): ParsedFilterBucket {
         if (isSealed) return this
         exceptionSubstrings.trimToSize()
@@ -57,12 +69,25 @@ class ParsedFilterBucket {
         seenExceptionSubstrings.clear()
         seenRuleKeys.clear()
         seenGenericCosmetics.clear()
+
+        exceptionMatcher = CompactSubstringAutomaton.build(exceptionSubstrings)
+        popupMatcher = CompactSubstringAutomaton.build(popupSubstrings)
+        urlMatcher = CompactSubstringAutomaton.build(urlSubstrings)
+        ruleMatcher = if (substringRules.size >= CompactSubstringAutomaton.MIN_PATTERNS) {
+            CompactSubstringAutomaton.build(substringRules.map { it.pattern })
+        } else {
+            null
+        }
         isSealed = true
         return this
     }
 
     private fun ensureUnsealedForWrite() {
         if (!isSealed) return
+        exceptionMatcher = null
+        popupMatcher = null
+        urlMatcher = null
+        ruleMatcher = null
         seenExceptionSubstrings.addAll(exceptionSubstrings)
         seenUrlSubstrings.addAll(urlSubstrings)
         seenPopupSubstrings.addAll(popupSubstrings)
@@ -323,17 +348,28 @@ class ParsedFilterBucket {
         if (matchesDomainSet(requestHost, exceptionDomains) != null) {
             return null
         }
-        for (i in 0 until exceptionSubstrings.size) {
-            if (requestUrlLower.contains(exceptionSubstrings[i])) {
-                return null
+        val excAc = exceptionMatcher
+        if (excAc != null) {
+            if (excAc.containsAny(requestUrlLower)) return null
+        } else {
+            for (i in 0 until exceptionSubstrings.size) {
+                if (requestUrlLower.contains(exceptionSubstrings[i])) {
+                    return null
+                }
             }
         }
 
         if (isPopupContext) {
             matchesDomainSet(requestHost, popupDomains)?.let { return "||$it^\$popup" }
-            for (i in 0 until popupSubstrings.size) {
-                val sub = popupSubstrings[i]
-                if (requestUrlLower.contains(sub)) return sub
+            val popAc = popupMatcher
+            if (popAc != null) {
+                val idx = popAc.findLowestIndex(requestUrlLower)
+                if (idx >= 0) return popupSubstrings[idx]
+            } else {
+                for (i in 0 until popupSubstrings.size) {
+                    val sub = popupSubstrings[i]
+                    if (requestUrlLower.contains(sub)) return sub
+                }
             }
         }
 
@@ -364,39 +400,72 @@ class ParsedFilterBucket {
         }
 
         if (isThirdParty || !isPopupContext) {
-            for (i in 0 until urlSubstrings.size) {
-                val sub = urlSubstrings[i]
-                if (requestUrlLower.contains(sub)) return sub
+            val urlAc = urlMatcher
+            if (urlAc != null) {
+                val idx = urlAc.findLowestIndex(requestUrlLower)
+                if (idx >= 0) return urlSubstrings[idx]
+            } else {
+                for (i in 0 until urlSubstrings.size) {
+                    val sub = urlSubstrings[i]
+                    if (requestUrlLower.contains(sub)) return sub
+                }
             }
         }
 
-        for (i in 0 until substringRules.size) {
-            val rule = substringRules[i]
-            if (rule.isPopup) {
-                if (!isPopupContext) continue
-            } else if (isPopupContext) {
-                if (!isThirdParty || rule.typeMask != BlockerResourceType.MASK_ALL) continue
+        val ruleAc = ruleMatcher
+        if (ruleAc != null) {
+            val idx = ruleAc.findLowestMatchingIndex(requestUrlLower) { candidateIdx ->
+                matchesRuleContext(
+                    rule = substringRules[candidateIdx],
+                    pageHost = pageHost,
+                    isThirdParty = isThirdParty,
+                    resourceType = resourceType,
+                    isPopupContext = isPopupContext
+                )
             }
-            if (rule.thirdPartyOnly && !isThirdParty) continue
-            if (!isPopupContext && resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
-                continue
-            }
-            if (rule.includeDomains.isNotEmpty()) {
-                if (pageHost.isBlank() || matchesDomainSet(pageHost, rule.includeDomains) == null) {
+            if (idx >= 0) return substringRules[idx].pattern
+        } else {
+            for (i in 0 until substringRules.size) {
+                val rule = substringRules[i]
+                if (!matchesRuleContext(rule, pageHost, isThirdParty, resourceType, isPopupContext)) {
                     continue
                 }
-            }
-            if (rule.excludeDomains.isNotEmpty() && pageHost.isNotBlank()) {
-                if (matchesDomainSet(pageHost, rule.excludeDomains) != null) {
-                    continue
+                if (requestUrlLower.contains(rule.pattern)) {
+                    return rule.pattern
                 }
-            }
-            if (requestUrlLower.contains(rule.pattern)) {
-                return rule.pattern
             }
         }
 
         return null
+    }
+
+    private fun matchesRuleContext(
+        rule: SubstringRule,
+        pageHost: String,
+        isThirdParty: Boolean,
+        resourceType: BlockerResourceType,
+        isPopupContext: Boolean
+    ): Boolean {
+        if (rule.isPopup) {
+            if (!isPopupContext) return false
+        } else if (isPopupContext) {
+            if (!isThirdParty || rule.typeMask != BlockerResourceType.MASK_ALL) return false
+        }
+        if (rule.thirdPartyOnly && !isThirdParty) return false
+        if (!isPopupContext && resourceType != BlockerResourceType.OTHER && (rule.typeMask and resourceType.mask) == 0) {
+            return false
+        }
+        if (rule.includeDomains.isNotEmpty()) {
+            if (pageHost.isBlank() || matchesDomainSet(pageHost, rule.includeDomains) == null) {
+                return false
+            }
+        }
+        if (rule.excludeDomains.isNotEmpty() && pageHost.isNotBlank()) {
+            if (matchesDomainSet(pageHost, rule.excludeDomains) != null) {
+                return false
+            }
+        }
+        return true
     }
 
     companion object {
@@ -793,15 +862,53 @@ object FilterListParser {
     }
 
     fun extractHost(url: String): String {
+        val raw = url.trim()
+        if (raw.isEmpty()) return ""
+        val isHttps = raw.regionMatches(0, "https://", 0, 8, ignoreCase = true)
+        val isHttp = !isHttps && raw.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        if (isHttps || isHttp) {
+            val authStart = if (isHttps) 8 else 7
+            var authEnd = raw.length
+            var hasUserInfoOrBracket = false
+            for (i in authStart until raw.length) {
+                val c = raw[i]
+                if (c == '/' || c == '?' || c == '#') {
+                    authEnd = i
+                    break
+                } else if (c == '@' || c == '[') {
+                    hasUserInfoOrBracket = true
+                }
+            }
+            if (!hasUserInfoOrBracket && authEnd > authStart) {
+                var hostEnd = authEnd
+                for (i in authStart until authEnd) {
+                    if (raw[i] == ':') {
+                        hostEnd = i
+                        break
+                    }
+                }
+                while (hostEnd > authStart && raw[hostEnd - 1] == '.') {
+                    hostEnd--
+                }
+                if (hostEnd > authStart) {
+                    val start = if (hostEnd - authStart > 4 && raw.regionMatches(authStart, "www.", 0, 4, ignoreCase = true)) {
+                        authStart + 4
+                    } else {
+                        authStart
+                    }
+                    return raw.substring(start, hostEnd).lowercase(Locale.US)
+                }
+            }
+        }
         return try {
-            val host = Uri.parse(url).host?.lowercase(Locale.US)?.trimEnd('.')
+            val host = Uri.parse(raw).host?.lowercase(Locale.US)?.trimEnd('.')
             if (!host.isNullOrBlank()) {
                 host.removePrefix("www.")
             } else {
-                extractHostFallback(url)
+                extractHostFallback(raw)
             }
         } catch (_: Exception) {
-            extractHostFallback(url)
+            extractHostFallback(raw)
         }
     }
 
@@ -818,17 +925,332 @@ object FilterListParser {
     fun isThirdPartyRequest(requestHost: String, pageHost: String): Boolean {
         if (pageHost.isBlank() || requestHost.isBlank()) return false
         if (requestHost == pageHost) return false
-        val reqRoot = approximateRootDomain(requestHost)
-        val pageRoot = approximateRootDomain(pageHost)
-        return reqRoot != pageRoot
+        val reqStart = rootDomainStartIndex(requestHost)
+        val pageStart = rootDomainStartIndex(pageHost)
+        val reqLen = requestHost.length - reqStart
+        val pageLen = pageHost.length - pageStart
+        if (reqLen != pageLen) return true
+        return !requestHost.regionMatches(reqStart, pageHost, pageStart, reqLen, ignoreCase = true)
     }
 
-    private fun approximateRootDomain(host: String): String {
-        val parts = host.split('.')
-        return if (parts.size >= 2) {
-            "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
-        } else {
-            host
+    private fun rootDomainStartIndex(host: String): Int {
+        val lastDot = host.lastIndexOf('.')
+        if (lastDot <= 0) return 0
+        val prevDot = host.lastIndexOf('.', lastDot - 1)
+        return if (prevDot < 0) 0 else prevDot + 1
+    }
+}
+
+private class CompactSubstringAutomaton private constructor(
+    private val rootAscii: IntArray,
+    private val nodeEdgeStart: IntArray,
+    private val nodeEdgeCount: IntArray,
+    private val edgeChars: CharArray,
+    private val edgeTargets: IntArray,
+    private val fail: IntArray,
+    val dictFail: IntArray,
+    val outHead: IntArray,
+    val outPatternIdx: IntArray,
+    val outNext: IntArray
+) {
+    private fun findChildRaw(node: Int, ch: Char): Int {
+        val start = nodeEdgeStart[node]
+        val count = nodeEdgeCount[node]
+        if (count == 0) return -1
+        if (count <= 4) {
+            val end = start + count
+            for (i in start until end) {
+                if (edgeChars[i] == ch) return edgeTargets[i]
+            }
+            return -1
+        }
+        var lo = start
+        var hi = start + count - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val mc = edgeChars[mid]
+            if (mc == ch) return edgeTargets[mid]
+            if (mc < ch) lo = mid + 1 else hi = mid - 1
+        }
+        return -1
+    }
+
+    fun step(state: Int, ch: Char): Int {
+        if (state == 0) {
+            if (ch.code < 128) return rootAscii[ch.code]
+            val child = findChildRaw(0, ch)
+            return if (child >= 0) child else 0
+        }
+        var cur = state
+        while (cur != 0) {
+            val child = findChildRaw(cur, ch)
+            if (child >= 0) return child
+            cur = fail[cur]
+        }
+        if (ch.code < 128) return rootAscii[ch.code]
+        val rootChild = findChildRaw(0, ch)
+        return if (rootChild >= 0) rootChild else 0
+    }
+
+    fun containsAny(text: String): Boolean {
+        var state = 0
+        val len = text.length
+        for (i in 0 until len) {
+            state = step(state, text[i])
+            if (outHead[state] != -1 || dictFail[state] != -1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun findLowestIndex(text: String): Int {
+        var best = Int.MAX_VALUE
+        var state = 0
+        val len = text.length
+        for (i in 0 until len) {
+            state = step(state, text[i])
+            var u = if (outHead[state] != -1) state else dictFail[state]
+            while (u != -1) {
+                var e = outHead[u]
+                while (e != -1) {
+                    val idx = outPatternIdx[e]
+                    if (idx < best) {
+                        best = idx
+                        if (best == 0) return 0
+                    }
+                    e = outNext[e]
+                }
+                u = dictFail[u]
+            }
+        }
+        return if (best == Int.MAX_VALUE) -1 else best
+    }
+
+    inline fun findLowestMatchingIndex(text: String, predicate: (Int) -> Boolean): Int {
+        var best = Int.MAX_VALUE
+        var state = 0
+        val len = text.length
+        for (i in 0 until len) {
+            state = step(state, text[i])
+            var u = if (outHead[state] != -1) state else dictFail[state]
+            while (u != -1) {
+                var e = outHead[u]
+                while (e != -1) {
+                    val idx = outPatternIdx[e]
+                    if (idx < best && predicate(idx)) {
+                        best = idx
+                        if (best == 0) return 0
+                    }
+                    e = outNext[e]
+                }
+                u = dictFail[u]
+            }
+        }
+        return if (best == Int.MAX_VALUE) -1 else best
+    }
+
+    companion object {
+        const val MIN_PATTERNS = 8
+
+        fun build(patterns: List<String>): CompactSubstringAutomaton? {
+            if (patterns.size < MIN_PATTERNS) return null
+            var estNodes = 1
+            for (i in 0 until patterns.size) {
+                estNodes += patterns[i].length
+            }
+            val initCap = estNodes.coerceIn(64, 65536)
+
+            var headEdge = IntArray(initCap) { -1 }
+            var nodeOutHead = IntArray(initCap) { -1 }
+            var edgeCh = CharArray(initCap)
+            var edgeNext = IntArray(initCap)
+            var edgeTo = IntArray(initCap)
+            var outPat = IntArray(patterns.size + 16)
+            var outNxt = IntArray(patterns.size + 16)
+            var nodeCount = 1
+            var edgeCount = 0
+            var outCount = 0
+
+            fun ensureNodeCap(needed: Int) {
+                if (needed <= headEdge.size) return
+                val newCap = maxOf(needed, headEdge.size * 2)
+                val prevSize = headEdge.size
+                headEdge = headEdge.copyOf(newCap).apply { fill(-1, prevSize, newCap) }
+                nodeOutHead = nodeOutHead.copyOf(newCap).apply { fill(-1, prevSize, newCap) }
+            }
+
+            fun ensureEdgeCap(needed: Int) {
+                if (needed <= edgeCh.size) return
+                val newCap = maxOf(needed, edgeCh.size * 2)
+                edgeCh = edgeCh.copyOf(newCap)
+                edgeNext = edgeNext.copyOf(newCap)
+                edgeTo = edgeTo.copyOf(newCap)
+            }
+
+            fun ensureOutCap(needed: Int) {
+                if (needed <= outPat.size) return
+                val newCap = maxOf(needed, outPat.size * 2)
+                outPat = outPat.copyOf(newCap)
+                outNxt = outNxt.copyOf(newCap)
+            }
+
+            for (patIdx in 0 until patterns.size) {
+                val pat = patterns[patIdx]
+                if (pat.isEmpty()) continue
+                var cur = 0
+                for (cIdx in 0 until pat.length) {
+                    val ch = pat[cIdx]
+                    var found = -1
+                    var e = headEdge[cur]
+                    while (e != -1) {
+                        if (edgeCh[e] == ch) {
+                            found = edgeTo[e]
+                            break
+                        }
+                        e = edgeNext[e]
+                    }
+                    if (found == -1) {
+                        val nextNode = nodeCount++
+                        ensureNodeCap(nodeCount)
+                        val eIdx = edgeCount++
+                        ensureEdgeCap(edgeCount)
+                        edgeCh[eIdx] = ch
+                        edgeTo[eIdx] = nextNode
+                        edgeNext[eIdx] = headEdge[cur]
+                        headEdge[cur] = eIdx
+                        cur = nextNode
+                    } else {
+                        cur = found
+                    }
+                }
+                val oIdx = outCount++
+                ensureOutCap(outCount)
+                outPat[oIdx] = patIdx
+                outNxt[oIdx] = nodeOutHead[cur]
+                nodeOutHead[cur] = oIdx
+            }
+
+            val nodeEdgeStart = IntArray(nodeCount)
+            val nodeEdgeCount = IntArray(nodeCount)
+            val flatEdgeChars = CharArray(edgeCount)
+            val flatEdgeTargets = IntArray(edgeCount)
+            val rootAscii = IntArray(128)
+            var cursor = 0
+            for (n in 0 until nodeCount) {
+                nodeEdgeStart[n] = cursor
+                var cnt = 0
+                var e = headEdge[n]
+                while (e != -1) {
+                    flatEdgeChars[cursor + cnt] = edgeCh[e]
+                    flatEdgeTargets[cursor + cnt] = edgeTo[e]
+                    cnt++
+                    e = edgeNext[e]
+                }
+                nodeEdgeCount[n] = cnt
+                if (cnt > 1) {
+                    val end = cursor + cnt
+                    for (i in cursor + 1 until end) {
+                        val keyChar = flatEdgeChars[i]
+                        val keyTarget = flatEdgeTargets[i]
+                        var j = i - 1
+                        while (j >= cursor && flatEdgeChars[j] > keyChar) {
+                            flatEdgeChars[j + 1] = flatEdgeChars[j]
+                            flatEdgeTargets[j + 1] = flatEdgeTargets[j]
+                            j--
+                        }
+                        flatEdgeChars[j + 1] = keyChar
+                        flatEdgeTargets[j + 1] = keyTarget
+                    }
+                }
+                if (n == 0) {
+                    for (i in cursor until cursor + cnt) {
+                        val code = flatEdgeChars[i].code
+                        if (code < 128) {
+                            rootAscii[code] = flatEdgeTargets[i]
+                        }
+                    }
+                }
+                cursor += cnt
+            }
+
+            val finalOutHead = nodeOutHead.copyOf(nodeCount)
+            val finalOutPat = outPat.copyOf(outCount)
+            val finalOutNext = outNxt.copyOf(outCount)
+            val fail = IntArray(nodeCount)
+            val dictFail = IntArray(nodeCount) { -1 }
+
+            val queue = IntArray(nodeCount)
+            var qHead = 0
+            var qTail = 0
+
+            val rStart = nodeEdgeStart[0]
+            val rEnd = rStart + nodeEdgeCount[0]
+            for (i in rStart until rEnd) {
+                val child = flatEdgeTargets[i]
+                fail[child] = 0
+                dictFail[child] = -1
+                queue[qTail++] = child
+            }
+
+            fun findSortedChild(node: Int, ch: Char): Int {
+                if (node == 0 && ch.code < 128) {
+                    val v = rootAscii[ch.code]
+                    return if (v != 0) v else -1
+                }
+                val start = nodeEdgeStart[node]
+                val count = nodeEdgeCount[node]
+                if (count == 0) return -1
+                if (count <= 4) {
+                    val end = start + count
+                    for (i in start until end) {
+                        if (flatEdgeChars[i] == ch) return flatEdgeTargets[i]
+                    }
+                    return -1
+                }
+                var lo = start
+                var hi = start + count - 1
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    val mc = flatEdgeChars[mid]
+                    if (mc == ch) return flatEdgeTargets[mid]
+                    if (mc < ch) lo = mid + 1 else hi = mid - 1
+                }
+                return -1
+            }
+
+            while (qHead < qTail) {
+                val u = queue[qHead++]
+                val start = nodeEdgeStart[u]
+                val end = start + nodeEdgeCount[u]
+                for (i in start until end) {
+                    val ch = flatEdgeChars[i]
+                    val v = flatEdgeTargets[i]
+                    var f = fail[u]
+                    var target = findSortedChild(f, ch)
+                    while (f != 0 && target == -1) {
+                        f = fail[f]
+                        target = findSortedChild(f, ch)
+                    }
+                    val resolvedFail = if (target >= 0) target else 0
+                    fail[v] = resolvedFail
+                    dictFail[v] = if (finalOutHead[resolvedFail] != -1) resolvedFail else dictFail[resolvedFail]
+                    queue[qTail++] = v
+                }
+            }
+
+            return CompactSubstringAutomaton(
+                rootAscii = rootAscii,
+                nodeEdgeStart = nodeEdgeStart,
+                nodeEdgeCount = nodeEdgeCount,
+                edgeChars = flatEdgeChars,
+                edgeTargets = flatEdgeTargets,
+                fail = fail,
+                dictFail = dictFail,
+                outHead = finalOutHead,
+                outPatternIdx = finalOutPat,
+                outNext = finalOutNext
+            )
         }
     }
 }

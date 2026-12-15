@@ -90,13 +90,15 @@ object ContentBlockerEngine {
     // Fallback in-memory storage when called in unit tests before init(context)
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
     private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
-    private val parsedAssetCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val parsedAssetRuleCounts = ConcurrentHashMap<String, Int>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
     private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
     private val allowedPopupUrlsOnce = ConcurrentHashMap<String, Long>()
     private val allowedPopupHostsTemporarily = ConcurrentHashMap<String, Long>()
+    private val eventSequence = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var lastExtractedPageHostPair: Pair<String, String>? = null
 
     @Volatile
     private var snapshot = buildSealedBaselineSnapshot(AdBlockerMode.NORMAL)
@@ -129,9 +131,9 @@ object ContentBlockerEngine {
     }
 
     fun trimMemory(aggressive: Boolean = false) {
-        parsedAssetCache.clear()
         if (aggressive) {
             parsedFileCache.clear()
+            lastExtractedPageHostPair = null
         }
         val now = System.currentTimeMillis()
         allowedPopupUrlsOnce.entries.removeIf { it.value < now }
@@ -382,7 +384,7 @@ object ContentBlockerEngine {
         _state.update {
             it.copy(
                 blockedPopupsCount = it.blockedPopupsCount + 1,
-                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
             )
         }
     }
@@ -399,7 +401,7 @@ object ContentBlockerEngine {
         _state.update {
             it.copy(
                 blockedAdsCount = it.blockedAdsCount + 1,
-                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
             )
         }
     }
@@ -415,9 +417,22 @@ object ContentBlockerEngine {
         )
         _state.update {
             it.copy(
-                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
             )
         }
+    }
+
+    private fun prependRecentEvent(
+        existing: List<PrivacyBlockEvent>,
+        event: PrivacyBlockEvent
+    ): List<PrivacyBlockEvent> {
+        val copyCount = minOf(existing.size, MAX_RECENT_EVENTS - 1)
+        val out = ArrayList<PrivacyBlockEvent>(copyCount + 1)
+        out.add(event)
+        for (i in 0 until copyCount) {
+            out.add(existing[i])
+        }
+        return out
     }
 
     private fun buildEvent(
@@ -428,7 +443,7 @@ object ContentBlockerEngine {
         matchedRule: String
     ): PrivacyBlockEvent {
         return PrivacyBlockEvent(
-            id = UUID.randomUUID().toString(),
+            id = "blk-${eventSequence.incrementAndGet()}",
             timestampMs = System.currentTimeMillis(),
             host = host,
             pageHost = pageHost,
@@ -549,20 +564,22 @@ object ContentBlockerEngine {
     fun shouldInterceptWebResource(
         request: WebResourceRequest,
         pageUrl: String,
-        precomputedResourceType: BlockerResourceType? = null
+        precomputedResourceType: BlockerResourceType? = null,
+        skipYouTubeCheck: Boolean = false
     ): WebResourceResponse? {
         if (request.isForMainFrame) return null
         val reqUrl = request.url?.toString() ?: return null
         val headers = request.requestHeaders
         val effectivePageUrl = resolveEffectivePageUrl(pageUrl, headers)
-        if (YouTubeAdBlocker.isYouTubeContext(effectivePageUrl, reqUrl, isMainFrame = request.isForMainFrame)) {
+        if (!skipYouTubeCheck && YouTubeAdBlocker.isYouTubeContext(effectivePageUrl, reqUrl, isMainFrame = request.isForMainFrame)) {
             return null
         }
         val resourceType = precomputedResourceType ?: inferResourceType(reqUrl, headers)
         val decision = shouldBlockResource(
             requestUrl = reqUrl,
             pageUrl = effectivePageUrl,
-            resourceType = resourceType
+            resourceType = resourceType,
+            skipYouTubeCheck = true
         ) ?: return null
         return buildBlockedResponse(decision.resourceType)
     }
@@ -704,6 +721,15 @@ object ContentBlockerEngine {
         }
     }
 
+    private fun extractPageHostCached(pageUrl: String): String {
+        if (pageUrl.isBlank()) return ""
+        val cached = lastExtractedPageHostPair
+        if (cached != null && cached.first == pageUrl) return cached.second
+        val extracted = FilterListParser.extractHost(pageUrl)
+        lastExtractedPageHostPair = pageUrl to extracted
+        return extracted
+    }
+
     /**
      * Checks sub-resource requests (scripts, images, XHR, frames) from WebView.shouldInterceptRequest.
      */
@@ -711,20 +737,22 @@ object ContentBlockerEngine {
     fun shouldBlockResource(
         requestUrl: String,
         pageUrl: String,
-        resourceType: BlockerResourceType = BlockerResourceType.OTHER
+        resourceType: BlockerResourceType = BlockerResourceType.OTHER,
+        skipYouTubeCheck: Boolean = false
     ): BlockDecision? {
         if (requestUrl.isBlank()) return null
-        val lowerUrl = requestUrl.lowercase(Locale.US)
-        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
+        val isHttp = requestUrl.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+            requestUrl.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        if (!isHttp) return null
 
-        if (YouTubeAdBlocker.isYouTubeContext(pageUrl, requestUrl)) return null
-
-        val reqHost = FilterListParser.extractHost(requestUrl)
-        if (reqHost.isBlank()) return null
-        val pageHost = FilterListParser.extractHost(pageUrl)
+        if (!skipYouTubeCheck && YouTubeAdBlocker.isYouTubeContext(pageUrl, requestUrl)) return null
 
         val current = _state.value
         if (!current.anyBlockerEnabled) return null
+
+        val reqHost = FilterListParser.extractHost(requestUrl)
+        if (reqHost.isBlank()) return null
+        val pageHost = extractPageHostCached(pageUrl)
 
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
         // Fast-path first-party benchmark & compute assets (WebGL/WebGPU shaders, WASM, Speedometer/MotionMark suites)
@@ -736,6 +764,7 @@ object ContentBlockerEngine {
             return null
         }
 
+        val lowerUrl = requestUrl.lowercase(Locale.US)
         // Fast-path pure static fonts / 3D graphics binaries when first-party so heavy WebGL/WASM pages avoid substring scans
         if (!isThirdParty) {
             val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
@@ -762,7 +791,7 @@ object ContentBlockerEngine {
                 _state.update {
                     it.copy(
                         blockedAdsCount = it.blockedAdsCount + 1,
-                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                     )
                 }
                 return BlockDecision(BlockerCategory.ADS, rule, reqHost, resourceType)
@@ -783,7 +812,7 @@ object ContentBlockerEngine {
                 _state.update {
                     it.copy(
                         blockedTrackersCount = it.blockedTrackersCount + 1,
-                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                     )
                 }
                 return BlockDecision(BlockerCategory.TRACKERS, rule, reqHost, resourceType)
@@ -804,7 +833,7 @@ object ContentBlockerEngine {
                 _state.update {
                     it.copy(
                         blockedMalwareCount = it.blockedMalwareCount + 1,
-                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                     )
                 }
                 return BlockDecision(BlockerCategory.MALWARE, rule, reqHost, resourceType)
@@ -825,7 +854,7 @@ object ContentBlockerEngine {
                 _state.update {
                     it.copy(
                         blockedPopupsCount = it.blockedPopupsCount + 1,
-                        recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                     )
                 }
                 return BlockDecision(BlockerCategory.POPUPS, rule, reqHost, resourceType)
@@ -852,7 +881,7 @@ object ContentBlockerEngine {
             _state.update {
                 it.copy(
                     blockedMalwareCount = it.blockedMalwareCount + 1,
-                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                 )
             }
             return BlockDecision(BlockerCategory.MALWARE, threat.ruleId, threat.host)
@@ -873,7 +902,7 @@ object ContentBlockerEngine {
             _state.update {
                 it.copy(
                     blockedMalwareCount = it.blockedMalwareCount + 1,
-                    recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                    recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
                 )
             }
             return BlockDecision(BlockerCategory.MALWARE, rule, reqHost)
@@ -969,7 +998,7 @@ object ContentBlockerEngine {
             it.copy(
                 blockedMalwareCount = if (usePrivacyCategory) it.blockedMalwareCount + 1 else it.blockedMalwareCount,
                 blockedTrackersCount = if (!usePrivacyCategory) it.blockedTrackersCount + 1 else it.blockedTrackersCount,
-                recentBlockedEvents = (listOf(event) + it.recentBlockedEvents).take(MAX_RECENT_EVENTS)
+                recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
             )
         }
 
@@ -1222,15 +1251,12 @@ object ContentBlockerEngine {
         }
     }
 
-    private fun parseAssetCached(ctx: Context, assetPath: String): ParsedFilterBucket? {
-        parsedAssetCache[assetPath]?.let { return it }
+    private fun parseAssetDirect(ctx: Context, assetPath: String): ParsedFilterBucket? {
         return runCatching {
             ctx.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
                 FilterListParser.parse(reader)
             }
-        }.getOrNull()?.also { parsed ->
-            parsedAssetCache[assetPath] = parsed
-        }
+        }.getOrNull()
     }
 
     private fun parseDiskFileCached(file: File): ParsedFilterBucket? {
@@ -1282,7 +1308,8 @@ object ContentBlockerEngine {
                 useAllFilterLists = s.useAllFilterLists
             )
             activeSources.distinctBy { it.assetPath to it.category }.forEach { source ->
-                val parsed = parseAssetCached(ctx, source.assetPath) ?: return@forEach
+                if (_state.value.adBlockerMode != effectiveMode) return effectiveMode
+                val parsed = parseAssetDirect(ctx, source.assetPath) ?: return@forEach
                 parsedCountsByAsset[source.assetPath] = parsed.totalRuleCount
                 when (source.category) {
                     BlockerCategory.ADS -> adsBucket.mergeFrom(parsed)
@@ -1347,8 +1374,6 @@ object ContentBlockerEngine {
         parsedCountsByAsset.forEach { (path, count) ->
             parsedAssetRuleCounts[path] = count
         }
-        // Release intermediate unmerged asset buckets once merged into the compact active snapshot
-        parsedAssetCache.clear()
 
         val adsCount = if (s.adBlockerEnabled) adsBucket.totalRuleCount else 0
         val trackerCount = if (s.trackerBlockerEnabled) trackerBucket.totalRuleCount else 0

@@ -34,6 +34,28 @@ object PageMediaSniffer {
         "pixel."
     )
 
+    private val ALL_MEDIA_EXTENSIONS = VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + STREAM_EXTENSIONS
+
+    private fun hasPotentialMediaExtension(url: String): Boolean {
+        val schemeIdx = url.indexOf("://")
+        val pathStart = if (schemeIdx >= 0) url.indexOf('/', schemeIdx + 3) else 0
+        if (pathStart < 0) return false
+        var pathEnd = url.length
+        for (i in pathStart until url.length) {
+            val c = url[i]
+            if (c == '?' || c == '#') {
+                pathEnd = i
+                break
+            }
+        }
+        if (url.contains(".m3u8", ignoreCase = true)) return true
+        val lastSlash = url.lastIndexOf('/', pathEnd - 1).coerceAtLeast(pathStart - 1)
+        val dotIdx = url.lastIndexOf('.', pathEnd - 1)
+        if (dotIdx <= lastSlash || dotIdx >= pathEnd - 1) return false
+        val ext = url.substring(dotIdx + 1, pathEnd).lowercase(Locale.ROOT)
+        return ext in ALL_MEDIA_EXTENSIONS
+    }
+
     fun classifyMediaResource(
         url: String,
         mimeType: String? = null,
@@ -42,10 +64,13 @@ object PageMediaSniffer {
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
-        val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
-        val isHttp = lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://")
-        val isBlob = allowBlob && lowerUrl.startsWith("blob:")
+        val isHttp = cleanUrl.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+            cleanUrl.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        val isBlob = allowBlob && cleanUrl.regionMatches(0, "blob:", 0, 5, ignoreCase = true)
         if (!isHttp && !isBlob) return null
+        if (mimeType == null && !isBlob && !hasPotentialMediaExtension(cleanUrl)) return null
+
+        val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
         if (AD_OR_BEACON_TOKENS.any { lowerUrl.contains(it) }) return null
 
         val uri = runCatching { Uri.parse(cleanUrl) }.getOrNull()
