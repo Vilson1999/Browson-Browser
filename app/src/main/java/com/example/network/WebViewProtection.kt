@@ -330,6 +330,27 @@ object WebViewDnsResolver {
         }
     }
 
+    fun prefetchUrlHostAsync(
+        url: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer? = null,
+        onResolved: ((DnsLookupResult) -> Unit)? = null
+    ) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return
+        }
+        val host = runCatching { android.net.Uri.parse(trimmed).host }.getOrNull()
+            ?.trim()
+            ?.lowercase(java.util.Locale.US)
+            .orEmpty()
+        if (host.isNotEmpty()) {
+            prefetchHostAsync(host, provider, customDns, onResolved)
+        }
+    }
+
     fun resolveHostWithBriefWait(
         host: String,
         provider: DnsProvider,

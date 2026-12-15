@@ -193,11 +193,21 @@ object SiteSettingsStore {
         val raw = urlOrHost?.trim().orEmpty()
         if (raw.isEmpty()) return ""
         val candidateHost = if (raw.contains("://")) {
-            runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
+            val parsed = runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
+            if (parsed.isNotBlank()) {
+                parsed
+            } else {
+                raw.substringAfter("://")
+                    .substringBefore('/')
+                    .substringBefore('?')
+                    .substringBefore('#')
+                    .substringAfter('@')
+                    .substringBefore(':')
+            }
         } else {
             raw.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
         }
-        val lower = candidateHost.trim().lowercase()
+        val lower = candidateHost.trim().lowercase().trimEnd('.')
         return if (lower.startsWith("www.")) lower.substring(4) else lower
     }
 

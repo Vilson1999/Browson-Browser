@@ -384,7 +384,6 @@ class TabWebViewPool(
                                 }
                             }
                         }
-                        hasActivePanelOffset = activePanelSet.length > 0;
                     }
                 } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
                     if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
@@ -1683,7 +1682,7 @@ object SystemWebViewEngine {
 
     @JvmOverloads
     fun flushCookies(force: Boolean = false) {
-        val now = android.os.SystemClock.uptimeMillis()
+        val now = runCatching { android.os.SystemClock.uptimeMillis() }.getOrElse { System.currentTimeMillis() }
         if (!force) {
             val prev = lastCookieFlushMs.get()
             if (prev != 0L && now - prev < 15_000L) return
@@ -1774,10 +1773,19 @@ object SystemWebViewEngine {
         onComplete()
     }
 
+    private fun extractHostLower(raw: String): String? {
+        val uriHost = runCatching { Uri.parse(raw).host?.lowercase() }.getOrNull()
+        if (!uriHost.isNullOrBlank()) return uriHost.trimEnd('.')
+        val noScheme = raw.substringAfter("://", raw)
+        val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringAfter('@').substringBefore(':').trim().lowercase().trimEnd('.')
+        return host.takeIf { it.isNotEmpty() }
+    }
+
     fun isPureBenchmarkHost(url: String?): Boolean {
         val raw = url?.trim() ?: return false
         if (raw.isBlank()) return false
-        val host = runCatching { Uri.parse(raw).host?.lowercase() }.getOrNull() ?: return false
+        val host = extractHostLower(raw) ?: return false
         return host == "browserbench.org" ||
             host.endsWith(".browserbench.org") ||
             host == "gpuscore.com" ||
@@ -1787,7 +1795,7 @@ object SystemWebViewEngine {
     fun isYouTubeUrl(url: String?): Boolean {
         val raw = url?.trim() ?: return false
         if (raw.isBlank()) return false
-        val host = runCatching { Uri.parse(raw).host?.lowercase() }.getOrNull() ?: return false
+        val host = extractHostLower(raw) ?: return false
         return host == "youtube.com" ||
             host == "m.youtube.com" ||
             host == "www.youtube.com" ||
@@ -2139,6 +2147,7 @@ object SystemWebViewEngine {
                             }
                         }
 
+                        hasActivePanelOffset = activePanelSet.length > 0;
                         if (rawPlayerBottom > 20 && targetPanelTop < vh - 48) {
                             for (var ap = 0; ap < activePanelSet.length; ap++) {
                                 var panel = activePanelSet[ap];

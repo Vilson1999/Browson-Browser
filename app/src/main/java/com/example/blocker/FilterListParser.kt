@@ -40,7 +40,41 @@ class ParsedFilterBucket {
     var totalRuleCount: Int = 0
         private set
 
+    @Volatile
+    private var isSealed: Boolean = false
+
+    fun sealForRead(): ParsedFilterBucket {
+        if (isSealed) return this
+        exceptionSubstrings.trimToSize()
+        urlSubstrings.trimToSize()
+        popupSubstrings.trimToSize()
+        substringRules.trimToSize()
+        cosmeticGenericSelectors.trimToSize()
+        cosmeticDomainSelectors.values.forEach { it.trimToSize() }
+
+        seenUrlSubstrings.clear()
+        seenPopupSubstrings.clear()
+        seenExceptionSubstrings.clear()
+        seenRuleKeys.clear()
+        seenGenericCosmetics.clear()
+        isSealed = true
+        return this
+    }
+
+    private fun ensureUnsealedForWrite() {
+        if (!isSealed) return
+        seenExceptionSubstrings.addAll(exceptionSubstrings)
+        seenUrlSubstrings.addAll(urlSubstrings)
+        seenPopupSubstrings.addAll(popupSubstrings)
+        substringRules.forEach { rule ->
+            seenRuleKeys.add("${rule.pattern}|${rule.thirdPartyOnly}|${rule.typeMask}|${rule.isPopup}|${rule.includeDomains.size}")
+        }
+        seenGenericCosmetics.addAll(cosmeticGenericSelectors)
+        isSealed = false
+    }
+
     fun mergeFrom(other: ParsedFilterBucket) {
+        ensureUnsealedForWrite()
         other.allPartyDomains.forEach { d ->
             if (allPartyDomains.size < MAX_DOMAIN_RULES) allPartyDomains.add(d)
         }
@@ -120,6 +154,7 @@ class ParsedFilterBucket {
         isPopup: Boolean = false,
         typeMask: Int = BlockerResourceType.MASK_ALL
     ) {
+        ensureUnsealedForWrite()
         val clean = normalizeDomain(domain) ?: return
         val added = when {
             isPopup -> popupDomains.size < MAX_DOMAIN_RULES && popupDomains.add(clean)
@@ -136,6 +171,7 @@ class ParsedFilterBucket {
     }
 
     fun addExceptionDomain(domain: String) {
+        ensureUnsealedForWrite()
         val clean = normalizeDomain(domain) ?: return
         if (exceptionDomains.add(clean)) {
             totalRuleCount++
@@ -143,6 +179,7 @@ class ParsedFilterBucket {
     }
 
     fun addExceptionSubstring(pattern: String) {
+        ensureUnsealedForWrite()
         val clean = pattern.trim().lowercase(Locale.US)
         if (clean.length < 5) return
         if (exceptionSubstrings.size < MAX_SUBSTRING_RULES && seenExceptionSubstrings.add(clean)) {
@@ -152,6 +189,7 @@ class ParsedFilterBucket {
     }
 
     fun addUrlSubstring(pattern: String, isPopup: Boolean = false) {
+        ensureUnsealedForWrite()
         val clean = pattern.trim().lowercase(Locale.US)
         if (!isSafeSubstringPattern(clean)) return
         if (isPopup) {
@@ -168,6 +206,7 @@ class ParsedFilterBucket {
     }
 
     fun addStructuredSubstringRule(rule: SubstringRule) {
+        ensureUnsealedForWrite()
         val clean = rule.pattern.trim().lowercase(Locale.US)
         if (!isSafeSubstringPattern(clean)) return
         val normalizedRule = if (clean == rule.pattern) rule else rule.copy(pattern = clean)
@@ -189,6 +228,7 @@ class ParsedFilterBucket {
     }
 
     fun addCosmeticSelector(selector: String, domains: List<String> = emptyList()) {
+        ensureUnsealedForWrite()
         val clean = selector.trim()
         if (!isSafeCssSelector(clean)) return
         if (domains.isEmpty()) {
@@ -216,6 +256,7 @@ class ParsedFilterBucket {
     }
 
     fun addTrackingQueryParam(rawParam: String) {
+        ensureUnsealedForWrite()
         val clean = rawParam.trim()
         if (clean.isEmpty() || clean.length > 40) return
         if (clean.startsWith("/") || clean.startsWith("~")) return
@@ -753,7 +794,7 @@ object FilterListParser {
 
     fun extractHost(url: String): String {
         return try {
-            val host = Uri.parse(url).host?.lowercase(Locale.US)
+            val host = Uri.parse(url).host?.lowercase(Locale.US)?.trimEnd('.')
             if (!host.isNullOrBlank()) {
                 host.removePrefix("www.")
             } else {
@@ -768,7 +809,7 @@ object FilterListParser {
         val noScheme = url.substringAfter("://", url)
         val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
         val hostPort = authority.substringAfter('@')
-        return hostPort.substringBefore(':').lowercase(Locale.US).removePrefix("www.")
+        return hostPort.substringBefore(':').lowercase(Locale.US).trimEnd('.').removePrefix("www.")
     }
 
     /**

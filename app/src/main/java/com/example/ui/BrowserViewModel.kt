@@ -2851,7 +2851,7 @@ class BrowserViewModel(
             )
         }
         if (state.keepWebsitesLoggedIn) {
-            SystemWebViewEngine.flushCookies(force = sync)
+            SystemWebViewEngine.flushCookies(force = true)
         }
     }
 
