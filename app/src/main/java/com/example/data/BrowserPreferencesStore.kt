@@ -137,6 +137,7 @@ object BrowserPreferencesStore {
 
     fun applyToState(current: BrowserUiState): BrowserUiState {
         val p = prefs ?: return current
+        flushPendingWrites()
 
         val rawTheme = safeString(p, KEY_THEME_MODE, current.themeMode.name)
         val migratedFromAmoled = rawTheme == "AMOLED"

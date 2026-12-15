@@ -390,6 +390,8 @@ class BrowserSuggestionsAndDownloadFolderTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("settings_download_location_text"))
         composeRule.onNodeWithTag("settings_download_location_text").assertTextContains("internal/download/browson", substring = true)
         assertFalse(
             BrowserDownloadManager.formatStorageLocationDisplay(
