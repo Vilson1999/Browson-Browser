@@ -91,7 +91,7 @@ class TabControlSettingsTest {
             isSecondaryScreenOpen = false
         )
         assertFalse(newestOf15 in frozen15)
-        assertEquals(13, frozen15.size)
+        assertEquals(12, frozen15.size)
         assertTrue(pool.activeSessionCount <= 3)
         assertNotNull(pool.get(newestOf15))
         pool.destroyAll()

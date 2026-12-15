@@ -290,7 +290,7 @@ class HomeFoldersAndPillTest {
 
         alphaNode.performTouchInput {
             down(center)
-            advanceEventTime(1150L)
+            advanceEventTime(650L)
             moveBy(Offset(deltaX / 2f, deltaY / 2f))
             advanceEventTime(32L)
             moveBy(Offset(deltaX / 2f, deltaY / 2f))

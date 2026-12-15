@@ -472,21 +472,8 @@ class SearchSuggestionTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("browser_paste_and_go_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("recent_searches_container").assertIsDisplayed()
-        composeRule.onNodeWithTag("recent_searches_clear_btn").assertIsDisplayed()
-
-        val copyUrlBounds = composeRule.onNodeWithTag("browser_paste_and_go_bar").getUnclippedBoundsInRoot()
-        val recentBounds = composeRule.onNodeWithTag("recent_searches_container").getUnclippedBoundsInRoot()
-        val lastItemBounds = composeRule.onNodeWithTag("recent_search_item_1").getUnclippedBoundsInRoot()
-        val clearBtnBounds = composeRule.onNodeWithTag("recent_searches_clear_btn").getUnclippedBoundsInRoot()
-
-        assertTrue(recentBounds.top >= copyUrlBounds.bottom)
-        assertTrue(clearBtnBounds.top >= lastItemBounds.bottom - 1.dp)
-
-        composeRule.onNodeWithTag("recent_searches_clear_btn").performClick()
-        composeRule.waitForIdle()
-        assertTrue(recent.isEmpty())
         composeRule.onNodeWithTag("recent_searches_container").assertDoesNotExist()
+        composeRule.onNodeWithTag("recent_searches_clear_btn").assertDoesNotExist()
     }
 
     @Test

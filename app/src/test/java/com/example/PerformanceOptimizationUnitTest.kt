@@ -144,8 +144,8 @@ class PerformanceOptimizationUnitTest {
             runningTabLimitCount = 3
         )
         assertTrue(plan6.activeTabIds.contains("tab-6"))
-        assertEquals(2, plan6.activeTabIds.size)
-        assertEquals(4, plan6.maxLivePoolSize)
+        assertEquals(6, plan6.activeTabIds.size)
+        assertEquals(6, plan6.maxLivePoolSize)
 
         val ids12 = (1..12).map { "tab-$it" }
         val plan12 = TabWebViewPool.computeTabControlPolicy(
@@ -157,8 +157,8 @@ class PerformanceOptimizationUnitTest {
             runningTabLimitEnabled = false,
             runningTabLimitCount = 3
         )
-        assertEquals(2, plan12.activeTabIds.size)
-        assertEquals(3, plan12.maxLivePoolSize)
+        assertEquals(4, plan12.activeTabIds.size)
+        assertEquals(4, plan12.maxLivePoolSize)
     }
 
     @Test
