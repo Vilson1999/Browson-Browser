@@ -90,7 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
 import com.example.dns.CustomDnsStore
@@ -119,6 +123,7 @@ import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
+import com.example.ui.components.BrowsonSplashScreen
 import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
@@ -173,18 +178,38 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        SystemWebViewEngine.warmUpSystemWebView(applicationContext)
-        AppUpgradeManager.runIfNeeded(applicationContext)
-        ContentBlockerEngine.init(applicationContext)
-        CustomDnsStore.init(applicationContext)
-        SearchSettingsStore.init(applicationContext)
-        viewModel.attachPersistence(applicationContext)
-        viewModel.loadPersistedDnsSettings()
-        viewModel.loadPersistedSearchSettings()
-        viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
-        handleIncomingIntent(intent)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView ->
+                splashView.remove()
+            }
+        }
+        // Stage 1: Load only critical Home screen state synchronously
+        val appCtx = applicationContext
+        viewModel.attachPersistence(appCtx)
+        handleIncomingIntent(intent)
+
+        // Stage 2: Defer non-critical engines to background after first frame draws
+        window.decorView.post {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { AppUpgradeManager.runIfNeeded(appCtx) }
+                runCatching { CustomDnsStore.init(appCtx) }
+                runCatching { SearchSettingsStore.init(appCtx) }
+                runCatching { ContentBlockerEngine.init(appCtx) }
+                withContext(Dispatchers.Main) {
+                    viewModel.loadPersistedDnsSettings()
+                    viewModel.loadPersistedSearchSettings()
+                    viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
+                }
+                // Warm up WebView inside the splash window without delaying first frame
+                delay(250L)
+                withContext(Dispatchers.Main) {
+                    runCatching { SystemWebViewEngine.warmUpSystemWebView(appCtx) }
+                }
+            }
+        }
         setContent {
+            var showSplash by remember { mutableStateOf(true) }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -424,7 +449,7 @@ class MainActivity : FragmentActivity() {
                     "desktop" -> {
                         val next = !uiState.desktopMode
                         viewModel.toggleDesktopMode()
-                        showToolStatusPill(if (next) "Desktop site on" else "Mobile site on")
+                        showToolStatusPill(if (next) "PC mode on" else "Mobile mode on")
                     }
                     "incognito" -> {
                         val next = !uiState.isIncognitoMode
@@ -501,6 +526,10 @@ class MainActivity : FragmentActivity() {
                     "print" -> {
                         if (uiState.isViewingWeb) viewModel.requestPrintPage()
                         else showToolStatusPill("Open a web page to save PDF")
+                    }
+                    "save_offline" -> {
+                        if (uiState.isViewingWeb) viewModel.requestSaveOfflinePage()
+                        else showToolStatusPill("Open a web page to save offline")
                     }
                     "view_source" -> {
                         if (uiState.currentUrl.isNotBlank()) {
@@ -755,25 +784,34 @@ class MainActivity : FragmentActivity() {
                                     lastWebTabIncognito = uiState.isIncognitoMode
                                 }
 
+                                val selectedHomePillState = remember {
+                                    androidx.compose.runtime.mutableIntStateOf(
+                                        com.example.data.BrowserPreferencesStore.loadSelectedHomePill()
+                                    )
+                                }
+
                                 AnimatedContent(
                                     targetState = uiState.isViewingWeb,
                                     modifier = Modifier.fillMaxWidth().weight(1f),
                                     transitionSpec = {
-                                        if (!appTheme.isAnimationEnabled) {
+                                        if (!uiState.tabAnimationEnabled || !appTheme.isAnimationEnabled) {
                                             EnterTransition.None togetherWith ExitTransition.None
-                                        } else if (appTheme.animationType == AnimationType.LITE) {
-                                            val liteMs = appTheme.scaledDuration(110)
-                                            fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
                                         } else {
-                                            val inMs = appTheme.scaledDuration(160)
-                                            val outMs = appTheme.scaledDuration(120)
-                                            (fadeIn(tween(inMs)) + scaleIn(
-                                                initialScale = 0.96f,
-                                                animationSpec = appTheme.motionSpec(baseMs = 200, dampingRatio = 0.72f, baseStiffness = 460f)
-                                            )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
-                                                targetScale = 0.98f,
-                                                animationSpec = tween(outMs)
-                                            ))
+                                            val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
+                                            if (appTheme.animationType == AnimationType.LITE) {
+                                                val liteMs = (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
+                                                fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
+                                            } else {
+                                                val inMs = (appTheme.scaledDuration(160) * tabScale).toInt().coerceAtLeast(35)
+                                                val outMs = (appTheme.scaledDuration(120) * tabScale).toInt().coerceAtLeast(25)
+                                                (fadeIn(tween(inMs)) + scaleIn(
+                                                    initialScale = 0.96f,
+                                                    animationSpec = tween(inMs)
+                                                )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
+                                                    targetScale = 0.98f,
+                                                    animationSpec = tween(outMs)
+                                                ))
+                                            }
                                         }
                                     },
                                     label = "home_web_transition"
@@ -805,6 +843,9 @@ class MainActivity : FragmentActivity() {
                                         webZoomPercent = uiState.webZoomPercent,
                                         pinchToZoomEnabled = uiState.pinchToZoomEnabled,
                                         onWebZoomChange = { viewModel.setWebZoomPercent(it) },
+                                        pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
+                                        detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
+                                        detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,
                                         zoomControlsRequested = uiState.zoomControlsRequested,
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
                                         onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
@@ -921,11 +962,6 @@ class MainActivity : FragmentActivity() {
                                         onBack = { viewModel.closeTab(uiState.activeTabId) },
                                         modifier = Modifier.fillMaxSize()
                                     ) {
-                                        val selectedHomePillState = remember {
-                                            androidx.compose.runtime.mutableIntStateOf(
-                                                com.example.data.BrowserPreferencesStore.loadSelectedHomePill()
-                                            )
-                                        }
                                         HomeScreen(
                                             selectedPillType = selectedHomePillState.intValue,
                                             onSelectPillType = { pillType ->
@@ -1392,6 +1428,10 @@ class MainActivity : FragmentActivity() {
                             onUpdateSiteRule = { domain, transform -> viewModel.updateSiteRule(domain, transform) },
                             onResetSiteRule = { viewModel.resetSiteRule(it) },
                             onClearAllSiteData = { viewModel.clearAllSiteData() },
+                            onTogglePageMediaSniffing = { viewModel.setPageMediaSniffingEnabled(it) },
+                            onToggleDetectHlsStreams = { viewModel.setDetectHlsStreamsEnabled(it) },
+                            onToggleDetectAudioMedia = { viewModel.setDetectAudioMediaEnabled(it) },
+                            onToggleBackgroundMediaPlayback = { viewModel.setBackgroundMediaPlaybackEnabled(it) },
                             onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
                             onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
                             onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
@@ -1401,6 +1441,8 @@ class MainActivity : FragmentActivity() {
                             onToggleTabGrouping = { viewModel.setTabGroupingEnabled(it) },
                             onToggleTabFreeze = { viewModel.setTabFreezeEnabled(it) },
                             onTabFreezeTimeoutMinutesChange = { viewModel.setTabFreezeTimeoutMinutes(it) },
+                            onToggleTabAnimation = { viewModel.setTabAnimationEnabled(it) },
+                            onTabAnimationScaleChange = { viewModel.setTabAnimationScale(it) },
                             onExportEncryptedLoginsWithPassphrase = { passphrase ->
                                 pendingEncryptedLoginExportPassphrase = passphrase
                                 val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
@@ -1771,6 +1813,12 @@ class MainActivity : FragmentActivity() {
                         GlobalStatusNotificationPill(
                             pill = appNotificationPill,
                             onDismiss = { AppNotificationBus.dismiss(it) }
+                        )
+
+                        BrowsonSplashScreen(
+                            visible = showSplash,
+                            onFinished = { showSplash = false },
+                            modifier = Modifier.zIndex(200f)
                         )
                     }
                 }

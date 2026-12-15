@@ -910,7 +910,7 @@ private fun RecentWebsiteIconItem(
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(8.dp)
+                        .padding(4.dp)
                         .testTag("recent_icon_${host.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -919,7 +919,7 @@ private fun RecentWebsiteIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.title.ifBlank { host }.take(1),
                         fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
-                        iconSize = 28.dp
+                        iconSize = 38.dp
                     )
                 }
 

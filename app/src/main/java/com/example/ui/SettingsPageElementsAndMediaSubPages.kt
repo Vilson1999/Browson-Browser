@@ -1,0 +1,381 @@
+package com.example.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LayersClear
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.blocker.ElementZapper
+import com.example.data.SiteRule
+import com.example.data.SiteSettingsStore
+import com.example.ui.components.AppNotificationBus
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.SettingsIconToggleRow
+import com.example.ui.components.SettingsOptionCard
+import com.example.ui.theme.LocalAppTheme
+
+internal fun LazyListScope.settingsPageElementsSubPage(
+    uiState: BrowserUiState,
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit
+) {
+    item {
+        PageElementsSettingsContent(
+            siteRulesVersion = uiState.siteRulesVersion,
+            onUpdateSiteRule = onUpdateSiteRule
+        )
+    }
+}
+
+@Composable
+private fun PageElementsSettingsContent(
+    siteRulesVersion: Int,
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val rulesWithHidden = remember(siteRulesVersion) {
+        SiteSettingsStore.getAllRules().filter { it.hiddenSelectors.isNotEmpty() }
+    }
+    val totalHiddenCount = remember(rulesWithHidden) {
+        rulesWithHidden.sumOf { it.hiddenSelectors.size }
+    }
+
+    var domainInput by remember { mutableStateOf("") }
+    var selectorInput by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_page_elements_content"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SettingsOptionCard(
+            title = "Hidden Page Elements",
+            subtitle = if (totalHiddenCount == 0) {
+                "No hidden elements saved yet"
+            } else {
+                "$totalHiddenCount rule${if (totalHiddenCount == 1) "" else "s"} across ${rulesWithHidden.size} site${if (rulesWithHidden.size == 1) "" else "s"}"
+            },
+            icon = Icons.Filled.LayersClear,
+            iconTint = Color(0xFFE11D48)
+        ) {
+            Text(
+                text = "Tip: While browsing any site, open the address bar 3-dot menu and choose Hide Element to tap and hide annoying banners or widgets visually.",
+                fontSize = 11.sp,
+                color = appTheme.onSurfaceVariant,
+                lineHeight = 16.sp
+            )
+            if (totalHiddenCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                BouncyTextButton(
+                    onClick = {
+                        rulesWithHidden.forEach { rule ->
+                            onUpdateSiteRule(rule.domain) { it.copy(hiddenSelectors = emptyList()) }
+                        }
+                        AppNotificationBus.show("Cleared all hidden elements")
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("page_elements_clear_all_btn")
+                ) {
+                    Text(
+                        text = "Clear All Hidden Elements",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFDC2626)
+                    )
+                }
+            }
+        }
+
+        SettingsOptionCard(
+            title = "Add Hidden Element Rule",
+            subtitle = "Hide matching CSS selector on a site",
+            icon = Icons.Filled.Add,
+            iconTint = appTheme.primary
+        ) {
+            OutlinedTextField(
+                value = domainInput,
+                onValueChange = { domainInput = it },
+                label = { Text("Site domain (e.g. example.com)", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("page_elements_domain_input")
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = selectorInput,
+                onValueChange = { selectorInput = it },
+                label = { Text("CSS selector (e.g. .banner, #popup)", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("page_elements_selector_input")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            BouncyButton(
+                onClick = {
+                    val host = SiteSettingsStore.normalizeHost(domainInput.trim())
+                    val selector = ElementZapper.sanitizeSelector(selectorInput.trim())
+                    if (host.isBlank()) {
+                        AppNotificationBus.show("Enter a valid site domain", isError = true)
+                    } else if (selector.isNullOrBlank()) {
+                        AppNotificationBus.show("Enter a valid CSS selector", isError = true)
+                    } else {
+                        onUpdateSiteRule(host) { rule ->
+                            val updated = (rule.hiddenSelectors.filterNot { it == selector } + selector).takeLast(64)
+                            rule.copy(hiddenSelectors = updated)
+                        }
+                        selectorInput = ""
+                        AppNotificationBus.show("Hidden element rule added for $host")
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("page_elements_add_rule_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add Hide Rule", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (rulesWithHidden.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = appTheme.cardBg,
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = null,
+                        tint = appTheme.onSurfaceVariant,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Text(
+                        text = "No sites have hidden elements",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface
+                    )
+                    Text(
+                        text = "Use Hide Element on any webpage or add a CSS rule above.",
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            rulesWithHidden.forEach { rule ->
+                SettingsOptionCard(
+                    title = rule.domain,
+                    subtitle = "${rule.hiddenSelectors.size} hidden element${if (rule.hiddenSelectors.size == 1) "" else "s"}",
+                    icon = Icons.Filled.VisibilityOff,
+                    iconTint = appTheme.primary
+                ) {
+                    BouncyOutlinedButton(
+                        onClick = {
+                            onUpdateSiteRule(rule.domain) { it.copy(hiddenSelectors = emptyList()) }
+                            AppNotificationBus.show("Cleared hidden elements for ${rule.domain}")
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("page_elements_clear_site_${rule.domain}")
+                    ) {
+                        Text("Restore All for ${rule.domain}", fontSize = 12.sp)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    rule.hiddenSelectors.forEachIndexed { idx, selector ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = selector,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = appTheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            BouncyIconButton(
+                                onClick = {
+                                    onUpdateSiteRule(rule.domain) { current ->
+                                        current.copy(hiddenSelectors = current.hiddenSelectors.filterNot { it == selector })
+                                    }
+                                    AppNotificationBus.show("Restored element on ${rule.domain}")
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = "Restore hidden element",
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsMediaVideosSubPage(
+    uiState: BrowserUiState,
+    onTogglePageMediaSniffing: (Boolean) -> Unit,
+    onToggleDetectHlsStreams: (Boolean) -> Unit,
+    onToggleDetectAudioMedia: (Boolean) -> Unit,
+    onToggleBackgroundMediaPlayback: (Boolean) -> Unit
+) {
+    item {
+        SettingsOptionCard(
+            title = "Media Detection",
+            subtitle = "Choose which media types appear in Page Media",
+            icon = Icons.Filled.VideoLibrary,
+            iconTint = Color(0xFF7C3AED),
+            modifier = Modifier.testTag("settings_media_videos_content")
+        ) {
+            SettingsIconToggleRow(
+                title = "Page Media Detection",
+                subtitle = "Automatically detect videos and playable media on webpages",
+                icon = Icons.Filled.VideoLibrary,
+                iconTint = Color(0xFF7C3AED),
+                checked = uiState.pageMediaSniffingEnabled,
+                onCheckedChange = onTogglePageMediaSniffing,
+                modifier = Modifier.testTag("settings_toggle_page_media_sniffing")
+            )
+            HorizontalDivider(color = LocalAppTheme.current.cardBorder, thickness = 1.dp)
+            SettingsIconToggleRow(
+                title = "Detect HLS & DASH Streams",
+                subtitle = "Include .m3u8 and .mpd adaptive streams in Page Media",
+                icon = Icons.Filled.LiveTv,
+                iconTint = Color(0xFFEA580C),
+                checked = uiState.detectHlsStreamsEnabled,
+                onCheckedChange = {
+                    if (uiState.pageMediaSniffingEnabled) onToggleDetectHlsStreams(it)
+                },
+                modifier = Modifier
+                    .alpha(if (uiState.pageMediaSniffingEnabled) 1f else 0.5f)
+                    .testTag("settings_toggle_detect_hls_streams")
+            )
+            HorizontalDivider(color = LocalAppTheme.current.cardBorder, thickness = 1.dp)
+            SettingsIconToggleRow(
+                title = "Detect Audio Files",
+                subtitle = "Include .mp3, .m4a, .ogg and other audio files in Page Media",
+                icon = Icons.Filled.AudioFile,
+                iconTint = Color(0xFF0891B2),
+                checked = uiState.detectAudioMediaEnabled,
+                onCheckedChange = {
+                    if (uiState.pageMediaSniffingEnabled) onToggleDetectAudioMedia(it)
+                },
+                modifier = Modifier
+                    .alpha(if (uiState.pageMediaSniffingEnabled) 1f else 0.5f)
+                    .testTag("settings_toggle_detect_audio_media")
+            )
+        }
+    }
+
+    item {
+        SettingsOptionCard(
+            title = "Playback",
+            subtitle = "Background audio & video behavior",
+            icon = Icons.Filled.PlayCircle,
+            iconTint = Color(0xFF10B981)
+        ) {
+            SettingsIconToggleRow(
+                title = "Background Media Playback",
+                subtitle = "Keep video and audio playing with notification controls when leaving the app",
+                icon = Icons.Filled.PlayCircle,
+                iconTint = Color(0xFF10B981),
+                checked = uiState.backgroundMediaPlaybackEnabled,
+                onCheckedChange = onToggleBackgroundMediaPlayback,
+                modifier = Modifier.testTag("settings_toggle_background_media_playback")
+            )
+        }
+    }
+
+    item {
+        SettingsOptionCard(
+            title = "How to access Page Media & Videos",
+            icon = Icons.Filled.Info,
+            iconTint = LocalAppTheme.current.primary
+        ) {
+            Text(
+                text = "While watching a video or browsing any webpage, open the address bar 3-dot menu and tap Media & Videos to inspect, copy, open, or download detected streams.",
+                fontSize = 11.sp,
+                color = LocalAppTheme.current.onSurfaceVariant,
+                lineHeight = 16.sp
+            )
+        }
+    }
+}

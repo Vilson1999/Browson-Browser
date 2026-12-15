@@ -191,7 +191,7 @@ internal fun BookmarkIconItem(
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(8.dp)
+                        .padding(4.dp)
                         .testTag("bookmark_${item.title.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -200,7 +200,7 @@ internal fun BookmarkIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.initial,
                         fallbackColor = Color(item.colorHex),
-                        iconSize = 28.dp
+                        iconSize = 38.dp
                     )
                 }
 

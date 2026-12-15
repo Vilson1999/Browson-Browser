@@ -80,10 +80,17 @@ object BrowserPreferencesStore {
     private const val KEY_RUNNING_TAB_LIMIT_ENABLED = "running_tab_limit_enabled"
     private const val KEY_RUNNING_TAB_LIMIT_COUNT = "running_tab_limit_count"
     private const val KEY_TAB_GROUPING_ENABLED = "tab_grouping_enabled"
+    private const val KEY_TAB_ANIMATION_ENABLED = "tab_animation_enabled"
+    private const val KEY_TAB_ANIMATION_SCALE = "tab_animation_scale"
     private const val KEY_TAB_FREEZE_ENABLED = "tab_freeze_enabled"
     private const val KEY_TAB_FREEZE_TIMEOUT_MINUTES = "tab_freeze_timeout_minutes"
     private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
     private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
+    private const val KEY_PAGE_MEDIA_SNIFFING_ENABLED = "page_media_sniffing_enabled"
+    private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
+    private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
+    private const val KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED = "background_media_playback_enabled"
+    private const val KEY_DEVICE_RAM_DEFAULTS_APPLIED = "device_ram_defaults_applied"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -212,7 +219,8 @@ object BrowserPreferencesStore {
         val legacyHideBars = safeBoolean(p, KEY_HIDE_BARS_ON_SCROLL, true)
         val hideAddressBar = safeBoolean(p, KEY_HIDE_ADDRESS_BAR_ON_SCROLL, legacyHideBars)
         val hideToolbar = safeBoolean(p, KEY_HIDE_TOOLBAR_ON_SCROLL, legacyHideBars)
-        val recentSearches = loadPlainStringList(p, KEY_RECENT_SEARCHES) ?: current.recentSearches
+        val recentSearches = (loadPlainStringList(p, KEY_RECENT_SEARCHES) ?: current.recentSearches)
+            .filterNot { com.example.webview.SystemWebViewEngine.isValidWebsite(it) }
 
         return current.copy(
             themeMode = themeMode,
@@ -304,6 +312,26 @@ object BrowserPreferencesStore {
                 KEY_SWIPE_TOOLBAR_TABS_ENABLED,
                 current.swipeToolbarToSwitchTabsEnabled
             ),
+            pageMediaSniffingEnabled = safeBoolean(
+                p,
+                KEY_PAGE_MEDIA_SNIFFING_ENABLED,
+                current.pageMediaSniffingEnabled
+            ),
+            detectHlsStreamsEnabled = safeBoolean(
+                p,
+                KEY_DETECT_HLS_STREAMS_ENABLED,
+                current.detectHlsStreamsEnabled
+            ),
+            detectAudioMediaEnabled = safeBoolean(
+                p,
+                KEY_DETECT_AUDIO_MEDIA_ENABLED,
+                current.detectAudioMediaEnabled
+            ),
+            backgroundMediaPlaybackEnabled = safeBoolean(
+                p,
+                KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED,
+                current.backgroundMediaPlaybackEnabled
+            ),
             smartTabControlEnabled = safeBoolean(
                 p,
                 KEY_SMART_TAB_CONTROL_ENABLED,
@@ -324,6 +352,16 @@ object BrowserPreferencesStore {
                 KEY_TAB_GROUPING_ENABLED,
                 current.tabGroupingEnabled
             ),
+            tabAnimationEnabled = safeBoolean(
+                p,
+                KEY_TAB_ANIMATION_ENABLED,
+                current.tabAnimationEnabled
+            ),
+            tabAnimationScale = safeFloat(
+                p,
+                KEY_TAB_ANIMATION_SCALE,
+                current.tabAnimationScale
+            ).coerceIn(0.25f, 1f),
             tabFreezeEnabled = safeBoolean(
                 p,
                 KEY_TAB_FREEZE_ENABLED,
@@ -456,6 +494,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, state.runningTabLimitEnabled)
             putInt(KEY_RUNNING_TAB_LIMIT_COUNT, state.runningTabLimitCount.coerceIn(1, 20))
             putBoolean(KEY_TAB_GROUPING_ENABLED, state.tabGroupingEnabled)
+            putBoolean(KEY_TAB_ANIMATION_ENABLED, state.tabAnimationEnabled)
+            putFloat(KEY_TAB_ANIMATION_SCALE, state.tabAnimationScale.coerceIn(0.25f, 1f))
             putBoolean(KEY_TAB_FREEZE_ENABLED, state.tabFreezeEnabled)
             putInt(
                 KEY_TAB_FREEZE_TIMEOUT_MINUTES,
@@ -466,7 +506,104 @@ object BrowserPreferencesStore {
             )
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
+            putBoolean(KEY_PAGE_MEDIA_SNIFFING_ENABLED, state.pageMediaSniffingEnabled)
+            putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
+            putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)
+            putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
         }
+    }
+
+    /**
+     * Reads device total RAM once on the very first app launch and tunes
+     * animation and tab settings accordingly. Never overwrites user choices
+     * on subsequent launches.
+     */
+    fun applyFirstRunRamDefaults(context: Context, current: BrowserUiState): BrowserUiState {
+        val p = prefs ?: return current
+        if (safeBoolean(p, KEY_DEVICE_RAM_DEFAULTS_APPLIED, false)) {
+            return current
+        }
+
+        val totalRamBytes = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            if (am != null) {
+                am.getMemoryInfo(memInfo)
+                memInfo.totalMem
+            } else {
+                0L
+            }
+        }.getOrDefault(0L)
+
+        // If RAM could not be determined, keep current defaults and mark done so we don't retry unexpectedly.
+        if (totalRamBytes <= 0L) {
+            p.edit().putBoolean(KEY_DEVICE_RAM_DEFAULTS_APPLIED, true).apply()
+            return current
+        }
+
+        val totalGib = totalRamBytes.toFloat() / (1024f * 1024f * 1024f)
+
+        val tuned = when {
+            totalGib <= 2.35f -> current.copy(
+                // 2 GB RAM device
+                animationScale = 0.25f,
+                lastActiveAnimationScale = 0.25f,
+                tabAnimationEnabled = false,
+                runningTabLimitEnabled = true,
+                runningTabLimitCount = 2,
+                smartTabControlEnabled = false,
+                tabFreezeEnabled = false
+            )
+            totalGib <= 3.35f -> current.copy(
+                // 3 GB RAM device
+                animationScale = 0.25f,
+                lastActiveAnimationScale = 0.25f,
+                tabAnimationEnabled = true,
+                tabAnimationScale = 0.25f,
+                runningTabLimitEnabled = true,
+                runningTabLimitCount = 5,
+                tabFreezeEnabled = true,
+                tabFreezeTimeoutMinutes = 2,
+                smartTabControlEnabled = false
+            )
+            totalGib <= 4.35f -> current.copy(
+                // 4 GB RAM device
+                animationScale = 0.75f,
+                lastActiveAnimationScale = 0.75f,
+                tabAnimationEnabled = true,
+                tabAnimationScale = 0.5f,
+                smartTabControlEnabled = true,
+                tabFreezeEnabled = false,
+                runningTabLimitEnabled = false
+            )
+            else -> current.copy(
+                // Above 4 GB RAM device
+                animationScale = 1.0f,
+                lastActiveAnimationScale = 1.0f,
+                tabAnimationEnabled = true,
+                tabAnimationScale = 0.75f,
+                tabFreezeEnabled = true,
+                tabFreezeTimeoutMinutes = 5,
+                runningTabLimitEnabled = true,
+                runningTabLimitCount = 10,
+                smartTabControlEnabled = false
+            )
+        }
+
+        p.edit()
+            .putBoolean(KEY_DEVICE_RAM_DEFAULTS_APPLIED, true)
+            .putFloat(KEY_ANIMATION_SCALE, tuned.animationScale)
+            .putFloat(KEY_LAST_ACTIVE_ANIMATION_SCALE, tuned.lastActiveAnimationScale)
+            .putBoolean(KEY_TAB_ANIMATION_ENABLED, tuned.tabAnimationEnabled)
+            .putFloat(KEY_TAB_ANIMATION_SCALE, tuned.tabAnimationScale)
+            .putBoolean(KEY_SMART_TAB_CONTROL_ENABLED, tuned.smartTabControlEnabled)
+            .putBoolean(KEY_RUNNING_TAB_LIMIT_ENABLED, tuned.runningTabLimitEnabled)
+            .putInt(KEY_RUNNING_TAB_LIMIT_COUNT, tuned.runningTabLimitCount)
+            .putBoolean(KEY_TAB_FREEZE_ENABLED, tuned.tabFreezeEnabled)
+            .putInt(KEY_TAB_FREEZE_TIMEOUT_MINUTES, tuned.tabFreezeTimeoutMinutes)
+            .apply()
+
+        return tuned
     }
 
     fun saveSpeedDials(speedDials: List<SpeedDialItem>, sync: Boolean = false) {

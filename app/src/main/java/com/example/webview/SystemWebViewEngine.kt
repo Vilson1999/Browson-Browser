@@ -617,6 +617,66 @@ class TabWebViewPool(
         const val MAX_TAB_FREEZE_MINUTES = 10
         const val DEFAULT_TAB_FREEZE_MINUTES = 5
 
+        @Volatile
+        var detectedDeviceRamGib: Float = 4.0f
+
+        fun initDeviceRam(context: Context) {
+            val totalBytes = runCatching {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                val memInfo = android.app.ActivityManager.MemoryInfo()
+                if (am != null) {
+                    am.getMemoryInfo(memInfo)
+                    memInfo.totalMem
+                } else {
+                    0L
+                }
+            }.getOrDefault(0L)
+            if (totalBytes > 0L) {
+                detectedDeviceRamGib = totalBytes.toFloat() / (1024f * 1024f * 1024f)
+            }
+        }
+
+        fun computeSmartTabLimit(
+            totalWebTabs: Int,
+            deviceRamGib: Float = detectedDeviceRamGib
+        ): Int {
+            return when {
+                // 2 GB RAM device
+                deviceRamGib <= 2.35f -> when {
+                    totalWebTabs >= 8 -> 1
+                    totalWebTabs >= 5 -> 2
+                    else -> 3
+                }
+                // 3 GB RAM device
+                deviceRamGib <= 3.35f -> when {
+                    totalWebTabs >= 15 -> 1
+                    totalWebTabs >= 12 -> 2
+                    totalWebTabs >= 10 -> 3
+                    else -> 4
+                }
+                // 4 GB RAM device
+                deviceRamGib <= 4.35f -> when {
+                    totalWebTabs > 20 -> 1
+                    totalWebTabs >= 18 -> 2
+                    totalWebTabs >= 15 -> 3
+                    totalWebTabs >= 12 -> 4
+                    totalWebTabs >= 9 -> 5
+                    else -> 6
+                }
+                // Above 4 GB RAM device
+                else -> when {
+                    totalWebTabs > 28 -> 1
+                    totalWebTabs >= 26 -> 2
+                    totalWebTabs >= 23 -> 3
+                    totalWebTabs >= 20 -> 4
+                    totalWebTabs >= 17 -> 5
+                    totalWebTabs >= 14 -> 6
+                    totalWebTabs >= 11 -> 7
+                    else -> 8
+                }
+            }
+        }
+
         fun computeTabControlPolicy(
             allWebTabIds: List<String>,
             activeTabId: String?,
@@ -625,7 +685,8 @@ class TabWebViewPool(
             runningTabLimitEnabled: Boolean,
             runningTabLimitCount: Int,
             forcedFrozenTabIds: Set<String> = emptySet(),
-            allowFreezeActiveTab: Boolean = false
+            allowFreezeActiveTab: Boolean = false,
+            deviceRamGib: Float = detectedDeviceRamGib
         ): TabControlPolicyPlan {
             val distinctWebIds = allWebTabIds.distinct()
             val webSet = distinctWebIds.toSet()
@@ -656,11 +717,8 @@ class TabWebViewPool(
                     clampedRunningLimit to clampedRunningLimit
                 }
                 smartTabControlEnabled -> {
-                    when {
-                        totalWebTabs >= 20 -> 1 to 2
-                        totalWebTabs >= 10 -> 2 to 3
-                        else -> 2 to 4
-                    }
+                    val smartLimit = computeSmartTabLimit(totalWebTabs, deviceRamGib)
+                    smartLimit to smartLimit
                 }
                 else -> {
                     totalWebTabs.coerceAtLeast(1) to 20

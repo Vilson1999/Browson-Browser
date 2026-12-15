@@ -206,6 +206,7 @@ import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.BlockedPopupNotice
 import com.example.ui.components.BlockedPopupPill
 import com.example.ui.components.ElementZapperControlBar
+import com.example.ui.components.FloatingZoomPill
 import com.example.ui.components.PageMediaSheet
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.PredictiveBackSurface
@@ -300,6 +301,9 @@ fun BrowserScreen(
     textZoomPercent: Int = 100,
     webZoomPercent: Int = 100,
     pinchToZoomEnabled: Boolean = true,
+    pageMediaSniffingEnabled: Boolean = true,
+    detectHlsStreamsEnabled: Boolean = true,
+    detectAudioMediaEnabled: Boolean = true,
     onWebZoomChange: (Int) -> Unit = {},
     zoomControlsRequested: Boolean = false,
     onZoomControlsHandled: () -> Unit = {},
@@ -418,6 +422,9 @@ fun BrowserScreen(
     val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
     val latestSmartCacheEnabled by rememberUpdatedState(smartCacheEnabled)
     val latestSiteThemeColorBarEnabled by rememberUpdatedState(siteThemeColorBarEnabled)
+    val latestPageMediaSniffingEnabled by rememberUpdatedState(pageMediaSniffingEnabled)
+    val latestDetectHlsStreamsEnabled by rememberUpdatedState(detectHlsStreamsEnabled)
+    val latestDetectAudioMediaEnabled by rememberUpdatedState(detectAudioMediaEnabled)
 
     val ownedPool = remember { if (tabWebViewPool == null) TabWebViewPool() else null }
     val pool = tabWebViewPool ?: ownedPool!!
@@ -590,12 +597,20 @@ fun BrowserScreen(
     }
 
     fun refreshDomMediaScan() {
+        if (!latestPageMediaSniffingEnabled) return
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
         val tabKeySnapshot = effectiveTabKey
         val pageTitleSnapshot = pageTitle
         runCatching {
             wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
                 val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
+                    .filter { item ->
+                        when (item.kind) {
+                            com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
+                            com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
+                            com.example.webview.SniffedMediaKind.VIDEO -> true
+                        }
+                    }
                 if (domItems.isNotEmpty()) {
                     val merged = sniffedMediaByTab.compute(tabKeySnapshot) { _, existing ->
                         PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
@@ -1327,8 +1342,6 @@ fun BrowserScreen(
                         showMenu = showMenu,
                         showFindInPage = showFindInPage,
                         findQuery = findQuery,
-                        showZoomBar = showZoomBar,
-                        webZoomPercent = webZoomPercent,
                         clipboardPasteUrl = clipboardPasteUrl,
                         adBlockEnabled = adBlockEnabled,
                         dnsBlocksAds = dnsProvider.blocksAds,
@@ -1444,12 +1457,23 @@ fun BrowserScreen(
                             findQuery = ""
                             webViewInstance?.clearMatches()
                         },
-                        onWebZoomChange = onWebZoomChange,
-                        onOpenZoomSettings = {
-                            showZoomBar = false
-                            onOpenZoomSettings()
+                        isDesktopMode = effectiveDesktopMode,
+                        onToggleDesktopMode = {
+                            val siteHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
+                                .ifBlank { extractDomain(currentDisplayUrl) }
+                            val nextDesktop = !effectiveDesktopMode
+                            if (siteHost.isNotBlank()) {
+                                latestOnUpdateSiteRule(siteHost) { rule ->
+                                    rule.copy(desktopMode = nextDesktop)
+                                }
+                                AppNotificationBus.show(
+                                    if (nextDesktop) "PC mode on for $siteHost"
+                                    else "Mobile mode on for $siteHost"
+                                )
+                            } else {
+                                AppNotificationBus.show("Open a website to switch view mode", isError = true)
+                            }
                         },
-                        onCloseZoomBar = { showZoomBar = false },
                         onStartElementZapper = {
                             if (isZapperActive) stopZapperMode() else startZapperMode()
                         },
@@ -2221,9 +2245,14 @@ fun BrowserScreen(
                                         }
                                     }
                                 }
-                                if (!request.isForMainFrame) {
+                                if (!request.isForMainFrame && latestPageMediaSniffingEnabled) {
                                     PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
-                                        if (!session.isDestroyed && !isWebViewDestroyed) {
+                                        val allowed = when (mediaItem.kind) {
+                                            com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
+                                            com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
+                                            com.example.webview.SniffedMediaKind.VIDEO -> true
+                                        }
+                                        if (allowed && !session.isDestroyed && !isWebViewDestroyed) {
                                             sniffedMediaByTab.compute(tabKeyForClient) { _, existing ->
                                                 PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
                                             }
@@ -3727,6 +3756,18 @@ fun BrowserScreen(
                 )
             }
 
+            if (!effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
+                FloatingZoomPill(
+                    visible = showZoomBar,
+                    zoomPercent = effectiveWebZoomPercent,
+                    onZoomChange = onWebZoomChange,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = popupPillBottomPadding + 8.dp)
+                        .zIndex(9f)
+                )
+            }
+
             if (isZapperActive && !effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
                 val zapperHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
                     .ifBlank { extractDomain(currentDisplayUrl) }
@@ -3818,41 +3859,6 @@ fun BrowserScreen(
             } else {
                 emptyList()
             }
-            val showBrowserRecentSearches = isEditingUrl &&
-                recentSearches.isNotEmpty() &&
-                visibleBrowserSuggestions.isEmpty() &&
-                (editedUrlText.isBlank() || editedUrlText == currentDisplayUrl)
-
-            RecentSearchesDropdown(
-                visible = showBrowserRecentSearches,
-                recentSearches = recentSearches,
-                onSearchClick = { query ->
-                    keyboardController?.hide()
-                    isEditingUrl = false
-                    onClearSuggestions()
-                    val target = query.trim()
-                    if (target.isNotEmpty()) {
-                        onRecordRecentSearch(target)
-                        val resolved = SystemWebViewEngine.formatAddressOrSearch(
-                            input = target,
-                            engineName = defaultSearchEngine,
-                            httpsOnly = latestHttpsOnly,
-                            customEngines = customSearchEngines
-                        )
-                        navigateWebViewSafely(resolved, webViewInstance)
-                    }
-                },
-                onInsertSearch = { query ->
-                    editedUrlText = query
-                    onSuggestionQueryChange(query)
-                },
-                onRemoveSearch = onRemoveRecentSearch,
-                onClearAll = onClearRecentSearches,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = topHeaderHeightDp + 6.dp, start = 12.dp, end = 12.dp)
-                    .zIndex(20f)
-            )
 
             SearchSuggestionsDropdown(
                 suggestions = visibleBrowserSuggestions,

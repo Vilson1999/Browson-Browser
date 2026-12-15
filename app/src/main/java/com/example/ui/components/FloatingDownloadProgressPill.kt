@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -29,21 +31,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.ui.theme.LocalAppTheme
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+private const val DOWNLOAD_PREVIEW_AUTO_HIDE_MS = 2000L
 
 @Composable
 fun FloatingDownloadProgressPill(
@@ -75,6 +86,17 @@ fun FloatingDownloadProgressPill(
     val isSuppressed = activeIds.isNotEmpty() && activeIds.all { it in dismissedForIds }
     val primary = activeDownloads.firstOrNull { it.status == DownloadStatus.RUNNING } ?: activeDownloads.firstOrNull()
     val shouldShow = visible && primary != null && !isSuppressed
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 36.dp.toPx() } }
+    var verticalDragOffsetPx by remember(activeIds) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(shouldShow, activeIds) {
+        if (shouldShow) {
+            verticalDragOffsetPx = 0f
+            delay(DOWNLOAD_PREVIEW_AUTO_HIDE_MS)
+            dismissedForIds = activeIds
+        }
+    }
 
     AnimatedVisibility(
         visible = shouldShow,
@@ -123,6 +145,27 @@ fun FloatingDownloadProgressPill(
                 modifier = Modifier
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
+                    .offset { IntOffset(0, verticalDragOffsetPx.roundToInt()) }
+                    .pointerInput(activeIds) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (abs(verticalDragOffsetPx) >= dismissThresholdPx) {
+                                    dismissedForIds = activeIds
+                                }
+                                verticalDragOffsetPx = 0f
+                            },
+                            onDragCancel = {
+                                verticalDragOffsetPx = 0f
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                verticalDragOffsetPx += dragAmount
+                                if (abs(verticalDragOffsetPx) >= dismissThresholdPx) {
+                                    dismissedForIds = activeIds
+                                }
+                            }
+                        )
+                    }
                     .clip(RoundedCornerShape(20.dp))
                     .clickable(onClick = onOpenDownloads)
                     .testTag("inline_download_progress_pill")

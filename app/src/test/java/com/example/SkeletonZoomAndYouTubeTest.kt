@@ -255,17 +255,25 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.onNodeWithTag("menu_option_zoom").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("browser_zoom_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("browser_zoom_in_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("browser_zoom_out_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("browser_zoom_slider")
-            .assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(130f) }
-        composeRule.waitForIdle()
-        assertEquals(130, zoom)
-        composeRule.onNodeWithText("130%", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("browser_zoom_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("floating_zoom_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("floating_zoom_value").assertTextEquals("100")
 
-        composeRule.onNodeWithTag("browser_zoom_reset_btn").performClick()
+        composeRule.onNodeWithTag("floating_zoom_in_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(105, zoom)
+        composeRule.onNodeWithTag("floating_zoom_value").assertTextEquals("105")
+
+        composeRule.onNodeWithTag("floating_zoom_out_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(100, zoom)
+        composeRule.onNodeWithTag("floating_zoom_value").assertTextEquals("100")
+
+        composeRule.onNodeWithTag("floating_zoom_in_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(105, zoom)
+
+        composeRule.onNodeWithTag("floating_zoom_value").performClick()
         composeRule.waitForIdle()
         assertEquals(100, zoom)
     }

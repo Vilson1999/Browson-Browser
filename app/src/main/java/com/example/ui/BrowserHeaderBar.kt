@@ -27,25 +27,23 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NorthWest
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +68,6 @@ import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
-import kotlin.math.roundToInt
 
 @Composable
 internal fun BrowserHeaderBar(
@@ -81,8 +78,6 @@ internal fun BrowserHeaderBar(
     showMenu: Boolean,
     showFindInPage: Boolean,
     findQuery: String,
-    showZoomBar: Boolean,
-    webZoomPercent: Int,
     clipboardPasteUrl: String?,
     adBlockEnabled: Boolean,
     dnsBlocksAds: Boolean,
@@ -113,10 +108,9 @@ internal fun BrowserHeaderBar(
     onFindQueryChange: (String) -> Unit,
     onFindNext: (Boolean) -> Unit,
     onCloseFind: () -> Unit,
-    onWebZoomChange: (Int) -> Unit,
-    onOpenZoomSettings: () -> Unit,
-    onCloseZoomBar: () -> Unit,
     modifier: Modifier = Modifier,
+    isDesktopMode: Boolean = false,
+    onToggleDesktopMode: (() -> Unit)? = null,
     onStartElementZapper: (() -> Unit)? = null,
     onOpenPageMedia: (() -> Unit)? = null
 ) {
@@ -362,6 +356,29 @@ internal fun BrowserHeaderBar(
                             },
                             modifier = Modifier.testTag("menu_option_zoom")
                         )
+                        if (onToggleDesktopMode != null) {
+                            BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isDesktopMode) "Mobile Mode" else "PC Mode",
+                                        fontSize = 14.sp
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDesktopMode) Icons.Filled.PhoneAndroid else Icons.Filled.DesktopWindows,
+                                        contentDescription = if (isDesktopMode) "Switch to Mobile Mode" else "Switch to PC Mode",
+                                        tint = if (isDesktopMode) appTheme.primary else Color(0xFF6366F1),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    onMenuExpandedChange(false)
+                                    onToggleDesktopMode()
+                                },
+                                modifier = Modifier.testTag("menu_option_pc_mode")
+                            )
+                        }
                         BouncyDropdownMenuItem(
                             text = { Text("Save Page Offline", fontSize = 14.sp) },
                             leadingIcon = {
@@ -457,42 +474,44 @@ internal fun BrowserHeaderBar(
                         .testTag("browser_paste_and_go_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ContentPaste,
-                            contentDescription = "Paste and Go",
+                            contentDescription = "Copied link",
                             tint = barAccentColor,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Paste & Go",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = barAccentColor
-                        )
-                        Text(
                             text = clipPasteTarget,
                             fontSize = 12.sp,
-                            color = barSecondaryContentColor,
+                            color = barPrimaryContentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         BouncyIconButton(
-                            onClick = { onInsertClipPaste(clipPasteTarget) },
+                            onClick = { onPasteAndGo(clipPasteTarget) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("browser_paste_insert_btn")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.NorthWest,
-                                contentDescription = stringResource(R.string.action_paste_into_address_bar),
-                                tint = barSecondaryContentColor,
-                                modifier = Modifier.size(17.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(barAccentColor.copy(alpha = 0.14f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Go to copied link",
+                                    tint = barAccentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -546,100 +565,6 @@ internal fun BrowserHeaderBar(
                             contentDescription = "Close Find",
                             tint = barSecondaryContentColor,
                             modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                HorizontalDivider(thickness = 1.dp, color = barBorder)
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showZoomBar,
-            enter = appTheme.panelEnterTransition(160),
-            exit = appTheme.panelExitTransition(120)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(barBg)
-                    .testTag("browser_zoom_bar")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.ZoomIn,
-                        contentDescription = null,
-                        tint = barAccentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        "Page Zoom",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = barPrimaryContentColor
-                    )
-                    Slider(
-                        value = ((webZoomPercent / 5f).roundToInt() * 5).coerceIn(70, 150).toFloat(),
-                        onValueChange = { raw ->
-                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 150)
-                            onWebZoomChange(snapped)
-                        },
-                        valueRange = 70f..150f,
-                        steps = 15,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("browser_zoom_slider"),
-                        colors = SliderDefaults.colors(
-                            thumbColor = barAccentColor,
-                            activeTrackColor = barAccentColor,
-                            inactiveTrackColor = barAccentColor.copy(alpha = 0.25f),
-                            activeTickColor = Color.White.copy(alpha = 0.85f),
-                            inactiveTickColor = barAccentColor.copy(alpha = 0.6f)
-                        )
-                    )
-                    BouncyIconButton(
-                        onClick = { onWebZoomChange(100) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("browser_zoom_reset_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.RestartAlt,
-                            contentDescription = "Reset Page Zoom",
-                            tint = if (webZoomPercent != 100) barAccentColor else barSecondaryContentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    BouncyIconButton(
-                        onClick = onOpenZoomSettings,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("browser_zoom_settings_btn")
-                    ) {
-                        Icon(
-                            Icons.Filled.Tune,
-                            contentDescription = "Zoom Settings",
-                            tint = barSecondaryContentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    BouncyIconButton(
-                        onClick = onCloseZoomBar,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("browser_zoom_close_btn")
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "Close Zoom Controls",
-                            tint = barSecondaryContentColor,
-                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

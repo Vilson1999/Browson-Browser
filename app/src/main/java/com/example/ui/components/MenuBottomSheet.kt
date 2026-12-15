@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -315,9 +316,13 @@ fun MenuBottomSheet(
                                 else -> false
                             }
                             val hasRelatedSettings = BrowserToolCatalog.settingsPageForTool(id) != null
+                            val resolvedIcon = if (id == "desktop" && desktopMode) Icons.Filled.PhoneAndroid else tool.icon
+                            val resolvedLabel = if (id == "desktop") {
+                                if (desktopMode) "Mobile Mode" else "PC Mode"
+                            } else tool.label
                             ToolMenuPill(
-                                icon = tool.icon,
-                                label = tool.label,
+                                icon = resolvedIcon,
+                                label = resolvedLabel,
                                 testTag = "tool_${tool.id}",
                                 isToggleFeature = isToggleFeature,
                                 isActive = isActive,

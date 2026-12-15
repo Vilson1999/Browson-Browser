@@ -328,8 +328,8 @@ internal fun Modifier.homeIconGrabDropGesture(
         .pointerInput(itemId, dragState) {
             val dragMoveThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 8.dp.toPx() })
             val expandMarginPx = with(density) { 6.dp.toPx() }
-            val armDelayMs = 1000L
-            val menuHoldDelayMs = 2000L
+            val armDelayMs = 500L
+            val menuHoldDelayMs = 1000L
 
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -337,7 +337,7 @@ internal fun Modifier.homeIconGrabDropGesture(
                 var exitedEarly = false
                 var tapped = false
 
-                // Phase 1: 0ms .. 1000ms (tap vs scroll vs hold still to arm drag)
+                // Phase 1: 0ms .. 500ms (tap vs scroll vs hold still to arm drag)
                 this@awaitEachGesture.withTimeoutOrNull(armDelayMs) {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
@@ -369,7 +369,7 @@ internal fun Modifier.homeIconGrabDropGesture(
                     return@awaitEachGesture
                 }
 
-                // Phase 2: 1000ms reached without scrolling -> arm drag; move between 1s-2s enters drag-and-drop, hold still to 2s opens menu.
+                // Phase 2: 500ms reached without scrolling -> arm drag; move between 0.5s-1s enters drag-and-drop, hold still to 1s opens menu.
                 val startOrigin = gestureRootOrigin
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 dragState.startDrag(
@@ -392,7 +392,7 @@ internal fun Modifier.homeIconGrabDropGesture(
                                 awaitPointerEvent(PointerEventPass.Main)
                             }
                             if (timedEvent == null) {
-                                // Held stationary for 2s -> end armed drag and open context menu
+                                // Held stationary for 1s -> end armed drag and open context menu
                                 dragState.endDrag()
                                 currentOnDragActive(false)
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -402,7 +402,7 @@ internal fun Modifier.homeIconGrabDropGesture(
                             val change = timedEvent.changes.firstOrNull { it.id == down.id }
                             if (change == null || change.changedToUpIgnoreConsumed()) {
                                 change?.consume()
-                                // Released between 1s and 2s without moving -> cancel cleanly
+                                // Released between 0.5s and 1s without moving -> cancel cleanly
                                 break
                             }
                             lastEventUptimeMs = maxOf(lastEventUptimeMs, change.uptimeMillis)

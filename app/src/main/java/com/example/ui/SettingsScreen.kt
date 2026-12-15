@@ -95,6 +95,8 @@ enum class SettingsMenuPage(val titleResId: Int) {
     PRIVACY_SECURITY(R.string.settings_security),
     BROWSER_CONTROLS(R.string.settings_accessibility),
     WEBPAGE_ZOOM(R.string.settings_webpage_zoom),
+    PAGE_ELEMENTS(R.string.settings_page_elements),
+    MEDIA_VIDEOS(R.string.settings_media_videos),
     DEVELOPER_ABOUT(R.string.settings_about)
 }
 
@@ -202,6 +204,8 @@ fun SettingsScreen(
     onToggleTabGrouping: (Boolean) -> Unit = {},
     onToggleTabFreeze: (Boolean) -> Unit = {},
     onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {},
+    onToggleTabAnimation: (Boolean) -> Unit = {},
+    onTabAnimationScaleChange: (Float) -> Unit = {},
     onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
         SiteSettingsStore.updateRule(domain, transform)
     },
@@ -211,7 +215,11 @@ fun SettingsScreen(
     onClearAllSiteData: () -> Unit = {
         uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
         SiteSettingsStore.clearVisitedDomains()
-    }
+    },
+    onTogglePageMediaSniffing: (Boolean) -> Unit = {},
+    onToggleDetectHlsStreams: (Boolean) -> Unit = {},
+    onToggleDetectAudioMedia: (Boolean) -> Unit = {},
+    onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -285,7 +293,9 @@ fun SettingsScreen(
                 onRunningTabLimitCountChange = onRunningTabLimitCountChange,
                 onToggleTabGrouping = onToggleTabGrouping,
                 onToggleTabFreeze = onToggleTabFreeze,
-                onTabFreezeTimeoutMinutesChange = onTabFreezeTimeoutMinutesChange
+                onTabFreezeTimeoutMinutesChange = onTabFreezeTimeoutMinutesChange,
+                onToggleTabAnimation = onToggleTabAnimation,
+                onTabAnimationScaleChange = onTabAnimationScaleChange
             )
             SettingsMenuPage.DOWNLOAD_MANAGER -> settingsDownloadManagerSubPage(
                 context = context,
@@ -388,6 +398,17 @@ fun SettingsScreen(
                 onWebZoomChange = onWebZoomChange,
                 onTogglePinchToZoom = onTogglePinchToZoom,
                 onTextZoomChange = onTextZoomChange
+            )
+            SettingsMenuPage.PAGE_ELEMENTS -> settingsPageElementsSubPage(
+                uiState = uiState,
+                onUpdateSiteRule = onUpdateSiteRule
+            )
+            SettingsMenuPage.MEDIA_VIDEOS -> settingsMediaVideosSubPage(
+                uiState = uiState,
+                onTogglePageMediaSniffing = onTogglePageMediaSniffing,
+                onToggleDetectHlsStreams = onToggleDetectHlsStreams,
+                onToggleDetectAudioMedia = onToggleDetectAudioMedia,
+                onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback
             )
             SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onExportBackup = onExportBackup,

@@ -14,12 +14,14 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Text
@@ -113,6 +115,18 @@ fun LazyListScope.settingsRootItems(
             trailingValue = if (uiState.webZoomPercent == 100 && uiState.textZoomPercent == 100) "Default" else "Custom",
             onClick = { onOpenSubPage(SettingsMenuPage.WEBPAGE_ZOOM) },
             testTag = "settings_menu_webpage_zoom"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_media_videos),
+            subtitle = "Page media, streams & background play",
+            icon = Icons.Filled.VideoLibrary,
+            iconTint = Color(0xFF7C3AED),
+            trailingValue = if (uiState.pageMediaSniffingEnabled) "On" else "Off",
+            onClick = { onOpenSubPage(SettingsMenuPage.MEDIA_VIDEOS) },
+            testTag = "settings_menu_media_videos"
         )
     }
 
@@ -231,6 +245,21 @@ fun LazyListScope.settingsRootItems(
             trailingValue = if (uiState.appSecurityEnabled) "On" else "Off",
             onClick = { onOpenSubPage(SettingsMenuPage.PRIVACY_SECURITY) },
             testTag = "settings_menu_security"
+        )
+    }
+
+    item {
+        val hiddenElementsCount = androidx.compose.runtime.remember(uiState.siteRulesVersion) {
+            com.example.data.SiteSettingsStore.getAllRules().sumOf { it.hiddenSelectors.size }
+        }
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_page_elements),
+            subtitle = "Hide page elements & CSS rules",
+            icon = Icons.Filled.LayersClear,
+            iconTint = Color(0xFFE11D48),
+            trailingValue = "$hiddenElementsCount",
+            onClick = { onOpenSubPage(SettingsMenuPage.PAGE_ELEMENTS) },
+            testTag = "settings_menu_page_elements"
         )
     }
 

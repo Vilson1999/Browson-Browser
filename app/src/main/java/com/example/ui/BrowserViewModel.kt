@@ -205,11 +205,17 @@ data class BrowserUiState(
     val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     val pullToRefreshEnabled: Boolean = true,
     val swipeToolbarToSwitchTabsEnabled: Boolean = true,
+    val pageMediaSniffingEnabled: Boolean = true,
+    val detectHlsStreamsEnabled: Boolean = true,
+    val detectAudioMediaEnabled: Boolean = true,
+    val backgroundMediaPlaybackEnabled: Boolean = true,
     val isPlayingWebVideo: Boolean = false,
     val smartTabControlEnabled: Boolean = true,
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
     val tabGroupingEnabled: Boolean = true,
+    val tabAnimationEnabled: Boolean = true,
+    val tabAnimationScale: Float = 1f,
     val tabFreezeEnabled: Boolean = false,
     val tabFreezeTimeoutMinutes: Int = TabWebViewPool.DEFAULT_TAB_FREEZE_MINUTES,
     val manualFrozenTabIds: Set<String> = emptySet(),
@@ -297,6 +303,7 @@ class BrowserViewModel(
         val appContext = context.applicationContext
         appContextRef = appContext
         BrowserPreferencesStore.init(appContext)
+        TabWebViewPool.initDeviceRam(appContext)
         SearchSettingsStore.init(appContext)
         SavedLoginStore.init(appContext)
         SiteSettingsStore.init(appContext)
@@ -305,7 +312,11 @@ class BrowserViewModel(
         val restoreMode = SiteSettingsStore.getSessionRestoreMode()
 
         _uiState.update { state ->
-            val applied = BrowserPreferencesStore.applyToState(state).copy(
+            val appliedBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
+                appContext,
+                BrowserPreferencesStore.applyToState(state)
+            )
+            val applied = appliedBase.copy(
                 savedLogins = SavedLoginStore.getAllLogins(),
                 neverSaveDomains = SavedLoginStore.getNeverSaveDomains(),
                 customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
@@ -580,6 +591,7 @@ class BrowserViewModel(
     fun recordRecentSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
+        if (SystemWebViewEngine.isValidWebsite(trimmed)) return
         val state = _uiState.value
         if (!state.isIncognitoMode) {
             val updatedRecent = (listOf(trimmed) + state.recentSearches.filterNot { it.equals(trimmed, ignoreCase = true) }).take(30)
@@ -1812,6 +1824,26 @@ class BrowserViewModel(
     fun setWifiOnlyDownloads(enabled: Boolean) {
         downloadManager?.setWifiOnlyEnabled(enabled)
         _uiState.update { it.copy(wifiOnlyDownloads = enabled) }
+        persistSettings()
+    }
+
+    fun setPageMediaSniffingEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(pageMediaSniffingEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setDetectHlsStreamsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(detectHlsStreamsEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setDetectAudioMediaEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(detectAudioMediaEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setBackgroundMediaPlaybackEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(backgroundMediaPlaybackEnabled = enabled) }
         persistSettings()
     }
 
@@ -3405,6 +3437,10 @@ class BrowserViewModel(
                 externalAppLinkMode = ExternalAppLinkMode.ASK,
                 pullToRefreshEnabled = true,
                 swipeToolbarToSwitchTabsEnabled = true,
+                pageMediaSniffingEnabled = true,
+                detectHlsStreamsEnabled = true,
+                detectAudioMediaEnabled = true,
+                backgroundMediaPlaybackEnabled = true,
                 smartTabControlEnabled = true,
                 runningTabLimitEnabled = false,
                 runningTabLimitCount = 3,
@@ -4201,6 +4237,17 @@ class BrowserViewModel(
 
     fun setTabGroupingEnabled(enabled: Boolean) {
         _uiState.update { it.copy(tabGroupingEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setTabAnimationEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(tabAnimationEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setTabAnimationScale(scale: Float) {
+        val clamped = scale.coerceIn(0.25f, 1f)
+        _uiState.update { it.copy(tabAnimationScale = clamped) }
         persistSettings()
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
@@ -40,7 +41,8 @@ object BrowserToolCatalog {
         BrowserTool("history", Icons.Filled.History, "History"),
         BrowserTool("downloads", Icons.Filled.Download, "Downloads"),
         BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks"),
-        BrowserTool("desktop", Icons.Filled.DesktopWindows, "Desktop site"),
+        BrowserTool("desktop", Icons.Filled.DesktopWindows, "PC Mode"),
+        BrowserTool("save_offline", Icons.Filled.CloudDownload, "Save offline"),
         BrowserTool("find", Icons.Filled.Search, "Find in page"),
         BrowserTool("share", Icons.Filled.Share, "Share"),
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
@@ -67,7 +69,7 @@ object BrowserToolCatalog {
     )
 
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
-        "history", "downloads", "bookmarks", "desktop",
+        "history", "downloads", "bookmarks", "desktop", "save_offline",
         "find", "translate", "reader", "print", "clear_data",
         "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light"
     )
@@ -76,7 +78,7 @@ object BrowserToolCatalog {
         "history", "downloads", "bookmarks",
         "ad_block", "dns", "desktop",
         "find", "translate", "reader",
-        "zoom"
+        "zoom", "save_offline"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS

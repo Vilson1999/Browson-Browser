@@ -187,7 +187,7 @@ internal fun SquareRoundedSpeedDialItem(
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(8.dp)
+                        .padding(4.dp)
                         .testTag("speed_dial_${item.title.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -196,7 +196,7 @@ internal fun SquareRoundedSpeedDialItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.initial,
                         fallbackColor = itemColor,
-                        iconSize = 28.dp
+                        iconSize = 38.dp
                     )
                 }
 
