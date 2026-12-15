@@ -60,6 +60,7 @@ object BrowserPreferencesStore {
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
+    private const val KEY_SHOW_DOWNLOAD_PREVIEW = "show_download_preview"
     private const val KEY_DOWNLOAD_DIRECTORY_TYPE = "download_directory_type"
     private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
     private const val KEY_DOWNLOAD_LOCATION_LABEL = "download_location_label"
@@ -232,6 +233,7 @@ object BrowserPreferencesStore {
             searchInput = if (restoreViewingWeb) activeTab!!.url else "",
             webPageTitle = if (restoreViewingWeb) activeTab!!.title else "Home",
             wifiOnlyDownloads = safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads),
+            showDownloadPreview = safeBoolean(p, KEY_SHOW_DOWNLOAD_PREVIEW, current.showDownloadPreview),
             downloadDirectoryType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, current.downloadDirectoryType)
                 ?.takeIf { it.isNotBlank() } ?: current.downloadDirectoryType,
             downloadTreeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, current.downloadTreeUri)?.takeIf { it.isNotBlank() },
@@ -392,6 +394,7 @@ object BrowserPreferencesStore {
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(state.activeToolbarToolIds))
             putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(state.availableToolbarToolIds))
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
+            putBoolean(KEY_SHOW_DOWNLOAD_PREVIEW, state.showDownloadPreview)
             putString(KEY_DOWNLOAD_DIRECTORY_TYPE, state.downloadDirectoryType)
             if (state.downloadTreeUri.isNullOrBlank()) remove(KEY_DOWNLOAD_TREE_URI) else putString(KEY_DOWNLOAD_TREE_URI, state.downloadTreeUri)
             putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)

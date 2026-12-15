@@ -142,7 +142,6 @@ class AnimationSettingsTest {
         composeRule.onNodeWithTag("animation_type_lite").performClick()
         composeRule.waitForIdle()
         assertEquals(AnimationType.LITE, viewModel.uiState.value.animationType)
-        composeRule.onNodeWithTag("animation_type_status").assertTextEquals("Lite Mode")
 
         // Turn Animation Scale OFF -> scale becomes 0f and Animation Type turns off too
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_animation_scale"))
@@ -150,7 +149,6 @@ class AnimationSettingsTest {
         composeRule.waitForIdle()
         assertEquals(0f, viewModel.uiState.value.animationScale, 0.001f)
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_normal"))
-        composeRule.onNodeWithTag("animation_type_status").assertTextEquals("Off").assertIsDisplayed()
         composeRule.onNodeWithTag("animation_type_lite").assertIsNotEnabled()
         composeRule.onNodeWithTag("animation_type_normal").assertIsNotEnabled()
 

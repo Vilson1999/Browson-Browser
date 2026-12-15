@@ -754,6 +754,7 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     context: Context,
     uiState: BrowserUiState,
     onToggleWifiOnlyDownloads: (Boolean) -> Unit,
+    onToggleShowDownloadPreview: (Boolean) -> Unit,
     onMaxConcurrentDownloadsChange: (Int) -> Unit,
     onChooseCustomDownloadFolder: () -> Unit,
     onResetDefaultDownloadFolder: () -> Unit,
@@ -775,6 +776,24 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                 icon = Icons.Filled.Wifi,
                 iconTint = Color(0xFF0284C7),
                 modifier = Modifier.testTag("toggle_wifi_only_downloads")
+            )
+        }
+    }
+    item {
+        SettingsOptionCard(
+            title = stringResource(R.string.download_show_preview),
+            subtitle = stringResource(R.string.download_show_preview_desc),
+            icon = Icons.Filled.Download,
+            iconTint = Color(0xFF059669),
+            modifier = Modifier.testTag("download_menu_preview")
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.download_show_preview),
+                checked = uiState.showDownloadPreview,
+                onCheckedChange = onToggleShowDownloadPreview,
+                icon = Icons.Filled.Download,
+                iconTint = Color(0xFF059669),
+                modifier = Modifier.testTag("toggle_show_download_preview")
             )
         }
     }
@@ -922,7 +941,7 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
 
         SettingsOptionCard(
             title = "Download Folder",
-            subtitle = "Choose where downloaded files are saved",
+            subtitle = "Save location",
             icon = Icons.Filled.Folder,
             iconTint = Color(0xFFD97706),
             modifier = Modifier.testTag("download_menu_location")

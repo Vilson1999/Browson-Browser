@@ -169,6 +169,7 @@ data class BrowserUiState(
     val areWebBarsVisible: Boolean = true,
     val tabPreviews: Map<String, Bitmap> = emptyMap(),
     val wifiOnlyDownloads: Boolean = false,
+    val showDownloadPreview: Boolean = true,
     val pendingDownloadRequest: PendingDownloadRequest? = null,
     val downloadDirectoryType: String = "Download",
     val downloadTreeUri: String? = null,
@@ -1663,14 +1664,30 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setShowDownloadPreview(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                showDownloadPreview = enabled,
+                downloadNotificationPill = if (enabled && state.downloadNotificationPill?.message == "Download start") {
+                    null
+                } else {
+                    state.downloadNotificationPill
+                }
+            )
+        }
+        persistSettings()
+    }
+
     fun dismissDownloadNotificationPill() {
         _uiState.update { it.copy(downloadNotificationPill = null) }
     }
 
     internal fun handleDownloadStatusNotice(notice: String) {
         val pill = when {
-            notice.startsWith("Downloading ", ignoreCase = true) ->
+            notice.startsWith("Downloading ", ignoreCase = true) -> {
+                if (_uiState.value.showDownloadPreview) return
                 DownloadNotificationPill(message = "Download start", showViewButton = true)
+            }
             notice.startsWith("Queued ", ignoreCase = true) ->
                 DownloadNotificationPill(message = "Download queue", showViewButton = true)
             notice.startsWith("Downloaded ", ignoreCase = true) ->
@@ -3199,6 +3216,7 @@ class BrowserViewModel(
                 activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
                 availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
                 wifiOnlyDownloads = false,
+                showDownloadPreview = true,
                 pendingDownloadRequest = null,
                 downloadDirectoryType = "Download",
                 downloadTreeUri = null,

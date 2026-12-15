@@ -1326,6 +1326,7 @@ class MainActivity : FragmentActivity() {
                             },
                             onResetPrivacyStats = { viewModel.resetPrivacyStats() },
                             onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },
+                            onToggleShowDownloadPreview = { viewModel.setShowDownloadPreview(it) },
                             onMaxConcurrentDownloadsChange = { viewModel.setMaxConcurrentDownloads(it) },
                             onToggleMultiThreadDownloads = { viewModel.setMultiThreadEnabled(it) },
                             onMultiThreadCountChange = { viewModel.setMultiThreadCount(it) },
@@ -1643,7 +1644,7 @@ class MainActivity : FragmentActivity() {
                             downloadItems = uiState.downloadItems,
                             onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
                             onOpenDownloads = { viewModel.openDownloadScreen() },
-                            visible = !isSecondaryScreenOpen && !isInPipMode && !activeVideoFullscreen
+                            visible = uiState.showDownloadPreview && !isSecondaryScreenOpen && !isInPipMode && !activeVideoFullscreen
                         )
 
                         ClosedTabUndoPill(
@@ -1652,7 +1653,8 @@ class MainActivity : FragmentActivity() {
                         )
 
                         AnimatedVisibility(
-                            visible = uiState.downloadNotificationPill != null,
+                            visible = uiState.downloadNotificationPill != null &&
+                                !(uiState.showDownloadPreview && uiState.downloadNotificationPill?.message == "Download start"),
                             enter = appTheme.popupEnterTransition(140),
                             exit = appTheme.popupExitTransition(110)
                         ) {

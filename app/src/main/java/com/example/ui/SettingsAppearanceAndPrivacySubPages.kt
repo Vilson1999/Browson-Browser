@@ -339,63 +339,15 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                     }
                 }
             }
-
-            HorizontalDivider(color = appTheme.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("animation_type_menu_header"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                SettingsIconBadge(
-                    icon = Icons.Filled.Tune,
-                    tint = Color(0xFF0D9488),
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    cornerRadius = 10.dp
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_animation_type),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (animationsEnabled) appTheme.onSurface else appTheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = if (animationsEnabled) {
-                            uiState.animationType.summary
-                        } else {
-                            "Turned off when Animation Scale is off"
-                        },
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (animationsEnabled) appTheme.primary.copy(alpha = 0.14f) else appTheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (animationsEnabled) appTheme.primary.copy(alpha = 0.4f) else appTheme.cardBorder
-                    ),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("animation_type_status")
-                ) {
-                    Text(
-                        text = if (animationsEnabled) uiState.animationType.label else "Off",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (animationsEnabled) appTheme.primary else appTheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val animationsEnabled = uiState.animationScale > 0f
+        SettingsOptionCard(
+            title = stringResource(R.string.settings_animation_type),
+            modifier = Modifier.testTag("animation_type_menu_header")
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

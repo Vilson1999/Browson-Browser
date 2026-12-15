@@ -501,47 +501,71 @@ fun DownloadScreen(
                     }
                 }
             } else {
+                val activeOrPendingItems = filteredItems.filter { !it.isCompleted }
+                val completedItems = filteredItems.filter { it.isCompleted }
+                val showDownloadedHeader = activeOrPendingItems.isNotEmpty() && completedItems.isNotEmpty()
+                val renderItem: @Composable (DownloadItem) -> Unit = { item ->
+                    val isSelected = item.id in activeSelectedIds
+                    DownloadItemCard(
+                        item = item,
+                        isSelected = isSelected,
+                        isSelectionMode = isSelectionMode,
+                        onSelectToggle = {
+                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                        },
+                        onTogglePause = { onPauseOrResume(item.id) },
+                        onStartNow = { onStartNow(item.id) },
+                        onRetry = { onRetryDownload(item.id) },
+                        onOpenFile = {
+                            if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
+                                AppNotificationBus.show("Unable to open ${item.fileName}", isError = true, sizeScale = 1.3f)
+                            }
+                        },
+                        onCopyLink = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
+                            AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
+                        },
+                        onShareLink = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+                                putExtra(Intent.EXTRA_TEXT, item.url)
+                                type = "text/plain"
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
+                            }.onFailure {
+                                AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
+                            }
+                        },
+                        onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("download_items_list"),
                     contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(filteredItems, key = { it.id }) { item ->
-                        val isSelected = item.id in activeSelectedIds
-                        DownloadItemCard(
-                            item = item,
-                            isSelected = isSelected,
-                            isSelectionMode = isSelectionMode,
-                            onSelectToggle = {
-                                selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
-                            },
-                            onTogglePause = { onPauseOrResume(item.id) },
-                            onStartNow = { onStartNow(item.id) },
-                            onRetry = { onRetryDownload(item.id) },
-                            onOpenFile = {
-                                if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
-                                    AppNotificationBus.show("Unable to open ${item.fileName}", isError = true, sizeScale = 1.3f)
-                                }
-                            },
-                            onCopyLink = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
-                                AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
-                            },
-                            onShareLink = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(Intent.EXTRA_SUBJECT, item.fileName)
-                                    putExtra(Intent.EXTRA_TEXT, item.url)
-                                    type = "text/plain"
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
-                                }.onFailure {
-                                    AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
-                                }
-                            },
-                            onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
-                        )
+                    items(activeOrPendingItems, key = { it.id }) { item ->
+                        renderItem(item)
+                    }
+                    if (showDownloadedHeader) {
+                        item(key = "header_downloaded") {
+                            Text(
+                                text = stringResource(R.string.download_section_completed),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, top = 4.dp, bottom = 0.dp)
+                                    .testTag("downloads_completed_header")
+                            )
+                        }
+                    }
+                    items(completedItems, key = { it.id }) { item ->
+                        renderItem(item)
                     }
                 }
             }

@@ -36,6 +36,9 @@ import com.example.ui.ThemeMode
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.ReaderModeBar
 import com.example.ui.theme.BrowsonTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,7 +73,11 @@ class WholeBrowserAuditTest {
     @After
     fun tearDown() {
         SiteSettingsStore.resetInMemoryForTests()
-        runCatching { BrowsonDatabase.getInstance(context).clearAllTables() }
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                runCatching { BrowsonDatabase.getInstance(context).clearAllTables() }
+            }
+        }
     }
 
     private fun renderSettingsSubpage(

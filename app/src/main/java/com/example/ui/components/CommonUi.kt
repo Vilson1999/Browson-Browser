@@ -1,9 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import com.example.model.AnimationType
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -165,10 +169,13 @@ fun MonogramBox(
 
 class BouncyClickController(
     val interactionSource: MutableInteractionSource,
-    val scale: Float,
+    private val scaleProvider: () -> Float,
     val isPressedOrPulsing: Boolean,
     private val triggerPulse: () -> Unit
 ) {
+    val scale: Float
+        get() = scaleProvider()
+
     fun wrap(onClick: () -> Unit): () -> Unit = {
         triggerPulse()
         onClick()
@@ -180,39 +187,92 @@ fun rememberBouncyClickAnimation(
     pressedScale: Float = 0.88f,
     pulseDurationMs: Long = 85L
 ): BouncyClickController {
-    val appTheme = LocalAppTheme.current
+    val appTheme by rememberUpdatedState(LocalAppTheme.current)
+    val targetPressedScale by rememberUpdatedState(pressedScale)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var isPulsing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var pulseJob by remember { mutableStateOf<Job?>(null) }
+    val scaleAnim = remember { Animatable(1f) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val active = isPressed || isPulsing
-    val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
-    val scale by animateFloatAsState(
-        targetValue = if (active && appTheme.isAnimationEnabled) pressedScale else 1f,
-        animationSpec = when {
-            !appTheme.isAnimationEnabled -> snap()
-            active -> tween(durationMillis = appTheme.scaledDuration(70, minMs = 20))
-            else -> spring(
-                dampingRatio = 0.42f,
-                stiffness = (540f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
-            )
-        },
-        label = "bouncy_click_scale"
-    )
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            if (!appTheme.isAnimationEnabled) {
+                scaleAnim.snapTo(1f)
+                return@LaunchedEffect
+            }
+            activeJob?.cancel()
+            activeJob = scope.launch {
+                val target = if (appTheme.animationType == AnimationType.LITE) {
+                    targetPressedScale.coerceAtLeast(0.94f)
+                } else {
+                    targetPressedScale
+                }
+                scaleAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = appTheme.scaledDuration(55, minMs = 20))
+                )
+            }
+        } else if (!isPulsing) {
+            activeJob?.cancel()
+            activeJob = scope.launch {
+                when {
+                    !appTheme.isAnimationEnabled -> scaleAnim.snapTo(1f)
+                    appTheme.animationType == AnimationType.LITE -> scaleAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = appTheme.scaledDuration(90, minMs = 25))
+                    )
+                    else -> {
+                        val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
+                        scaleAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.36f,
+                                stiffness = (420f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 
-    return remember(interactionSource, scale, active, pulseDurationMs) {
+    return remember(interactionSource, pulseDurationMs) {
         BouncyClickController(
             interactionSource = interactionSource,
-            scale = scale,
-            isPressedOrPulsing = active,
+            scaleProvider = { scaleAnim.value },
+            isPressedOrPulsing = isPressed || isPulsing,
             triggerPulse = {
-                pulseJob?.cancel()
-                pulseJob = scope.launch {
+                if (!appTheme.isAnimationEnabled) return@BouncyClickController
+                activeJob?.cancel()
+                activeJob = scope.launch {
                     isPulsing = true
-                    delay(pulseDurationMs)
-                    isPulsing = false
+                    try {
+                        val isLite = appTheme.animationType == AnimationType.LITE
+                        val target = if (isLite) targetPressedScale.coerceAtLeast(0.94f) else targetPressedScale
+                        scaleAnim.animateTo(
+                            targetValue = target,
+                            animationSpec = tween(durationMillis = appTheme.scaledDuration(45, minMs = 16))
+                        )
+                        if (isLite) {
+                            scaleAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = appTheme.scaledDuration(85, minMs = 25))
+                            )
+                        } else {
+                            val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
+                            scaleAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.36f,
+                                    stiffness = (420f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
+                                )
+                            )
+                        }
+                    } finally {
+                        isPulsing = false
+                    }
                 }
             }
         )
@@ -221,8 +281,9 @@ fun rememberBouncyClickAnimation(
 
 fun Modifier.bouncyScale(controller: BouncyClickController): Modifier =
     this.graphicsLayer {
-        scaleX = controller.scale
-        scaleY = controller.scale
+        val s = controller.scale
+        scaleX = s
+        scaleY = s
     }
 
 fun Modifier.bouncyClickable(

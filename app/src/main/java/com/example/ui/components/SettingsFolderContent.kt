@@ -66,7 +66,7 @@ fun LazyListScope.settingsRootItems(
         SessionRestoreMode.ASK_EVERY_TIME -> "Ask"
     }
 
-    item { SettingsSectionHeader("General", topPadding = 0) }
+    item { SettingsSectionHeader("General", subtitle = "Home, search & zoom", topPadding = 0) }
 
     item {
         SettingsMenuCard(
@@ -116,7 +116,7 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("Appearance & Toolbars") }
+    item { SettingsSectionHeader("Appearance & Toolbars", subtitle = "Theme, bars & tabs") }
 
     item {
         SettingsMenuCard(
@@ -163,7 +163,7 @@ fun LazyListScope.settingsRootItems(
         }
         SettingsMenuCard(
             title = stringResource(R.string.settings_tabs),
-            subtitle = "Smart control, tab freeze & grouping",
+            subtitle = "Smart control, freeze & groups",
             icon = Icons.Filled.Tab,
             iconTint = Color(0xFF6366F1),
             trailingValue = tabsSummary,
@@ -184,7 +184,7 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("Privacy & Security") }
+    item { SettingsSectionHeader("Privacy & Security", subtitle = "Blocker, DNS & lock") }
 
     item {
         SettingsMenuCard(
@@ -249,12 +249,12 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("Library & App") }
+    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, bookmarks & about") }
 
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_download_manager),
-            subtitle = "Wi-Fi, concurrent, location & multi-thread",
+            subtitle = "Wi-Fi, queue & threads",
             icon = Icons.Filled.Download,
             iconTint = Color(0xFFD97706),
             trailingValue = "${uiState.downloadItems.size}",
@@ -291,13 +291,28 @@ fun LazyListScope.settingsRootItems(
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String, topPadding: Int = 6) {
+private fun SettingsSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    topPadding: Int = 6
+) {
     val appTheme = LocalAppTheme.current
-    Text(
-        text = title,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = appTheme.onSurfaceVariant,
+    androidx.compose.foundation.layout.Column(
         modifier = Modifier.padding(start = 4.dp, top = topPadding.dp, bottom = 2.dp)
-    )
+    ) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = appTheme.onSurfaceVariant
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                fontSize = 10.sp,
+                color = appTheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1
+            )
+        }
+    }
 }
