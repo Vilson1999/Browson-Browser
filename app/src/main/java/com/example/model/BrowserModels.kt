@@ -231,6 +231,12 @@ enum class AnimationType(val label: String, val summary: String) {
     NORMAL("Normal Mode", "Smooth and bouncy animation for high-end devices")
 }
 
+enum class WebpageThemeOverride {
+    AUTO,
+    FORCE_DARK,
+    FORCE_LIGHT
+}
+
 data class ClosedTabEntry(
     val tab: BrowserTab,
     val closedAtMillis: Long = System.currentTimeMillis()

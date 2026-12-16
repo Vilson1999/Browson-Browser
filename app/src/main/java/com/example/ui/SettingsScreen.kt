@@ -219,7 +219,13 @@ fun SettingsScreen(
     onTogglePageMediaSniffing: (Boolean) -> Unit = {},
     onToggleDetectHlsStreams: (Boolean) -> Unit = {},
     onToggleDetectAudioMedia: (Boolean) -> Unit = {},
-    onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {}
+    onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {},
+    onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
+    onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
+    onClearMediaGrabberWishlist: () -> Unit = {},
+    onAddMediaGrabberBlacklistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
+    onRemoveMediaGrabberBlacklistSite: (String) -> Unit = {},
+    onClearMediaGrabberBlacklist: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -408,7 +414,13 @@ fun SettingsScreen(
                 onTogglePageMediaSniffing = onTogglePageMediaSniffing,
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
-                onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback
+                onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback,
+                onAddWishlistSite = onAddMediaGrabberWishlistSite,
+                onRemoveWishlistSite = onRemoveMediaGrabberWishlistSite,
+                onClearWishlist = onClearMediaGrabberWishlist,
+                onAddBlacklistSite = onAddMediaGrabberBlacklistSite,
+                onRemoveBlacklistSite = onRemoveMediaGrabberBlacklistSite,
+                onClearBlacklist = onClearMediaGrabberBlacklist
             )
             SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onExportBackup = onExportBackup,

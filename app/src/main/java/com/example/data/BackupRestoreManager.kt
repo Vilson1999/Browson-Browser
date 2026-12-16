@@ -64,7 +64,9 @@ data class BackupPayload(
     val multiThreadCount: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
     val homeRecentFolders: List<HomeIconFolder> = emptyList(),
     val homeBookmarkOrder: List<String> = emptyList(),
-    val homeRecentOrder: List<String> = emptyList()
+    val homeRecentOrder: List<String> = emptyList(),
+    val mediaGrabberWishlist: List<String> = emptyList(),
+    val mediaGrabberBlacklist: List<String> = emptyList()
 )
 
 data class BackupRestoreSummary(
@@ -218,6 +220,8 @@ object BackupRestoreManager {
             put("tabFreezeTimeoutMinutes", uiState.tabFreezeTimeoutMinutes.coerceIn(1, 10))
             put("smartCacheEnabled", uiState.smartCacheEnabled)
             put("clearUnnecessaryCacheOnExit", uiState.clearUnnecessaryCacheOnExit)
+            put("mediaGrabberWishlist", JSONArray(uiState.mediaGrabberWishlist))
+            put("mediaGrabberBlacklist", JSONArray(uiState.mediaGrabberBlacklist))
         })
 
         return root.toString(2)
@@ -424,8 +428,24 @@ object BackupRestoreManager {
             ),
             homeRecentFolders = homeRecentFolders,
             homeBookmarkOrder = homeBookmarkOrder,
-            homeRecentOrder = homeRecentOrder
+            homeRecentOrder = homeRecentOrder,
+            mediaGrabberWishlist = decodePlainStringList(s.optJSONArray("mediaGrabberWishlist"))
+                .mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
+                .distinct(),
+            mediaGrabberBlacklist = decodePlainStringList(s.optJSONArray("mediaGrabberBlacklist"))
+                .mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
+                .distinct()
         )
+    }
+
+    private fun decodePlainStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotEmpty()) add(item)
+            }
+        }
     }
 
     private fun encodeHomeFolders(folders: List<HomeIconFolder>): JSONArray = JSONArray().apply {

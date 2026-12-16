@@ -42,6 +42,7 @@ import com.example.model.PendingDownloadRequest
 import com.example.model.PendingSaveLoginPrompt
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
+import com.example.model.WebpageThemeOverride
 import com.example.model.applyCustomItemOrder
 import com.example.model.reorderHomeGridItems
 import com.example.network.DnsProvider
@@ -225,7 +226,11 @@ data class BrowserUiState(
     val smartCacheEnabled: Boolean = true,
     val clearUnnecessaryCacheOnExit: Boolean = true,
     val smartCacheStats: com.example.webview.SmartCacheStats = com.example.webview.SmartCacheStats(),
-    val lastCacheCleanupMessage: String? = null
+    val lastCacheCleanupMessage: String? = null,
+    val webpageThemeOverrides: Map<String, WebpageThemeOverride> = emptyMap(),
+    val webpageNativeDarkByTab: Map<String, Boolean> = emptyMap(),
+    val mediaGrabberWishlist: List<String> = emptyList(),
+    val mediaGrabberBlacklist: List<String> = emptyList()
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -239,6 +244,25 @@ data class BrowserUiState(
             return activeList.firstOrNull { it.id == activeTabId }?.navId
                 ?: (tabs.firstOrNull { it.id == activeTabId } ?: incognitoTabs.firstOrNull { it.id == activeTabId })?.navId
                 ?: navigationTriggerId
+        }
+
+    val activeWebpageNativeIsDark: Boolean
+        get() = webpageNativeDarkByTab[activeTabId] ?: false
+
+    val activeWebpageThemeOverride: WebpageThemeOverride
+        get() = webpageThemeOverrides[activeTabId] ?: WebpageThemeOverride.AUTO
+
+    val effectiveWebpageIsDark: Boolean
+        get() = when (activeWebpageThemeOverride) {
+            WebpageThemeOverride.FORCE_DARK -> true
+            WebpageThemeOverride.FORCE_LIGHT -> false
+            WebpageThemeOverride.AUTO -> forceDarkWeb || activeWebpageNativeIsDark
+        }
+
+    val isWebpageThemeForced: Boolean
+        get() = when (activeWebpageThemeOverride) {
+            WebpageThemeOverride.FORCE_DARK, WebpageThemeOverride.FORCE_LIGHT -> true
+            WebpageThemeOverride.AUTO -> forceDarkWeb && !activeWebpageNativeIsDark
         }
 }
 
@@ -641,6 +665,9 @@ class BrowserViewModel(
                 state.historyItems
             }
             val nextTrigger = state.navigationTriggerId + 1L
+            val prevHost = extractDomain(state.currentUrl)
+            val nextHost = extractDomain(url)
+            val hostChanged = prevHost.isBlank() || nextHost.isBlank() || !prevHost.equals(nextHost, ignoreCase = true)
             val updateTab: (BrowserTab) -> BrowserTab = { tab ->
                 if (tab.id == state.activeTabId) {
                     tab.copy(title = pageTitle, url = url, isHome = false, navId = nextTrigger)
@@ -661,7 +688,9 @@ class BrowserViewModel(
                 readerModeActive = false,
                 areWebBarsVisible = true,
                 navigationTriggerId = nextTrigger,
-                tabPreviews = state.tabPreviews - state.activeTabId
+                tabPreviews = state.tabPreviews - state.activeTabId,
+                webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - state.activeTabId else state.webpageThemeOverrides,
+                webpageNativeDarkByTab = state.webpageNativeDarkByTab - state.activeTabId
             )
             recomputeTabPolicy(updated, bumpedTabId = state.activeTabId, unfreezeTabId = state.activeTabId)
         }
@@ -732,6 +761,9 @@ class BrowserViewModel(
             } else {
                 state.historyItems
             }
+            val prevTabHost = extractDomain(existingTarget?.url.orEmpty())
+            val nextTabHost = extractDomain(cleanUrl)
+            val hostChanged = prevTabHost.isNotBlank() && nextTabHost.isNotBlank() && !prevTabHost.equals(nextTabHost, ignoreCase = true)
             val updateTab: (BrowserTab) -> BrowserTab = { tab ->
                 if (tab.id == targetTabId) tab.copy(title = resolvedTitle, url = cleanUrl, isHome = false) else tab
             }
@@ -743,7 +775,9 @@ class BrowserViewModel(
                 canGoForward = if (isTargetActiveWeb) canGoForward else state.canGoForward,
                 historyItems = updatedHistory,
                 tabs = if (isTargetIncognito) state.tabs else state.tabs.map(updateTab),
-                incognitoTabs = if (isTargetIncognito) state.incognitoTabs.map(updateTab) else state.incognitoTabs
+                incognitoTabs = if (isTargetIncognito) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
+                webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - targetTabId else state.webpageThemeOverrides,
+                webpageNativeDarkByTab = if (hostChanged) state.webpageNativeDarkByTab - targetTabId else state.webpageNativeDarkByTab
             )
         }
         if (!didUpdateAnyState) return
@@ -779,7 +813,9 @@ class BrowserViewModel(
                 areWebBarsVisible = true,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(resetTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
-                tabPreviews = state.tabPreviews - state.activeTabId
+                tabPreviews = state.tabPreviews - state.activeTabId,
+                webpageThemeOverrides = state.webpageThemeOverrides - state.activeTabId,
+                webpageNativeDarkByTab = state.webpageNativeDarkByTab - state.activeTabId
             )
             recomputeTabPolicy(updated, unfreezeTabId = state.activeTabId)
         }
@@ -824,6 +860,12 @@ class BrowserViewModel(
     fun requestSaveOfflinePage() {
         if (_uiState.value.isViewingWeb) {
             _uiState.update { it.copy(webCommand = System.nanoTime() to "save_offline") }
+        }
+    }
+
+    fun requestOpenMediaGrabber() {
+        if (_uiState.value.isViewingWeb) {
+            _uiState.update { it.copy(webCommand = System.nanoTime() to "media_grab") }
         }
     }
 
@@ -1847,6 +1889,73 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    private fun validateGrabberSiteDomain(rawSite: String): String? {
+        val normalized = com.example.webview.PageMediaSniffer.normalizeSiteDomain(rawSite)
+        if (normalized.isBlank() || normalized.contains(' ')) return null
+        if (!normalized.contains('.') && normalized != "localhost") return null
+        return normalized
+    }
+
+    fun addMediaGrabberWishlistSite(rawSite: String): Result<String> {
+        val domain = validateGrabberSiteDomain(rawSite)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid website domain (e.g. youtube.com)"))
+        _uiState.update { state ->
+            state.copy(
+                mediaGrabberWishlist = listOf(domain) + state.mediaGrabberWishlist.filterNot { it == domain },
+                mediaGrabberBlacklist = state.mediaGrabberBlacklist.filterNot { it == domain }
+            )
+        }
+        persistSettings()
+        return Result.success(domain)
+    }
+
+    fun removeMediaGrabberWishlistSite(domain: String) {
+        val normalized = com.example.webview.PageMediaSniffer.normalizeSiteDomain(domain)
+        _uiState.update { state ->
+            state.copy(
+                mediaGrabberWishlist = state.mediaGrabberWishlist.filterNot {
+                    it == domain || (normalized.isNotBlank() && it == normalized)
+                }
+            )
+        }
+        persistSettings()
+    }
+
+    fun clearMediaGrabberWishlist() {
+        _uiState.update { it.copy(mediaGrabberWishlist = emptyList()) }
+        persistSettings()
+    }
+
+    fun addMediaGrabberBlacklistSite(rawSite: String): Result<String> {
+        val domain = validateGrabberSiteDomain(rawSite)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid website domain (e.g. example.com)"))
+        _uiState.update { state ->
+            state.copy(
+                mediaGrabberBlacklist = listOf(domain) + state.mediaGrabberBlacklist.filterNot { it == domain },
+                mediaGrabberWishlist = state.mediaGrabberWishlist.filterNot { it == domain }
+            )
+        }
+        persistSettings()
+        return Result.success(domain)
+    }
+
+    fun removeMediaGrabberBlacklistSite(domain: String) {
+        val normalized = com.example.webview.PageMediaSniffer.normalizeSiteDomain(domain)
+        _uiState.update { state ->
+            state.copy(
+                mediaGrabberBlacklist = state.mediaGrabberBlacklist.filterNot {
+                    it == domain || (normalized.isNotBlank() && it == normalized)
+                }
+            )
+        }
+        persistSettings()
+    }
+
+    fun clearMediaGrabberBlacklist() {
+        _uiState.update { it.copy(mediaGrabberBlacklist = emptyList()) }
+        persistSettings()
+    }
+
     fun setShowDownloadPreview(enabled: Boolean) {
         _uiState.update { state ->
             state.copy(
@@ -2484,7 +2593,15 @@ class BrowserViewModel(
                     )
                 }
             }
-            recomputeTabPolicy(updated, bumpedTabId = updated.activeTabId)
+            val cleanedOverrides = updated.webpageThemeOverrides - tabId
+            val cleanedNativeDark = updated.webpageNativeDarkByTab - tabId
+            recomputeTabPolicy(
+                updated.copy(
+                    webpageThemeOverrides = cleanedOverrides,
+                    webpageNativeDarkByTab = cleanedNativeDark
+                ),
+                bumpedTabId = updated.activeTabId
+            )
         }
         appContextRef?.let { ctx ->
             viewModelScope.launch(Dispatchers.IO) {
@@ -2774,8 +2891,56 @@ class BrowserViewModel(
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
-        _uiState.update { it.copy(forceDarkWeb = enabled) }
+        _uiState.update {
+            it.copy(
+                forceDarkWeb = enabled,
+                webpageThemeOverrides = emptyMap()
+            )
+        }
         persistSettings()
+    }
+
+    fun updateWebpageNativeTheme(tabId: String, isNativeDark: Boolean) {
+        if (tabId.isBlank()) return
+        _uiState.update { state ->
+            if (state.webpageNativeDarkByTab[tabId] == isNativeDark) {
+                state
+            } else {
+                state.copy(webpageNativeDarkByTab = state.webpageNativeDarkByTab + (tabId to isNativeDark))
+            }
+        }
+    }
+
+    fun toggleActiveWebpageTheme(): Boolean {
+        var resultingIsDark = false
+        _uiState.update { state ->
+            if (!state.isViewingWeb) {
+                val nextForceDark = !state.forceDarkWeb
+                resultingIsDark = nextForceDark
+                return@update state.copy(
+                    forceDarkWeb = nextForceDark,
+                    webpageThemeOverrides = emptyMap()
+                )
+            }
+            val targetDark = !state.effectiveWebpageIsDark
+            resultingIsDark = targetDark
+            val autoIsDark = state.forceDarkWeb || state.activeWebpageNativeIsDark
+            val nextOverride = when {
+                targetDark == autoIsDark -> WebpageThemeOverride.AUTO
+                targetDark -> WebpageThemeOverride.FORCE_DARK
+                else -> WebpageThemeOverride.FORCE_LIGHT
+            }
+            val nextOverrides = if (nextOverride == WebpageThemeOverride.AUTO) {
+                state.webpageThemeOverrides - state.activeTabId
+            } else {
+                state.webpageThemeOverrides + (state.activeTabId to nextOverride)
+            }
+            state.copy(webpageThemeOverrides = nextOverrides)
+        }
+        if (!_uiState.value.isViewingWeb) {
+            persistSettings()
+        }
+        return resultingIsDark
     }
 
     fun setSiteThemeColorBarEnabled(enabled: Boolean) {
@@ -3441,6 +3606,8 @@ class BrowserViewModel(
                 detectHlsStreamsEnabled = true,
                 detectAudioMediaEnabled = true,
                 backgroundMediaPlaybackEnabled = true,
+                mediaGrabberWishlist = emptyList(),
+                mediaGrabberBlacklist = emptyList(),
                 smartTabControlEnabled = true,
                 runningTabLimitEnabled = false,
                 runningTabLimitCount = 3,
@@ -4534,7 +4701,9 @@ class BrowserViewModel(
                     TabWebViewPool.MAX_TAB_FREEZE_MINUTES
                 ),
                 smartCacheEnabled = payload.smartCacheEnabled,
-                clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit
+                clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit,
+                mediaGrabberWishlist = payload.mediaGrabberWishlist,
+                mediaGrabberBlacklist = payload.mediaGrabberBlacklist
             ).let { imported ->
                 recomputeTabPolicy(imported, bumpedTabId = imported.activeTabId)
             }

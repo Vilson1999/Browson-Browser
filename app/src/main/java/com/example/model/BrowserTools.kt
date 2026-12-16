@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,7 +59,8 @@ object BrowserToolCatalog {
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
         BrowserTool("cookie", Icons.Filled.Cookie, "Block 3rd-party cookies"),
         BrowserTool("view_source", Icons.Filled.Code, "View source"),
-        BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark web"),
+        BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark/light"),
+        BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Media Grabber"),
         BrowserTool("new_tab", Icons.Filled.AddBox, "New tab"),
         BrowserTool("home", Icons.Filled.Home, "Home page"),
         BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back"),
@@ -71,14 +73,15 @@ object BrowserToolCatalog {
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
         "history", "downloads", "bookmarks", "desktop", "save_offline",
         "find", "translate", "reader", "print", "clear_data",
-        "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light"
+        "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light",
+        "media_grab"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
         "ad_block", "dns", "desktop",
         "find", "translate", "reader",
-        "zoom", "save_offline"
+        "zoom", "save_offline", "media_grab"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
@@ -109,6 +112,7 @@ object BrowserToolCatalog {
         "zoom", "reader" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM
         "dark_mode", "night_light" -> com.example.ui.SettingsMenuPage.APPEARANCE
         "desktop", "full_screen" -> com.example.ui.SettingsMenuPage.BROWSER_CONTROLS
+        "media_grab" -> com.example.ui.SettingsMenuPage.MEDIA_VIDEOS
         "home" -> com.example.ui.SettingsMenuPage.HOME_SCREEN
         else -> null
     }

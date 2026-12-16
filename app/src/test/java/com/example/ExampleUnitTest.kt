@@ -174,4 +174,123 @@ class ExampleUnitTest {
     viewModel.setFullscreen(false)
     assertFalse(viewModel.uiState.value.isFullscreen)
   }
+
+  @Test
+  fun testForceDarkLightWebpageScanAndToggle() {
+    assertEquals("Force dark/light", com.example.model.BrowserToolCatalog.getTool("night_light").label)
+
+    val scanJs = com.example.webview.SystemWebViewEngine.buildScanWebpageThemeJs()
+    assertTrue(scanJs.contains("browson-force-dark-style"))
+    assertTrue(scanJs.contains("DARK"))
+    assertTrue(scanJs.contains("LIGHT"))
+
+    assertTrue(com.example.webview.SystemWebViewEngine.parseScannedWebpageIsDark("\"DARK\""))
+    assertFalse(com.example.webview.SystemWebViewEngine.parseScannedWebpageIsDark("\"LIGHT\""))
+
+    val forceLightJs = com.example.webview.SystemWebViewEngine.buildWebpageThemeCssJs(
+      com.example.webview.WebpageCssThemeMode.FORCE_LIGHT
+    )
+    assertTrue(forceLightJs.contains("color-scheme: light !important"))
+    assertTrue(forceLightJs.contains("invert(0.94)"))
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    val tabId = viewModel.uiState.value.activeTabId
+
+    // 1. Light webpage: auto-scan light -> shows Force dark -> tap forces dark -> tap restores light
+    viewModel.navigateToUrl("https://en.wikipedia.org")
+    viewModel.updateWebpageNativeTheme(tabId, false)
+    assertFalse(viewModel.uiState.value.effectiveWebpageIsDark)
+    assertFalse(viewModel.uiState.value.isWebpageThemeForced)
+
+    val turnedDark = viewModel.toggleActiveWebpageTheme()
+    assertTrue(turnedDark)
+    assertTrue(viewModel.uiState.value.effectiveWebpageIsDark)
+    assertTrue(viewModel.uiState.value.isWebpageThemeForced)
+    assertEquals(com.example.model.WebpageThemeOverride.FORCE_DARK, viewModel.uiState.value.activeWebpageThemeOverride)
+
+    val restoredLight = viewModel.toggleActiveWebpageTheme()
+    assertFalse(restoredLight)
+    assertFalse(viewModel.uiState.value.effectiveWebpageIsDark)
+    assertFalse(viewModel.uiState.value.isWebpageThemeForced)
+    assertEquals(com.example.model.WebpageThemeOverride.AUTO, viewModel.uiState.value.activeWebpageThemeOverride)
+
+    // 2. Natively dark webpage: auto-scan dark -> shows Force light -> tap forces light -> tap restores dark
+    viewModel.navigateToUrl("https://github.com")
+    viewModel.updateWebpageNativeTheme(tabId, true)
+    assertTrue(viewModel.uiState.value.effectiveWebpageIsDark)
+    assertFalse(viewModel.uiState.value.isWebpageThemeForced)
+
+    val turnedLight = viewModel.toggleActiveWebpageTheme()
+    assertFalse(turnedLight)
+    assertFalse(viewModel.uiState.value.effectiveWebpageIsDark)
+    assertTrue(viewModel.uiState.value.isWebpageThemeForced)
+    assertEquals(com.example.model.WebpageThemeOverride.FORCE_LIGHT, viewModel.uiState.value.activeWebpageThemeOverride)
+
+    // Navigating to a different host resets per-page override
+    viewModel.navigateToUrl("https://www.google.com")
+    assertEquals(com.example.model.WebpageThemeOverride.AUTO, viewModel.uiState.value.activeWebpageThemeOverride)
+  }
+
+  @Test
+  fun testMediaGrabberWishlistAndBlacklist() {
+    assertEquals("youtube.com", com.example.webview.PageMediaSniffer.normalizeSiteDomain("https://www.youtube.com/watch?v=123"))
+    assertEquals("m.vimeo.com", com.example.webview.PageMediaSniffer.normalizeSiteDomain("m.vimeo.com:8443/channels"))
+    assertEquals("", com.example.webview.PageMediaSniffer.normalizeSiteDomain("   "))
+
+    val whitelist = listOf("youtube.com", "vimeo.com")
+    assertTrue(com.example.webview.PageMediaSniffer.matchesSiteDomain("https://m.youtube.com/watch?v=1", whitelist))
+    assertTrue(com.example.webview.PageMediaSniffer.matchesSiteDomain("https://vimeo.com/123", whitelist))
+    assertFalse(com.example.webview.PageMediaSniffer.matchesSiteDomain("https://notyoutube.com/watch", whitelist))
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertTrue(viewModel.addMediaGrabberWishlistSite("not a host").isFailure)
+    val wishResult = viewModel.addMediaGrabberWishlistSite("https://www.YouTube.com/watch?v=abc")
+    assertTrue(wishResult.isSuccess)
+    assertEquals(listOf("youtube.com"), viewModel.uiState.value.mediaGrabberWishlist)
+
+    // Blacklisting a wishlisted site automatically moves it out of Wish list
+    val blackResult = viewModel.addMediaGrabberBlacklistSite("youtube.com")
+    assertTrue(blackResult.isSuccess)
+    assertTrue(viewModel.uiState.value.mediaGrabberWishlist.isEmpty())
+    assertEquals(listOf("youtube.com"), viewModel.uiState.value.mediaGrabberBlacklist)
+
+    // Wishlisting a blacklisted site automatically removes it from Black list
+    val reWishResult = viewModel.addMediaGrabberWishlistSite("youtube.com")
+    assertTrue(reWishResult.isSuccess)
+    assertTrue(viewModel.uiState.value.mediaGrabberBlacklist.isEmpty())
+    assertEquals(listOf("youtube.com"), viewModel.uiState.value.mediaGrabberWishlist)
+
+    viewModel.removeMediaGrabberWishlistSite("youtube.com")
+    assertTrue(viewModel.uiState.value.mediaGrabberWishlist.isEmpty())
+
+    viewModel.addMediaGrabberBlacklistSite("example.com")
+    viewModel.clearMediaGrabberBlacklist()
+    assertTrue(viewModel.uiState.value.mediaGrabberBlacklist.isEmpty())
+  }
+
+  @Test
+  fun testMediaGrabberInToolMenuAndSettings() {
+    val tool = com.example.model.BrowserToolCatalog.getTool("media_grab")
+    assertEquals("Media Grabber", tool.label)
+    assertTrue("media_grab" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+    assertTrue("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertEquals(
+      com.example.ui.SettingsMenuPage.MEDIA_VIDEOS,
+      com.example.model.BrowserToolCatalog.settingsPageForTool("media_grab")
+    )
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertTrue("media_grab" in viewModel.uiState.value.activeToolMenuIds)
+    viewModel.removeToolFromMenu("media_grab")
+    assertFalse("media_grab" in viewModel.uiState.value.activeToolMenuIds)
+    assertTrue("media_grab" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.addToolToMenu("media_grab")
+    assertTrue("media_grab" in viewModel.uiState.value.activeToolMenuIds)
+    assertFalse("media_grab" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.navigateToUrl("https://example.com/video")
+    viewModel.requestOpenMediaGrabber()
+    assertEquals("media_grab", viewModel.uiState.value.webCommand?.second)
+  }
 }

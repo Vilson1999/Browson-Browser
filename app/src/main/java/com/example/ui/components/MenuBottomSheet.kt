@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.DarkMode
@@ -96,6 +97,9 @@ fun MenuBottomSheet(
     isFullscreen: Boolean = false,
     blockThirdPartyCookies: Boolean = false,
     forceDarkWeb: Boolean = false,
+    isViewingWeb: Boolean = false,
+    webpageIsDark: Boolean = false,
+    isForceWebThemeActive: Boolean = forceDarkWeb,
     blockedAdsCount: Int = 0,
     blockedTrackersCount: Int = 0,
     blockedPrivacyCount: Int = 0,
@@ -311,15 +315,28 @@ fun MenuBottomSheet(
                                 "reader" -> readerModeActive
                                 "full_screen" -> isFullscreen
                                 "cookie" -> blockThirdPartyCookies
-                                "night_light" -> forceDarkWeb
+                                "night_light" -> if (isViewingWeb) isForceWebThemeActive else forceDarkWeb
                                 "dark_mode" -> appTheme.isDark
                                 else -> false
                             }
                             val hasRelatedSettings = BrowserToolCatalog.settingsPageForTool(id) != null
-                            val resolvedIcon = if (id == "desktop" && desktopMode) Icons.Filled.PhoneAndroid else tool.icon
-                            val resolvedLabel = if (id == "desktop") {
-                                if (desktopMode) "Mobile Mode" else "PC Mode"
-                            } else tool.label
+                            val resolvedIcon = when (id) {
+                                "desktop" -> if (desktopMode) Icons.Filled.PhoneAndroid else tool.icon
+                                "night_light" -> when {
+                                    isViewingWeb && webpageIsDark -> Icons.Filled.LightMode
+                                    !isViewingWeb && forceDarkWeb -> Icons.Filled.LightMode
+                                    else -> Icons.Filled.Bedtime
+                                }
+                                else -> tool.icon
+                            }
+                            val resolvedLabel = when (id) {
+                                "desktop" -> if (desktopMode) "Mobile Mode" else "PC Mode"
+                                "night_light" -> when {
+                                    isViewingWeb -> if (webpageIsDark) "Force light" else "Force dark"
+                                    else -> tool.label
+                                }
+                                else -> tool.label
+                            }
                             ToolMenuPill(
                                 icon = resolvedIcon,
                                 label = resolvedLabel,

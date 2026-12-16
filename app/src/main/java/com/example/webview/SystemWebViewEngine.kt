@@ -107,6 +107,12 @@ data class WebViewRuntimeConfig(
         get() = isIncognito || privateBrowsingEnabled
 }
 
+enum class WebpageCssThemeMode {
+    NONE,
+    FORCE_DARK,
+    FORCE_LIGHT
+}
+
 data class ReaderArticle(
     val title: String,
     val byline: String,
@@ -194,7 +200,8 @@ class TabWebViewSession(
     @Volatile var lastSavedStateSignature: String = "",
     @Volatile var lastAppliedPowerState: Int = -1,
     @Volatile var lastSmartCacheCaptureKey: String? = null,
-    @Volatile var lastSmartCacheCaptureMs: Long = 0L
+    @Volatile var lastSmartCacheCaptureMs: Long = 0L,
+    @Volatile var lastAutoMediaScanUrl: String? = null
 ) {
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
@@ -3030,8 +3037,87 @@ object SystemWebViewEngine {
             WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)
     }.getOrDefault(false)
 
-    fun buildForceDarkFallbackJs(enabled: Boolean): String {
-        if (!enabled) {
+    fun parseScannedWebpageIsDark(rawJsResult: String?): Boolean {
+        val decoded = decodeJsStringResult(rawJsResult)
+            .trim()
+            .removeSurrounding("\"")
+            .trim()
+        return decoded.equals("DARK", ignoreCase = true)
+    }
+
+    fun buildScanWebpageThemeJs(): String = """
+        (function() {
+            var st = null;
+            var prevDisabled = false;
+            try {
+                st = document.getElementById('browson-force-dark-style');
+                if (st) {
+                    prevDisabled = st.disabled;
+                    st.disabled = true;
+                }
+                function parseRgba(bg) {
+                    if (!bg) return null;
+                    var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+                    if (!m) return null;
+                    var a = m[4] !== undefined ? Number(m[4]) : 1;
+                    if (isNaN(a) || a <= 0.15) return null;
+                    var r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+                    var lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+                    return { a: a, lum: lum };
+                }
+                function checkElBg(el) {
+                    if (!el || !window.getComputedStyle) return null;
+                    return parseRgba(window.getComputedStyle(el).backgroundColor || '');
+                }
+                var candidates = [];
+                if (document.body) candidates.push(document.body);
+                if (document.documentElement) candidates.push(document.documentElement);
+                var shell = document.querySelector('ytd-app, #app, #root, #__next, main, [role="main"], .app');
+                if (shell) candidates.push(shell);
+                for (var i = 0; i < candidates.length; i++) {
+                    var info = checkElBg(candidates[i]);
+                    if (info) return info.lum < 0.45 ? 'DARK' : 'LIGHT';
+                }
+                if (document.elementsFromPoint && window.innerWidth > 0 && window.innerHeight > 0) {
+                    var els = document.elementsFromPoint(
+                        Math.floor(window.innerWidth * 0.5),
+                        Math.floor(window.innerHeight * 0.5)
+                    );
+                    for (var j = 0; j < els.length; j++) {
+                        var el = els[j];
+                        var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                        if (rect && rect.width >= window.innerWidth * 0.5 && rect.height >= window.innerHeight * 0.25) {
+                            var cInfo = checkElBg(el);
+                            if (cInfo) return cInfo.lum < 0.45 ? 'DARK' : 'LIGHT';
+                        }
+                    }
+                }
+                var scheme = document.documentElement ? (window.getComputedStyle(document.documentElement).colorScheme || '').toLowerCase() : '';
+                var textSampleEl = document.body || document.documentElement;
+                var textInfo = textSampleEl ? parseRgba(window.getComputedStyle(textSampleEl).color || '') : null;
+                if (textInfo && textInfo.lum > 0.68) return 'DARK';
+                if (scheme.indexOf('dark') !== -1 && scheme.indexOf('light') === -1) return 'DARK';
+                return 'LIGHT';
+            } catch (e) {
+                return 'LIGHT';
+            } finally {
+                try {
+                    if (st) st.disabled = prevDisabled;
+                } catch (ignored) {}
+            }
+        })();
+    """.trimIndent()
+
+    fun buildForceDarkFallbackJs(enabled: Boolean): String = buildWebpageThemeCssJs(
+        mode = if (enabled) WebpageCssThemeMode.FORCE_DARK else WebpageCssThemeMode.NONE,
+        skipDarkIfAlreadyDark = true
+    )
+
+    fun buildWebpageThemeCssJs(
+        mode: WebpageCssThemeMode,
+        skipDarkIfAlreadyDark: Boolean = false
+    ): String {
+        if (mode == WebpageCssThemeMode.NONE) {
             return """
                 (function() {
                     try {
@@ -3042,6 +3128,7 @@ object SystemWebViewEngine {
                 })();
             """.trimIndent()
         }
+        val isForceDark = mode == WebpageCssThemeMode.FORCE_DARK
         return """
             (function() {
                 try {
@@ -3053,24 +3140,31 @@ object SystemWebViewEngine {
                         if (document.documentElement) document.documentElement.style.filter = '';
                         return;
                     }
-                    var targetBgEl = document.body || document.documentElement;
-                    var bodyBg = targetBgEl ? (window.getComputedStyle(targetBgEl).backgroundColor || '') : '';
-                    if (!bodyBg || bodyBg === 'transparent' || /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(bodyBg)) {
-                        bodyBg = document.documentElement ? (window.getComputedStyle(document.documentElement).backgroundColor || '') : '';
+                    function isTransparent(bg) {
+                        return !bg || bg === 'transparent' || /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(bg);
                     }
-                    var m = bodyBg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/);
-                    var alreadyDark = false;
-                    if (m) {
-                        var alpha = m[4] !== undefined ? Number(m[4]) : 1;
-                        var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
-                        alreadyDark = alpha > 0.15 && lum < 0.35;
-                    }
-                    var scheme = document.documentElement && window.getComputedStyle(document.documentElement).colorScheme;
-                    if (alreadyDark || (scheme && scheme.indexOf('dark') !== -1 && alreadyDark)) {
-                        var s0 = document.getElementById('browson-force-dark-style');
-                        if (s0) s0.remove();
-                        if (document.documentElement) document.documentElement.style.filter = '';
-                        return;
+                    var htmlEl = document.documentElement;
+                    var htmlBg = htmlEl ? (window.getComputedStyle(htmlEl).backgroundColor || '') : '';
+                    if (${if (isForceDark && skipDarkIfAlreadyDark) "true" else "false"}) {
+                        var prevSt = document.getElementById('browson-force-dark-style');
+                        var prevDis = prevSt ? prevSt.disabled : false;
+                        if (prevSt) prevSt.disabled = true;
+                        var targetBgEl = document.body || htmlEl;
+                        var bodyBg = targetBgEl ? (window.getComputedStyle(targetBgEl).backgroundColor || '') : '';
+                        if (isTransparent(bodyBg)) bodyBg = htmlBg;
+                        if (prevSt) prevSt.disabled = prevDis;
+                        var m = bodyBg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/);
+                        var alreadyDark = false;
+                        if (m) {
+                            var alpha = m[4] !== undefined ? Number(m[4]) : 1;
+                            var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+                            alreadyDark = alpha > 0.15 && lum < 0.42;
+                        }
+                        if (alreadyDark) {
+                            if (prevSt) prevSt.remove();
+                            if (htmlEl) htmlEl.style.filter = '';
+                            return;
+                        }
                     }
                     var st = document.getElementById('browson-force-dark-style');
                     if (!st) {
@@ -3078,8 +3172,22 @@ object SystemWebViewEngine {
                         st.id = 'browson-force-dark-style';
                         (document.head || document.documentElement).appendChild(st);
                     }
-                    st.textContent = 'html { filter: invert(0.92) hue-rotate(180deg) !important; background: #121212 !important; } ' +
-                        'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }';
+                    st.disabled = false;
+                    var bodyBgNow = document.body ? (window.getComputedStyle(document.body).backgroundColor || '') : '';
+                    var htmlBgNeedsFallback = isTransparent(htmlBg) && isTransparent(bodyBgNow);
+                    if (${if (isForceDark) "true" else "false"}) {
+                        var bgRule = htmlBgNeedsFallback ? 'background-color: #ffffff !important; ' : '';
+                        st.textContent =
+                            'html { color-scheme: dark !important; filter: invert(0.92) hue-rotate(180deg) !important; ' + bgRule + '} ' +
+                            'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
+                            'picture img, [style*="background-image"] img { filter: none !important; }';
+                    } else {
+                        var lightBgRule = htmlBgNeedsFallback ? 'background-color: #000000 !important; ' : '';
+                        st.textContent =
+                            'html { color-scheme: light !important; filter: invert(0.94) hue-rotate(180deg) !important; ' + lightBgRule + '} ' +
+                            'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
+                            'picture img, [style*="background-image"] img { filter: none !important; }';
+                    }
                 } catch (e) {}
             })();
         """.trimIndent()

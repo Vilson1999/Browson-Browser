@@ -415,11 +415,11 @@ internal fun BrowserHeaderBar(
                         }
                         if (onOpenPageMedia != null) {
                             BouncyDropdownMenuItem(
-                                text = { Text("Page Media & Videos", fontSize = 14.sp) },
+                                text = { Text("Media Grabber", fontSize = 14.sp) },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Filled.VideoLibrary,
-                                        contentDescription = "Page Media & Videos",
+                                        contentDescription = "Media Grabber",
                                         tint = Color(0xFF7C3AED),
                                         modifier = Modifier.size(18.dp)
                                     )

@@ -184,6 +184,7 @@ internal fun SquareRoundedSpeedDialItem(
                             dragState = dragState,
                             onTap = tapBounce.wrap(onClick),
                             onStationaryLongPress = { showContextMenu = true },
+                            onDismissMenu = { showContextMenu = false },
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )

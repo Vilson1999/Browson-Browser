@@ -907,6 +907,7 @@ private fun RecentWebsiteIconItem(
                                     showContextMenu = true
                                 }
                             },
+                            onDismissMenu = { showContextMenu = false },
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )

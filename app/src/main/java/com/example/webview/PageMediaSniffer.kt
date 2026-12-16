@@ -36,6 +36,37 @@ object PageMediaSniffer {
 
     private val ALL_MEDIA_EXTENSIONS = VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + STREAM_EXTENSIONS
 
+    fun normalizeSiteDomain(rawSite: String?): String {
+        val raw = rawSite?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        val candidate = if (raw.contains("://")) {
+            raw.substringAfter("://")
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfter('@')
+                .substringBefore(':')
+        } else {
+            raw.substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfter('@')
+                .substringBefore(':')
+        }
+        val clean = candidate.trim().lowercase(Locale.ROOT).trimEnd('.')
+        return if (clean.startsWith("www.")) clean.substring(4) else clean
+    }
+
+    fun matchesSiteDomain(urlOrHost: String?, domains: List<String>): Boolean {
+        if (domains.isEmpty()) return false
+        val host = normalizeSiteDomain(urlOrHost)
+        if (host.isEmpty()) return false
+        return domains.any { entry ->
+            val target = normalizeSiteDomain(entry)
+            target.isNotEmpty() && (host == target || host.endsWith(".$target"))
+        }
+    }
+
     private fun hasPotentialMediaExtension(url: String): Boolean {
         val schemeIdx = url.indexOf("://")
         val pathStart = if (schemeIdx >= 0) url.indexOf('/', schemeIdx + 3) else 0

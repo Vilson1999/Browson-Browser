@@ -17,14 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,9 +54,18 @@ fun PageMediaSheet(
     onDownloadItem: (SniffedMediaItem) -> Unit,
     onCopyUrl: (SniffedMediaItem) -> Unit,
     onOpenInNewTab: (SniffedMediaItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isWishlisted: Boolean = false,
+    isBlacklisted: Boolean = false,
+    onToggleWishlist: (() -> Unit)? = null,
+    onToggleBlacklist: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
+    val subtitleText = when {
+        isBlacklisted -> "${host.ifBlank { "Current page" }} • Black listed (disabled)"
+        isWishlisted -> "${host.ifBlank { "Current page" }} • Wish listed • ${items.size} detected"
+        else -> "${host.ifBlank { "Current page" }} • ${items.size} detected"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = appTheme.surface,
@@ -64,30 +77,32 @@ fun PageMediaSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Page Media & Videos",
+                        text = "Media Grabber",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = appTheme.onSurface
                     )
                     Text(
-                        text = host.ifBlank { "Current page" } + " • ${items.size} detected",
+                        text = subtitleText,
                         fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant,
+                        color = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                BouncyIconButton(
-                    onClick = onRescan,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("page_media_rescan_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Rescan page media",
-                        tint = appTheme.primary
-                    )
+                if (!isBlacklisted) {
+                    BouncyIconButton(
+                        onClick = onRescan,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("page_media_rescan_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Rescan page media",
+                            tint = appTheme.primary
+                        )
+                    }
                 }
             }
         },
@@ -98,7 +113,72 @@ fun PageMediaSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (items.isEmpty()) {
+                if (host.isNotBlank() && (onToggleWishlist != null || onToggleBlacklist != null)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (onToggleWishlist != null) {
+                            FilterChip(
+                                selected = isWishlisted,
+                                onClick = onToggleWishlist,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isWishlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(if (isWishlisted) "In Wish list" else "Add to Wish list", fontSize = 11.sp) },
+                                modifier = Modifier.testTag("page_media_wishlist_chip")
+                            )
+                        }
+                        if (onToggleBlacklist != null) {
+                            FilterChip(
+                                selected = isBlacklisted,
+                                onClick = onToggleBlacklist,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Block,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(if (isBlacklisted) "Black listed" else "Add to Black list", fontSize = 11.sp) },
+                                modifier = Modifier.testTag("page_media_blacklist_chip")
+                            )
+                        }
+                    }
+                }
+                if (isBlacklisted) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFDC2626).copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Media Grabber does not run on $host because it is in your Black list.",
+                                fontSize = 13.sp,
+                                color = appTheme.onSurface,
+                                modifier = Modifier.testTag("page_media_blacklisted_text")
+                            )
+                            if (onToggleBlacklist != null) {
+                                BouncyOutlinedButton(
+                                    onClick = onToggleBlacklist,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Remove from Black list", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                } else if (items.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = appTheme.surfaceVariant.copy(alpha = 0.45f),

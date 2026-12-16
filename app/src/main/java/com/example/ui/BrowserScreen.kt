@@ -193,6 +193,7 @@ import com.example.dns.CustomDnsServer
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.ExternalAppLinkMode
 import com.example.model.SavedLoginEntry
+import com.example.model.WebpageThemeOverride
 import com.example.network.DnsProvider
 import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
@@ -232,6 +233,7 @@ import com.example.webview.WebLoginScripts
 import com.example.webview.WebLongPressTarget
 import com.example.webview.WebViewRuntimeConfig
 import com.example.webview.WebViewTabStateStore
+import com.example.webview.WebpageCssThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -297,6 +299,8 @@ fun BrowserScreen(
     httpsOnlyMode: Boolean = false,
     isIncognitoMode: Boolean = false,
     forceDarkWeb: Boolean = false,
+    webpageThemeOverride: WebpageThemeOverride = WebpageThemeOverride.AUTO,
+    onWebpageNativeThemeDetected: (tabId: String, isNativeDark: Boolean) -> Unit = { _, _ -> },
     readerModeActive: Boolean = false,
     textZoomPercent: Int = 100,
     webZoomPercent: Int = 100,
@@ -304,6 +308,12 @@ fun BrowserScreen(
     pageMediaSniffingEnabled: Boolean = true,
     detectHlsStreamsEnabled: Boolean = true,
     detectAudioMediaEnabled: Boolean = true,
+    mediaGrabberWishlist: List<String> = emptyList(),
+    mediaGrabberBlacklist: List<String> = emptyList(),
+    onAddMediaGrabberWishlistSite: (String) -> Unit = {},
+    onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
+    onAddMediaGrabberBlacklistSite: (String) -> Unit = {},
+    onRemoveMediaGrabberBlacklistSite: (String) -> Unit = {},
     onWebZoomChange: (Int) -> Unit = {},
     zoomControlsRequested: Boolean = false,
     onZoomControlsHandled: () -> Unit = {},
@@ -409,6 +419,8 @@ fun BrowserScreen(
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestSafeBrowsingEnabled by rememberUpdatedState(safeBrowsingEnabled)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
+    val latestThemeOverride by rememberUpdatedState(webpageThemeOverride)
+    val latestOnWebpageNativeThemeDetected by rememberUpdatedState(onWebpageNativeThemeDetected)
     val latestReaderMode by rememberUpdatedState(readerModeActive)
     val latestReaderSettings by rememberUpdatedState(readerSettings)
     val latestDesktopMode by rememberUpdatedState(effectiveDesktopMode)
@@ -425,6 +437,8 @@ fun BrowserScreen(
     val latestPageMediaSniffingEnabled by rememberUpdatedState(pageMediaSniffingEnabled)
     val latestDetectHlsStreamsEnabled by rememberUpdatedState(detectHlsStreamsEnabled)
     val latestDetectAudioMediaEnabled by rememberUpdatedState(detectAudioMediaEnabled)
+    val latestMediaGrabberWishlist by rememberUpdatedState(mediaGrabberWishlist)
+    val latestMediaGrabberBlacklist by rememberUpdatedState(mediaGrabberBlacklist)
 
     val ownedPool = remember { if (tabWebViewPool == null) TabWebViewPool() else null }
     val pool = tabWebViewPool ?: ownedPool!!
@@ -596,13 +610,36 @@ fun BrowserScreen(
         runCatching { wv?.evaluateJavascript(ElementZapper.buildStopZapperJs(), null) }
     }
 
-    fun refreshDomMediaScan() {
-        if (!latestPageMediaSniffingEnabled) return
-        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
-        val tabKeySnapshot = effectiveTabKey
-        val pageTitleSnapshot = pageTitle
+    fun isMediaGrabberBlacklisted(targetUrl: String?): Boolean =
+        PageMediaSniffer.matchesSiteDomain(targetUrl, latestMediaGrabberBlacklist)
+
+    fun isMediaGrabberWishlisted(targetUrl: String?): Boolean =
+        !isMediaGrabberBlacklisted(targetUrl) &&
+            PageMediaSniffer.matchesSiteDomain(targetUrl, latestMediaGrabberWishlist)
+
+    fun runDomMediaScanForSession(
+        wv: WebView?,
+        tabKeySnapshot: String,
+        pageTitleSnapshot: String,
+        targetUrlSnapshot: String?,
+        notifyIfWishlistFound: Boolean = false
+    ) {
+        val activeSessionForScan = pool.get(tabKeySnapshot)
+        if (wv == null || isWebViewDestroyed || activeSessionForScan?.isDestroyed == true) return
+        if (!latestPageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot)) {
+            sniffedMediaByTab.remove(tabKeySnapshot)
+            if (tabKeySnapshot == latestActiveTabId.ifBlank { "default-single-tab" }) {
+                pageMediaSheetItems = emptyList()
+            }
+            return
+        }
         runCatching {
             wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
+                if (activeSessionForScan?.isDestroyed == true || isWebViewDestroyed) return@evaluateJavascript
+                if (isMediaGrabberBlacklisted(targetUrlSnapshot)) {
+                    sniffedMediaByTab.remove(tabKeySnapshot)
+                    return@evaluateJavascript
+                }
                 val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
                     .filter { item ->
                         when (item.kind) {
@@ -615,12 +652,36 @@ fun BrowserScreen(
                     val merged = sniffedMediaByTab.compute(tabKeySnapshot) { _, existing ->
                         PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
                     }.orEmpty()
-                    if (tabKeySnapshot == effectiveTabKey && showPageMediaSheet) {
+                    val currentTabKey = latestActiveTabId.ifBlank { "default-single-tab" }
+                    if (tabKeySnapshot == currentTabKey && showPageMediaSheet) {
                         pageMediaSheetItems = merged
+                    }
+                    if (notifyIfWishlistFound && isMediaGrabberWishlisted(targetUrlSnapshot)) {
+                        val normalizedPageKey = targetUrlSnapshot?.substringBefore('#')?.trim().orEmpty()
+                        if (normalizedPageKey.isNotBlank() &&
+                            activeSessionForScan != null &&
+                            activeSessionForScan.lastAutoMediaScanUrl != normalizedPageKey
+                        ) {
+                            activeSessionForScan.lastAutoMediaScanUrl = normalizedPageKey
+                            if (tabKeySnapshot == currentTabKey) {
+                                AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    fun refreshDomMediaScan() {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
+        runDomMediaScanForSession(
+            wv = wv,
+            tabKeySnapshot = effectiveTabKey,
+            pageTitleSnapshot = pageTitle,
+            targetUrlSnapshot = currentDisplayUrl,
+            notifyIfWishlistFound = false
+        )
     }
 
     fun triggerDownloadForMediaUrl(mediaUrl: String, suggestedMime: String?) {
@@ -740,10 +801,16 @@ fun BrowserScreen(
         }
     }
 
-    val webViewBgArgb = if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
-        appTheme.background.toArgb()
-    } else {
-        android.graphics.Color.WHITE
+    val webViewBgArgb = when (webpageThemeOverride) {
+        WebpageThemeOverride.FORCE_DARK -> android.graphics.Color.parseColor("#141414")
+        WebpageThemeOverride.FORCE_LIGHT -> android.graphics.Color.WHITE
+        WebpageThemeOverride.AUTO -> {
+            if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {
+                appTheme.background.toArgb()
+            } else {
+                android.graphics.Color.WHITE
+            }
+        }
     }
 
     val isLocalOfflineArchive = currentDisplayUrl.startsWith("file://", ignoreCase = true) &&
@@ -751,7 +818,7 @@ fun BrowserScreen(
 
     val runtimeConfig = WebViewRuntimeConfig(
         isDesktopSite = effectiveDesktopMode,
-        isDarkWeb = forceDarkWeb,
+        isDarkWeb = false,
         textZoomPercent = textZoomPercent,
         javaScriptEnabled = effectiveJavaScriptEnabled,
         acceptCookies = true,
@@ -885,6 +952,22 @@ fun BrowserScreen(
         wv.keepScreenOn = isScreenActive && (
             effectiveFullscreen || SystemWebViewEngine.isPureBenchmarkHost(currentDisplayUrl)
             )
+    }
+
+    LaunchedEffect(mediaGrabberWishlist, mediaGrabberBlacklist, pageMediaSniffingEnabled, currentDisplayUrl, activeTabId) {
+        if (!pageMediaSniffingEnabled || isMediaGrabberBlacklisted(currentDisplayUrl)) {
+            sniffedMediaByTab.remove(effectiveTabKey)
+            pageMediaSheetItems = emptyList()
+            activeSession?.lastAutoMediaScanUrl = null
+        } else if (isMediaGrabberWishlisted(currentDisplayUrl) && hasPageCommitted) {
+            runDomMediaScanForSession(
+                wv = webViewInstance,
+                tabKeySnapshot = effectiveTabKey,
+                pageTitleSnapshot = pageTitle,
+                targetUrlSnapshot = currentDisplayUrl,
+                notifyIfWishlistFound = true
+            )
+        }
     }
 
     // Live WebView sessions stay warm in TabWebViewPool; state is saved asynchronously on
@@ -1101,6 +1184,17 @@ fun BrowserScreen(
                 } else {
                     AppNotificationBus.show("Open an online page to save offline", isError = true)
                 }
+                "media_grab" -> {
+                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                    if (blacklisted) {
+                        sniffedMediaByTab.remove(effectiveTabKey)
+                        pageMediaSheetItems = emptyList()
+                    } else {
+                        pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
+                        refreshDomMediaScan()
+                    }
+                    showPageMediaSheet = true
+                }
                 "scroll_to_top" -> {
                     wv?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
                     wv?.scrollTo(0, 0)
@@ -1182,12 +1276,31 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(forceDarkWeb) {
+    LaunchedEffect(forceDarkWeb, webpageThemeOverride, webViewInstance, activeTabId) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        val (cssMode, skipIfDark) = when (webpageThemeOverride) {
+            WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
+            WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
+            WebpageThemeOverride.AUTO -> {
+                if (forceDarkWeb) WebpageCssThemeMode.FORCE_DARK to true
+                else WebpageCssThemeMode.NONE to false
+            }
+        }
+        val tabKey = activeTabId.ifBlank { "default-single-tab" }
         runCatching {
             SystemWebViewEngine.applySettings(wv, runtimeConfig)
-            val useFallback = forceDarkWeb && !SystemWebViewEngine.supportsNativeForceDark()
-            wv.evaluateJavascript(SystemWebViewEngine.buildForceDarkFallbackJs(useFallback), null)
+            wv.evaluateJavascript(SystemWebViewEngine.buildScanWebpageThemeJs()) { rawTheme ->
+                if (!isWebViewDestroyed && activeSession?.isDestroyed != true) {
+                    latestOnWebpageNativeThemeDetected(
+                        tabKey,
+                        SystemWebViewEngine.parseScannedWebpageIsDark(rawTheme)
+                    )
+                }
+            }
+            wv.evaluateJavascript(
+                SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                null
+            )
         }
     }
 
@@ -1478,8 +1591,14 @@ fun BrowserScreen(
                             if (isZapperActive) stopZapperMode() else startZapperMode()
                         },
                         onOpenPageMedia = {
-                            pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
-                            refreshDomMediaScan()
+                            val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                            if (blacklisted) {
+                                sniffedMediaByTab.remove(effectiveTabKey)
+                                pageMediaSheetItems = emptyList()
+                            } else {
+                                pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
+                                refreshDomMediaScan()
+                            }
                             showPageMediaSheet = true
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -2246,15 +2365,23 @@ fun BrowserScreen(
                                     }
                                 }
                                 if (!request.isForMainFrame && latestPageMediaSniffingEnabled) {
-                                    PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
-                                        val allowed = when (mediaItem.kind) {
-                                            com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
-                                            com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
-                                            com.example.webview.SniffedMediaKind.VIDEO -> true
-                                        }
-                                        if (allowed && !session.isDestroyed && !isWebViewDestroyed) {
-                                            sniffedMediaByTab.compute(tabKeyForClient) { _, existing ->
-                                                PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
+                                    val pageContextUrl = session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+                                    val mediaBlockedByBlacklist = isMediaGrabberBlacklisted(pageContextUrl) ||
+                                        isMediaGrabberBlacklisted(reqUrl)
+                                    if (!mediaBlockedByBlacklist) {
+                                        PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
+                                            val allowed = when (mediaItem.kind) {
+                                                com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
+                                                com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
+                                                com.example.webview.SniffedMediaKind.VIDEO -> true
+                                            }
+                                            if (allowed && !session.isDestroyed && !isWebViewDestroyed) {
+                                                val merged = sniffedMediaByTab.compute(tabKeyForClient) { _, existing ->
+                                                    PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
+                                                }.orEmpty()
+                                                if (tabKeyForClient == latestActiveTabId.ifBlank { "default-single-tab" } && showPageMediaSheet) {
+                                                    pageMediaSheetItems = merged
+                                                }
                                             }
                                         }
                                     }
@@ -2279,6 +2406,32 @@ fun BrowserScreen(
                                             extractedDomSiteColorArgb = parsed
                                         }
                                     }
+                                }
+                            }
+
+                            private fun resolveDesiredCssTheme(): Pair<WebpageCssThemeMode, Boolean> =
+                                when (latestThemeOverride) {
+                                    WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
+                                    WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
+                                    WebpageThemeOverride.AUTO -> {
+                                        if (latestForceDark) WebpageCssThemeMode.FORCE_DARK to true
+                                        else WebpageCssThemeMode.NONE to false
+                                    }
+                                }
+
+                            private fun scanAndApplyWebpageTheme(wv: WebView?) {
+                                if (wv == null || session.isDestroyed || isWebViewDestroyed) return
+                                val (cssMode, skipIfDark) = resolveDesiredCssTheme()
+                                runCatching {
+                                    wv.evaluateJavascript(SystemWebViewEngine.buildScanWebpageThemeJs()) { rawTheme ->
+                                        if (session.isDestroyed || isWebViewDestroyed) return@evaluateJavascript
+                                        val isNativeDark = SystemWebViewEngine.parseScannedWebpageIsDark(rawTheme)
+                                        latestOnWebpageNativeThemeDetected(tabKeyForClient, isNativeDark)
+                                    }
+                                    wv.evaluateJavascript(
+                                        SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                                        null
+                                    )
                                 }
                             }
 
@@ -2319,6 +2472,7 @@ fun BrowserScreen(
                                 if (url != null && url != lastCommittedUrlHolder.get()) {
                                     session.hasPageCommitted = false
                                     session.progress = 0f
+                                    session.lastAutoMediaScanUrl = null
                                 }
                                 url?.let { session.currentDisplayUrl = it }
                                 val startedTargetUrl = url ?: session.currentDisplayUrl
@@ -2457,6 +2611,16 @@ fun BrowserScreen(
                                 }
                                 applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
+                                scanAndApplyWebpageTheme(view)
+                                if (latestPageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl)) {
+                                    runDomMediaScanForSession(
+                                        wv = view,
+                                        tabKeySnapshot = tabKeyForClient,
+                                        pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },
+                                        targetUrlSnapshot = targetUrl,
+                                        notifyIfWishlistFound = true
+                                    )
+                                }
                                 val commitPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
                                 if (session.pendingBackForwardPreviewUpdate &&
                                     commitPageKey.isNotBlank() &&
@@ -2502,6 +2666,33 @@ fun BrowserScreen(
                                         }
                                     } else if (shouldNotifyUi) {
                                         dispatchNavigationUpdate(tabKeyForClient, url, view?.title, view?.canGoBack() == true, view?.canGoForward() == true, false)
+                                    }
+                                    if (baseChanged) {
+                                        session.lastAutoMediaScanUrl = null
+                                        if (isMediaGrabberBlacklisted(targetUrl)) {
+                                            sniffedMediaByTab.remove(tabKeyForClient)
+                                            if (isCurrentTab) {
+                                                pageMediaSheetItems = emptyList()
+                                            }
+                                        }
+                                        view?.postDelayed({
+                                            if (!session.isDestroyed && !isWebViewDestroyed) {
+                                                scanAndApplyWebpageTheme(view)
+                                            }
+                                        }, 250L)
+                                        if (latestPageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl)) {
+                                            view?.postDelayed({
+                                                if (!session.isDestroyed && !isWebViewDestroyed) {
+                                                    runDomMediaScanForSession(
+                                                        wv = view,
+                                                        tabKeySnapshot = tabKeyForClient,
+                                                        pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
+                                                        targetUrlSnapshot = targetUrl,
+                                                        notifyIfWishlistFound = true
+                                                    )
+                                                }
+                                            }, 500L)
+                                        }
                                     }
                                 }
                                 if (session.pendingBackForwardPreviewUpdate && url != null) {
@@ -2680,10 +2871,11 @@ fun BrowserScreen(
                                         }
                                         append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                         append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
-                                        if (latestForceDark && !SystemWebViewEngine.supportsNativeForceDark()) {
-                                            append(SystemWebViewEngine.buildForceDarkFallbackJs(true)).append('\n')
+                                        val (cssMode, skipIfDark) = resolveDesiredCssTheme()
+                                        if (cssMode != WebpageCssThemeMode.NONE) {
+                                            append(SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark)).append('\n')
                                         } else {
-                                            append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildForceDarkFallbackJs(false)).append("}\n")
+                                            append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
                                         }
                                         if (latestReaderMode) {
                                             append(ReaderModeJsBuilder.buildApplyReaderJs(latestReaderSettings)).append('\n')
@@ -2694,11 +2886,33 @@ fun BrowserScreen(
                                 }
                                 applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
+                                scanAndApplyWebpageTheme(view)
+                                if (latestPageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl)) {
+                                    runDomMediaScanForSession(
+                                        wv = view,
+                                        tabKeySnapshot = tabKeyForClient,
+                                        pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },
+                                        targetUrlSnapshot = targetUrl,
+                                        notifyIfWishlistFound = true
+                                    )
+                                    view?.postDelayed({
+                                        if (!session.isDestroyed && !isWebViewDestroyed) {
+                                            runDomMediaScanForSession(
+                                                wv = view,
+                                                tabKeySnapshot = tabKeyForClient,
+                                                pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
+                                                targetUrlSnapshot = targetUrl,
+                                                notifyIfWishlistFound = true
+                                            )
+                                        }
+                                    }, 700L)
+                                }
                                 view?.postDelayed({
                                     if (!session.isDestroyed && !isWebViewDestroyed) {
                                         extractAndApplySiteThemeColor(view, targetUrl)
+                                        scanAndApplyWebpageTheme(view)
                                     }
-                                }, 350L)
+                                }, 450L)
                                 if (!isIncognitoMode && latestKeepWebsitesLoggedIn) {
                                     SystemWebViewEngine.flushCookies()
                                 }
@@ -3969,13 +4183,51 @@ fun BrowserScreen(
 
     if (showPageMediaSheet) {
         val mediaHost = SiteSettingsStore.normalizeHost(currentDisplayUrl)
+            .ifBlank { PageMediaSniffer.normalizeSiteDomain(currentDisplayUrl).orEmpty() }
             .ifBlank { extractDomain(currentDisplayUrl) }
+        val currentIsBlacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+        val currentIsWishlisted = isMediaGrabberWishlisted(currentDisplayUrl)
         PageMediaSheet(
             host = mediaHost,
-            items = pageMediaSheetItems,
+            items = if (currentIsBlacklisted) emptyList() else pageMediaSheetItems,
+            isWishlisted = currentIsWishlisted,
+            isBlacklisted = currentIsBlacklisted,
+            onToggleWishlist = if (mediaHost.isNotBlank()) {
+                {
+                    if (currentIsWishlisted) {
+                        onRemoveMediaGrabberWishlistSite(mediaHost)
+                    } else {
+                        onAddMediaGrabberWishlistSite(mediaHost)
+                        runDomMediaScanForSession(
+                            wv = webViewInstance,
+                            tabKeySnapshot = effectiveTabKey,
+                            pageTitleSnapshot = pageTitle,
+                            targetUrlSnapshot = currentDisplayUrl,
+                            notifyIfWishlistFound = false
+                        )
+                    }
+                }
+            } else null,
+            onToggleBlacklist = if (mediaHost.isNotBlank()) {
+                {
+                    if (currentIsBlacklisted) {
+                        onRemoveMediaGrabberBlacklistSite(mediaHost)
+                        refreshDomMediaScan()
+                    } else {
+                        onAddMediaGrabberBlacklistSite(mediaHost)
+                        sniffedMediaByTab.remove(effectiveTabKey)
+                        pageMediaSheetItems = emptyList()
+                    }
+                }
+            } else null,
             onRescan = {
-                pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
-                refreshDomMediaScan()
+                if (isMediaGrabberBlacklisted(currentDisplayUrl)) {
+                    sniffedMediaByTab.remove(effectiveTabKey)
+                    pageMediaSheetItems = emptyList()
+                } else {
+                    pageMediaSheetItems = sniffedMediaByTab[effectiveTabKey].orEmpty()
+                    refreshDomMediaScan()
+                }
             },
             onDownloadItem = { item ->
                 triggerDownloadForMediaUrl(item.url, item.mimeHint)

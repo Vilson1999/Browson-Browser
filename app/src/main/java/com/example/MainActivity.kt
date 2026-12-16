@@ -107,6 +107,7 @@ import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
+import com.example.model.WebpageThemeOverride
 import com.example.security.BiometricAuthHelper
 import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
@@ -123,7 +124,6 @@ import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
-import com.example.ui.components.BrowsonSplashScreen
 import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
@@ -209,7 +209,6 @@ class MainActivity : FragmentActivity() {
             }
         }
         setContent {
-            var showSplash by remember { mutableStateOf(true) }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -488,9 +487,14 @@ class MainActivity : FragmentActivity() {
                         showToolStatusPill(if (nextMode == ThemeMode.DARK) "Dark theme on" else "Light theme on")
                     }
                     "night_light" -> {
-                        val nextDark = !uiState.forceDarkWeb
-                        viewModel.setForceDarkWeb(nextDark)
-                        showToolStatusPill(if (nextDark) "Force dark on" else "Force dark off")
+                        if (uiState.isViewingWeb) {
+                            val targetDark = viewModel.toggleActiveWebpageTheme()
+                            showToolStatusPill(if (targetDark) "Force dark on" else "Force light on")
+                        } else {
+                            val nextDark = !uiState.forceDarkWeb
+                            viewModel.setForceDarkWeb(nextDark)
+                            showToolStatusPill(if (nextDark) "Force dark on" else "Force dark off")
+                        }
                     }
                     "reader" -> {
                         if (uiState.isViewingWeb) viewModel.toggleReaderMode()
@@ -530,6 +534,10 @@ class MainActivity : FragmentActivity() {
                     "save_offline" -> {
                         if (uiState.isViewingWeb) viewModel.requestSaveOfflinePage()
                         else showToolStatusPill("Open a web page to save offline")
+                    }
+                    "media_grab" -> {
+                        if (uiState.isViewingWeb) viewModel.requestOpenMediaGrabber()
+                        else showToolStatusPill("Open a web page for Media Grabber")
                     }
                     "view_source" -> {
                         if (uiState.currentUrl.isNotBlank()) {
@@ -838,6 +846,14 @@ class MainActivity : FragmentActivity() {
                                         httpsOnlyMode = uiState.httpsOnlyMode,
                                         isIncognitoMode = renderedWebIncognito,
                                         forceDarkWeb = uiState.forceDarkWeb,
+                                        webpageThemeOverride = if (uiState.isViewingWeb) {
+                                            uiState.activeWebpageThemeOverride
+                                        } else {
+                                            uiState.webpageThemeOverrides[renderedWebTabId] ?: WebpageThemeOverride.AUTO
+                                        },
+                                        onWebpageNativeThemeDetected = { tabId, isNativeDark ->
+                                            viewModel.updateWebpageNativeTheme(tabId, isNativeDark)
+                                        },
                                         readerModeActive = uiState.readerModeActive,
                                         textZoomPercent = uiState.textZoomPercent,
                                         webZoomPercent = uiState.webZoomPercent,
@@ -846,6 +862,20 @@ class MainActivity : FragmentActivity() {
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
                                         detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,
+                                        mediaGrabberWishlist = uiState.mediaGrabberWishlist,
+                                        mediaGrabberBlacklist = uiState.mediaGrabberBlacklist,
+                                        onAddMediaGrabberWishlistSite = { site ->
+                                            viewModel.addMediaGrabberWishlistSite(site)
+                                        },
+                                        onRemoveMediaGrabberWishlistSite = { site ->
+                                            viewModel.removeMediaGrabberWishlistSite(site)
+                                        },
+                                        onAddMediaGrabberBlacklistSite = { site ->
+                                            viewModel.addMediaGrabberBlacklistSite(site)
+                                        },
+                                        onRemoveMediaGrabberBlacklistSite = { site ->
+                                            viewModel.removeMediaGrabberBlacklistSite(site)
+                                        },
                                         zoomControlsRequested = uiState.zoomControlsRequested,
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
                                         onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
@@ -1298,6 +1328,9 @@ class MainActivity : FragmentActivity() {
                             isFullscreen = uiState.isFullscreen,
                             blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                             forceDarkWeb = uiState.forceDarkWeb,
+                            isViewingWeb = uiState.isViewingWeb,
+                            webpageIsDark = uiState.effectiveWebpageIsDark,
+                            isForceWebThemeActive = uiState.isWebpageThemeForced,
                             blockedAdsCount = menuBlockerState.blockedAdsCount,
                             blockedTrackersCount = menuBlockerState.blockedTrackersCount,
                             blockedPrivacyCount = menuBlockerState.blockedMalwareCount + uiState.dnsBlockedCount,
@@ -1432,6 +1465,12 @@ class MainActivity : FragmentActivity() {
                             onToggleDetectHlsStreams = { viewModel.setDetectHlsStreamsEnabled(it) },
                             onToggleDetectAudioMedia = { viewModel.setDetectAudioMediaEnabled(it) },
                             onToggleBackgroundMediaPlayback = { viewModel.setBackgroundMediaPlaybackEnabled(it) },
+                            onAddMediaGrabberWishlistSite = { viewModel.addMediaGrabberWishlistSite(it) },
+                            onRemoveMediaGrabberWishlistSite = { viewModel.removeMediaGrabberWishlistSite(it) },
+                            onClearMediaGrabberWishlist = { viewModel.clearMediaGrabberWishlist() },
+                            onAddMediaGrabberBlacklistSite = { viewModel.addMediaGrabberBlacklistSite(it) },
+                            onRemoveMediaGrabberBlacklistSite = { viewModel.removeMediaGrabberBlacklistSite(it) },
+                            onClearMediaGrabberBlacklist = { viewModel.clearMediaGrabberBlacklist() },
                             onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
                             onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
                             onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
@@ -1813,12 +1852,6 @@ class MainActivity : FragmentActivity() {
                         GlobalStatusNotificationPill(
                             pill = appNotificationPill,
                             onDismiss = { AppNotificationBus.dismiss(it) }
-                        )
-
-                        BrowsonSplashScreen(
-                            visible = showSplash,
-                            onFinished = { showSplash = false },
-                            modifier = Modifier.zIndex(200f)
                         )
                     }
                 }

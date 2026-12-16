@@ -90,6 +90,8 @@ object BrowserPreferencesStore {
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
     private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
     private const val KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED = "background_media_playback_enabled"
+    private const val KEY_MEDIA_GRABBER_WISHLIST = "media_grabber_wishlist"
+    private const val KEY_MEDIA_GRABBER_BLACKLIST = "media_grabber_blacklist"
     private const val KEY_DEVICE_RAM_DEFAULTS_APPLIED = "device_ram_defaults_applied"
 
     @Volatile
@@ -332,6 +334,14 @@ object BrowserPreferencesStore {
                 KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED,
                 current.backgroundMediaPlaybackEnabled
             ),
+            mediaGrabberWishlist = loadPlainStringList(p, KEY_MEDIA_GRABBER_WISHLIST)
+                ?.mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
+                ?.distinct()
+                ?: current.mediaGrabberWishlist,
+            mediaGrabberBlacklist = loadPlainStringList(p, KEY_MEDIA_GRABBER_BLACKLIST)
+                ?.mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
+                ?.distinct()
+                ?: current.mediaGrabberBlacklist,
             smartTabControlEnabled = safeBoolean(
                 p,
                 KEY_SMART_TAB_CONTROL_ENABLED,
@@ -510,6 +520,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
             putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)
             putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
+            putString(KEY_MEDIA_GRABBER_WISHLIST, encodeStringList(state.mediaGrabberWishlist))
+            putString(KEY_MEDIA_GRABBER_BLACKLIST, encodeStringList(state.mediaGrabberBlacklist))
         }
     }
 

@@ -298,6 +298,7 @@ internal fun Modifier.homeIconGrabDropGesture(
     folderVisuals: List<HomeTileVisualData> = emptyList(),
     onTap: () -> Unit,
     onStationaryLongPress: () -> Unit,
+    onDismissMenu: () -> Unit = {},
     onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit,
     onDragActiveChange: (Boolean) -> Unit
 ): Modifier = composed {
@@ -305,6 +306,7 @@ internal fun Modifier.homeIconGrabDropGesture(
     val haptic = LocalHapticFeedback.current
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnLongPress by rememberUpdatedState(onStationaryLongPress)
+    val currentOnDismissMenu by rememberUpdatedState(onDismissMenu)
     val currentOnDrop by rememberUpdatedState(onDrop)
     val currentOnDragActive by rememberUpdatedState(onDragActiveChange)
     val currentVisual by rememberUpdatedState(visual)
@@ -328,8 +330,8 @@ internal fun Modifier.homeIconGrabDropGesture(
         .pointerInput(itemId, dragState) {
             val dragMoveThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 8.dp.toPx() })
             val expandMarginPx = with(density) { 6.dp.toPx() }
-            val armDelayMs = 500L
-            val menuHoldDelayMs = 1000L
+            val menuOpenDelayMs = 300L
+            val dragDelayMs = 400L
 
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -337,8 +339,8 @@ internal fun Modifier.homeIconGrabDropGesture(
                 var exitedEarly = false
                 var tapped = false
 
-                // Phase 1: 0ms .. 500ms (tap vs scroll vs hold still to arm drag)
-                this@awaitEachGesture.withTimeoutOrNull(armDelayMs) {
+                // Phase 1: 0ms .. 300ms (tap vs scroll vs hold still to open menu)
+                this@awaitEachGesture.withTimeoutOrNull(menuOpenDelayMs) {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id }
@@ -369,47 +371,46 @@ internal fun Modifier.homeIconGrabDropGesture(
                     return@awaitEachGesture
                 }
 
-                // Phase 2: 500ms reached without scrolling -> arm drag; move between 0.5s-1s enters drag-and-drop, hold still to 1s opens menu.
+                // Phase 2: 300ms reached without moving -> open menu immediately.
+                // Holding until >= 400ms and moving dismisses the menu and starts drag-and-drop.
                 val startOrigin = gestureRootOrigin
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                dragState.startDrag(
-                    itemId = itemId,
-                    visual = currentVisual,
-                    rootPos = startOrigin + down.position,
-                    folderVisuals = currentFolderVisuals
-                )
-                currentOnDragActive(true)
+                currentOnLongPress()
 
                 var hasMovedToDrag = false
-                val menuDeadlineUptimeMs = down.uptimeMillis + menuHoldDelayMs
-                var lastEventUptimeMs = down.uptimeMillis + armDelayMs
+                val dragReadyUptimeMs = down.uptimeMillis + dragDelayMs
+                var lastEventUptimeMs = down.uptimeMillis + menuOpenDelayMs
 
                 try {
                     while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || change.changedToUpIgnoreConsumed()) {
+                            change?.consume()
+                            if (hasMovedToDrag) {
+                                val dropTarget = dragState.hoveredTargetId
+                                val dropZone = dragState.hoverZone
+                                if (dropTarget != null && dropTarget != itemId && dropZone != null) {
+                                    currentOnDrop(itemId, dropTarget, dropZone)
+                                }
+                            }
+                            break
+                        }
+                        lastEventUptimeMs = maxOf(lastEventUptimeMs, change.uptimeMillis)
+                        change.consume()
+                        val dist = (change.position - down.position).getDistance()
                         if (!hasMovedToDrag) {
-                            val remainingToMenuMs = (menuDeadlineUptimeMs - lastEventUptimeMs).coerceAtLeast(1L)
-                            val timedEvent = this@awaitEachGesture.withTimeoutOrNull(remainingToMenuMs) {
-                                awaitPointerEvent(PointerEventPass.Main)
-                            }
-                            if (timedEvent == null) {
-                                // Held stationary for 1s -> end armed drag and open context menu
-                                dragState.endDrag()
-                                currentOnDragActive(false)
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                currentOnLongPress()
-                                break
-                            }
-                            val change = timedEvent.changes.firstOrNull { it.id == down.id }
-                            if (change == null || change.changedToUpIgnoreConsumed()) {
-                                change?.consume()
-                                // Released between 0.5s and 1s without moving -> cancel cleanly
-                                break
-                            }
-                            lastEventUptimeMs = maxOf(lastEventUptimeMs, change.uptimeMillis)
-                            val dist = (change.position - down.position).getDistance()
-                            change.consume()
-                            if (dist >= dragMoveThresholdPx) {
+                            if (lastEventUptimeMs >= dragReadyUptimeMs && dist >= dragMoveThresholdPx) {
                                 hasMovedToDrag = true
+                                currentOnDismissMenu()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                dragState.startDrag(
+                                    itemId = itemId,
+                                    visual = currentVisual,
+                                    rootPos = startOrigin + down.position,
+                                    folderVisuals = currentFolderVisuals
+                                )
+                                currentOnDragActive(true)
                                 val currentOrigin = if (gestureRootOrigin != Offset.Zero) gestureRootOrigin else startOrigin
                                 dragState.updateDrag(
                                     rootPos = currentOrigin + change.position,
@@ -417,19 +418,7 @@ internal fun Modifier.homeIconGrabDropGesture(
                                 )
                             }
                         } else {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || change.changedToUpIgnoreConsumed()) {
-                                change?.consume()
-                                val dropTarget = dragState.hoveredTargetId
-                                val dropZone = dragState.hoverZone
-                                if (dropTarget != null && dropTarget != itemId && dropZone != null) {
-                                    currentOnDrop(itemId, dropTarget, dropZone)
-                                }
-                                break
-                            }
                             val currentOrigin = if (gestureRootOrigin != Offset.Zero) gestureRootOrigin else startOrigin
-                            change.consume()
                             dragState.updateDrag(
                                 rootPos = currentOrigin + change.position,
                                 expandMarginPx = expandMarginPx
@@ -437,8 +426,10 @@ internal fun Modifier.homeIconGrabDropGesture(
                         }
                     }
                 } finally {
-                    dragState.endDrag()
-                    currentOnDragActive(false)
+                    if (hasMovedToDrag) {
+                        dragState.endDrag()
+                        currentOnDragActive(false)
+                    }
                 }
             }
         }
@@ -666,6 +657,7 @@ internal fun HomeFolderTile(
                             folderVisuals = items,
                             onTap = tileBounce.wrap(onOpenFolder),
                             onStationaryLongPress = { showFolderMenu = true },
+                            onDismissMenu = { showFolderMenu = false },
                             onDrop = onDropAction,
                             onDragActiveChange = onDragActiveChange
                         )
