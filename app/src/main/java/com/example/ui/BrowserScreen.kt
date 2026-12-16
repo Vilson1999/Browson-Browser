@@ -84,7 +84,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
@@ -148,10 +147,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -186,7 +191,6 @@ import com.example.blocker.ElementZapper
 import com.example.blocker.FilterListParser
 import com.example.blocker.YouTubeAdBlocker
 import com.example.data.CustomSearchEngine
-import com.example.data.ReaderAppearanceSettings
 import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
@@ -211,8 +215,6 @@ import com.example.ui.components.FloatingZoomPill
 import com.example.ui.components.PageMediaSheet
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.components.PredictiveBackSurface
-import com.example.ui.components.ReaderModeBar
-import com.example.ui.components.ReaderModeJsBuilder
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.WebPermissionKind
@@ -301,7 +303,6 @@ fun BrowserScreen(
     forceDarkWeb: Boolean = false,
     webpageThemeOverride: WebpageThemeOverride = WebpageThemeOverride.AUTO,
     onWebpageNativeThemeDetected: (tabId: String, isNativeDark: Boolean) -> Unit = { _, _ -> },
-    readerModeActive: Boolean = false,
     textZoomPercent: Int = 100,
     webZoomPercent: Int = 100,
     pinchToZoomEnabled: Boolean = true,
@@ -319,6 +320,7 @@ fun BrowserScreen(
     onWebZoomChange: (Int) -> Unit = {},
     zoomControlsRequested: Boolean = false,
     onZoomControlsHandled: () -> Unit = {},
+    dismissZoomSignal: Int = 0,
     onOpenZoomSettings: () -> Unit = {},
     isFullscreen: Boolean = false,
     findInPageRequested: Boolean = false,
@@ -377,9 +379,6 @@ fun BrowserScreen(
     siteThemeColorBarEnabled: Boolean = true,
     onSiteThemeColorChange: (Int?) -> Unit = {},
     customSearchEngines: List<CustomSearchEngine> = emptyList(),
-    readerSettings: ReaderAppearanceSettings = ReaderAppearanceSettings(),
-    onReaderSettingsChange: (ReaderAppearanceSettings) -> Unit = {},
-    onCloseReaderMode: () -> Unit = {},
     onOfflinePageSaved: (OfflinePageItem) -> Unit = {},
     onOpenOfflinePages: () -> Unit = {},
     siteRulesVersion: Int = 0,
@@ -423,8 +422,6 @@ fun BrowserScreen(
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestThemeOverride by rememberUpdatedState(webpageThemeOverride)
     val latestOnWebpageNativeThemeDetected by rememberUpdatedState(onWebpageNativeThemeDetected)
-    val latestReaderMode by rememberUpdatedState(readerModeActive)
-    val latestReaderSettings by rememberUpdatedState(readerSettings)
     val latestDesktopMode by rememberUpdatedState(effectiveDesktopMode)
     val latestWebZoomPercent by rememberUpdatedState(effectiveWebZoomPercent)
     val latestPinchToZoom by rememberUpdatedState(pinchToZoomEnabled)
@@ -462,7 +459,8 @@ fun BrowserScreen(
     var isEditingUrl by remember { mutableStateOf(false) }
     var editedUrlText by remember { mutableStateOf(url) }
     var clipboardPasteUrl by remember { mutableStateOf<String?>(null) }
-    var wasReaderApplied by remember { mutableStateOf(false) }
+    var zoomPillBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
+    var screenRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var domVideoFullscreen by remember(effectiveTabKey) { mutableStateOf(false) }
@@ -1249,6 +1247,18 @@ fun BrowserScreen(
         }
     }
 
+    LaunchedEffect(showZoomBar) {
+        if (!showZoomBar) {
+            zoomPillBoundsInWindow = null
+        }
+    }
+
+    LaunchedEffect(dismissZoomSignal) {
+        if (dismissZoomSignal > 0 && showZoomBar) {
+            showZoomBar = false
+        }
+    }
+
     LaunchedEffect(effectiveWebZoomPercent, pinchToZoomEnabled) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
         runCatching {
@@ -1268,17 +1278,6 @@ fun BrowserScreen(
                     webViewInstance?.clearHistory()
                 }
             }
-        }
-    }
-
-    LaunchedEffect(readerModeActive, readerSettings) {
-        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
-        if (readerModeActive) {
-            wasReaderApplied = true
-            runCatching { wv?.evaluateJavascript(ReaderModeJsBuilder.buildApplyReaderJs(readerSettings), null) }
-        } else if (wasReaderApplied) {
-            wasReaderApplied = false
-            runCatching { wv?.reload() }
         }
     }
 
@@ -1419,7 +1418,29 @@ fun BrowserScreen(
         },
         modifier = modifier.fillMaxSize()
     ) {
-    Column(modifier = Modifier.fillMaxSize().background(if (isVideoFullscreenActive) Color.Black else appTheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
+            .onGloballyPositioned { screenRootCoords = it }
+            .pointerInput(showZoomBar) {
+                if (showZoomBar) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                            if (down != null) {
+                                val touchInWindow = screenRootCoords?.localToWindow(down.position)
+                                val pillBounds = zoomPillBoundsInWindow
+                                if (pillBounds == null || touchInWindow == null || !pillBounds.contains(touchInWindow)) {
+                                    showZoomBar = false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
         if (!isVideoFullscreenActive && showStatusBarSpacer) {
             Box(
                 modifier = Modifier
@@ -1778,6 +1799,9 @@ fun BrowserScreen(
                         setOnTouchListener { v, event ->
                             when (event.actionMasked) {
                                 MotionEvent.ACTION_DOWN -> {
+                                    if (latestShowZoomBar) {
+                                        showZoomBar = false
+                                    }
                                     val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                                     lastTouchCssX = event.x / d
                                     lastTouchCssY = event.y / d
@@ -2883,9 +2907,6 @@ fun BrowserScreen(
                                         } else {
                                             append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
                                         }
-                                        if (latestReaderMode) {
-                                            append(ReaderModeJsBuilder.buildApplyReaderJs(latestReaderSettings)).append('\n')
-                                        }
                                         append(SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom))
                                     }
                                     view?.evaluateJavascript(batchedFinishJs, null)
@@ -3708,7 +3729,6 @@ fun BrowserScreen(
                             } else {
                                 View.VISIBLE
                             }
-                            wasReaderApplied = session.wasReaderApplied
                             extractedDomSiteColorArgb = session.siteThemeColorArgb
                             currentCommittedTabId.set(tabKeyForClient)
                             runCatching { onResume() }
@@ -3889,22 +3909,6 @@ fun BrowserScreen(
                 )
             }
 
-            if (readerModeActive &&
-                !effectiveFullscreen &&
-                pageError == null &&
-                blockedSecurityTarget == null
-            ) {
-                ReaderModeBar(
-                    settings = readerSettings,
-                    onUpdateSettings = onReaderSettingsChange,
-                    onCloseReader = onCloseReaderMode,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = if (autofillSuggestions.isNotEmpty() && !autofillBarDismissed) 68.dp else 8.dp)
-                        .zIndex(7f)
-                )
-            }
-
             if (!isIncognitoMode &&
                 !autofillBarDismissed &&
                 autofillSuggestions.isNotEmpty() &&
@@ -3939,16 +3943,7 @@ fun BrowserScreen(
                 !effectiveFullscreen &&
                 pageError == null &&
                 blockedSecurityTarget == null
-            val hasReaderBar = readerModeActive &&
-                !effectiveFullscreen &&
-                pageError == null &&
-                blockedSecurityTarget == null
-            val popupPillBottomPadding = when {
-                hasAutofillBar && hasReaderBar -> 144.dp
-                hasReaderBar -> 86.dp
-                hasAutofillBar -> 68.dp
-                else -> 4.dp
-            }
+            val popupPillBottomPadding = if (hasAutofillBar) 68.dp else 4.dp
             if (!effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
                 BlockedPopupPill(
                     notice = blockedPopupNotice,
@@ -3985,6 +3980,9 @@ fun BrowserScreen(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = popupPillBottomPadding + 8.dp)
                         .zIndex(9f)
+                        .onGloballyPositioned { coords ->
+                            zoomPillBoundsInWindow = if (showZoomBar) coords.boundsInWindow() else null
+                        }
                 )
             }
 

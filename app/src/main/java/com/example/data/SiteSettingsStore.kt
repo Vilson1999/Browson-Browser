@@ -20,15 +20,6 @@ enum class SuggestionsPrivacyMode(val label: String, val summary: String) {
     LOCAL_ONLY("Local only (Private)", "Match only your local history and bookmarks without network requests")
 }
 
-data class ReaderAppearanceSettings(
-    val theme: String = "light",
-    val fontFamily: String = "serif",
-    val fontSizePx: Int = 18
-) {
-    val clampedFontSize: Int
-        get() = fontSizePx.coerceIn(14, 26)
-}
-
 data class CustomSearchEngine(
     val id: String,
     val name: String,
@@ -66,9 +57,6 @@ object SiteSettingsStore {
     private const val KEY_SUGGESTIONS_PRIVACY_MODE = "suggestions_privacy_mode"
     private const val KEY_LOCK_INCOGNITO = "lock_incognito"
     private const val KEY_LOCK_SAVED_LOGINS = "lock_saved_logins"
-    private const val KEY_READER_THEME = "reader_theme"
-    private const val KEY_READER_FONT = "reader_font"
-    private const val KEY_READER_FONT_SIZE = "reader_font_size"
     private const val MAX_VISITED_DOMAINS = 100
 
     @Volatile
@@ -88,9 +76,6 @@ object SiteSettingsStore {
 
     @Volatile
     private var lockSavedLoginsCache: Boolean = false
-
-    @Volatile
-    private var readerAppearanceCache: ReaderAppearanceSettings = ReaderAppearanceSettings()
 
     fun init(context: Context) {
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -170,11 +155,6 @@ object SiteSettingsStore {
 
         lockIncognitoCache = p.getBoolean(KEY_LOCK_INCOGNITO, false)
         lockSavedLoginsCache = p.getBoolean(KEY_LOCK_SAVED_LOGINS, false)
-        readerAppearanceCache = ReaderAppearanceSettings(
-            theme = p.getString(KEY_READER_THEME, "light") ?: "light",
-            fontFamily = p.getString(KEY_READER_FONT, "serif") ?: "serif",
-            fontSizePx = p.getInt(KEY_READER_FONT_SIZE, 18).coerceIn(14, 26)
-        )
     }
 
     fun resetInMemoryForTests() {
@@ -186,7 +166,6 @@ object SiteSettingsStore {
         suggestionsPrivacyModeCache = SuggestionsPrivacyMode.SEARCH_ENGINE
         lockIncognitoCache = false
         lockSavedLoginsCache = false
-        readerAppearanceCache = ReaderAppearanceSettings()
     }
 
     fun normalizeHost(urlOrHost: String?): String {
@@ -448,17 +427,6 @@ object SiteSettingsStore {
     fun setLockSavedLoginsEnabled(enabled: Boolean) {
         lockSavedLoginsCache = enabled
         prefs?.edit()?.putBoolean(KEY_LOCK_SAVED_LOGINS, enabled)?.apply()
-    }
-
-    fun getReaderAppearance(): ReaderAppearanceSettings = readerAppearanceCache
-    fun setReaderAppearance(settings: ReaderAppearanceSettings) {
-        val clamped = settings.copy(fontSizePx = settings.clampedFontSize)
-        readerAppearanceCache = clamped
-        prefs?.edit()
-            ?.putString(KEY_READER_THEME, clamped.theme)
-            ?.putString(KEY_READER_FONT, clamped.fontFamily)
-            ?.putInt(KEY_READER_FONT_SIZE, clamped.fontSizePx)
-            ?.apply()
     }
 
     private fun JSONObject.optNullableBoolean(key: String): Boolean? =

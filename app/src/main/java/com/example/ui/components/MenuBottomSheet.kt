@@ -93,7 +93,6 @@ fun MenuBottomSheet(
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
     dnsEnabled: Boolean = true,
-    readerModeActive: Boolean = false,
     isFullscreen: Boolean = false,
     blockThirdPartyCookies: Boolean = false,
     forceDarkWeb: Boolean = false,
@@ -312,7 +311,6 @@ fun MenuBottomSheet(
                                 "incognito" -> isIncognito
                                 "ad_block" -> adBlockEnabled
                                 "dns" -> dnsEnabled
-                                "reader" -> readerModeActive
                                 "full_screen" -> isFullscreen
                                 "cookie" -> blockThirdPartyCookies
                                 "night_light" -> if (isViewingWeb) isForceWebThemeActive else forceDarkWeb
@@ -438,7 +436,7 @@ fun MenuBottomSheet(
 }
 
 private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
-    "desktop", "incognito", "ad_block", "dns", "reader",
+    "incognito", "ad_block", "dns",
     "full_screen", "cookie", "night_light", "dark_mode"
 )
 

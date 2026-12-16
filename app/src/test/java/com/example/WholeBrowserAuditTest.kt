@@ -17,7 +17,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.BrowserPreferencesStore
-import com.example.data.ReaderAppearanceSettings
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
@@ -34,7 +33,6 @@ import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.PerSiteShieldSheet
-import com.example.ui.components.ReaderModeBar
 import com.example.ui.theme.BrowsonTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -538,31 +536,6 @@ class WholeBrowserAuditTest {
     }
 
     @Test
-    fun `reader mode bar adjusts font size and closes`() {
-        var readerSettings by mutableStateOf(ReaderAppearanceSettings(theme = "light", fontFamily = "serif", fontSizePx = 18))
-        var readerClosed = false
-        composeRule.setContent {
-            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
-                ReaderModeBar(
-                    settings = readerSettings,
-                    onUpdateSettings = { readerSettings = it },
-                    onCloseReader = { readerClosed = true }
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("reader_mode_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("reader_font_increase").performClick()
-        composeRule.waitForIdle()
-        assertEquals(20, readerSettings.fontSizePx)
-        composeRule.onNodeWithTag("reader_font_decrease").performClick()
-        composeRule.waitForIdle()
-        assertEquals(18, readerSettings.fontSizePx)
-        composeRule.onNodeWithTag("reader_close_btn").performClick()
-        assertTrue(readerClosed)
-    }
-
-    @Test
     fun `viewmodel end to end covers every browser feature setting backup and reset`() {
         val vm = BrowserViewModel()
         vm.attachPersistence(context)
@@ -600,8 +573,6 @@ class WholeBrowserAuditTest {
         vm.setPinchToZoomEnabled(false)
         vm.toggleFullscreen()
         assertTrue(vm.uiState.value.isFullscreen)
-        vm.toggleReaderMode()
-        assertTrue(vm.uiState.value.readerModeActive)
         vm.requestFindInPage(true)
         assertTrue(vm.uiState.value.findInPageRequested)
         vm.setExternalAppLinkMode(ExternalAppLinkMode.BROWSER_ONLY)

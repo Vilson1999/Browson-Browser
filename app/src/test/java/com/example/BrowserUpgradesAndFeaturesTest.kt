@@ -14,7 +14,6 @@ import com.example.blocker.AdBlockerMode
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.BackupRestoreManager
 import com.example.data.BrowserPreferencesStore
-import com.example.data.ReaderAppearanceSettings
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteSettingsStore
 import com.example.data.SuggestionsPrivacyMode
@@ -27,7 +26,6 @@ import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
 import com.example.ui.PrivacyDashboardScreen
 import com.example.ui.ThemeMode
-import com.example.ui.components.ReaderModeJsBuilder
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.WebPermissionKind
 import com.example.ui.components.WebPermissionPromptDialog
@@ -227,7 +225,6 @@ class BrowserUpgradesAndFeaturesTest {
         sourceVm.setDnsProvider(DnsProvider.QUAD9)
         sourceVm.setSessionRestoreMode(SessionRestoreMode.ASK_EVERY_TIME)
         sourceVm.setSuggestionsPrivacyMode(SuggestionsPrivacyMode.LOCAL_ONLY)
-        sourceVm.setReaderSettings(ReaderAppearanceSettings(theme = "sepia", fontFamily = "sans", fontSizePx = 22))
         sourceVm.addCustomDns("MyDNS", "https://dns.example.org/dns-query", forceDoh = true)
 
         val exportedJson = sourceVm.exportFullBackupJson()
@@ -235,7 +232,6 @@ class BrowserUpgradesAndFeaturesTest {
         assertEquals(DnsProvider.QUAD9, parsed.dnsProvider)
         assertEquals(SessionRestoreMode.ASK_EVERY_TIME, parsed.sessionRestoreMode)
         assertEquals(SuggestionsPrivacyMode.LOCAL_ONLY, parsed.suggestionsPrivacyMode)
-        assertEquals("sepia", parsed.readerSettings.theme)
         assertTrue(parsed.customSearchEngines.any { it.name == "Kagi" })
         assertTrue(parsed.siteRules.any { it.domain == "news.ycombinator.com" && it.zoomPercent == 115 })
         assertTrue(parsed.customDnsServers.any { it.name == "MyDNS" })
@@ -246,18 +242,6 @@ class BrowserUpgradesAndFeaturesTest {
         assertEquals(1, summary.searchEnginesCount)
         assertEquals(1, summary.siteRulesCount)
         assertEquals(DnsProvider.QUAD9, targetVm.uiState.value.dnsProvider)
-        assertEquals("sepia", targetVm.uiState.value.readerSettings.theme)
-        assertEquals(22, targetVm.uiState.value.readerSettings.fontSizePx)
-    }
-
-    @Test
-    fun `reader mode js builder respects theme font and size`() {
-        val js = ReaderModeJsBuilder.buildApplyReaderJs(
-            ReaderAppearanceSettings(theme = "sepia", fontFamily = "sans", fontSizePx = 24)
-        )
-        assertTrue(js.contains("#F4ECD8"))
-        assertTrue(js.contains("sans-serif"))
-        assertTrue(js.contains("24px"))
     }
 
     @Test

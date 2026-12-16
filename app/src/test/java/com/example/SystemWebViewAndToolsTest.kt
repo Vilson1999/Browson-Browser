@@ -53,19 +53,10 @@ class SystemWebViewAndToolsTest {
     }
 
     @Test
-    fun `translate url and reader article json parsing work accurately`() {
+    fun `translate url works accurately`() {
         val translated = SystemWebViewEngine.buildTranslateUrl("https://developer.android.com", "es")
         assertTrue(translated.startsWith("https://translate.google.com/translate?"))
         assertTrue(translated.contains("tl=es"))
-
-        val rawJs = "\"{\\\"title\\\":\\\"WebView Guide\\\",\\\"byline\\\":\\\"Android Team\\\",\\\"siteName\\\":\\\"Android Developers\\\",\\\"paragraphs\\\":[\\\"System WebView lets you display web pages cleanly inside your app with Chromium rendering.\\\",\\\"Enable Safe Browsing and algorithmic darkening for modern UX.\\\"]}\""
-        val decoded = SystemWebViewEngine.decodeJsStringResult(rawJs)
-        val article = SystemWebViewEngine.parseReaderJson(decoded, "https://developer.android.com")
-        assertNotNull(article)
-        assertEquals("WebView Guide", article!!.title)
-        assertEquals(2, article.paragraphs.size)
-        assertTrue(article.wordCount > 10)
-        assertEquals(1, article.readMinutes)
     }
 
     @Test

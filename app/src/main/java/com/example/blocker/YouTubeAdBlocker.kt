@@ -453,7 +453,18 @@ object YouTubeAdBlocker {
                         playbackTracking: 1,
                         annotations: 1,
                         playerConfig: 1,
-                        responseContext: 1
+                        responseContext: 1,
+                        trackingParams: 1,
+                        clickTrackingParams: 1,
+                        serviceTrackingParams: 1,
+                        loggingDirectives: 1,
+                        loggingContext: 1,
+                        heartbeatParams: 1,
+                        attestation: 1,
+                        thumbnail: 1,
+                        richThumbnail: 1,
+                        thumbnailOverlays: 1,
+                        accessibility: 1
                     };
                     var cleanedNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
 
@@ -475,6 +486,36 @@ object YouTubeAdBlocker {
                             return true;
                         }
                         return false;
+                    }
+
+                    function expandShortsShelfLimit(shelfObj) {
+                        if (!shelfObj || typeof shelfObj !== 'object') return;
+                        var arr = Array.isArray(shelfObj.contents) ? shelfObj.contents : (Array.isArray(shelfObj.items) ? shelfObj.items : null);
+                        if (!arr || arr.length === 0) return;
+                        var first = arr[0];
+                        var isShorts = !!(first && typeof first === 'object' && (
+                            'shortsLockupViewModel' in first ||
+                            'reelItemRenderer' in first ||
+                            (first.richItemRenderer && first.richItemRenderer.content &&
+                                ('shortsLockupViewModel' in first.richItemRenderer.content || 'reelItemRenderer' in first.richItemRenderer.content))
+                        ));
+                        if (!isShorts) return;
+                        if (typeof shelfObj.collapsedItemCount === 'number' && shelfObj.collapsedItemCount > 0 && shelfObj.collapsedItemCount < 10) {
+                            shelfObj.collapsedItemCount = 10;
+                            stripMutated = true;
+                        }
+                        if (typeof shelfObj.initialDisplayCount === 'number' && shelfObj.initialDisplayCount > 0 && shelfObj.initialDisplayCount < 10) {
+                            shelfObj.initialDisplayCount = 10;
+                            stripMutated = true;
+                        }
+                        if (typeof shelfObj.maxVisibleItems === 'number' && shelfObj.maxVisibleItems > 0 && shelfObj.maxVisibleItems < 10) {
+                            shelfObj.maxVisibleItems = 10;
+                            stripMutated = true;
+                        }
+                        if (typeof shelfObj.collapsedRowCount === 'number' && shelfObj.collapsedRowCount > 0 && shelfObj.collapsedRowCount < 5) {
+                            shelfObj.collapsedRowCount = 5;
+                            stripMutated = true;
+                        }
                     }
 
                     var stripMutated = false;
@@ -510,6 +551,12 @@ object YouTubeAdBlocker {
                         if ('adSlots' in node && (!Array.isArray(node.adSlots) || node.adSlots.length > 0)) {
                             node.adSlots = [];
                             stripMutated = true;
+                        }
+                        if ('gridShelfViewModel' in node) {
+                            expandShortsShelfLimit(node.gridShelfViewModel);
+                        }
+                        if ('reelShelfRenderer' in node) {
+                            expandShortsShelfLimit(node.reelShelfRenderer);
                         }
                         if ('adBreakHeartbeatParams' in node) { delete node.adBreakHeartbeatParams; stripMutated = true; }
                         if ('adNextParams' in node) { delete node.adNextParams; stripMutated = true; }

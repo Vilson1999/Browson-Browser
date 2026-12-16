@@ -9,7 +9,6 @@ import com.example.data.BackupRestoreManager
 import com.example.data.BackupRestoreSummary
 import com.example.data.BrowserPreferencesStore
 import com.example.data.CustomSearchEngine
-import com.example.data.ReaderAppearanceSettings
 import com.example.data.SavedLoginStore
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteRule
@@ -155,7 +154,6 @@ data class BrowserUiState(
     val zoomControlsRequested: Boolean = false,
     val isFullscreen: Boolean = false,
     val findInPageRequested: Boolean = false,
-    val readerModeActive: Boolean = false,
     val clearCacheTrigger: Int = 0,
     val dnsEnabled: Boolean = true,
     val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
@@ -198,7 +196,6 @@ data class BrowserUiState(
     val pendingRestoreTabsCount: Int = 0,
     val lockIncognito: Boolean = false,
     val lockSavedLogins: Boolean = false,
-    val readerSettings: ReaderAppearanceSettings = ReaderAppearanceSettings(),
     val offlinePages: List<OfflinePageItem> = emptyList(),
     val showOfflineReadingScreen: Boolean = false,
     val siteRulesVersion: Int = 0,
@@ -349,7 +346,6 @@ class BrowserViewModel(
                 suggestionsPrivacyMode = SiteSettingsStore.getSuggestionsPrivacyMode(),
                 lockIncognito = SiteSettingsStore.isLockIncognitoEnabled(),
                 lockSavedLogins = SiteSettingsStore.isLockSavedLoginsEnabled(),
-                readerSettings = SiteSettingsStore.getReaderAppearance(),
                 offlinePages = state.offlinePages,
                 historyItems = emptyList()
             ).also { restored ->
@@ -685,7 +681,6 @@ class BrowserViewModel(
                 historyItems = updatedHistory,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(updateTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
-                readerModeActive = false,
                 areWebBarsVisible = true,
                 navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId,
@@ -809,7 +804,6 @@ class BrowserViewModel(
                 webPageTitle = "Home",
                 canGoBack = false,
                 canGoForward = false,
-                readerModeActive = false,
                 areWebBarsVisible = true,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(resetTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
@@ -2423,7 +2417,6 @@ class BrowserViewModel(
                 webPageTitle = normalized,
                 canGoBack = false,
                 canGoForward = false,
-                readerModeActive = false,
                 areWebBarsVisible = true,
                 navigationTriggerId = state.navigationTriggerId + 1,
                 showTabsSheet = false,
@@ -3323,7 +3316,6 @@ class BrowserViewModel(
     }
 
     fun requestFindInPage(show: Boolean = true) = _uiState.update { it.copy(findInPageRequested = show) }
-    fun toggleReaderMode() = _uiState.update { it.copy(readerModeActive = !it.readerModeActive) }
     fun loadPersistedDnsSettings() {
         if (!CustomDnsStore.isInitialized()) return
         val savedServers = CustomDnsStore.loadCustomServers()
@@ -3604,7 +3596,6 @@ class BrowserViewModel(
                 suggestionsPrivacyMode = SuggestionsPrivacyMode.SEARCH_ENGINE,
                 lockIncognito = false,
                 lockSavedLogins = false,
-                readerSettings = ReaderAppearanceSettings(),
                 externalAppLinkMode = ExternalAppLinkMode.ASK,
                 pullToRefreshEnabled = true,
                 swipeToolbarToSwitchTabsEnabled = true,
@@ -3631,7 +3622,6 @@ class BrowserViewModel(
         SiteSettingsStore.setSuggestionsPrivacyMode(SuggestionsPrivacyMode.SEARCH_ENGINE)
         SiteSettingsStore.setLockIncognitoEnabled(false)
         SiteSettingsStore.setLockSavedLoginsEnabled(false)
-        SiteSettingsStore.setReaderAppearance(ReaderAppearanceSettings())
         CustomDnsStore.saveDnsEnabled(true)
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
@@ -3640,7 +3630,7 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    // Session restore, custom search engines, privacy & security locks, reader appearance,
+    // Session restore, custom search engines, privacy & security locks,
     // per-site rules, offline reading list, tab groups, PiP playback state, backup export/import
     fun confirmRestoreSession(restore: Boolean) {
         val saved = stashedRestoreTabs
@@ -3732,12 +3722,6 @@ class BrowserViewModel(
     fun setLockSavedLogins(enabled: Boolean) {
         SiteSettingsStore.setLockSavedLoginsEnabled(enabled)
         _uiState.update { it.copy(lockSavedLogins = enabled) }
-    }
-
-    fun setReaderSettings(settings: ReaderAppearanceSettings) {
-        val clamped = settings.copy(fontSizePx = settings.clampedFontSize)
-        SiteSettingsStore.setReaderAppearance(clamped)
-        _uiState.update { it.copy(readerSettings = clamped) }
     }
 
     fun updateSiteRule(urlOrHost: String, transform: (SiteRule) -> SiteRule) {
@@ -4650,7 +4634,6 @@ class BrowserViewModel(
         SiteSettingsStore.replaceAllRules(payload.siteRules)
         SiteSettingsStore.setSessionRestoreMode(payload.sessionRestoreMode)
         SiteSettingsStore.setSuggestionsPrivacyMode(payload.suggestionsPrivacyMode)
-        SiteSettingsStore.setReaderAppearance(payload.readerSettings)
         CustomDnsStore.saveProvider(payload.dnsProvider)
         CustomDnsStore.saveCustomServers(payload.customDnsServers)
         SearchSettingsStore.setSuggestionsEnabled(payload.searchSuggestionsEnabled)
@@ -4694,7 +4677,6 @@ class BrowserViewModel(
                 maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(payload.maxConcurrentDownloads),
                 multiThreadEnabled = payload.multiThreadEnabled,
                 multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(payload.multiThreadCount),
-                readerSettings = payload.readerSettings,
                 externalAppLinkMode = payload.externalAppLinkMode,
                 pullToRefreshEnabled = payload.pullToRefreshEnabled,
                 swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled,

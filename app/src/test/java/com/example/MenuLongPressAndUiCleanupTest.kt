@@ -69,19 +69,19 @@ class MenuLongPressAndUiCleanupTest {
                     onOpenBookmarks = {},
                     onToolSelected = {},
                     onToolLongPress = { longPressedTools.add(it) },
-                    activeToolIds = listOf("downloads", "desktop", "history"),
+                    activeToolIds = listOf("downloads", "ad_block", "history"),
                     onDismiss = {}
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_desktop").assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tool_ad_block").assertIsDisplayed().performTouchInput { longClick() }
         composeRule.onNodeWithTag("tool_downloads").assertIsDisplayed().performTouchInput { longClick() }
         composeRule.onNodeWithTag("tool_history").assertIsDisplayed().performTouchInput { longClick() }
         composeRule.waitForIdle()
 
-        assertEquals(listOf("desktop", "downloads"), longPressedTools)
+        assertEquals(listOf("ad_block", "downloads"), longPressedTools)
     }
 
     @Test
@@ -89,7 +89,8 @@ class MenuLongPressAndUiCleanupTest {
         val removedFromToolMenu = listOf(
             "share", "dark_mode", "incognito", "view_source",
             "new_tab", "home", "nav_back", "nav_forward",
-            "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard"
+            "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard",
+            "desktop", "reader"
         )
 
         removedFromToolMenu.forEach { id ->

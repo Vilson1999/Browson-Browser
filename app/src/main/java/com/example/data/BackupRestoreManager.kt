@@ -48,7 +48,6 @@ data class BackupPayload(
     val hideToolbarOnScroll: Boolean,
     val siteThemeColorBarEnabled: Boolean,
     val wifiOnlyDownloads: Boolean,
-    val readerSettings: ReaderAppearanceSettings,
     val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     val pullToRefreshEnabled: Boolean = true,
     val swipeToolbarToSwitchTabsEnabled: Boolean = true,
@@ -207,9 +206,6 @@ object BackupRestoreManager {
                 "multiThreadCount",
                 com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
             )
-            put("readerTheme", uiState.readerSettings.theme)
-            put("readerFontFamily", uiState.readerSettings.fontFamily)
-            put("readerFontSizePx", uiState.readerSettings.fontSizePx)
             put("externalAppLinkMode", uiState.externalAppLinkMode.name)
             put("pullToRefreshEnabled", uiState.pullToRefreshEnabled)
             put("swipeToolbarToSwitchTabsEnabled", uiState.swipeToolbarToSwitchTabsEnabled)
@@ -393,11 +389,6 @@ object BackupRestoreManager {
             hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", true),
             siteThemeColorBarEnabled = s.optBoolean("siteThemeColorBarEnabled", true),
             wifiOnlyDownloads = s.optBoolean("wifiOnlyDownloads", false),
-            readerSettings = ReaderAppearanceSettings(
-                theme = s.optString("readerTheme", "light").ifBlank { "light" },
-                fontFamily = s.optString("readerFontFamily", "serif").ifBlank { "serif" },
-                fontSizePx = s.optInt("readerFontSizePx", 18).coerceIn(14, 26)
-            ),
             externalAppLinkMode = runCatching {
                 ExternalAppLinkMode.valueOf(s.optString("externalAppLinkMode", ExternalAppLinkMode.ASK.name))
             }.getOrDefault(ExternalAppLinkMode.ASK),

@@ -3,7 +3,6 @@ package com.example.model
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -50,7 +49,6 @@ object BrowserToolCatalog {
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
         BrowserTool("translate", Icons.Filled.Translate, "Translate"),
         BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito"),
-        BrowserTool("reader", Icons.AutoMirrored.Filled.MenuBook, "Reader mode"),
         BrowserTool("print", Icons.Filled.Print, "Save as PDF"),
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
@@ -73,16 +71,16 @@ object BrowserToolCatalog {
     )
 
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
-        "history", "downloads", "bookmarks", "desktop", "save_offline",
-        "find", "translate", "reader", "print", "clear_data",
+        "history", "downloads", "bookmarks", "save_offline",
+        "find", "translate", "print", "clear_data",
         "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light",
         "media_grab", "page_element"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
-        "ad_block", "dns", "desktop",
-        "find", "translate", "reader",
+        "ad_block", "dns",
+        "find", "translate",
         "zoom", "save_offline", "media_grab",
         "page_element"
     )
@@ -112,7 +110,7 @@ object BrowserToolCatalog {
         "dns" -> com.example.ui.SettingsMenuPage.DNS
         "privacy_dashboard", "cookie", "incognito", "clear_data" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
         "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER
-        "zoom", "reader" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM
+        "zoom" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM
         "dark_mode", "night_light" -> com.example.ui.SettingsMenuPage.APPEARANCE
         "desktop", "full_screen" -> com.example.ui.SettingsMenuPage.BROWSER_CONTROLS
         "media_grab" -> com.example.ui.SettingsMenuPage.MEDIA_VIDEOS

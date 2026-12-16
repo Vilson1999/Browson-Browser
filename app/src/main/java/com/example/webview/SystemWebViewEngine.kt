@@ -115,16 +115,6 @@ enum class WebpageCssThemeMode {
     FORCE_LIGHT
 }
 
-data class ReaderArticle(
-    val title: String,
-    val byline: String,
-    val siteName: String,
-    val url: String,
-    val paragraphs: List<String>,
-    val wordCount: Int,
-    val readMinutes: Int
-)
-
 data class OfflinePageItem(
     val id: String,
     val title: String,
@@ -153,7 +143,6 @@ sealed interface WebViewCommand {
     data object SaveAsPdf : WebViewCommand
     data object CaptureScreenshot : WebViewCommand
     data object CaptureTabPreview : WebViewCommand
-    data object ExtractReaderContent : WebViewCommand
     data object ExtractHtmlSource : WebViewCommand
     data object SaveOfflineArchive : WebViewCommand
     data class ClearWebData(
@@ -179,7 +168,6 @@ class TabWebViewSession(
     var hasPageCommitted: Boolean = false,
     var pageError: String? = null,
     var progress: Float = 0f,
-    var wasReaderApplied: Boolean = false,
     var lastAppliedBgArgb: Int? = null,
     var lastAppliedConfig: Pair<WebViewRuntimeConfig, Boolean>? = null,
     var lastDesktopMode: Boolean? = null,
@@ -1740,75 +1728,6 @@ object SystemWebViewEngine {
         }
     }
 
-    fun extractReaderContent(webView: WebView, currentUrl: String, onExtracted: (ReaderArticle?) -> Unit) {
-        val script = """
-            (function() {
-                try {
-                    var title = document.title || '';
-                    var article = document.querySelector('article') || document.querySelector('main') || document.body;
-                    var bylineEl = document.querySelector('[rel="author"], .author, .byline, meta[name="author"]');
-                    var byline = bylineEl ? (bylineEl.content || bylineEl.innerText || '') : '';
-                    var siteEl = document.querySelector('meta[property="og:site_name"]');
-                    var siteName = siteEl ? (siteEl.content || '') : (window.location.hostname || '');
-                    var nodes = article ? article.querySelectorAll('h1, h2, h3, p, li, blockquote') : [];
-                    var paragraphs = [];
-                    for (var i = 0; i < nodes.length; i++) {
-                        var text = (nodes[i].innerText || '').trim().replace(/\s+/g, ' ');
-                        if (text.length >= 20 && paragraphs.indexOf(text) === -1) {
-                            paragraphs.push(text);
-                        }
-                    }
-                    if (paragraphs.length === 0 && article) {
-                        var fallback = (article.innerText || '').split(/\n+/).map(function(s){ return s.trim(); }).filter(function(s){ return s.length > 20; });
-                        paragraphs = fallback.slice(0, 120);
-                    }
-                    return JSON.stringify({
-                        title: title,
-                        byline: byline.trim(),
-                        siteName: siteName.trim(),
-                        paragraphs: paragraphs.slice(0, 150)
-                    });
-                } catch (e) {
-                    return '';
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script) { raw ->
-            val jsonStr = decodeJsStringResult(raw)
-            val parsed = parseReaderJson(jsonStr, currentUrl)
-            onExtracted(parsed)
-        }
-    }
-
-    internal fun parseReaderJson(jsonStr: String, currentUrl: String): ReaderArticle? {
-        if (jsonStr.isBlank()) return null
-        return runCatching {
-            val obj = JSONObject(jsonStr)
-            val title = obj.optString("title").ifBlank { currentUrl }
-            val byline = obj.optString("byline")
-            val siteName = obj.optString("siteName")
-            val array = obj.optJSONArray("paragraphs") ?: JSONArray()
-            val paragraphs = buildList {
-                for (i in 0 until array.length()) {
-                    val p = array.optString(i).trim()
-                    if (p.isNotEmpty()) add(p)
-                }
-            }
-            if (paragraphs.isEmpty()) return null
-            val wordCount = paragraphs.sumOf { it.split(Regex("\\s+")).size }
-            val readMinutes = ((wordCount / 200.0).let { kotlin.math.ceil(it).toInt() }).coerceAtLeast(1)
-            ReaderArticle(
-                title = title,
-                byline = byline,
-                siteName = siteName,
-                url = currentUrl,
-                paragraphs = paragraphs,
-                wordCount = wordCount,
-                readMinutes = readMinutes
-            )
-        }.getOrNull()
-    }
-
     internal fun decodeJsStringResult(raw: String?): String {
         if (raw.isNullOrBlank() || raw == "null") return ""
         return runCatching {
@@ -2119,8 +2038,9 @@ object SystemWebViewEngine {
                         'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, [data-browson-shorts-track="1"]::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-shelf="1"] { height: auto !important; max-height: none !important; overflow: visible !important; }',
                         'html:not(.browson-yt-shorts) [data-browson-shorts-flatten="1"] { display: contents !important; }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; touch-action: pan-x !important; transform: translateZ(0); }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; }',
+                        'html:not(.browson-yt-shorts) [data-browson-shorts-overflow="1"] { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-reel-item-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none !important; height: auto !important; display: block !important; margin: 0 !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .yt-thumbnail-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .ytThumbnailViewModelImage img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .ytThumbnailViewModelImage img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }',
@@ -2145,8 +2065,15 @@ object SystemWebViewEngine {
                         '/* Clamp video titles to 2 rows across all YouTube pages */',
                         'ytm-media-item .media-item-headline, ytm-compact-video-renderer .compact-media-item-headline, ytm-playlist-panel-video-renderer .compact-media-item-headline, ytm-playlist-panel-video-renderer h3, ytm-playlist-panel-video-renderer h4, ytm-compact-video-renderer h3, ytm-compact-video-renderer h4, ytm-video-with-context-renderer h3, ytm-rich-item-renderer h3, ytm-grid-video-renderer h3, .media-item-headline, .compact-media-item-headline, .ytLockupMetadataViewModelTitle, .ytLockupMetadataViewModelHeadingReset, .yt-lockup-metadata-view-model__title, .yt-lockup-metadata-view-model__heading-reset, .yt-lockup-metadata-view-model-wiz__title, .YtmCompactMediaItemHeadline, .shortsLockupViewModelHostMetadataTitle, ytm-reel-item-renderer .reel-item-headline, ytd-rich-item-renderer #video-title, ytd-video-renderer #video-title, ytd-compact-video-renderer #video-title, ytd-grid-video-renderer #video-title, ytd-playlist-panel-video-renderer #video-title, ytd-playlist-video-renderer #video-title { display: -webkit-box !important; -webkit-box-orient: vertical !important; -webkit-line-clamp: 2 !important; line-clamp: 2 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: normal !important; }',
                         'ytm-media-item .media-item-headline .yt-core-attributed-string, ytm-compact-video-renderer .compact-media-item-headline .yt-core-attributed-string, ytm-playlist-panel-video-renderer .compact-media-item-headline .yt-core-attributed-string, ytm-playlist-panel-video-renderer h3 .yt-core-attributed-string, ytm-playlist-panel-video-renderer h4 .yt-core-attributed-string, .ytLockupMetadataViewModelTitle .yt-core-attributed-string, .yt-lockup-metadata-view-model__title .yt-core-attributed-string, .yt-lockup-metadata-view-model__heading-reset .yt-core-attributed-string, .yt-lockup-metadata-view-model-wiz__title .yt-core-attributed-string, .YtmCompactMediaItemHeadline .yt-core-attributed-string { display: -webkit-box !important; -webkit-box-orient: vertical !important; -webkit-line-clamp: 2 !important; line-clamp: 2 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: normal !important; }',
-                        '/* Ensure playlist panel overlay stays visible above below-player content */',
-                        'ytm-playlist-panel-renderer, .playlist-panel { visibility: visible !important; opacity: 1 !important; }'
+                        '/* Ensure active playlist/engagement panels scroll cleanly without blocking watch page when collapsed */',
+                        'ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed), .playlist-panel:not([hidden]):not([collapsed]):not(.collapsed) { visibility: visible !important; opacity: 1 !important; }',
+                        '[data-browson-panel-offset="1"] { display: flex !important; flex-direction: column !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
+                        '[data-browson-panel-offset="1"] > ytm-engagement-panel-section-list-renderer, [data-browson-panel-offset="1"] > .engagement-panel-section-list, [data-browson-panel-offset="1"] > ytm-playlist-panel-renderer, [data-browson-panel-offset="1"] > .playlist-panel, [data-browson-panel-offset="1"] > #content, [data-browson-panel-offset="1"] > .engagement-panel-container { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; display: flex !important; flex-direction: column !important; overflow: hidden !important; }',
+                        '[data-browson-panel-offset="1"] .playlist-items, [data-browson-panel-offset="1"] #items, [data-browson-panel-offset="1"] .playlist-panel-content, [data-browson-panel-offset="1"] .engagement-panel-content, [data-browson-panel-offset="1"] .engagement-panel-section-list-content, [data-browson-panel-offset="1"] ytm-section-list-renderer, ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) .playlist-items, ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) #items { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; height: auto !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
+                        '/* Optimize mobile YouTube rendering speed by disabling costly backdrop blurs & containing card layout */',
+                        '#header-bar, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-feed-filter-chip-bar-renderer, .ytp-popup, .ytp-settings-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
+                        'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-playlist-panel-video-renderer, ytm-comment-thread-renderer { contain: layout style !important; }',
+                        'html.browson-yt-watch #player-container-id { transform: translateZ(0); }'
                     ].join('\n');
 
                     var head = document.head || document.documentElement;
@@ -2179,9 +2106,26 @@ object SystemWebViewEngine {
                     }
 
                     var hasActivePanelOffset = false;
+                    var lastOutOfFlowFixed = false;
+
+                    function clearPanelOffset(el) {
+                        if (!el) return;
+                        el.style.removeProperty('top');
+                        el.style.removeProperty('bottom');
+                        el.style.removeProperty('height');
+                        el.style.removeProperty('max-height');
+                        el.style.removeProperty('margin-top');
+                        el.style.removeProperty('transform');
+                        el.style.removeProperty('z-index');
+                        el.style.removeProperty('overflow-y');
+                        el.style.removeProperty('touch-action');
+                        el.style.removeProperty('overscroll-behavior-y');
+                        delete el.dataset.browsonPanelOffset;
+                    }
 
                     function clearBelowPlayerSpacer() {
                         hasActivePanelOffset = false;
+                        lastOutOfFlowFixed = false;
                         var spacers = document.querySelectorAll('.browson-yt-below-spacer');
                         for (var i = 0; i < spacers.length; i++) {
                             if (spacers[i].parentNode) {
@@ -2192,15 +2136,7 @@ object SystemWebViewEngine {
                         }
                         var fixedPanels = document.querySelectorAll('[data-browson-panel-offset="1"]');
                         for (var j = 0; j < fixedPanels.length; j++) {
-                            fixedPanels[j].style.removeProperty('top');
-                            fixedPanels[j].style.removeProperty('bottom');
-                            fixedPanels[j].style.removeProperty('height');
-                            fixedPanels[j].style.removeProperty('max-height');
-                            fixedPanels[j].style.removeProperty('margin-top');
-                            fixedPanels[j].style.removeProperty('transform');
-                            fixedPanels[j].style.removeProperty('z-index');
-                            fixedPanels[j].style.removeProperty('overflow-y');
-                            delete fixedPanels[j].dataset.browsonPanelOffset;
+                            clearPanelOffset(fixedPanels[j]);
                         }
                         var inflowPanels = document.querySelectorAll('[data-browson-inflow-margin]');
                         for (var k = 0; k < inflowPanels.length; k++) {
@@ -2213,6 +2149,30 @@ object SystemWebViewEngine {
                         if (!el || el.hasAttribute('hidden')) return false;
                         var st = getComputedStyle(el);
                         return !!st && st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.02;
+                    }
+
+                    function isPanelCollapsed(el) {
+                        if (!el) return true;
+                        if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
+                        if (el.hasAttribute('collapsed') && el.getAttribute('collapsed') !== 'false') return true;
+                        if (el.getAttribute('aria-expanded') === 'false') return true;
+                        if (el.classList && (el.classList.contains('collapsed') || el.classList.contains('playlist-panel-collapsed'))) return true;
+                        var vis = el.getAttribute('visibility');
+                        if (vis === 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN' || vis === 'ENGAGEMENT_PANEL_VISIBILITY_COLLAPSED') return true;
+                        return false;
+                    }
+
+                    function hasExpandedPlaylistContent(pl) {
+                        if (!pl || isPanelCollapsed(pl) || !isVisibleHost(pl)) return false;
+                        var itemsBox = pl.querySelector('.playlist-items, #items, .playlist-panel-content, ytm-playlist-panel-video-renderer');
+                        if (!itemsBox || isPanelCollapsed(itemsBox) || !isVisibleHost(itemsBox)) return false;
+                        if (!pl.dataset.browsonPanelOffset) {
+                            var plRect = pl.getBoundingClientRect();
+                            if (plRect && plRect.height > 0 && plRect.height < 130) return false;
+                        }
+                        var itemsRect = itemsBox.getBoundingClientRect();
+                        if (itemsRect && itemsRect.height < 12) return false;
+                        return true;
                     }
 
                     function findOverlayContainer(el) {
@@ -2261,6 +2221,7 @@ object SystemWebViewEngine {
                         var hostPos = playerHost ? getComputedStyle(playerHost).position : 'static';
                         var rawTop = Math.max(playerRect.top, hostRect.top);
                         var isOutOfFlowFixed = hostPos === 'fixed';
+                        lastOutOfFlowFixed = isOutOfFlowFixed;
                         var playerTopAtZero = isOutOfFlowFixed
                             ? Math.max(0, Math.round(rawTop))
                             : (hostPos === 'sticky'
@@ -2321,36 +2282,35 @@ object SystemWebViewEngine {
 
                         var activePanelSet = [];
                         function addActivePanel(el) {
-                            if (el && activePanelSet.indexOf(el) === -1) {
+                            if (el && !isPanelCollapsed(el) && activePanelSet.indexOf(el) === -1) {
                                 activePanelSet.push(el);
                             }
                         }
                         var engagementNodes = document.querySelectorAll('ytm-engagement-panel');
                         for (var eIdx = 0; eIdx < engagementNodes.length; eIdx++) {
                             var eng = engagementNodes[eIdx];
-                            if (!isVisibleHost(eng)) continue;
+                            if (isPanelCollapsed(eng) || !isVisibleHost(eng)) continue;
                             if (eng.getAttribute('target-id') === 'engagement-panel-ads') continue;
                             var expandedSection = eng.querySelector('ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded');
                             var playlistChild = eng.querySelector('ytm-playlist-panel-renderer, .playlist-panel');
+                            var playlistExpanded = playlistChild ? hasExpandedPlaylistContent(playlistChild) : false;
+                            if (playlistChild && isPanelCollapsed(playlistChild) && !expandedSection) continue;
                             var isExpandedEng = eng.getAttribute('visibility') === 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED' ||
                                 eng.classList.contains('engagement-panel-expanded') ||
                                 !!expandedSection ||
-                                (playlistChild && isVisibleHost(playlistChild)) ||
-                                (document.body && document.body.hasAttribute('engagement-panel-open'));
+                                playlistExpanded;
                             if (isExpandedEng) {
                                 var engPos = getComputedStyle(eng).position;
                                 if (engPos === 'fixed' || engPos === 'absolute') {
                                     addActivePanel(eng);
-                                }
-                                if (expandedSection) {
-                                    var secPos = getComputedStyle(expandedSection).position;
-                                    if (secPos === 'fixed' || secPos === 'absolute') {
-                                        addActivePanel(expandedSection);
+                                } else {
+                                    if (expandedSection && !isPanelCollapsed(expandedSection)) {
+                                        var secPos = getComputedStyle(expandedSection).position;
+                                        if (secPos === 'fixed' || secPos === 'absolute') {
+                                            addActivePanel(expandedSection);
+                                        }
                                     }
-                                }
-                                if (playlistChild && isVisibleHost(playlistChild)) {
-                                    var childPos = getComputedStyle(playlistChild).position;
-                                    if (childPos === 'fixed' || childPos === 'absolute' || engPos !== 'fixed') {
+                                    if (playlistExpanded) {
                                         addActivePanel(playlistChild);
                                     }
                                 }
@@ -2359,8 +2319,9 @@ object SystemWebViewEngine {
                         var expandedSecNodes = document.querySelectorAll('ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded');
                         for (var esIdx = 0; esIdx < expandedSecNodes.length; esIdx++) {
                             var secNode = expandedSecNodes[esIdx];
-                            if (!isVisibleHost(secNode)) continue;
+                            if (isPanelCollapsed(secNode) || !isVisibleHost(secNode)) continue;
                             if (secNode.getAttribute('target-id') === 'engagement-panel-ads') continue;
+                            if (secNode.closest && secNode.closest('ytm-engagement-panel[data-browson-panel-offset="1"]')) continue;
                             var secNodePos = getComputedStyle(secNode).position;
                             if (secNodePos === 'fixed' || secNodePos === 'absolute') {
                                 addActivePanel(secNode);
@@ -2369,7 +2330,7 @@ object SystemWebViewEngine {
                         var playlistNodes = document.querySelectorAll('ytm-playlist-panel-renderer, .playlist-panel');
                         for (var plIdx = 0; plIdx < playlistNodes.length; plIdx++) {
                             var pl = playlistNodes[plIdx];
-                            if (!isVisibleHost(pl)) continue;
+                            if (!hasExpandedPlaylistContent(pl)) continue;
                             if (pl.closest && pl.closest('ytm-engagement-panel')) continue;
                             addActivePanel(pl);
                         }
@@ -2378,15 +2339,7 @@ object SystemWebViewEngine {
                         for (var pf = 0; pf < prevFixed.length; pf++) {
                             var prevEl = prevFixed[pf];
                             if (activePanelSet.indexOf(prevEl) === -1) {
-                                prevEl.style.removeProperty('top');
-                                prevEl.style.removeProperty('bottom');
-                                prevEl.style.removeProperty('height');
-                                prevEl.style.removeProperty('max-height');
-                                prevEl.style.removeProperty('margin-top');
-                                prevEl.style.removeProperty('transform');
-                                prevEl.style.removeProperty('z-index');
-                                prevEl.style.removeProperty('overflow-y');
-                                delete prevEl.dataset.browsonPanelOffset;
+                                clearPanelOffset(prevEl);
                             }
                         }
 
@@ -2742,8 +2695,9 @@ object SystemWebViewEngine {
                         var edgeTall = !(fullWidthH <= maxWithHeader);
                         var fitKey = viewportKey + '|' + headerH + '|' + resolvedPlayerH + '|' + (edgeTall ? 1 : 0);
                         var hasPlaylistOrPanel = !!(
+                            hasActivePanelOffset ||
                             (document.body && document.body.hasAttribute('engagement-panel-open')) ||
-                            document.querySelector('ytm-playlist-panel-renderer, .playlist-panel, ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded')
+                            document.querySelector('ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed), .playlist-panel:not([hidden]):not([collapsed]):not(.collapsed), ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-engagement-panel-section-list-renderer.engagement-panel-section-list-expanded')
                         );
 
                         if (fitKey !== lastFitKey) {
@@ -2761,6 +2715,7 @@ object SystemWebViewEngine {
                         try {
                             var docEl = document.documentElement;
                             if (!docEl || docEl.classList.contains('browson-yt-shorts')) return;
+                            var MAX_SHORTS_PER_SHELF = 10;
                             var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
                             for (var s = 0; s < shelves.length; s++) {
                                 var shelf = shelves[s];
@@ -2800,7 +2755,22 @@ object SystemWebViewEngine {
                                 }
                                 if (cards.length < 2) continue;
 
-                                var cardCountStr = String(cards.length);
+                                if (cards.length <= 6 && !shelf.dataset.browsonShortsExpandTried) {
+                                    var btns = shelf.querySelectorAll('button, [role="button"]');
+                                    for (var bIdx = 0; bIdx < btns.length; bIdx++) {
+                                        var expBtn = btns[bIdx];
+                                        if (!expBtn || (expBtn.closest && expBtn.closest('a[href]'))) continue;
+                                        var expTxt = ((expBtn.textContent || '') + ' ' + (expBtn.getAttribute('aria-label') || '')).trim();
+                                        if (/^(show\s*more|more\s*shorts|more)$/i.test(expTxt) || /show\s*more/i.test(expTxt)) {
+                                            shelf.dataset.browsonShortsExpandTried = '1';
+                                            try { expBtn.click(); } catch (ignored) {}
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                var visibleLimit = Math.min(cards.length, MAX_SHORTS_PER_SHELF);
+                                var cardCountStr = String(visibleLimit) + '/' + String(cards.length);
                                 if (shelf.dataset.browsonShortsShelf === '1' &&
                                     shelf.dataset.browsonShortsCardCount === cardCountStr &&
                                     shelf.querySelector('[data-browson-shorts-track="1"]')) {
@@ -2888,10 +2858,22 @@ object SystemWebViewEngine {
                                     for (var m = 0; m < cards.length; m++) {
                                         var card = cards[m];
                                         card.dataset.browsonShortsCard = '1';
+                                        if (m < MAX_SHORTS_PER_SHELF) {
+                                            card.removeAttribute('hidden');
+                                            if (card.getAttribute('aria-hidden') === 'true') {
+                                                card.removeAttribute('aria-hidden');
+                                            }
+                                            delete card.dataset.browsonShortsOverflow;
+                                        } else {
+                                            card.dataset.browsonShortsOverflow = '1';
+                                        }
                                         var p = card.parentElement;
                                         var hops = 0;
                                         while (p && p !== track && hops < 4) {
                                             p.dataset.browsonShortsFlatten = '1';
+                                            if (m < MAX_SHORTS_PER_SHELF) {
+                                                p.removeAttribute('hidden');
+                                            }
                                             p = p.parentElement;
                                             hops++;
                                         }
@@ -2914,6 +2896,8 @@ object SystemWebViewEngine {
                         window.__browsonYtLayoutHooked = true;
                         var layoutRaf = 0;
                         var pendingFullSync = false;
+                        var isActivelyScrolling = false;
+                        var scrollIdleTimer = null;
                         function scheduleLayoutSync(fullSync) {
                             if (fullSync) pendingFullSync = true;
                             if (layoutRaf) return;
@@ -2934,10 +2918,20 @@ object SystemWebViewEngine {
                             window.addEventListener(evt, fn, { passive: true });
                             document.addEventListener(evt, fn, true);
                         });
+                        document.addEventListener('click', function(evt) {
+                            var tgt = evt && evt.target;
+                            if (tgt && tgt.closest && tgt.closest('ytm-engagement-panel, ytm-playlist-panel-renderer, .playlist-panel, ytm-watch-metadata')) {
+                                setTimeout(function() { scheduleLayoutSync(false); }, 60);
+                                setTimeout(function() { scheduleLayoutSync(false); }, 220);
+                            }
+                        }, { passive: true, capture: true });
                         var scrollSyncRaf = 0;
                         window.addEventListener('scroll', function() {
+                            isActivelyScrolling = true;
+                            if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+                            scrollIdleTimer = setTimeout(function() { isActivelyScrolling = false; }, 180);
                             if (scrollSyncRaf) return;
-                            if (!hasActivePanelOffset && !(document.body && document.body.hasAttribute('engagement-panel-open'))) {
+                            if ((!hasActivePanelOffset && !(document.body && document.body.hasAttribute('engagement-panel-open'))) || lastOutOfFlowFixed) {
                                 return;
                             }
                             scrollSyncRaf = (window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); })(function() {
@@ -2946,16 +2940,54 @@ object SystemWebViewEngine {
                             });
                         }, { passive: true });
                         if (window.ResizeObserver) {
-                            var ro = new ResizeObserver(function() { scheduleLayoutSync(false); });
+                            var lastObservedVw = window.innerWidth || 0;
+                            var lastObservedVh = window.innerHeight || 0;
+                            var ro = new ResizeObserver(function() {
+                                var curVw = window.innerWidth || 0;
+                                var curVh = window.innerHeight || 0;
+                                if (curVw === lastObservedVw && curVh === lastObservedVh) return;
+                                lastObservedVw = curVw;
+                                lastObservedVh = curVh;
+                                scheduleLayoutSync(false);
+                            });
                             if (document.documentElement) ro.observe(document.documentElement);
                         }
                         if (window.MutationObserver) {
                             var timer = null;
+                            var urgentAttrChange = false;
+                            var runMutationWork = function() {
+                                timer = null;
+                                var wasUrgent = urgentAttrChange;
+                                urgentAttrChange = false;
+                                if (isActivelyScrolling && !wasUrgent) {
+                                    timer = setTimeout(runMutationWork, 250);
+                                    return;
+                                }
+                                hideOpenAppButtons();
+                                applyPlayerFit(false);
+                                if (!document.documentElement ||
+                                    (!document.documentElement.classList.contains('browson-yt-fs') &&
+                                        !document.documentElement.classList.contains('browson-yt-shorts'))) {
+                                    applyShortsAndCards();
+                                }
+                            };
                             var mo = new MutationObserver(function(mutations) {
                                 var relevant = false;
+                                var needsFastPanelSync = false;
                                 for (var m = 0; m < mutations.length; m++) {
                                     var mut = mutations[m];
                                     var target = mut.target;
+                                    if (mut.type === 'attributes') {
+                                        var attr = mut.attributeName || '';
+                                        if (attr === 'visibility' || attr === 'collapsed' || attr === 'hidden' || attr === 'engagement-panel-open' || attr === 'faux-fullscreen' || attr === 'fullscreen') {
+                                            needsFastPanelSync = true;
+                                            relevant = true;
+                                            break;
+                                        }
+                                    }
+                                    if (target && target.classList && target.classList.contains('browson-yt-below-spacer')) {
+                                        continue;
+                                    }
                                     if (target && target.closest &&
                                         target.closest('#movie_player, .html5-video-player, .ytp-chrome-bottom, .ytp-progress-bar, .ytp-time-display, .ytp-tooltip, .ytp-bezel, yt-live-chat-app, ytm-comment-thread-renderer, ytd-comment-thread-renderer')) {
                                         continue;
@@ -2963,23 +2995,23 @@ object SystemWebViewEngine {
                                     relevant = true;
                                     break;
                                 }
-                                if (!relevant || timer) return;
-                                timer = setTimeout(function() {
-                                    timer = null;
-                                    hideOpenAppButtons();
-                                    applyPlayerFit(false);
-                                    if (!document.documentElement ||
-                                        (!document.documentElement.classList.contains('browson-yt-fs') &&
-                                            !document.documentElement.classList.contains('browson-yt-shorts'))) {
-                                        applyShortsAndCards();
+                                if (!relevant) return;
+                                if (needsFastPanelSync) {
+                                    urgentAttrChange = true;
+                                    if (timer) {
+                                        clearTimeout(timer);
+                                        timer = null;
                                     }
-                                }, 600);
+                                    timer = setTimeout(runMutationWork, 50);
+                                } else if (!timer) {
+                                    timer = setTimeout(runMutationWork, 450);
+                                }
                             });
                             mo.observe(document.documentElement || document.body, {
                                 childList: true,
                                 subtree: true,
                                 attributes: true,
-                                attributeFilter: ['faux-fullscreen', 'fullscreen', 'hidden', 'visibility', 'engagement-panel-open']
+                                attributeFilter: ['faux-fullscreen', 'fullscreen', 'hidden', 'visibility', 'collapsed', 'engagement-panel-open']
                             });
                         }
                     }

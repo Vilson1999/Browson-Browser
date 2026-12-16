@@ -50,7 +50,7 @@ class DesktopAndTabPreviewTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `tool menu executes desktop toggle when clicked`() {
+    fun `tool menu omits desktop icon even when passed in activeToolIds`() {
         val executedTools = mutableListOf<String>()
 
         composeTestRule.setContent {
@@ -70,8 +70,8 @@ class DesktopAndTabPreviewTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("tool_desktop").assertIsDisplayed().performClick()
-        assertTrue("desktop" in executedTools)
+        composeTestRule.onNodeWithTag("tool_desktop").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tool_bookmarks").assertIsDisplayed()
     }
 
     @Test

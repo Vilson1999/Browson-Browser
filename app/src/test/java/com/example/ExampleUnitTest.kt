@@ -151,6 +151,12 @@ class ExampleUnitTest {
     assertEquals(listOf("history", "downloads", "full_screen"), com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
     assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS })
     assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS })
+    assertFalse("reader" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+    assertFalse("desktop" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+    assertFalse("reader" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertFalse("desktop" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertFalse("reader" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
+    assertFalse("desktop" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
 
     val viewModel = com.example.ui.BrowserViewModel()
     assertEquals(listOf("history", "downloads", "full_screen"), viewModel.uiState.value.availableToolbarToolIds)

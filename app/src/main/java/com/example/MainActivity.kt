@@ -83,6 +83,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -503,10 +505,6 @@ class MainActivity : FragmentActivity() {
                             showToolStatusPill(if (nextDark) "Force dark on" else "Force dark off")
                         }
                     }
-                    "reader" -> {
-                        if (uiState.isViewingWeb) viewModel.toggleReaderMode()
-                        else showToolStatusPill("Open an article for Reader")
-                    }
                     "zoom" -> {
                         if (uiState.isViewingWeb) {
                             viewModel.requestZoomControls(true)
@@ -742,6 +740,7 @@ class MainActivity : FragmentActivity() {
                         navBarBottomPx + overlayToolbarVisiblePx
                     }
 
+                    var zoomPillDismissNonce by remember { mutableIntStateOf(0) }
                     Scaffold(
                         modifier = Modifier.fillMaxSize().let {
                             appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
@@ -768,9 +767,20 @@ class MainActivity : FragmentActivity() {
                                     onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                     swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
-                                    modifier = Modifier.onSizeChanged {
-                                        if (it.height > 0) scaffoldToolbarTotalHeightPx = it.height
-                                    }
+                                    modifier = Modifier
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                                        zoomPillDismissNonce++
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .onSizeChanged {
+                                            if (it.height > 0) scaffoldToolbarTotalHeightPx = it.height
+                                        }
                                 )
                             }
                         }
@@ -849,7 +859,6 @@ class MainActivity : FragmentActivity() {
                                         onWebpageNativeThemeDetected = { tabId, isNativeDark ->
                                             viewModel.updateWebpageNativeTheme(tabId, isNativeDark)
                                         },
-                                        readerModeActive = uiState.readerModeActive,
                                         textZoomPercent = uiState.textZoomPercent,
                                         webZoomPercent = uiState.webZoomPercent,
                                         pinchToZoomEnabled = uiState.pinchToZoomEnabled,
@@ -879,6 +888,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         zoomControlsRequested = uiState.zoomControlsRequested,
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
+                                        dismissZoomSignal = zoomPillDismissNonce,
                                         onOpenZoomSettings = { viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM) },
                                         isFullscreen = uiState.isFullscreen || isInPipMode,
                                         isInPipMode = isInPipMode,
@@ -961,9 +971,6 @@ class MainActivity : FragmentActivity() {
                                         siteThemeColorBarEnabled = uiState.siteThemeColorBarEnabled,
                                         onSiteThemeColorChange = { activeSiteThemeColorArgb = it },
                                         customSearchEngines = uiState.customSearchEngines,
-                                        readerSettings = uiState.readerSettings,
-                                        onReaderSettingsChange = { viewModel.setReaderSettings(it) },
-                                        onCloseReaderMode = { if (uiState.readerModeActive) viewModel.toggleReaderMode() },
                                         onOfflinePageSaved = { viewModel.onOfflinePageSaved(it) },
                                         onOpenOfflinePages = { viewModel.openOfflineReadingScreen() },
                                         siteRulesVersion = uiState.siteRulesVersion,
@@ -1256,6 +1263,16 @@ class MainActivity : FragmentActivity() {
                                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                         .clipToBounds()
                                         .zIndex(2f)
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                                        zoomPillDismissNonce++
+                                                    }
+                                                }
+                                            }
+                                        }
                                 ) {
                                     BottomToolbar(
                                         canGoBack = uiState.canGoBack,
@@ -1384,7 +1401,6 @@ class MainActivity : FragmentActivity() {
                             isIncognito = uiState.isIncognitoMode,
                             adBlockEnabled = uiState.adBlockEnabled,
                             dnsEnabled = uiState.dnsEnabled,
-                            readerModeActive = uiState.readerModeActive,
                             isFullscreen = uiState.isFullscreen,
                             blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                             forceDarkWeb = uiState.forceDarkWeb,

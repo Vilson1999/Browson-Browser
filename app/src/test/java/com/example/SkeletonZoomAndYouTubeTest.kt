@@ -276,6 +276,12 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.onNodeWithTag("floating_zoom_value").performClick()
         composeRule.waitForIdle()
         assertEquals(100, zoom)
+        composeRule.onNodeWithTag("floating_zoom_pill").assertIsDisplayed()
+
+        // Touching anywhere outside the pill hides it from screen
+        composeRule.onNodeWithTag("system_webview_engine").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("floating_zoom_pill").assertDoesNotExist()
     }
 
     @Test
