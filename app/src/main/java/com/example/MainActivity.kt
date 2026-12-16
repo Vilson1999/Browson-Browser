@@ -83,8 +83,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -866,11 +865,17 @@ class MainActivity : FragmentActivity() {
                                         onRemoveMediaGrabberWishlistSite = { site ->
                                             viewModel.removeMediaGrabberWishlistSite(site)
                                         },
+                                        onClearMediaGrabberWishlist = {
+                                            viewModel.clearMediaGrabberWishlist()
+                                        },
                                         onAddMediaGrabberBlacklistSite = { site ->
                                             viewModel.addMediaGrabberBlacklistSite(site)
                                         },
                                         onRemoveMediaGrabberBlacklistSite = { site ->
                                             viewModel.removeMediaGrabberBlacklistSite(site)
+                                        },
+                                        onClearMediaGrabberBlacklist = {
+                                            viewModel.clearMediaGrabberBlacklist()
                                         },
                                         zoomControlsRequested = uiState.zoomControlsRequested,
                                         onZoomControlsHandled = { viewModel.requestZoomControls(false) },
@@ -984,29 +989,22 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                                    // Keep HomeScreen permanently alive in memory so switching Home <-> Web or opening New Tab is instant.
+                                    // Keep HomeScreen permanently alive in memory so switching Home <-> Web or opening New Tab is instant,
+                                    // while skipping placement when hidden so it never draws, takes focus, or intercepts WebView touches.
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .zIndex(if (homeVisible) 1f else 0f)
-                                            .graphicsLayer { alpha = if (homeVisible) 1f else 0f }
                                             .focusProperties { canFocus = homeVisible }
-                                            .then(
-                                                if (!homeVisible) {
-                                                    Modifier
-                                                        .clearAndSetSemantics { }
-                                                        .pointerInput(Unit) {
-                                                            awaitPointerEventScope {
-                                                                while (true) {
-                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                                    event.changes.forEach { it.consume() }
-                                                                }
-                                                            }
-                                                        }
-                                                } else {
-                                                    Modifier
+                                            .then(if (!homeVisible) Modifier.clearAndSetSemantics { } else Modifier)
+                                            .layout { measurable, constraints ->
+                                                val placeable = measurable.measure(constraints)
+                                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                                    if (homeVisible) {
+                                                        placeable.placeRelative(0, 0)
+                                                    }
                                                 }
-                                            )
+                                            }
                                     ) {
                                         PredictiveBackSurface(
                                             enabled = homeVisible && !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1,

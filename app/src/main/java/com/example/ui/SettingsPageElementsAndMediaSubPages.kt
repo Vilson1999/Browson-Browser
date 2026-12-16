@@ -1,8 +1,6 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,15 +18,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -61,6 +54,7 @@ import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.MediaGrabberSiteFolderCard
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.theme.LocalAppTheme
@@ -371,7 +365,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 folderSubtitle = "Auto-scan website media when opening Wish-list sites",
                 emptyText = "No Wish-list websites added yet.",
                 inputPlaceholder = "Website (e.g. youtube.com)",
-                addButtonLabel = "Add to Wish list",
+                addButtonLabel = "Add Website",
                 clearButtonLabel = "Clear Wish list",
                 sites = uiState.mediaGrabberWishlist,
                 currentSiteHost = currentSiteHost,
@@ -400,7 +394,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 folderSubtitle = "Media Grabber does not run on Black-list sites",
                 emptyText = "No Black-list websites added yet.",
                 inputPlaceholder = "Website (e.g. example.com)",
-                addButtonLabel = "Add to Black list",
+                addButtonLabel = "Add Website",
                 clearButtonLabel = "Clear Black list",
                 sites = uiState.mediaGrabberBlacklist,
                 currentSiteHost = currentSiteHost,
@@ -457,245 +451,6 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 color = LocalAppTheme.current.onSurfaceVariant,
                 lineHeight = 16.sp
             )
-        }
-    }
-}
-
-@Composable
-private fun MediaGrabberSiteFolderCard(
-    folderTitle: String,
-    folderSubtitle: String,
-    emptyText: String,
-    inputPlaceholder: String,
-    addButtonLabel: String,
-    clearButtonLabel: String,
-    sites: List<String>,
-    currentSiteHost: String,
-    accentColor: Color,
-    badgeIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    testTagPrefix: String,
-    onAddSite: (String) -> Result<String>,
-    onRemoveSite: (String) -> Unit,
-    onClearAll: () -> Unit
-) {
-    val appTheme = LocalAppTheme.current
-    var expanded by remember { mutableStateOf(false) }
-    var siteInput by remember { mutableStateOf("") }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = appTheme.cardBg,
-        border = BorderStroke(1.dp, appTheme.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("${testTagPrefix}_folder_card")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("${testTagPrefix}_folder_header"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accentColor.copy(alpha = 0.14f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Filled.FolderOpen else Icons.Filled.Folder,
-                        contentDescription = folderTitle,
-                        tint = accentColor,
-                        modifier = Modifier.padding(9.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = folderTitle,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.onSurface
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = accentColor.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = "${sites.size} site${if (sites.size == 1) "" else "s"}",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accentColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = folderSubtitle,
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse $folderTitle" else "Expand $folderTitle",
-                    tint = appTheme.onSurfaceVariant
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
-
-                    OutlinedTextField(
-                        value = siteInput,
-                        onValueChange = { siteInput = it },
-                        label = { Text(inputPlaceholder, fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("${testTagPrefix}_input")
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BouncyButton(
-                            onClick = {
-                                if (onAddSite(siteInput).isSuccess) {
-                                    siteInput = ""
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("${testTagPrefix}_add_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(addButtonLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    if (currentSiteHost.isNotBlank() && currentSiteHost !in sites) {
-                        BouncyOutlinedButton(
-                            onClick = { onAddSite(currentSiteHost) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("${testTagPrefix}_add_current_btn")
-                        ) {
-                            Icon(
-                                imageVector = badgeIcon,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Add current site ($currentSiteHost)",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (sites.isEmpty()) {
-                        Text(
-                            text = emptyText,
-                            fontSize = 12.sp,
-                            color = appTheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(vertical = 4.dp)
-                                .testTag("${testTagPrefix}_empty_text")
-                        )
-                    } else {
-                        sites.forEachIndexed { idx, domain ->
-                            if (idx > 0) {
-                                HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                                    .testTag("${testTagPrefix}_item_$domain"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Public,
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = domain,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = appTheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BouncyIconButton(
-                                    onClick = { onRemoveSite(domain) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("${testTagPrefix}_remove_$domain")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = "Remove $domain",
-                                        tint = Color(0xFFDC2626),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        BouncyTextButton(
-                            onClick = onClearAll,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("${testTagPrefix}_clear_btn")
-                        ) {
-                            Text(
-                                text = clearButtonLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFDC2626)
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

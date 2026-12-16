@@ -310,10 +310,12 @@ fun BrowserScreen(
     detectAudioMediaEnabled: Boolean = true,
     mediaGrabberWishlist: List<String> = emptyList(),
     mediaGrabberBlacklist: List<String> = emptyList(),
-    onAddMediaGrabberWishlistSite: (String) -> Unit = {},
+    onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.success(it) },
     onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
-    onAddMediaGrabberBlacklistSite: (String) -> Unit = {},
+    onClearMediaGrabberWishlist: () -> Unit = {},
+    onAddMediaGrabberBlacklistSite: (String) -> Result<String> = { Result.success(it) },
     onRemoveMediaGrabberBlacklistSite: (String) -> Unit = {},
+    onClearMediaGrabberBlacklist: () -> Unit = {},
     onWebZoomChange: (Int) -> Unit = {},
     zoomControlsRequested: Boolean = false,
     onZoomControlsHandled: () -> Unit = {},
@@ -4243,6 +4245,41 @@ fun BrowserScreen(
             },
             onOpenInNewTab = { item ->
                 latestOnOpenUrlInNewTab(item.url, isIncognitoMode)
+            },
+            wishlistSites = mediaGrabberWishlist,
+            blacklistSites = mediaGrabberBlacklist,
+            onAddWishlistSite = { site ->
+                onAddMediaGrabberWishlistSite(site).also { res ->
+                    if (res.isSuccess && mediaHost.isNotBlank() && res.getOrNull() == mediaHost) {
+                        runDomMediaScanForSession(
+                            wv = webViewInstance,
+                            tabKeySnapshot = effectiveTabKey,
+                            pageTitleSnapshot = pageTitle,
+                            targetUrlSnapshot = currentDisplayUrl,
+                            notifyIfWishlistFound = false
+                        )
+                    }
+                }
+            },
+            onRemoveWishlistSite = onRemoveMediaGrabberWishlistSite,
+            onClearWishlist = onClearMediaGrabberWishlist,
+            onAddBlacklistSite = { site ->
+                onAddMediaGrabberBlacklistSite(site).also { res ->
+                    if (res.isSuccess && mediaHost.isNotBlank() && res.getOrNull() == mediaHost) {
+                        sniffedMediaByTab.remove(effectiveTabKey)
+                        pageMediaSheetItems = emptyList()
+                    }
+                }
+            },
+            onRemoveBlacklistSite = { domain ->
+                onRemoveMediaGrabberBlacklistSite(domain)
+                if (mediaHost.isNotBlank() && domain == mediaHost) {
+                    refreshDomMediaScan()
+                }
+            },
+            onClearBlacklist = onClearMediaGrabberBlacklist,
+            onOpenSiteInNewTab = { urlToOpen ->
+                latestOnOpenUrlInNewTab(urlToOpen, isIncognitoMode)
             },
             onDismiss = { showPageMediaSheet = false }
         )
