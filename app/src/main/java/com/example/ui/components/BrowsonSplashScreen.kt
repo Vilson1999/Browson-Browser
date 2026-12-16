@@ -93,9 +93,9 @@ fun BrowsonSplashScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.browson_small_chakra_1797098971281),
+                    painter = painterResource(id = R.drawable.browson_icon_rounded_sq),
                     contentDescription = "Browson Logo",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .size(96.dp)
                         .graphicsLayer {
@@ -103,7 +103,6 @@ fun BrowsonSplashScreen(
                             scaleX = bounceScale
                             scaleY = bounceScale
                         }
-                        .clip(CircleShape)
                         .testTag("splash_logo")
                 )
 
