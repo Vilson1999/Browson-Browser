@@ -67,6 +67,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -79,11 +80,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -204,7 +209,10 @@ class MainActivity : FragmentActivity() {
                 // Warm up WebView inside the splash window without delaying first frame
                 delay(250L)
                 withContext(Dispatchers.Main) {
-                    runCatching { SystemWebViewEngine.warmUpSystemWebView(appCtx) }
+                    runCatching {
+                        SystemWebViewEngine.warmUpSystemWebView(appCtx)
+                        tabWebViewPool.scheduleSparePrewarm(appCtx, delayMs = 450L)
+                    }
                 }
             }
         }
@@ -539,6 +547,10 @@ class MainActivity : FragmentActivity() {
                         if (uiState.isViewingWeb) viewModel.requestOpenMediaGrabber()
                         else showToolStatusPill("Open a web page for Media Grabber")
                     }
+                    "page_element" -> {
+                        if (uiState.isViewingWeb) viewModel.requestTogglePageElementZapper()
+                        else showToolStatusPill("Open a web page to hide elements")
+                    }
                     "view_source" -> {
                         if (uiState.currentUrl.isNotBlank()) {
                             viewModel.navigateToUrl("view-source:${uiState.currentUrl}", "Page Source")
@@ -565,6 +577,11 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(activeWebTabIdSet) {
                 tabWebViewPool.retainOnlyTabs(activeWebTabIdSet)
             }
+            LaunchedEffect(uiState.isViewingWeb, uiState.showTabsSheet) {
+                if (!uiState.isViewingWeb || uiState.showTabsSheet) {
+                    tabWebViewPool.scheduleSparePrewarm(applicationContext, delayMs = 60L)
+                }
+            }
             LaunchedEffect(
                 activeWebTabIds,
                 uiState.isViewingWeb,
@@ -589,7 +606,8 @@ class MainActivity : FragmentActivity() {
                     isViewingWeb = uiState.isViewingWeb,
                     isSecondaryScreenOpen = isSecondaryScreenOpen,
                     forcedFrozenTabIds = forcedFrozen,
-                    allowFreezeActiveTab = uiState.showTabsSheet
+                    allowFreezeActiveTab = uiState.showTabsSheet,
+                    deferBackgroundPause = !uiState.isViewingWeb || uiState.showTabsSheet
                 )
                 viewModel.updateFrozenTabIds(frozenIds)
             }
@@ -798,33 +816,11 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                AnimatedContent(
-                                    targetState = uiState.isViewingWeb,
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
-                                    transitionSpec = {
-                                        if (!uiState.tabAnimationEnabled || !appTheme.isAnimationEnabled) {
-                                            EnterTransition.None togetherWith ExitTransition.None
-                                        } else {
-                                            val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
-                                            if (appTheme.animationType == AnimationType.LITE) {
-                                                val liteMs = (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
-                                                fadeIn(tween(liteMs)) togetherWith fadeOut(tween(liteMs))
-                                            } else {
-                                                val inMs = (appTheme.scaledDuration(160) * tabScale).toInt().coerceAtLeast(35)
-                                                val outMs = (appTheme.scaledDuration(120) * tabScale).toInt().coerceAtLeast(25)
-                                                (fadeIn(tween(inMs)) + scaleIn(
-                                                    initialScale = 0.96f,
-                                                    animationSpec = tween(inMs)
-                                                )) togetherWith (fadeOut(tween(outMs)) + scaleOut(
-                                                    targetScale = 0.98f,
-                                                    animationSpec = tween(outMs)
-                                                ))
-                                            }
-                                        }
-                                    },
-                                    label = "home_web_transition"
-                                ) { viewingWeb ->
-                                if (viewingWeb) {
+                                val homeVisible = !uiState.isViewingWeb
+                                val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
+                                val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled
+
+                                val renderWebTabContent: @Composable () -> Unit = {
                                     val renderedWebUrl = if (uiState.isViewingWeb) uiState.currentUrl else lastWebTabUrl
                                     val renderedWebTabId = if (uiState.isViewingWeb) uiState.activeTabId else lastWebTabId
                                     val renderedWebTabNavId = if (uiState.isViewingWeb) uiState.activeTabNavId else lastWebTabNavId
@@ -985,15 +981,41 @@ class MainActivity : FragmentActivity() {
                                             )
                                         }
                                     )
-                                } else {
-                                    val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
-                                    PredictiveBackSurface(
-                                        enabled = !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1,
-                                        onBack = { viewModel.closeTab(uiState.activeTabId) },
-                                        modifier = Modifier.fillMaxSize()
+                                }
+
+                                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                                    // Keep HomeScreen permanently alive in memory so switching Home <-> Web or opening New Tab is instant.
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .zIndex(if (homeVisible) 1f else 0f)
+                                            .graphicsLayer { alpha = if (homeVisible) 1f else 0f }
+                                            .focusProperties { canFocus = homeVisible }
+                                            .then(
+                                                if (!homeVisible) {
+                                                    Modifier
+                                                        .clearAndSetSemantics { }
+                                                        .pointerInput(Unit) {
+                                                            awaitPointerEventScope {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                    event.changes.forEach { it.consume() }
+                                                                }
+                                                            }
+                                                        }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                     ) {
-                                        HomeScreen(
-                                            selectedPillType = selectedHomePillState.intValue,
+                                        PredictiveBackSurface(
+                                            enabled = homeVisible && !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1,
+                                            onBack = { viewModel.closeTab(uiState.activeTabId) },
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            HomeScreen(
+                                                isActive = homeVisible,
+                                                selectedPillType = selectedHomePillState.intValue,
                                             onSelectPillType = { pillType ->
                                                 selectedHomePillState.intValue = pillType
                                                 com.example.data.BrowserPreferencesStore.saveSelectedHomePill(pillType)
@@ -1081,14 +1103,54 @@ class MainActivity : FragmentActivity() {
                                                     if (added) "Added to Bookmarks" else "Already in Bookmarks"
                                                 )
                                             },
-                                            onDeleteRecentItem = { item ->
-                                                viewModel.removeRecentSiteByUrl(item.url)
-                                                AppNotificationBus.show("Removed from recent")
+                                                onDeleteRecentItem = { item ->
+                                                    viewModel.removeRecentSiteByUrl(item.url)
+                                                    AppNotificationBus.show("Removed from recent")
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (animateTabTransitions) {
+                                        val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
+                                        val inMs = if (appTheme.animationType == AnimationType.LITE) {
+                                            (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
+                                        } else {
+                                            (appTheme.scaledDuration(160) * tabScale).toInt().coerceAtLeast(35)
+                                        }
+                                        val outMs = if (appTheme.animationType == AnimationType.LITE) {
+                                            (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
+                                        } else {
+                                            (appTheme.scaledDuration(120) * tabScale).toInt().coerceAtLeast(25)
+                                        }
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = uiState.isViewingWeb,
+                                            modifier = Modifier.fillMaxSize().zIndex(2f),
+                                            enter = if (appTheme.animationType == AnimationType.LITE) {
+                                                fadeIn(tween(inMs))
+                                            } else {
+                                                fadeIn(tween(inMs)) + scaleIn(
+                                                    initialScale = 0.96f,
+                                                    animationSpec = tween(inMs)
+                                                )
+                                            },
+                                            exit = if (appTheme.animationType == AnimationType.LITE) {
+                                                fadeOut(tween(outMs))
+                                            } else {
+                                                fadeOut(tween(outMs)) + scaleOut(
+                                                    targetScale = 0.98f,
+                                                    animationSpec = tween(outMs)
+                                                )
                                             }
-                                        )
+                                        ) {
+                                            renderWebTabContent()
+                                        }
+                                    } else if (uiState.isViewingWeb) {
+                                        Box(modifier = Modifier.fillMaxSize().zIndex(2f)) {
+                                            renderWebTabContent()
+                                        }
                                     }
                                 }
-                            }
                             }
 
                             if (uiState.showTabsSheet) {

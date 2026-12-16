@@ -869,6 +869,12 @@ class BrowserViewModel(
         }
     }
 
+    fun requestTogglePageElementZapper() {
+        if (_uiState.value.isViewingWeb) {
+            _uiState.update { it.copy(webCommand = System.nanoTime() to "page_element") }
+        }
+    }
+
     fun requestScrollToTop() {
         if (_uiState.value.isViewingWeb) {
             _uiState.update { it.copy(webCommand = System.nanoTime() to "scroll_to_top") }
@@ -2431,11 +2437,11 @@ class BrowserViewModel(
             )
         }
         if (!isIncognito) {
-            SiteSettingsStore.recordVisitedDomain(normalized)
-            val updatedDomains = SiteSettingsStore.getVisitedDomains()
-            _uiState.update { it.copy(visitedDomains = updatedDomains) }
             persistNormalTabs()
             viewModelScope.launch(Dispatchers.IO) {
+                SiteSettingsStore.recordVisitedDomain(normalized)
+                val updatedDomains = SiteSettingsStore.getVisitedDomains()
+                _uiState.update { it.copy(visitedDomains = updatedDomains) }
                 historyRepository?.recordVisit(normalized, normalized)
             }
         }

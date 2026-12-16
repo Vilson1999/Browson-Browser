@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -61,6 +62,7 @@ object BrowserToolCatalog {
         BrowserTool("view_source", Icons.Filled.Code, "View source"),
         BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark/light"),
         BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Media Grabber"),
+        BrowserTool("page_element", Icons.Filled.LayersClear, "Page Element"),
         BrowserTool("new_tab", Icons.Filled.AddBox, "New tab"),
         BrowserTool("home", Icons.Filled.Home, "Home page"),
         BrowserTool("nav_back", Icons.AutoMirrored.Filled.ArrowBack, "Back"),
@@ -74,14 +76,15 @@ object BrowserToolCatalog {
         "history", "downloads", "bookmarks", "desktop", "save_offline",
         "find", "translate", "reader", "print", "clear_data",
         "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light",
-        "media_grab"
+        "media_grab", "page_element"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
         "ad_block", "dns", "desktop",
         "find", "translate", "reader",
-        "zoom", "save_offline", "media_grab"
+        "zoom", "save_offline", "media_grab",
+        "page_element"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
@@ -113,6 +116,7 @@ object BrowserToolCatalog {
         "dark_mode", "night_light" -> com.example.ui.SettingsMenuPage.APPEARANCE
         "desktop", "full_screen" -> com.example.ui.SettingsMenuPage.BROWSER_CONTROLS
         "media_grab" -> com.example.ui.SettingsMenuPage.MEDIA_VIDEOS
+        "page_element" -> com.example.ui.SettingsMenuPage.PAGE_ELEMENTS
         "home" -> com.example.ui.SettingsMenuPage.HOME_SCREEN
         else -> null
     }

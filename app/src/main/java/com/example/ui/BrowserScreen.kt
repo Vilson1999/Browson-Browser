@@ -920,6 +920,7 @@ fun BrowserScreen(
 
     LaunchedEffect(capturePreviewSignal) {
         if (!capturePreviewSignal) return@LaunchedEffect
+        kotlinx.coroutines.delay(90L)
         val tabId = latestActiveTabId.ifBlank { "default-single-tab" }
         val session = pool.get(tabId) ?: return@LaunchedEffect
         if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
@@ -1194,6 +1195,9 @@ fun BrowserScreen(
                         refreshDomMediaScan()
                     }
                     showPageMediaSheet = true
+                }
+                "page_element" -> {
+                    if (isZapperActive) stopZapperMode() else startZapperMode()
                 }
                 "scroll_to_top" -> {
                     wv?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
@@ -1640,7 +1644,7 @@ fun BrowserScreen(
             AndroidView(
                 modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
-                    val session = pool.getOrCreate(effectiveTabKey) { WebView(ctx) }
+                    val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx) { WebView(ctx) }
                     val tabKeyForClient = effectiveTabKey
                     session.isIncognito = isIncognitoMode
                     session.webView.apply {

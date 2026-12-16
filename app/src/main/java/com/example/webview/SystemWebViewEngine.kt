@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.MessageQueue
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
@@ -230,6 +232,22 @@ class TabWebViewPool(
 ) {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
     private var dynamicMaxPoolSize: Int = maxPoolSize.coerceAtLeast(1)
+    private var spareWebView: WebView? = null
+    private var spareContextWrapper: MutableContextWrapper? = null
+    private var sparePrewarmScheduled: Boolean = false
+    private var poolDestroyed: Boolean = false
+    private var policyGeneration: Long = 0L
+    private var pendingBackgroundPolicyRunnable: Runnable? = null
+    private var pendingPrewarmRunnable: Runnable? = null
+    private var cachedMainHandler: Handler? = null
+
+    private fun mainHandlerOrNull(): Handler? {
+        cachedMainHandler?.let { return it }
+        return runCatching {
+            val looper = Looper.getMainLooper() ?: return null
+            Handler(looper).also { cachedMainHandler = it }
+        }.getOrNull()
+    }
 
     val activeSessionCount: Int
         get() = sessions.count { !it.value.isDestroyed }
@@ -240,6 +258,43 @@ class TabWebViewPool(
     val frozenSessionIds: Set<String>
         get() = sessions.filterValues { !it.isDestroyed && it.isFrozen }.keys.toSet()
 
+    fun hasSpareWebView(): Boolean = spareWebView != null
+
+    fun scheduleSparePrewarm(context: Context, delayMs: Long = 500L) {
+        if (poolDestroyed || spareWebView != null || sparePrewarmScheduled) return
+        val handler = mainHandlerOrNull() ?: return
+        val appContext = context.applicationContext ?: return
+        sparePrewarmScheduled = true
+        val runnable = Runnable {
+            pendingPrewarmRunnable = null
+            if (poolDestroyed || spareWebView != null) {
+                sparePrewarmScheduled = false
+                return@Runnable
+            }
+            runCatching {
+                Looper.myQueue().addIdleHandler(
+                    MessageQueue.IdleHandler {
+                        sparePrewarmScheduled = false
+                        if (!poolDestroyed && spareWebView == null) {
+                            runCatching {
+                                val wrapper = MutableContextWrapper(appContext)
+                                val wv = WebView(wrapper)
+                                SystemWebViewEngine.preconfigureSpareWebView(wv)
+                                spareContextWrapper = wrapper
+                                spareWebView = wv
+                            }
+                        }
+                        false
+                    }
+                )
+            }.onFailure {
+                sparePrewarmScheduled = false
+            }
+        }
+        pendingPrewarmRunnable = runnable
+        handler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+    }
+
     fun get(tabId: String): TabWebViewSession? {
         val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return null
         // Touch entry in LRU order
@@ -249,7 +304,11 @@ class TabWebViewPool(
         return session
     }
 
-    fun getOrCreate(tabId: String, factory: () -> WebView): TabWebViewSession {
+    fun getOrCreate(
+        tabId: String,
+        activityContext: Context? = null,
+        factory: () -> WebView
+    ): TabWebViewSession {
         val existing = sessions[tabId]
         if (existing != null && !existing.isDestroyed) {
             existing.lastTouchedAtMs = System.currentTimeMillis()
@@ -261,7 +320,24 @@ class TabWebViewPool(
             sessions.remove(tabId)
         }
         evictOldestIfNeeded(excludingTabId = tabId)
-        return TabWebViewSession(webView = factory()).also { sessions[tabId] = it }
+        val prewarmed = spareWebView
+        val webView = if (prewarmed != null) {
+            spareWebView = null
+            val wrapper = spareContextWrapper
+            spareContextWrapper = null
+            if (wrapper != null && activityContext != null) {
+                runCatching { wrapper.baseContext = activityContext }
+            }
+            runCatching { (prewarmed.parent as? ViewGroup)?.removeView(prewarmed) }
+            prewarmed
+        } else {
+            factory()
+        }
+        val created = TabWebViewSession(webView = webView).also { sessions[tabId] = it }
+        (activityContext ?: runCatching { webView.context }.getOrNull())?.let { ctx ->
+            scheduleSparePrewarm(ctx, delayMs = 250L)
+        }
+        return created
     }
 
     private fun evictOldestIfNeeded(excludingTabId: String) {
@@ -350,8 +426,13 @@ class TabWebViewPool(
         isViewingWeb: Boolean,
         isSecondaryScreenOpen: Boolean,
         forcedFrozenTabIds: Set<String> = emptySet(),
-        allowFreezeActiveTab: Boolean = false
+        allowFreezeActiveTab: Boolean = false,
+        deferBackgroundPause: Boolean = false
     ): Set<String> {
+        val gen = ++policyGeneration
+        pendingBackgroundPolicyRunnable?.let { mainHandlerOrNull()?.removeCallbacks(it) }
+        pendingBackgroundPolicyRunnable = null
+
         val plan = computeTabControlPolicy(
             allWebTabIds = allWebTabIds,
             activeTabId = activeTabId,
@@ -364,75 +445,104 @@ class TabWebViewPool(
         )
         dynamicMaxPoolSize = plan.maxLivePoolSize.coerceAtLeast(1)
 
-        sessions.forEach { (id, session) ->
-            if (session.isDestroyed) return@forEach
-            if (id in plan.frozenTabIds) {
-                if (!session.isFrozen || session.lastAppliedPowerState != POWER_STATE_FROZEN) {
-                    freezeSession(session)
-                }
-            } else {
+        // Immediately resume the newly active foreground web tab so switching back feels instant.
+        if (!isSecondaryScreenOpen && isViewingWeb && activeTabId != null && activeTabId !in plan.frozenTabIds) {
+            sessions[activeTabId]?.takeIf { !it.isDestroyed }?.let { session ->
                 session.isFrozen = false
-                if (!isSecondaryScreenOpen && isViewingWeb && id == activeTabId) {
-                    val needsResume = session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
-                    val needsReload = session.wasStoppedBeforeCommit && !session.hasPageCommitted
-                    if (needsResume || needsReload) {
-                        runCatching {
-                            if (needsResume) {
-                                session.webView.settings.offscreenPreRaster = true
-                                session.webView.onResume()
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-                                }
-                                session.lastAppliedPowerState = POWER_STATE_ACTIVE_FOREGROUND
-                            }
-                            if (needsReload) {
-                                session.wasStoppedBeforeCommit = false
-                                if (session.webView.url.isNullOrBlank() && session.loadedUrl.isNotBlank()) {
-                                    session.webView.loadUrl(session.loadedUrl)
-                                } else {
-                                    session.webView.reload()
-                                }
-                            }
-                        }
-                    }
-                } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
-                    if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
-                        runCatching {
-                            session.webView.keepScreenOn = false
-                            session.webView.settings.offscreenPreRaster = false
+                val needsResume = session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
+                val needsReload = session.wasStoppedBeforeCommit && !session.hasPageCommitted
+                if (needsResume || needsReload) {
+                    runCatching {
+                        if (needsResume) {
+                            session.webView.settings.offscreenPreRaster = true
                             session.webView.onResume()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                             }
-                            session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
+                            session.lastAppliedPowerState = POWER_STATE_ACTIVE_FOREGROUND
                         }
-                    }
-                } else {
-                    if (session.lastAppliedPowerState != POWER_STATE_PAUSED_BOUND) {
-                        runCatching {
-                            session.webView.keepScreenOn = false
-                            session.webView.settings.offscreenPreRaster = false
-                            session.webView.onPause()
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                        if (needsReload) {
+                            session.wasStoppedBeforeCommit = false
+                            if (session.webView.url.isNullOrBlank() && session.loadedUrl.isNotBlank()) {
+                                session.webView.loadUrl(session.loadedUrl)
+                            } else {
+                                session.webView.reload()
                             }
-                            session.lastAppliedPowerState = POWER_STATE_PAUSED_BOUND
                         }
                     }
                 }
             }
         }
 
-        val maxLive = dynamicMaxPoolSize
-        while (sessions.size > maxLive) {
-            val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it in plan.frozenTabIds }
-                ?: sessions.keys.firstOrNull { it != activeTabId && it !in plan.activeTabIds }
-                ?: sessions.keys.firstOrNull { it != activeTabId }
-                ?: break
-            sessions.remove(candidateKey)?.let { evicted ->
-                saveSessionStateIfEligible(candidateKey, evicted)
-                destroySessionSafely(evicted)
+        fun applyBackgroundAndEvictions() {
+            sessions.forEach { (id, session) ->
+                if (session.isDestroyed) return@forEach
+                if (id in plan.frozenTabIds) {
+                    if (!session.isFrozen || session.lastAppliedPowerState != POWER_STATE_FROZEN) {
+                        freezeSession(session)
+                    }
+                } else {
+                    session.isFrozen = false
+                    if (!isSecondaryScreenOpen && isViewingWeb && id == activeTabId) {
+                        // Already resumed above
+                    } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
+                        if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
+                            runCatching {
+                                session.webView.keepScreenOn = false
+                                session.webView.settings.offscreenPreRaster = false
+                                session.webView.onResume()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                                }
+                                session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
+                            }
+                        }
+                    } else {
+                        if (session.lastAppliedPowerState != POWER_STATE_PAUSED_BOUND) {
+                            runCatching {
+                                session.webView.keepScreenOn = false
+                                session.webView.settings.offscreenPreRaster = false
+                                session.webView.onPause()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                                }
+                                session.lastAppliedPowerState = POWER_STATE_PAUSED_BOUND
+                            }
+                        }
+                    }
+                }
             }
+
+            val maxLive = dynamicMaxPoolSize
+            while (sessions.size > maxLive) {
+                val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it in plan.frozenTabIds }
+                    ?: sessions.keys.firstOrNull { it != activeTabId && it !in plan.activeTabIds }
+                    ?: sessions.keys.firstOrNull { it != activeTabId }
+                    ?: break
+                sessions.remove(candidateKey)?.let { evicted ->
+                    saveSessionStateIfEligible(candidateKey, evicted)
+                    destroySessionSafely(evicted)
+                }
+            }
+        }
+
+        if (deferBackgroundPause && !isSecondaryScreenOpen) {
+            val handler = mainHandlerOrNull()
+            val isOnMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+            if (handler != null && isOnMain) {
+                val runnable = Runnable {
+                    pendingBackgroundPolicyRunnable = null
+                    if (policyGeneration == gen && !poolDestroyed) {
+                        applyBackgroundAndEvictions()
+                    }
+                }
+                pendingBackgroundPolicyRunnable = runnable
+                handler.postDelayed(runnable, 140L)
+            } else {
+                applyBackgroundAndEvictions()
+            }
+        } else {
+            applyBackgroundAndEvictions()
         }
 
         return plan.frozenTabIds
@@ -595,6 +705,26 @@ class TabWebViewPool(
     }
 
     fun destroyAll() {
+        poolDestroyed = true
+        policyGeneration++
+        mainHandlerOrNull()?.let { h ->
+            pendingBackgroundPolicyRunnable?.let { h.removeCallbacks(it) }
+            pendingPrewarmRunnable?.let { h.removeCallbacks(it) }
+        }
+        pendingBackgroundPolicyRunnable = null
+        pendingPrewarmRunnable = null
+        sparePrewarmScheduled = false
+        val unusedSpare = spareWebView
+        spareWebView = null
+        spareContextWrapper = null
+        if (unusedSpare != null) {
+            runCatching {
+                (unusedSpare.parent as? ViewGroup)?.removeView(unusedSpare)
+                unusedSpare.onPause()
+                unusedSpare.stopLoading()
+                unusedSpare.destroy()
+            }
+        }
         val all = sessions.values.toList()
         sessions.clear()
         all.forEach { destroySessionSafely(it) }
@@ -934,6 +1064,45 @@ object SystemWebViewEngine {
             Log.d(TAG, "startUpWebView not supported on host runtime: ${it.message}")
             installServiceWorkerBlocker()
             ensurePersistentCookiesEnabled(pendingPersistentCookiesAccept ?: true)
+        }
+    }
+
+    fun preconfigureSpareWebView(webView: WebView) {
+        runCatching {
+            val settings = webView.settings
+            if (cachedDefaultMobileUserAgent == null) {
+                val rawDefault = runCatching {
+                    WebSettings.getDefaultUserAgent(webView.context)
+                }.getOrNull() ?: settings.userAgentString
+                cachedDefaultMobileUserAgent = sanitizeMobileUserAgent(rawDefault)
+            }
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setNeedInitialFocus(false)
+            settings.allowContentAccess = true
+            @Suppress("DEPRECATION")
+            run {
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+            }
+            settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+            runCatching { settings.offscreenPreRaster = true }
+            cachedDefaultMobileUserAgent?.let { ua ->
+                if (settings.userAgentString != ua) {
+                    settings.userAgentString = ua
+                }
+            }
         }
     }
 

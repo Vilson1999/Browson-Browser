@@ -163,6 +163,7 @@ fun HomeScreen(
     onDeleteRecentItem: ((HistoryItem) -> Unit)? = null,
     selectedPillType: Int = 0,
     onSelectPillType: (Int) -> Unit = {},
+    isActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -174,6 +175,14 @@ fun HomeScreen(
     var clipboardUrlHint by remember { mutableStateOf<String?>(null) }
     var isDraggingHomeIcon by remember { mutableStateOf(false) }
     var openedFolderRef by remember { mutableStateOf<Pair<HomeFolderSection, String>?>(null) }
+
+    LaunchedEffect(isActive) {
+        if (!isActive) {
+            isAddressBarFocused = false
+            openedFolderRef = null
+            focusManager.clearFocus(force = true)
+        }
+    }
 
     LaunchedEffect(isAddressBarFocused) {
         clipboardUrlHint = if (isAddressBarFocused) {
@@ -194,7 +203,7 @@ fun HomeScreen(
 
     val visibleSuggestions = if (searchSuggestionsEnabled && searchQuery.isNotBlank()) searchSuggestions else emptyList()
     val showRecentSearchesList = isAddressBarFocused && searchQuery.isBlank() && recentSearches.isNotEmpty()
-    BackHandler(enabled = visibleSuggestions.isNotEmpty() || showRecentSearchesList || isAddressBarFocused) {
+    BackHandler(enabled = isActive && (visibleSuggestions.isNotEmpty() || showRecentSearchesList || isAddressBarFocused)) {
         if (visibleSuggestions.isNotEmpty()) {
             onClearSuggestions()
         }
@@ -515,7 +524,8 @@ fun HomeScreen(
         }
     }
 
-    openedFolderRef?.let { (section, folderId) ->
+    if (isActive) {
+        openedFolderRef?.let { (section, folderId) ->
         val folder = when (section) {
             HomeFolderSection.SPEED_DIAL -> speedDialFolders.firstOrNull { it.id == folderId }
             HomeFolderSection.BOOKMARK -> bookmarkFoldersOnHome.firstOrNull { it.id == folderId }
@@ -599,9 +609,10 @@ fun HomeScreen(
                     openedFolderRef = null
                 }
             }
-        } else {
-            LaunchedEffect(folderId) {
-                openedFolderRef = null
+            } else {
+                LaunchedEffect(folderId) {
+                    openedFolderRef = null
+                }
             }
         }
     }

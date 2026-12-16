@@ -293,4 +293,57 @@ class ExampleUnitTest {
     viewModel.requestOpenMediaGrabber()
     assertEquals("media_grab", viewModel.uiState.value.webCommand?.second)
   }
+
+  @Test
+  fun testPageElementInToolMenuAndSettings() {
+    val tool = com.example.model.BrowserToolCatalog.getTool("page_element")
+    assertEquals("Page Element", tool.label)
+    assertTrue("page_element" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+    assertTrue("page_element" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertEquals(
+      com.example.ui.SettingsMenuPage.PAGE_ELEMENTS,
+      com.example.model.BrowserToolCatalog.settingsPageForTool("page_element")
+    )
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertTrue("page_element" in viewModel.uiState.value.activeToolMenuIds)
+    viewModel.removeToolFromMenu("page_element")
+    assertFalse("page_element" in viewModel.uiState.value.activeToolMenuIds)
+    assertTrue("page_element" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.addToolToMenu("page_element")
+    assertTrue("page_element" in viewModel.uiState.value.activeToolMenuIds)
+    assertFalse("page_element" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.navigateToUrl("https://example.com/article")
+    viewModel.requestTogglePageElementZapper()
+    assertEquals("page_element", viewModel.uiState.value.webCommand?.second)
+  }
+
+  @Test
+  fun testTabPoolDeferredPauseAndOpenUrlInNewTab() {
+    val pool = com.example.webview.TabWebViewPool()
+    assertFalse(pool.hasSpareWebView())
+    val frozenIds = pool.applyTabControlPolicy(
+      allWebTabIds = listOf("tab-1", "tab-2"),
+      activeTabId = "tab-2",
+      orderedMruTabIds = listOf("tab-2", "tab-1"),
+      smartTabControlEnabled = true,
+      runningTabLimitEnabled = false,
+      runningTabLimitCount = 5,
+      isViewingWeb = false,
+      isSecondaryScreenOpen = false,
+      deferBackgroundPause = true
+    )
+    assertTrue(frozenIds.isEmpty())
+    pool.destroyAll()
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    viewModel.openUrlInNewTab("https://example.com/movie")
+    assertTrue(viewModel.uiState.value.isViewingWeb)
+    assertEquals("https://example.com/movie", viewModel.uiState.value.currentUrl)
+    viewModel.addNewTab()
+    assertFalse(viewModel.uiState.value.isViewingWeb)
+    assertEquals("", viewModel.uiState.value.currentUrl)
+  }
 }
