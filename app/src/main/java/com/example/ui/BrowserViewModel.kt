@@ -285,6 +285,7 @@ class BrowserViewModel(
     internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
     private val tabLastActiveAtMs = mutableMapOf<String, Long>()
     private var tabFreezeTickerJob: Job? = null
+    private var isAppInForeground: Boolean = true
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -350,6 +351,11 @@ class BrowserViewModel(
                 historyItems = emptyList()
             ).also { restored ->
                 com.example.security.AppSecurityGuard.isEnabled = restored.appSecurityEnabled
+                WebViewDnsResolver.updateActiveConfig(
+                    enabled = restored.dnsEnabled,
+                    provider = restored.dnsProvider,
+                    customDns = restored.activeCustomDns
+                )
             }
 
             val restoredWebTabs = applied.tabs.filter { !it.isHome && it.url.isNotBlank() }
@@ -459,7 +465,11 @@ class BrowserViewModel(
 
     override fun onCleared() {
         tabFreezeTickerJob?.cancel()
+        tabFreezeTickerJob = null
         downloadManager?.release()
+        previewBitmapCache.clear()
+        tabLastActiveAtMs.clear()
+        stashedRestoreTabs = emptyList()
         super.onCleared()
     }
 
@@ -2698,11 +2708,10 @@ class BrowserViewModel(
                     aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
                         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 )
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
-                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-                ) {
-                    com.example.network.WebViewDnsResolver.clearCache()
-                }
+                com.example.network.WebViewDnsResolver.trimMemory(
+                    aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                )
                 _uiState.update { state ->
                     val activeId = state.activeTabId
                     val activePreview = state.tabPreviews[activeId]
@@ -2715,6 +2724,12 @@ class BrowserViewModel(
                 level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 3)
                 com.example.blocker.ContentBlockerEngine.trimMemory(aggressive = false)
+                com.example.network.WebViewDnsResolver.trimMemory(aggressive = false)
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 2)
+                com.example.blocker.ContentBlockerEngine.trimMemory(aggressive = false)
+                com.example.network.WebViewDnsResolver.trimMemory(aggressive = false)
             }
         }
     }
@@ -3316,6 +3331,15 @@ class BrowserViewModel(
     }
 
     fun requestFindInPage(show: Boolean = true) = _uiState.update { it.copy(findInPageRequested = show) }
+    private fun syncActiveDnsResolverConfig() {
+        val s = _uiState.value
+        WebViewDnsResolver.updateActiveConfig(
+            enabled = s.dnsEnabled,
+            provider = s.dnsProvider,
+            customDns = s.activeCustomDns
+        )
+    }
+
     fun loadPersistedDnsSettings() {
         if (!CustomDnsStore.isInitialized()) return
         val savedServers = CustomDnsStore.loadCustomServers()
@@ -3333,12 +3357,14 @@ class BrowserViewModel(
                 activeCustomDnsId = savedActiveId
             )
         }
+        syncActiveDnsResolverConfig()
     }
 
     fun setDnsEnabled(enabled: Boolean) {
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveDnsEnabled(enabled)
         _uiState.update { it.copy(dnsEnabled = enabled) }
+        syncActiveDnsResolverConfig()
     }
 
     fun setDnsProvider(provider: DnsProvider) {
@@ -3346,6 +3372,7 @@ class BrowserViewModel(
         CustomDnsStore.saveProvider(provider)
         CustomDnsStore.saveActiveCustomId(null)
         _uiState.update { it.copy(dnsProvider = provider, activeCustomDnsId = null) }
+        syncActiveDnsResolverConfig()
     }
 
     fun addCustomDns(name: String, address: String, forceDoh: Boolean? = null): Result<CustomDnsServer> {
@@ -3369,6 +3396,7 @@ class BrowserViewModel(
                 activeCustomDnsId = finalServer.id
             )
         }
+        syncActiveDnsResolverConfig()
         return Result.success(finalServer)
     }
 
@@ -3378,6 +3406,7 @@ class BrowserViewModel(
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveActiveCustomId(id)
         _uiState.update { it.copy(activeCustomDnsId = id) }
+        syncActiveDnsResolverConfig()
     }
 
     fun updateCustomDns(
@@ -3401,6 +3430,7 @@ class BrowserViewModel(
             CustomDnsStore.saveCustomServers(updatedList)
             state.copy(customDnsServers = updatedList)
         }
+        syncActiveDnsResolverConfig()
         return Result.success(updatedEntry)
     }
 
@@ -3416,6 +3446,7 @@ class BrowserViewModel(
                 activeCustomDnsId = nextActive
             )
         }
+        syncActiveDnsResolverConfig()
     }
 
     fun setSafeBrowsingEnabled(enabled: Boolean) {
@@ -3623,6 +3654,7 @@ class BrowserViewModel(
         SiteSettingsStore.setLockIncognitoEnabled(false)
         SiteSettingsStore.setLockSavedLoginsEnabled(false)
         CustomDnsStore.saveDnsEnabled(true)
+        syncActiveDnsResolverConfig()
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
         downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)
@@ -4542,9 +4574,23 @@ class BrowserViewModel(
         }
     }
 
+    fun setAppInForeground(inForeground: Boolean) {
+        if (isAppInForeground == inForeground) return
+        isAppInForeground = inForeground
+        if (!inForeground) {
+            tabFreezeTickerJob?.cancel()
+            tabFreezeTickerJob = null
+        } else {
+            if (_uiState.value.tabFreezeEnabled) {
+                evaluateTimedTabFreeze(clockMsProvider())
+            }
+            syncTabFreezeTicker()
+        }
+    }
+
     private fun syncTabFreezeTicker() {
         tabFreezeTickerJob?.cancel()
-        if (!_uiState.value.tabFreezeEnabled) {
+        if (!_uiState.value.tabFreezeEnabled || !isAppInForeground) {
             tabFreezeTickerJob = null
             return
         }
@@ -4583,15 +4629,17 @@ class BrowserViewModel(
     }
 
     fun openOfflineReadingScreen() {
-        val ctx = appContextRef
-        val refreshed = if (ctx != null) SystemWebViewEngine.loadOfflinePages(ctx) else _uiState.value.offlinePages
         _uiState.update {
             it.copy(
-                offlinePages = refreshed,
                 showOfflineReadingScreen = true,
                 showMenuSheet = false,
                 showTabsSheet = false
             )
+        }
+        val ctx = appContextRef ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val refreshed = SystemWebViewEngine.loadOfflinePages(ctx)
+            _uiState.update { it.copy(offlinePages = refreshed) }
         }
     }
 
@@ -4697,6 +4745,7 @@ class BrowserViewModel(
             }
         }
         syncTabFreezeTicker()
+        syncActiveDnsResolverConfig()
 
         val current = _uiState.value
         downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)

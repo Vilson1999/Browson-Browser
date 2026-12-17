@@ -206,4 +206,8 @@
     <string name="tab_freeze_title">Tab freeze</string>
     <string name="tab_freeze_desc">Pause idle background tabs</string>
     <string name="tab_freeze_timeout_label">Time limit</string>
+    <string name="adult_warning_title">Adult Content Blocked</string>
+    <string name="adult_blocker_title">Adult Blocker</string>
+    <string name="adult_blocker_desc">Blocks adult, porn &amp; explicit sites</string>
+    <string name="tool_adult_block">Block Adult</string>
 </resources>

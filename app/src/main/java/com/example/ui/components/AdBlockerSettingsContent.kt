@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -72,7 +73,8 @@ fun LazyListScope.adBlockerSettingsItems(
     @Suppress("UNUSED_PARAMETER") onToggleUseAllFilterLists: (Boolean) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onImportCustomFilterList: (Uri, BlockerCategory) -> Unit = { _, _ -> },
     @Suppress("UNUSED_PARAMETER") onToggleCustomFilterList: (String, Boolean) -> Unit = { _, _ -> },
-    @Suppress("UNUSED_PARAMETER") onRemoveCustomFilterList: (String) -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onRemoveCustomFilterList: (String) -> Unit = {},
+    onToggleAdultBlocker: (Boolean) -> Unit = {}
 ) {
     // 0. Shield Overview Card
     item {
@@ -152,6 +154,29 @@ fun LazyListScope.adBlockerSettingsItems(
             badgeBgColor = badgeBgColor,
             accentTint = accentTint,
             primaryTextColor = primaryTextColor
+        )
+    }
+
+    // 5. Adult Blocker
+    item {
+        BlockerOptionCard(
+            title = stringResource(R.string.adult_blocker_title),
+            subtitle = if (blockerState.blockedAdultCount > 0) {
+                "${stringResource(R.string.adult_blocker_desc)} • ${blockerState.blockedAdultCount} blocked"
+            } else {
+                stringResource(R.string.adult_blocker_desc)
+            },
+            icon = Icons.Filled.NoAdultContent,
+            enabled = blockerState.adultBlockerEnabled,
+            cardTestTag = "blocker_card_adult",
+            toggleTestTag = "blocker_toggle_adult",
+            onToggle = onToggleAdultBlocker,
+            cardBgColor = cardBgColor,
+            cardBorderColor = cardBorderColor,
+            badgeBgColor = badgeBgColor,
+            accentTint = Color(0xFFE11D48),
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor
         )
     }
 }
@@ -321,7 +346,9 @@ private fun BlockerOptionCard(
     cardBorderColor: Color,
     badgeBgColor: Color,
     accentTint: Color,
-    primaryTextColor: Color
+    primaryTextColor: Color,
+    subtitle: String? = null,
+    secondaryTextColor: Color = primaryTextColor.copy(alpha = 0.7f)
 ) {
     Card(
         modifier = Modifier
@@ -348,13 +375,23 @@ private fun BlockerOptionCard(
                 cornerRadius = 12.dp
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = primaryTextColor,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = secondaryTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Spacer(modifier = Modifier.width(8.dp))
             Switch(
                 checked = enabled,

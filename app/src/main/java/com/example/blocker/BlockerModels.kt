@@ -219,6 +219,7 @@ data class BlockerSettingsState(
     val trackerBlockerEnabled: Boolean = true,
     val malwareBlockerEnabled: Boolean = true,
     val popupBlockerEnabled: Boolean = true,
+    val adultBlockerEnabled: Boolean = true,
     val autoUpdateFilters: Boolean = true,
     val useAllFilterLists: Boolean = false,
     val isSyncing: Boolean = false,
@@ -227,10 +228,12 @@ data class BlockerSettingsState(
     val trackerRulesCount: Int = 0,
     val malwareRulesCount: Int = 0,
     val popupRulesCount: Int = 0,
+    val adultRulesCount: Int = 0,
     val blockedAdsCount: Int = 0,
     val blockedTrackersCount: Int = 0,
     val blockedMalwareCount: Int = 0,
     val blockedPopupsCount: Int = 0,
+    val blockedAdultCount: Int = 0,
     val lastSyncMillis: Long = 0L,
     val syncStatusMessage: String = "Diamond Shield active",
     val sourceStatuses: List<FilterSourceStatus> = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map {
@@ -240,10 +243,10 @@ data class BlockerSettingsState(
     val recentBlockedEvents: List<PrivacyBlockEvent> = emptyList()
 ) {
     val totalBlockedCount: Int
-        get() = blockedAdsCount + blockedTrackersCount + blockedMalwareCount + blockedPopupsCount
+        get() = blockedAdsCount + blockedTrackersCount + blockedMalwareCount + blockedPopupsCount + blockedAdultCount
 
     val anyBlockerEnabled: Boolean
-        get() = adBlockerEnabled || trackerBlockerEnabled || malwareBlockerEnabled || popupBlockerEnabled
+        get() = adBlockerEnabled || trackerBlockerEnabled || malwareBlockerEnabled || popupBlockerEnabled || adultBlockerEnabled
 }
 
 data class PrivacyBlockEvent(

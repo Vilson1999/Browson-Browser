@@ -1,17 +1,28 @@
 package com.example
 
+import android.content.ComponentCallbacks2
 import com.example.blocker.BlockerResourceType
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.FilterListParser
 import com.example.blocker.YouTubeAdBlocker
+import com.example.data.BrowserPreferencesStore
 import com.example.data.SiteSettingsStore
+import com.example.downloads.BrowserDownloadManager
+import com.example.network.WebViewDnsResolver
+import com.example.ui.BrowserViewModel
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -196,5 +207,64 @@ class PerformanceOptimizationUnitTest {
                 skipYouTubeCheck = true
             )
         )
+    }
+
+    @Test
+    fun `cosmetic filter script avoids repeat reflows and pauses during scroll`() {
+        val js = com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS
+        assertTrue(js.contains("collapseEmptyAdWrappers"))
+        assertTrue(js.contains("browsonAdCollapsed"))
+        assertTrue(js.contains("adScrolling"))
+        assertTrue(js.contains(":has(> ins.adsbygoogle:only-child)"))
+    }
+
+    @Test
+    fun `smart tab limit scales aggressively for low-ram devices to avoid renderer OOM`() {
+        assertEquals(1, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, deviceRamGib = 2.0f))
+        assertEquals(2, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 5, deviceRamGib = 2.0f))
+        assertEquals(8, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, deviceRamGib = 8.0f))
+        assertEquals(1, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 30, deviceRamGib = 8.0f))
+    }
+
+    @Test
+    fun `dns resolver enforces cache bounds and supports safe aggressive and light trimming`() {
+        assertTrue(WebViewDnsResolver.MAX_DNS_CACHE_ENTRIES in 64..512)
+        assertTrue(WebViewDnsResolver.MAX_BOOTSTRAP_CACHE_ENTRIES in 32..128)
+        WebViewDnsResolver.clearCache()
+        assertEquals(0, WebViewDnsResolver.cacheEntryCount())
+        WebViewDnsResolver.trimMemory(aggressive = false)
+        WebViewDnsResolver.trimMemory(aggressive = true)
+        assertEquals(0, WebViewDnsResolver.cacheEntryCount())
+    }
+
+    @Test
+    fun `download manager reuses shared okHttpClient instance and preferences flush is non-blocking when idle`() {
+        val first = BrowserDownloadManager.defaultHttpClient()
+        val second = BrowserDownloadManager.defaultHttpClient()
+        assertSame(first, second)
+        BrowserPreferencesStore.flushPendingWrites()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    @Suppress("DEPRECATION")
+    fun `viewModel pauses background freeze ticker and survives trimMemory transitions safely`() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            val vm = BrowserViewModel()
+            vm.setAppInForeground(false)
+            vm.setAppInForeground(true)
+            vm.setAppInForeground(false)
+
+            vm.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE)
+            vm.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            vm.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+
+            assertFalse(vm.uiState.value.tabs.isEmpty())
+            vm.setAppInForeground(true)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

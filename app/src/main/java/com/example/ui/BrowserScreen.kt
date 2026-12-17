@@ -67,6 +67,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -183,6 +184,7 @@ import java.util.concurrent.ConcurrentHashMap
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.R
+import com.example.blocker.AdultContentBlocker
 import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerResourceType
@@ -445,6 +447,8 @@ fun BrowserScreen(
     var activeSession by remember { mutableStateOf<TabWebViewSession?>(null) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var webViewRecreateKey by remember { mutableIntStateOf(0) }
+    var rendererCrashRecoveryCount by remember(effectiveTabKey) { mutableIntStateOf(0) }
+    var lastRendererCrashRecoveryMs by remember(effectiveTabKey) { mutableStateOf(0L) }
     var pageTitle by remember { mutableStateOf(url) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
@@ -1645,27 +1649,44 @@ fun BrowserScreen(
                 )
             }
 
-            val topPaddingDp = when {
-                effectiveFullscreen -> 0.dp
-                !hideAddressBarOnScroll -> topHeaderHeightDp
-                showTopAddressBar && topBarVisibility >= 0.99f -> topHeaderHeightDp
-                else -> 0.dp
-            }
-            val bottomPaddingDp = if (isVideoFullscreenActive) {
+            val navBarBottomInsetDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+            val bottomOverlayDp = if (isVideoFullscreenActive) {
                 0.dp
             } else {
                 with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
+            }
+            val fixedWebViewTopPaddingDp = if (!effectiveFullscreen && !hideAddressBarOnScroll) {
+                topHeaderHeightDp
+            } else {
+                0.dp
+            }
+            val fixedWebViewBottomPaddingDp = when {
+                isVideoFullscreenActive -> 0.dp
+                !hideToolbarOnScroll -> bottomOverlayDp
+                else -> minOf(navBarBottomInsetDp, bottomOverlayDp)
+            }
+            val webViewOffsetY = if (hideAddressBarOnScroll && !effectiveFullscreen) webViewTopOffsetPx else 0
+            val overlayTopPaddingDp = when {
+                effectiveFullscreen -> 0.dp
+                !hideAddressBarOnScroll -> topHeaderHeightDp
+                else -> with(density) { webViewTopOffsetPx.coerceAtLeast(0).toDp() }
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topPaddingDp, bottom = bottomPaddingDp)
+                    .padding(top = fixedWebViewTopPaddingDp, bottom = fixedWebViewBottomPaddingDp)
+                    .clipToBounds()
                     .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
             ) {
-            key(effectiveTabKey, webViewRecreateKey) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset { IntOffset(0, webViewOffsetY) }
+                ) {
+                    key(effectiveTabKey, webViewRecreateKey) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
                     val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx) { WebView(ctx) }
                     val tabKeyForClient = effectiveTabKey
@@ -1777,17 +1798,38 @@ fun BrowserScreen(
                             "BrowsonZapperBridge"
                         )
 
+                        val isTouchInNestedScroller = java.util.concurrent.atomic.AtomicBoolean(false)
+                        runCatching { removeJavascriptInterface("BrowsonTouchBridge") }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun setNestedScrollActive(active: Boolean) {
+                                    isTouchInNestedScroller.set(active)
+                                    if (active) {
+                                        post {
+                                            pullRefreshOffsetPx = 0f
+                                        }
+                                    }
+                                }
+                            },
+                            "BrowsonTouchBridge"
+                        )
+
                         var accumulatedScrollDy = 0
                         var lastBarToggleTimeMs = 0L
                         var lastLayoutResizeTimeMs = 0L
                         var lastTouchCssX = 0f
                         var lastTouchCssY = 0f
-                        var pullStartY = 0f
+                        var activePointerDown = false
+                        var lastTouchRawY = 0f
+                        var netFingerDragY = 0f
+                        var pullStartRawX = 0f
+                        var pullStartRawY = 0f
                         var isPullTracking = false
-                        val hideThresholdPx = (48f * resources.displayMetrics.density).toInt().coerceAtLeast(72)
-                        val showThresholdPx = (36f * resources.displayMetrics.density).toInt().coerceAtLeast(56)
+                        val hideThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
+                        val showThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
                         val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
-                        val minScrollYToHidePx = (64f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+                        val minScrollYToHidePx = (72f * resources.displayMetrics.density).toInt().coerceAtLeast(108)
                         val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
 
                         addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
@@ -1802,13 +1844,18 @@ fun BrowserScreen(
                                     if (latestShowZoomBar) {
                                         showZoomBar = false
                                     }
+                                    activePointerDown = true
+                                    isTouchInNestedScroller.set(false)
                                     val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                                     lastTouchCssX = event.x / d
                                     lastTouchCssY = event.y / d
+                                    lastTouchRawY = event.rawY
+                                    netFingerDragY = 0f
                                     if (latestPullToRefreshEnabled && v.scrollY <= 4 &&
                                         !latestIsVideoFullscreen && !latestIsEditingUrl
                                     ) {
-                                        pullStartY = event.y
+                                        pullStartRawX = event.rawX
+                                        pullStartRawY = event.rawY
                                         isPullTracking = true
                                     } else {
                                         isPullTracking = false
@@ -1826,22 +1873,32 @@ fun BrowserScreen(
                                     val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                                     lastTouchCssX = event.x / d
                                     lastTouchCssY = event.y / d
+                                    netFingerDragY += (event.rawY - lastTouchRawY)
+                                    lastTouchRawY = event.rawY
                                     if (isPullTracking) {
-                                        if (v.scrollY > 4 || !latestPullToRefreshEnabled) {
+                                        if (isTouchInNestedScroller.get() || v.scrollY > 4 || !latestPullToRefreshEnabled) {
                                             isPullTracking = false
                                             pullRefreshOffsetPx = 0f
                                         } else {
-                                            val dy = event.y - pullStartY
-                                            pullRefreshOffsetPx = if (dy > 18f) {
-                                                ((dy - 18f) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
+                                            val dx = abs(event.rawX - pullStartRawX)
+                                            val dy = event.rawY - pullStartRawY
+                                            val pullSlopPx = (24f * d).coerceAtLeast(32f)
+                                            if (dx > abs(dy) && dx > 16f * d) {
+                                                isPullTracking = false
+                                                pullRefreshOffsetPx = 0f
+                                            } else if (dy > pullSlopPx) {
+                                                pullRefreshOffsetPx = ((dy - pullSlopPx) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
                                             } else {
-                                                0f
+                                                pullRefreshOffsetPx = 0f
                                             }
                                         }
                                     }
                                 }
                                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                    if (isPullTracking && pullRefreshOffsetPx >= pullTriggerPx &&
+                                    activePointerDown = false
+                                    if (isPullTracking &&
+                                        !isTouchInNestedScroller.get() &&
+                                        pullRefreshOffsetPx >= pullTriggerPx &&
                                         event.actionMasked == MotionEvent.ACTION_UP
                                     ) {
                                         isPullRefreshing = true
@@ -1857,6 +1914,8 @@ fun BrowserScreen(
                                     }
                                     isPullTracking = false
                                     pullRefreshOffsetPx = 0f
+                                    netFingerDragY = 0f
+                                    isTouchInNestedScroller.set(false)
                                 }
                             }
                             false
@@ -1907,7 +1966,7 @@ fun BrowserScreen(
                                 return@setOnScrollChangeListener
                             }
                             val now = android.os.SystemClock.uptimeMillis()
-                            if (now - lastLayoutResizeTimeMs < 220L) {
+                            if (now - lastLayoutResizeTimeMs < 300L || isTouchInNestedScroller.get()) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
@@ -1916,19 +1975,26 @@ fun BrowserScreen(
 
                             if (scrollY <= topSnapThresholdPx) {
                                 accumulatedScrollDy = 0
-                                if (!latestBarsVisible && now - lastBarToggleTimeMs > 180L) {
+                                if (!latestBarsVisible && now - lastBarToggleTimeMs > 240L) {
                                     lastBarToggleTimeMs = now
                                     onBarsVisibilityChange(true)
                                 }
                                 return@setOnScrollChangeListener
                             }
 
-                            if (now - lastBarToggleTimeMs < 320L) {
+                            if (now - lastBarToggleTimeMs < 420L) {
                                 accumulatedScrollDy = 0
                                 return@setOnScrollChangeListener
                             }
 
                             if (abs(dy) <= 2) return@setOnScrollChangeListener
+
+                            if (activePointerDown &&
+                                ((netFingerDragY < -14f && dy < 0) || (netFingerDragY > 14f && dy > 0))
+                            ) {
+                                accumulatedScrollDy = 0
+                                return@setOnScrollChangeListener
+                            }
 
                             if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
                                 accumulatedScrollDy = 0
@@ -2370,7 +2436,7 @@ fun BrowserScreen(
                                         } else {
                                             val type = inferredType ?: ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
                                             if (type == BlockerResourceType.SCRIPT || type == BlockerResourceType.SUBDOCUMENT) {
-                                                val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 60L)
+                                                val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 25L)
                                                 if (brief != null) {
                                                     if (lastReportedHost.get() == null) {
                                                         lastReportedHost.set(host)
@@ -2395,11 +2461,11 @@ fun BrowserScreen(
                                     }
                                 }
                                 if (!request.isForMainFrame && latestPageMediaSniffingEnabled) {
-                                    val pageContextUrl = session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
-                                    val mediaBlockedByBlacklist = isMediaGrabberBlacklisted(pageContextUrl) ||
-                                        isMediaGrabberBlacklisted(reqUrl)
-                                    if (!mediaBlockedByBlacklist) {
-                                        PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
+                                    PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
+                                        val pageContextUrl = session.currentDisplayUrl.ifBlank { pageUrlHolder.get() }
+                                        val mediaBlockedByBlacklist = isMediaGrabberBlacklisted(pageContextUrl) ||
+                                            isMediaGrabberBlacklisted(reqUrl)
+                                        if (!mediaBlockedByBlacklist) {
                                             val allowed = when (mediaItem.kind) {
                                                 com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
                                                 com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
@@ -2449,19 +2515,23 @@ fun BrowserScreen(
                                     }
                                 }
 
-                            private fun scanAndApplyWebpageTheme(wv: WebView?) {
+                            private fun scanAndApplyWebpageTheme(wv: WebView?, applyCss: Boolean = true) {
                                 if (wv == null || session.isDestroyed || isWebViewDestroyed) return
                                 val (cssMode, skipIfDark) = resolveDesiredCssTheme()
+                                val shouldApplyCss = applyCss && (cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss)
                                 runCatching {
                                     wv.evaluateJavascript(SystemWebViewEngine.buildScanWebpageThemeJs()) { rawTheme ->
                                         if (session.isDestroyed || isWebViewDestroyed) return@evaluateJavascript
                                         val isNativeDark = SystemWebViewEngine.parseScannedWebpageIsDark(rawTheme)
                                         latestOnWebpageNativeThemeDetected(tabKeyForClient, isNativeDark)
                                     }
-                                    wv.evaluateJavascript(
-                                        SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
-                                        null
-                                    )
+                                    if (shouldApplyCss) {
+                                        session.hasInjectedThemeCss = cssMode != WebpageCssThemeMode.NONE
+                                        wv.evaluateJavascript(
+                                            SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                                            null
+                                        )
+                                    }
                                 }
                             }
 
@@ -2633,6 +2703,7 @@ fun BrowserScreen(
                                             }
                                         }
                                         SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { append(it).append('\n') }
+                                        append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                         append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                         append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
                                         append(SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom))
@@ -2642,6 +2713,34 @@ fun BrowserScreen(
                                 applyCustomHiddenCssNow(view, targetUrl)
                                 extractAndApplySiteThemeColor(view, targetUrl)
                                 scanAndApplyWebpageTheme(view)
+                                if (!inYouTube &&
+                                    !SystemWebViewEngine.isPureBenchmarkHost(targetUrl) &&
+                                    session.blockedSecurityTarget == null &&
+                                    ContentBlockerEngine.state.value.adultBlockerEnabled
+                                ) {
+                                    runCatching {
+                                        view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
+                                            if (session.isDestroyed || isWebViewDestroyed || session.blockedSecurityTarget != null) {
+                                                return@evaluateJavascript
+                                            }
+                                            ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
+                                                onAdBlocked()
+                                                view.post {
+                                                    runCatching { view.stopLoading() }
+                                                    view.visibility = View.INVISIBLE
+                                                    session.blockedSecurityTarget = targetUrl to adultDecision
+                                                    session.isLoading = false
+                                                    session.hasPageCommitted = true
+                                                    if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                                        blockedSecurityTarget = targetUrl to adultDecision
+                                                        isLoading = false
+                                                        hasPageCommitted = true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 if (latestPageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl)) {
                                     runDomMediaScanForSession(
                                         wv = view,
@@ -2778,6 +2877,7 @@ fun BrowserScreen(
                                                 }
                                             }
                                         }
+                                        view?.evaluateJavascript(SystemWebViewEngine.buildNestedScrollDetectorJs(), null)
                                         view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
                                         if (latestWebZoomPercent != 100 || !latestPinchToZoom) {
                                             view?.evaluateJavascript(
@@ -2899,12 +2999,15 @@ fun BrowserScreen(
                                                 ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { append(it).append('\n') }
                                             }
                                         }
+                                        append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                         append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                         append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
                                         val (cssMode, skipIfDark) = resolveDesiredCssTheme()
                                         if (cssMode != WebpageCssThemeMode.NONE) {
+                                            session.hasInjectedThemeCss = true
                                             append(SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark)).append('\n')
-                                        } else {
+                                        } else if (session.hasInjectedThemeCss) {
+                                            session.hasInjectedThemeCss = false
                                             append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
                                         }
                                         append(SystemWebViewEngine.buildWebZoomJs(latestWebZoomPercent, latestPinchToZoom))
@@ -2912,8 +3015,38 @@ fun BrowserScreen(
                                     view?.evaluateJavascript(batchedFinishJs, null)
                                 }
                                 applyCustomHiddenCssNow(view, targetUrl)
-                                extractAndApplySiteThemeColor(view, targetUrl)
-                                scanAndApplyWebpageTheme(view)
+                                if (latestSiteThemeColorBarEnabled) {
+                                    extractAndApplySiteThemeColor(view, targetUrl)
+                                }
+                                scanAndApplyWebpageTheme(view, applyCss = false)
+                                if (!inYouTube &&
+                                    !isPureBenchmark &&
+                                    session.blockedSecurityTarget == null &&
+                                    ContentBlockerEngine.state.value.adultBlockerEnabled
+                                ) {
+                                    runCatching {
+                                        view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
+                                            if (session.isDestroyed || isWebViewDestroyed || session.blockedSecurityTarget != null) {
+                                                return@evaluateJavascript
+                                            }
+                                            ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
+                                                onAdBlocked()
+                                                view.post {
+                                                    runCatching { view.stopLoading() }
+                                                    view.visibility = View.INVISIBLE
+                                                    session.blockedSecurityTarget = targetUrl to adultDecision
+                                                    session.isLoading = false
+                                                    session.hasPageCommitted = true
+                                                    if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                                        blockedSecurityTarget = targetUrl to adultDecision
+                                                        isLoading = false
+                                                        hasPageCommitted = true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 if (latestPageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl)) {
                                     runDomMediaScanForSession(
                                         wv = view,
@@ -2936,8 +3069,13 @@ fun BrowserScreen(
                                 }
                                 view?.postDelayed({
                                     if (!session.isDestroyed && !isWebViewDestroyed) {
-                                        extractAndApplySiteThemeColor(view, targetUrl)
-                                        scanAndApplyWebpageTheme(view)
+                                        if (latestSiteThemeColorBarEnabled) {
+                                            extractAndApplySiteThemeColor(view, targetUrl)
+                                        }
+                                        val (delayedCssMode, _) = resolveDesiredCssTheme()
+                                        if (delayedCssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss) {
+                                            scanAndApplyWebpageTheme(view)
+                                        }
                                     }
                                 }, 450L)
                                 if (!isIncognitoMode && latestKeepWebsitesLoggedIn) {
@@ -3194,13 +3332,35 @@ fun BrowserScreen(
                                 session.isLoading = false
                                 session.hasPageCommitted = true
                                 val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else true
+                                val isCurrentTab = latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient
+                                val nowMs = android.os.SystemClock.uptimeMillis()
+                                val withinRecoveryCooldown = nowMs - lastRendererCrashRecoveryMs <= 30_000L
+                                val canAutoRecover = !didCrash &&
+                                    isCurrentTab &&
+                                    !isWebViewDestroyed &&
+                                    (!withinRecoveryCooldown || rendererCrashRecoveryCount < 2)
+                                if (canAutoRecover) {
+                                    rendererCrashRecoveryCount = if (withinRecoveryCooldown) rendererCrashRecoveryCount + 1 else 1
+                                    lastRendererCrashRecoveryMs = nowMs
+                                    session.pageError = null
+                                    session.blockedSecurityTarget = null
+                                    if (webViewInstance === view) webViewInstance = null
+                                    if (activeSession === session) activeSession = null
+                                    blockedSecurityTarget = null
+                                    pageError = null
+                                    isLoading = true
+                                    hasPageCommitted = false
+                                    progress = 0.05f
+                                    webViewRecreateKey++
+                                    return true
+                                }
                                 val msg = if (didCrash) {
                                     "Web page renderer stopped unexpectedly. Tap Retry to reload."
                                 } else {
                                     "Web renderer ran low on memory. Tap Retry to reload."
                                 }
                                 session.pageError = msg
-                                if (latestActiveTabId.ifBlank { "default-single-tab" } == tabKeyForClient) {
+                                if (isCurrentTab) {
                                     if (webViewInstance === view) webViewInstance = null
                                     if (activeSession === session) activeSession = null
                                     isLoading = false
@@ -3698,10 +3858,11 @@ fun BrowserScreen(
                             }
                         }
 
-                        val startUrl = if (httpsOnlyMode && url.startsWith("http://", ignoreCase = true)) {
-                            "https://" + url.substring(7)
+                        val candidateStartUrl = currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) } ?: url
+                        val startUrl = if (httpsOnlyMode && candidateStartUrl.startsWith("http://", ignoreCase = true)) {
+                            "https://" + candidateStartUrl.substring(7)
                         } else {
-                            url
+                            candidateStartUrl
                         }
                         val alreadyLoaded = session.loadedNavId == tabNavId &&
                             (this.url?.let { !isBlankOrAboutBlank(it) } == true || !isBlankOrAboutBlank(session.loadedUrl))
@@ -3814,7 +3975,14 @@ fun BrowserScreen(
                 }
             )
             }
+            }
+            }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = overlayTopPaddingDp, bottom = bottomOverlayDp)
+            ) {
             if (pullRefreshOffsetPx > 12f || isPullRefreshing) {
                 BrowserPullRefreshIndicator(
                     pullRefreshOffsetPx = pullRefreshOffsetPx,
@@ -3881,29 +4049,6 @@ fun BrowserScreen(
                         } else {
                             pool.remove(effectiveTabKey)
                             webViewRecreateKey++
-                        }
-                    }
-                )
-            }
-
-            customFullscreenView?.let { fsView ->
-                AndroidView(
-                    modifier = Modifier.fillMaxSize().zIndex(30f).background(Color.Black),
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            fitsSystemWindows = false
-                            (fsView.parent as? ViewGroup)?.removeView(fsView)
-                            addView(fsView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                        }
-                    },
-                    update = { container ->
-                        if (fsView.parent !== container) {
-                            (fsView.parent as? ViewGroup)?.removeView(fsView)
-                            container.removeAllViews()
-                            container.addView(
-                                fsView,
-                                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            )
                         }
                     }
                 )
@@ -4037,6 +4182,30 @@ fun BrowserScreen(
                         .zIndex(12f)
                 )
             }
+            }
+
+            customFullscreenView?.let { fsView ->
+                AndroidView(
+                    modifier = Modifier.fillMaxSize().zIndex(30f).background(Color.Black),
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            fitsSystemWindows = false
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            addView(fsView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        }
+                    },
+                    update = { container ->
+                        if (fsView.parent !== container) {
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            container.removeAllViews()
+                            container.addView(
+                                fsView,
+                                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            )
+                        }
+                    }
+                )
+            }
 
             BrowserExitFullscreenButton(
                 visible = effectiveFullscreen && !isInPipMode,
@@ -4064,8 +4233,6 @@ fun BrowserScreen(
                     .padding(end = 16.dp, bottom = 16.dp)
                     .zIndex(45f)
             )
-
-            }
 
             val visibleBrowserSuggestions = if (
                 isEditingUrl &&

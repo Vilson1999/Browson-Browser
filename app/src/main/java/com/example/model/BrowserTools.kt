@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LayersClear
+import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -53,6 +54,7 @@ object BrowserToolCatalog {
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
+        BrowserTool("adult_block", Icons.Filled.NoAdultContent, "Block Adult"),
         BrowserTool("dns", Icons.Filled.Dns, "DNS"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
@@ -73,13 +75,13 @@ object BrowserToolCatalog {
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
         "history", "downloads", "bookmarks", "save_offline",
         "find", "translate", "print", "clear_data",
-        "zoom", "ad_block", "dns", "full_screen", "cookie", "night_light",
+        "zoom", "ad_block", "adult_block", "dns", "full_screen", "cookie", "night_light",
         "media_grab", "page_element"
     )
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
-        "ad_block", "dns",
+        "ad_block", "adult_block", "dns",
         "find", "translate",
         "zoom", "save_offline", "media_grab",
         "page_element"
@@ -106,7 +108,7 @@ object BrowserToolCatalog {
     }
 
     fun settingsPageForTool(id: String): com.example.ui.SettingsMenuPage? = when (id) {
-        "ad_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
+        "ad_block", "adult_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
         "dns" -> com.example.ui.SettingsMenuPage.DNS
         "privacy_dashboard", "cookie", "incognito", "clear_data" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
         "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER

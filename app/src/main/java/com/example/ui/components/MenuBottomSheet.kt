@@ -92,6 +92,7 @@ fun MenuBottomSheet(
     desktopMode: Boolean = false,
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
+    adultBlockEnabled: Boolean = true,
     dnsEnabled: Boolean = true,
     isFullscreen: Boolean = false,
     blockThirdPartyCookies: Boolean = false,
@@ -310,6 +311,7 @@ fun MenuBottomSheet(
                                 "desktop" -> desktopMode
                                 "incognito" -> isIncognito
                                 "ad_block" -> adBlockEnabled
+                                "adult_block" -> adultBlockEnabled
                                 "dns" -> dnsEnabled
                                 "full_screen" -> isFullscreen
                                 "cookie" -> blockThirdPartyCookies
@@ -436,7 +438,7 @@ fun MenuBottomSheet(
 }
 
 private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
-    "incognito", "ad_block", "dns",
+    "incognito", "ad_block", "adult_block", "dns",
     "full_screen", "cookie", "night_light", "dark_mode"
 )
 

@@ -191,7 +191,8 @@ class TabWebViewSession(
     @Volatile var lastAppliedPowerState: Int = -1,
     @Volatile var lastSmartCacheCaptureKey: String? = null,
     @Volatile var lastSmartCacheCaptureMs: Long = 0L,
-    @Volatile var lastAutoMediaScanUrl: String? = null
+    @Volatile var lastAutoMediaScanUrl: String? = null,
+    @Volatile var hasInjectedThemeCss: Boolean = false
 ) {
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
@@ -250,6 +251,7 @@ class TabWebViewPool(
 
     fun scheduleSparePrewarm(context: Context, delayMs: Long = 500L) {
         if (poolDestroyed || spareWebView != null || sparePrewarmScheduled) return
+        if (detectedDeviceRamGib <= 2.35f || activeSessionCount >= dynamicMaxPoolSize) return
         val handler = mainHandlerOrNull() ?: return
         val appContext = context.applicationContext ?: return
         sparePrewarmScheduled = true
@@ -385,7 +387,7 @@ class TabWebViewPool(
             if (id == activeTabId) {
                 session.isFrozen = false
                 runCatching {
-                    session.webView.settings.offscreenPreRaster = true
+                    session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
                     session.webView.onResume()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -442,7 +444,7 @@ class TabWebViewPool(
                 if (needsResume || needsReload) {
                     runCatching {
                         if (needsResume) {
-                            session.webView.settings.offscreenPreRaster = true
+                            session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
                             session.webView.onResume()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -604,7 +606,7 @@ class TabWebViewPool(
         val activeSession = activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed && !it.isFrozen }
         if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
             runCatching {
-                activeSession.webView.settings.offscreenPreRaster = true
+                activeSession.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
                 activeSession.webView.onResume()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -625,10 +627,25 @@ class TabWebViewPool(
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         val trimFrozen = aggressive ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
 
         if (!trimFrozen) return
+
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            val unusedSpare = spareWebView
+            spareWebView = null
+            spareContextWrapper = null
+            if (unusedSpare != null) {
+                runCatching {
+                    (unusedSpare.parent as? ViewGroup)?.removeView(unusedSpare)
+                    unusedSpare.onPause()
+                    unusedSpare.stopLoading()
+                    unusedSpare.destroy()
+                }
+            }
+        }
 
         val evictIds = sessions.entries
             .filter { (id, session) ->
@@ -885,8 +902,8 @@ object SystemWebViewEngine {
     private val lastCookieFlushMs = AtomicLong(0L)
     private val backgroundIoExecutor = ThreadPoolExecutor(
         0,
-        6,
-        30L,
+        4,
+        20L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue()
     ) { runnable ->
@@ -930,9 +947,25 @@ object SystemWebViewEngine {
                         if (ContentBlockerEngine.state.value.adBlockerEnabled) {
                             val reqHost = reqUri.host?.lowercase()
                             val pageHost = runCatching { Uri.parse(effectivePageUrl).host?.lowercase() }.getOrNull()
-                            if (WebViewAdBlocker.isBlockedRequest(reqUrl, reqHost, pageHost)) {
+                            if (com.example.network.WebViewAdBlocker.isBlockedRequest(reqUrl, reqHost, pageHost)) {
                                 val inferred = ContentBlockerEngine.inferResourceType(reqUrl, headers)
-                                return WebViewAdBlocker.blockedResponse(reqUrl, inferred)
+                                return com.example.network.WebViewAdBlocker.blockedResponse(reqUrl, inferred)
+                            }
+                        }
+                        val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
+                        if (dnsCfg.usesCustomOrDoh && (dnsCfg.effectiveProvider.blocksAds || dnsCfg.effectiveCustomDns != null)) {
+                            val reqHost = reqUri.host?.lowercase().orEmpty()
+                            val pageHost = runCatching { Uri.parse(effectivePageUrl).host?.lowercase() }.getOrNull().orEmpty()
+                            if (reqHost.isNotEmpty() && reqHost != pageHost) {
+                                val cachedDns = com.example.network.WebViewDnsResolver.getCachedResult(
+                                    reqHost,
+                                    dnsCfg.effectiveProvider,
+                                    dnsCfg.effectiveCustomDns
+                                )
+                                if (cachedDns?.isBlocked == true) {
+                                    val inferred = ContentBlockerEngine.inferResourceType(reqUrl, headers)
+                                    return com.example.network.WebViewAdBlocker.blockedResponse(reqUrl, inferred)
+                                }
                             }
                         }
                         return null
@@ -1085,7 +1118,9 @@ object SystemWebViewEngine {
                 settings.allowUniversalAccessFromFileURLs = false
             }
             settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
-            runCatching { settings.offscreenPreRaster = true }
+            settings.loadsImagesAutomatically = true
+            settings.blockNetworkImage = false
+            runCatching { settings.offscreenPreRaster = false }
             cachedDefaultMobileUserAgent?.let { ua ->
                 if (settings.userAgentString != ua) {
                     settings.userAgentString = ua
@@ -1135,8 +1170,10 @@ object SystemWebViewEngine {
             settings.allowFileAccessFromFileURLs = false
             settings.allowUniversalAccessFromFileURLs = false
         }
+        settings.loadsImagesAutomatically = true
+        settings.blockNetworkImage = false
         runCatching {
-            settings.offscreenPreRaster = true
+            settings.offscreenPreRaster = TabWebViewPool.detectedDeviceRamGib > 2.35f
         }
 
         val desiredUa = if (config.isDesktopSite) {
@@ -1159,6 +1196,7 @@ object SystemWebViewEngine {
         }
         webView.isVerticalScrollBarEnabled = true
         webView.isHorizontalScrollBarEnabled = true
+        webView.isScrollbarFadingEnabled = true
 
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
@@ -1863,6 +1901,7 @@ object SystemWebViewEngine {
         val prev = lastYouTubeDnsWarmupMs.get()
         if (now - prev < 60_000L && prev != 0L) return
         if (!lastYouTubeDnsWarmupMs.compareAndSet(prev, now)) return
+        val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
         listOf(
             "m.youtube.com",
             "www.youtube.com",
@@ -1872,8 +1911,16 @@ object SystemWebViewEngine {
             "redirector.googlevideo.com",
             "youtubei.googleapis.com"
         ).forEach { host ->
-            backgroundIoExecutor.execute {
-                runCatching { InetAddress.getByName(host) }
+            if (dnsCfg.usesCustomOrDoh) {
+                com.example.network.WebViewDnsResolver.prefetchHostAsync(
+                    host = host,
+                    provider = dnsCfg.effectiveProvider,
+                    customDns = dnsCfg.effectiveCustomDns
+                )
+            } else {
+                backgroundIoExecutor.execute {
+                    runCatching { InetAddress.getByName(host) }
+                }
             }
         }
     }
@@ -2022,7 +2069,7 @@ object SystemWebViewEngine {
                         'tp-yt-iron-overlay-backdrop, .bottom-sheet-backdrop, ytw-scrim, .scrim, .dialog-backdrop { z-index: 10040 !important; }',
                         'bottom-sheet-container, .bottom-sheet-container, dialog-container, .dialog-container, ytm-popup-container, ytd-popup-container, tp-yt-paper-dialog, ytm-bottom-sheet-renderer, ytm-bottom-sheet, yt-bottom-sheet, .yt-bottom-sheet-container, .ytm-bottom-sheet-overlay, ytm-dialog, ytm-dialog-renderer, dialog[open], .ytp-popup, .ytp-settings-menu { z-index: 10050 !important; }',
                         'bottom-sheet-container .bottom-sheet-backdrop, bottom-sheet-container ytw-scrim, bottom-sheet-container .scrim, .bottom-sheet-container .bottom-sheet-backdrop, .bottom-sheet-container ytw-scrim, .bottom-sheet-container .scrim, ytm-bottom-sheet-renderer .bottom-sheet-backdrop, ytm-bottom-sheet-renderer ytw-scrim, ytm-bottom-sheet-renderer .scrim, dialog-container .dialog-backdrop, dialog-container ytw-scrim, dialog-container .scrim, .dialog-container .dialog-backdrop, .dialog-container ytw-scrim, .dialog-container .scrim { z-index: 0 !important; }',
-                        'bottom-sheet-container .bottom-sheet-layout, .bottom-sheet-container .bottom-sheet-layout, ytm-bottom-sheet-renderer .bottom-sheet-layout, ytm-bottom-sheet-layout, .ytm-bottom-sheet-layout, ytm-menu-popup-renderer, tp-yt-paper-dialog, .ytp-popup, .ytp-settings-menu { z-index: 10060 !important; max-height: calc(100dvh - 24px) !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; }',
+                        'bottom-sheet-container .bottom-sheet-layout, .bottom-sheet-container .bottom-sheet-layout, ytm-bottom-sheet-renderer .bottom-sheet-layout, ytm-bottom-sheet-layout, .ytm-bottom-sheet-layout, ytm-menu-popup-renderer, tp-yt-paper-dialog, .ytp-popup, .ytp-settings-menu { z-index: 10060 !important; max-height: calc(100dvh - 24px) !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
                         '.browson-yt-below-spacer { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; pointer-events: none !important; }',
                         'html.browson-yt-edge-tall ytm-header, html.browson-yt-edge-tall #header-bar, html.browson-yt-edge-tall ytm-mobile-topbar-renderer { position: absolute !important; top: 0 !important; left: 0 !important; right: 0 !important; }',
                         'html.browson-yt-edge-tall .player-container.sticky-player { position: absolute !important; }',
@@ -2068,8 +2115,10 @@ object SystemWebViewEngine {
                         '/* Ensure active playlist/engagement panels scroll cleanly without blocking watch page when collapsed */',
                         'ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed), .playlist-panel:not([hidden]):not([collapsed]):not(.collapsed) { visibility: visible !important; opacity: 1 !important; }',
                         '[data-browson-panel-offset="1"] { display: flex !important; flex-direction: column !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
-                        '[data-browson-panel-offset="1"] > ytm-engagement-panel-section-list-renderer, [data-browson-panel-offset="1"] > .engagement-panel-section-list, [data-browson-panel-offset="1"] > ytm-playlist-panel-renderer, [data-browson-panel-offset="1"] > .playlist-panel, [data-browson-panel-offset="1"] > #content, [data-browson-panel-offset="1"] > .engagement-panel-container { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; display: flex !important; flex-direction: column !important; overflow: hidden !important; }',
-                        '[data-browson-panel-offset="1"] .playlist-items, [data-browson-panel-offset="1"] #items, [data-browson-panel-offset="1"] .playlist-panel-content, [data-browson-panel-offset="1"] .engagement-panel-content, [data-browson-panel-offset="1"] .engagement-panel-section-list-content, [data-browson-panel-offset="1"] ytm-section-list-renderer, ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) .playlist-items, ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) #items { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; height: auto !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
+                        '[data-browson-panel-offset="1"] .header, [data-browson-panel-offset="1"] #header, [data-browson-panel-offset="1"] .engagement-panel-section-list-header, [data-browson-panel-offset="1"] ytm-engagement-panel-title-header-renderer, [data-browson-panel-offset="1"] .playlist-panel-header, [data-browson-panel-offset="1"] .playlist-header { flex: 0 0 auto !important; }',
+                        '[data-browson-panel-offset="1"] ytm-engagement-panel-section-list-renderer, [data-browson-panel-offset="1"] .engagement-panel-section-list, [data-browson-panel-offset="1"] ytm-playlist-panel-renderer, [data-browson-panel-offset="1"] .playlist-panel, [data-browson-panel-offset="1"] #content, [data-browson-panel-offset="1"] .engagement-panel-container, [data-browson-panel-offset="1"] .engagement-panel-content, [data-browson-panel-offset="1"] .engagement-panel-section-list-content, [data-browson-panel-offset="1"] ytm-section-list-renderer, [data-browson-panel-offset="1"] ytm-item-section-renderer { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; display: flex !important; flex-direction: column !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
+                        '[data-browson-panel-offset="1"] .playlist-items, [data-browson-panel-offset="1"] #items, [data-browson-panel-offset="1"] #contents, [data-browson-panel-offset="1"] .playlist-panel-content { flex: 1 1 auto !important; min-height: 0 !important; max-height: 100% !important; height: auto !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; padding-bottom: 72px !important; box-sizing: border-box !important; }',
+                        'ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) .playlist-items, ytm-playlist-panel-renderer:not([hidden]):not([collapsed]):not(.collapsed) #items, .playlist-panel:not([hidden]):not([collapsed]):not(.collapsed) .playlist-items { overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important; overscroll-behavior-y: contain !important; }',
                         '/* Optimize mobile YouTube rendering speed by disabling costly backdrop blurs & containing card layout */',
                         '#header-bar, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-feed-filter-chip-bar-renderer, .ytp-popup, .ytp-settings-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
                         'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-playlist-panel-video-renderer, ytm-comment-thread-renderer { contain: layout style !important; }',
@@ -2118,9 +2167,12 @@ object SystemWebViewEngine {
                         el.style.removeProperty('transform');
                         el.style.removeProperty('z-index');
                         el.style.removeProperty('overflow-y');
+                        el.style.removeProperty('overflow-x');
                         el.style.removeProperty('touch-action');
                         el.style.removeProperty('overscroll-behavior-y');
                         delete el.dataset.browsonPanelOffset;
+                        delete el.dataset.browsonPanelTop;
+                        delete el.dataset.browsonPanelH;
                     }
 
                     function clearBelowPlayerSpacer() {
@@ -2250,9 +2302,11 @@ object SystemWebViewEngine {
                             var naturalBelowDocTop = belowDocTop - currentSpacerH;
                             var neededSpacer = isOutOfFlowFixed
                                 ? Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop))
-                                : (scrollY <= 4 && naturalBelowDocTop < docPlayerBottom - 4
-                                    ? Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop))
-                                    : 0);
+                                : (scrollY <= 4
+                                    ? (naturalBelowDocTop < docPlayerBottom - 4
+                                        ? Math.max(0, Math.ceil((docPlayerBottom + 2) - naturalBelowDocTop))
+                                        : 0)
+                                    : currentSpacerH);
                             if (neededSpacer > 4) {
                                 if (!spacer || spacer.nextElementSibling !== belowTarget) {
                                     if (spacer && spacer.parentNode) spacer.parentNode.removeChild(spacer);
@@ -2263,7 +2317,7 @@ object SystemWebViewEngine {
                                 if (Math.abs(neededSpacer - currentSpacerH) >= 2) {
                                     spacer.style.height = neededSpacer + 'px';
                                 }
-                            } else if (spacer && spacer.parentNode) {
+                            } else if (spacer && spacer.parentNode && (isOutOfFlowFixed || scrollY <= 4)) {
                                 spacer.parentNode.removeChild(spacer);
                             }
                         } else if (!watchHost) {
@@ -2357,13 +2411,26 @@ object SystemWebViewEngine {
                                         resolvedTop = Math.max(0, Math.round(targetPanelTop - opRect.top));
                                     }
                                     if (pRect.top < targetPanelTop || panel.dataset.browsonPanelOffset === '1') {
-                                        panel.style.setProperty('top', resolvedTop + 'px', 'important');
-                                        panel.style.setProperty('bottom', '0px', 'important');
-                                        panel.style.setProperty('height', availH + 'px', 'important');
-                                        panel.style.setProperty('max-height', availH + 'px', 'important');
-                                        panel.style.setProperty('margin-top', '0px', 'important');
-                                        panel.style.setProperty('z-index', '24', 'important');
-                                        panel.dataset.browsonPanelOffset = '1';
+                                        var prevPanelTop = parseFloat(panel.dataset.browsonPanelTop || '-9999');
+                                        var prevPanelH = parseFloat(panel.dataset.browsonPanelH || '-9999');
+                                        if (panel.dataset.browsonPanelOffset !== '1' ||
+                                            Math.abs(prevPanelTop - resolvedTop) >= 2 ||
+                                            Math.abs(prevPanelH - availH) >= 2
+                                        ) {
+                                            panel.style.setProperty('top', resolvedTop + 'px', 'important');
+                                            panel.style.setProperty('bottom', '0px', 'important');
+                                            panel.style.setProperty('height', availH + 'px', 'important');
+                                            panel.style.setProperty('max-height', availH + 'px', 'important');
+                                            panel.style.setProperty('margin-top', '0px', 'important');
+                                            panel.style.setProperty('z-index', '24', 'important');
+                                            panel.style.setProperty('overflow-y', 'auto', 'important');
+                                            panel.style.setProperty('overflow-x', 'hidden', 'important');
+                                            panel.style.setProperty('touch-action', 'pan-y', 'important');
+                                            panel.style.setProperty('overscroll-behavior-y', 'contain', 'important');
+                                            panel.dataset.browsonPanelOffset = '1';
+                                            panel.dataset.browsonPanelTop = String(resolvedTop);
+                                            panel.dataset.browsonPanelH = String(availH);
+                                        }
                                     }
                                 } else {
                                     var prevMargin = parseFloat(panel.dataset.browsonInflowMargin || '0') || 0;
@@ -2677,7 +2744,8 @@ object SystemWebViewEngine {
                         var vidH = (video && video.videoHeight > 0) ? video.videoHeight : 9;
                         var aspect = Math.max(0.25, Math.min(4.0, vidW / vidH));
                         var viewportKey = path + '|' + vw + 'x' + vh;
-                        if (forceSpacing || viewportKey !== lastHeaderMeasureKey || nowMs - lastHeaderMeasureMs > 1500) {
+                        var curScrollY = window.scrollY || window.pageYOffset || 0;
+                        if (forceSpacing || viewportKey !== lastHeaderMeasureKey || cachedHeaderH === 0 || (curScrollY <= 8 && nowMs - lastHeaderMeasureMs > 1500)) {
                             lastHeaderMeasureKey = viewportKey;
                             lastHeaderMeasureMs = nowMs;
                             var header = document.querySelector('#header-bar, ytm-mobile-topbar-renderer header, ytm-mobile-topbar-renderer');
@@ -2926,16 +2994,31 @@ object SystemWebViewEngine {
                             }
                         }, { passive: true, capture: true });
                         var scrollSyncRaf = 0;
-                        window.addEventListener('scroll', function() {
+                        var lastSyncedStickyScrollY = -1;
+                        function markActivelyScrolling() {
                             isActivelyScrolling = true;
                             if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
-                            scrollIdleTimer = setTimeout(function() { isActivelyScrolling = false; }, 180);
+                            scrollIdleTimer = setTimeout(function() { isActivelyScrolling = false; }, 350);
+                        }
+                        document.addEventListener('touchstart', function(ev) {
+                            var tgt = ev && ev.target;
+                            if (tgt && tgt.closest && tgt.closest('ytm-playlist-panel-renderer, .playlist-panel, ytm-engagement-panel, [data-browson-panel-offset="1"]')) {
+                                markActivelyScrolling();
+                            }
+                        }, { passive: true, capture: true });
+                        window.addEventListener('scroll', function() {
+                            markActivelyScrolling();
                             if (scrollSyncRaf) return;
                             if ((!hasActivePanelOffset && !(document.body && document.body.hasAttribute('engagement-panel-open'))) || lastOutOfFlowFixed) {
                                 return;
                             }
+                            var curY = window.scrollY || window.pageYOffset || 0;
+                            if (curY > 120 && lastSyncedStickyScrollY > 120 && hasActivePanelOffset) {
+                                return;
+                            }
                             scrollSyncRaf = (window.requestAnimationFrame || function(cb) { return setTimeout(cb, 16); })(function() {
                                 scrollSyncRaf = 0;
+                                lastSyncedStickyScrollY = window.scrollY || window.pageYOffset || 0;
                                 applyPlayerFit(false);
                             });
                         }, { passive: true });
@@ -3019,6 +3102,80 @@ object SystemWebViewEngine {
             })();
         """.trimIndent()
     }
+
+    fun buildNestedScrollDetectorJs(): String = """
+        (function() {
+            try {
+                if (window.__browsonNestedTouchHooked) return;
+                window.__browsonNestedTouchHooked = true;
+                function isScrollableContainer(el) {
+                    if (!el || el === document.documentElement || el === document.body) return false;
+                    var tag = (el.tagName || '').toUpperCase();
+                    if (tag === 'YTM-ENGAGEMENT-PANEL' ||
+                        tag === 'YTM-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER' ||
+                        tag === 'YTM-PLAYLIST-PANEL-RENDERER' ||
+                        tag === 'YTM-BOTTOM-SHEET-RENDERER' ||
+                        tag === 'BOTTOM-SHEET-CONTAINER' ||
+                        tag === 'DIALOG-CONTAINER' ||
+                        tag === 'TP-YT-PAPER-DIALOG') {
+                        return true;
+                    }
+                    if (el.dataset && (el.dataset.browsonPanelOffset === '1' || el.dataset.browsonShortsTrack === '1')) {
+                        return true;
+                    }
+                    var cl = el.classList;
+                    if (cl && (
+                        cl.contains('playlist-items') ||
+                        cl.contains('playlist-panel') ||
+                        cl.contains('playlist-panel-content') ||
+                        cl.contains('engagement-panel-content') ||
+                        cl.contains('engagement-panel-section-list-content') ||
+                        cl.contains('bottom-sheet-layout') ||
+                        cl.contains('reel-shelf-items') ||
+                        cl.contains('chip-bar-contents')
+                    )) {
+                        return true;
+                    }
+                    if (el.getAttribute && (el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true')) {
+                        return true;
+                    }
+                    var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                    if (!st) return false;
+                    var oy = st.overflowY;
+                    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 2) {
+                        return true;
+                    }
+                    var ox = st.overflowX;
+                    if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 2) {
+                        return true;
+                    }
+                    return false;
+                }
+                function notifyNested(active) {
+                    if (window.BrowsonTouchBridge && typeof window.BrowsonTouchBridge.setNestedScrollActive === 'function') {
+                        window.BrowsonTouchBridge.setNestedScrollActive(!!active);
+                    }
+                }
+                document.addEventListener('touchstart', function(ev) {
+                    var tgt = ev && ev.target;
+                    var cur = (tgt && tgt.nodeType === 1) ? tgt : (tgt ? tgt.parentElement : null);
+                    var nested = false;
+                    var steps = 0;
+                    while (cur && steps < 18 && cur !== document.body && cur !== document.documentElement) {
+                        if (isScrollableContainer(cur)) {
+                            nested = true;
+                            break;
+                        }
+                        cur = cur.parentElement;
+                        steps++;
+                    }
+                    notifyNested(nested);
+                }, { passive: true, capture: true });
+                document.addEventListener('touchend', function() { notifyNested(false); }, { passive: true, capture: true });
+                document.addEventListener('touchcancel', function() { notifyNested(false); }, { passive: true, capture: true });
+            } catch (e) {}
+        })();
+    """.trimIndent()
 
     fun buildFullscreenObserverJs(): String = """
         (function() {

@@ -48,6 +48,7 @@ object ContentBlockerEngine {
     private const val KEY_TRACKER_ENABLED = "tracker_blocker_enabled"
     private const val KEY_MALWARE_ENABLED = "malware_blocker_enabled"
     private const val KEY_POPUP_ENABLED = "popup_blocker_enabled"
+    private const val KEY_ADULT_ENABLED = "adult_blocker_enabled"
     private const val KEY_AUTO_UPDATE = "auto_update_filters"
     private const val KEY_USE_ALL_FILTERS = "use_all_filter_lists"
     private const val KEY_CUSTOM_LISTS_JSON = "custom_filter_lists_json"
@@ -116,16 +117,19 @@ object ContentBlockerEngine {
     }
 
     private fun buildInitialBaselineState(initial: ActiveBucketsSnapshot): BlockerSettingsState {
+        val adultRules = AdultContentBlocker.loadedRuleCount()
         val total = initial.adsBucket.totalRuleCount +
             initial.trackerBucket.totalRuleCount +
             initial.malwareBucket.totalRuleCount +
-            initial.popupBucket.totalRuleCount
+            initial.popupBucket.totalRuleCount +
+            adultRules
         return BlockerSettingsState(
             totalRulesLoaded = total,
             adsRulesCount = initial.adsBucket.totalRuleCount,
             trackerRulesCount = initial.trackerBucket.totalRuleCount,
             malwareRulesCount = initial.malwareBucket.totalRuleCount,
             popupRulesCount = initial.popupBucket.totalRuleCount,
+            adultRulesCount = adultRules,
             syncStatusMessage = "Diamond Shield active"
         )
     }
@@ -176,6 +180,7 @@ object ContentBlockerEngine {
                 trackerBlockerEnabled = p.getBoolean(KEY_TRACKER_ENABLED, true),
                 malwareBlockerEnabled = p.getBoolean(KEY_MALWARE_ENABLED, true),
                 popupBlockerEnabled = p.getBoolean(KEY_POPUP_ENABLED, true),
+                adultBlockerEnabled = p.getBoolean(KEY_ADULT_ENABLED, true),
                 autoUpdateFilters = p.getBoolean(KEY_AUTO_UPDATE, true),
                 useAllFilterLists = false,
                 lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L),
@@ -233,6 +238,12 @@ object ContentBlockerEngine {
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {
             scope.launch { syncMissingActiveSources() }
         }
+    }
+
+    fun setAdultBlockerEnabled(enabled: Boolean) {
+        prefs?.edit()?.putBoolean(KEY_ADULT_ENABLED, enabled)?.apply()
+        _state.update { it.copy(adultBlockerEnabled = enabled) }
+        scheduleReload()
     }
 
     fun setAutoUpdateFilters(enabled: Boolean) {
@@ -363,6 +374,7 @@ object ContentBlockerEngine {
                 blockedTrackersCount = 0,
                 blockedMalwareCount = 0,
                 blockedPopupsCount = 0,
+                blockedAdultCount = 0,
                 recentBlockedEvents = emptyList()
             )
         }
@@ -538,6 +550,7 @@ object ContentBlockerEngine {
             ?.putBoolean(KEY_TRACKER_ENABLED, true)
             ?.putBoolean(KEY_MALWARE_ENABLED, true)
             ?.putBoolean(KEY_POPUP_ENABLED, true)
+            ?.putBoolean(KEY_ADULT_ENABLED, true)
             ?.putBoolean(KEY_AUTO_UPDATE, true)
             ?.putBoolean(KEY_USE_ALL_FILTERS, false)
             ?.apply()
@@ -548,6 +561,7 @@ object ContentBlockerEngine {
                 trackerBlockerEnabled = true,
                 malwareBlockerEnabled = true,
                 popupBlockerEnabled = true,
+                adultBlockerEnabled = true,
                 autoUpdateFilters = true,
                 useAllFilterLists = false
             )
@@ -840,7 +854,25 @@ object ContentBlockerEngine {
             }
         }
 
-        // 4. Pop-ups Blocker (domain-level ad/popup scripts)
+        // 4. Adult Content Blocker (subresources, scripts, frames, images)
+        if (current.adultBlockerEnabled &&
+            !isUnsafeHostAllowedForSession(reqHost) &&
+            !isUnsafeHostAllowedForSession(pageHost)
+        ) {
+            AdultContentBlocker.matchUrl(requestUrl, reqHost, isMainFrame = false)?.let { adultRule ->
+                val fullRule = "adult:$adultRule"
+                val event = buildEvent(reqHost, pageHost, "Adult", BlockerCategory.MALWARE, fullRule)
+                _state.update {
+                    it.copy(
+                        blockedAdultCount = it.blockedAdultCount + 1,
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
+                    )
+                }
+                return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost, resourceType)
+            }
+        }
+
+        // 5. Pop-ups Blocker (domain-level ad/popup scripts)
         if (current.popupBlockerEnabled) {
             snap.popupBucket.matches(
                 requestHost = reqHost,
@@ -888,6 +920,19 @@ object ContentBlockerEngine {
         }
 
         val current = _state.value
+        if (current.adultBlockerEnabled) {
+            AdultContentBlocker.matchUrl(targetUrl, reqHost, isMainFrame = true)?.let { adultRule ->
+                val fullRule = "adult:$adultRule"
+                val event = buildEvent(reqHost, reqHost, "Adult", BlockerCategory.MALWARE, fullRule)
+                _state.update {
+                    it.copy(
+                        blockedAdultCount = it.blockedAdultCount + 1,
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
+                    )
+                }
+                return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost)
+            }
+        }
         if (!current.malwareBlockerEnabled) return null
 
         snapshot.malwareBucket.matches(
@@ -910,17 +955,54 @@ object ContentBlockerEngine {
         return null
     }
 
+    /**
+     * Checks loaded page DOM metadata (rating=adult, RTA, title/description cues) for disguised adult sites.
+     */
+    fun inspectPageMetadataAndBlockIfAdult(targetUrl: String, rawJsResult: String?): BlockDecision? {
+        if (targetUrl.isBlank() || rawJsResult.isNullOrBlank()) return null
+        val current = _state.value
+        if (!current.adultBlockerEnabled) return null
+        val reqHost = FilterListParser.extractHost(targetUrl)
+        if (reqHost.isBlank() || isUnsafeHostAllowedForSession(reqHost)) return null
+
+        val payload = AdultContentBlocker.parseMetadataProbeResult(rawJsResult) ?: return null
+        val matched = AdultContentBlocker.inspectPageMetadata(
+            url = targetUrl,
+            title = payload.title,
+            ratingMeta = payload.rating,
+            keywordsMeta = payload.keywords,
+            descriptionMeta = payload.description
+        ) ?: return null
+
+        val fullRule = "adult:$matched"
+        val event = buildEvent(reqHost, reqHost, "Adult", BlockerCategory.MALWARE, fullRule)
+        _state.update {
+            it.copy(
+                blockedAdultCount = it.blockedAdultCount + 1,
+                recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
+            )
+        }
+        return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost)
+    }
+
     fun buildSecurityBlockedHtmlResponse(decision: BlockDecision): WebResourceResponse {
         val safeHost = decision.matchedHost.replace("<", "").replace(">", "")
         val safeRule = decision.matchedRule.replace("<", "").replace(">", "")
+        val isAdult = safeRule.startsWith("adult:")
+        val title = if (isAdult) "Adult Content Warning" else "Privacy &amp; Security Warning"
+        val bodyText = if (isAdult) {
+            "Browson blocked <strong>$safeHost</strong> because it contains adult or explicit content ($safeRule)."
+        } else {
+            "Browson blocked <strong>$safeHost</strong> because of a privacy or security issue ($safeRule)."
+        }
         val html = """
             <!doctype html>
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>body{font-family:sans-serif;background:#1a1114;color:#f8e8ea;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0;padding:24px;}
             .card{max-width:420px;background:#2a171c;border:1px solid #dc2626;border-radius:16px;padding:24px;text-align:center;}
             h2{color:#f87171;margin:0 0 8px;}p{font-size:14px;line-height:1.5;color:#e5d0d4;}</style></head>
-            <body><div class="card"><h2>Privacy &amp; Security Warning</h2>
-            <p>Browson blocked <strong>$safeHost</strong> because of a privacy or security issue ($safeRule).</p>
+            <body><div class="card"><h2>$title</h2>
+            <p>$bodyText</p>
             </div></body></html>
         """.trimIndent()
         return WebResourceResponse(
@@ -1127,6 +1209,19 @@ object ContentBlockerEngine {
                     )
                 }
                 return BlockDecision(BlockerCategory.MALWARE, threat.ruleId, threat.host)
+            }
+            if (current.adultBlockerEnabled) {
+                AdultContentBlocker.matchUrl(targetUrl, reqHost, isMainFrame = true)?.let { adultRule ->
+                    val fullRule = "adult:$adultRule"
+                    val event = buildEvent(reqHost, pageHost, "Adult", BlockerCategory.MALWARE, fullRule)
+                    _state.update {
+                        it.copy(
+                            blockedAdultCount = it.blockedAdultCount + 1,
+                            recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
+                        )
+                    }
+                    return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost)
+                }
             }
         }
 
@@ -1375,11 +1470,15 @@ object ContentBlockerEngine {
             parsedAssetRuleCounts[path] = count
         }
 
+        if (ctx != null && s.adultBlockerEnabled) {
+            AdultContentBlocker.loadBundledAsset(ctx)
+        }
         val adsCount = if (s.adBlockerEnabled) adsBucket.totalRuleCount else 0
         val trackerCount = if (s.trackerBlockerEnabled) trackerBucket.totalRuleCount else 0
         val malwareCount = if (s.malwareBlockerEnabled) malwareBucket.totalRuleCount else 0
         val popupCount = if (s.popupBlockerEnabled) popupBucket.totalRuleCount else 0
-        val total = adsCount + trackerCount + malwareCount + popupCount
+        val adultCount = if (s.adultBlockerEnabled) AdultContentBlocker.loadedRuleCount() else 0
+        val total = adsCount + trackerCount + malwareCount + popupCount + adultCount
 
         val updatedStatuses = BlockerFilterCatalog.ALL_UNIQUE_SOURCES.map { src ->
             val loadedCount = parsedCountsByAsset[src.assetPath]
@@ -1402,6 +1501,7 @@ object ContentBlockerEngine {
                 trackerRulesCount = trackerCount,
                 malwareRulesCount = malwareCount,
                 popupRulesCount = popupCount,
+                adultRulesCount = adultCount,
                 sourceStatuses = updatedStatuses,
                 syncStatusMessage = "Diamond Shield active"
             )

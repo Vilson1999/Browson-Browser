@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -115,9 +116,17 @@ internal fun BrowserSecurityBlockedOverlay(
     onProceedAnyway: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
-    val warningAccent = Color(0xFFDC2626)
+    val isAdultBlocked = decision.matchedRule.startsWith("adult:")
+    val warningAccent = if (isAdultBlocked) Color(0xFFE11D48) else Color(0xFFDC2626)
+    val warningTitle = stringResource(
+        if (isAdultBlocked) R.string.adult_warning_title else R.string.privacy_warning_title
+    )
+    val warningIcon = if (isAdultBlocked) Icons.Filled.NoAdultContent else Icons.Filled.PrivacyTip
     val blockedHostLabel = decision.matchedHost.ifBlank { extractDomain(unsafeUrl) }
     val warningDescription = when {
+        isAdultBlocked -> {
+            "$blockedHostLabel was blocked because it contains or promotes adult, pornographic, or sexually explicit content."
+        }
         decision.matchedRule.startsWith("app-security:") -> {
             AppSecurityGuard.inspectWebsite(unsafeUrl)?.description
                 ?: "$blockedHostLabel was blocked because it may expose your privacy or security."
@@ -167,15 +176,15 @@ internal fun BrowserSecurityBlockedOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PrivacyTip,
-                        contentDescription = stringResource(R.string.privacy_warning_title),
+                        imageVector = warningIcon,
+                        contentDescription = warningTitle,
                         tint = warningAccent,
                         modifier = Modifier.size(34.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = stringResource(R.string.privacy_warning_title),
+                    text = warningTitle,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
                     color = appTheme.onSurface,

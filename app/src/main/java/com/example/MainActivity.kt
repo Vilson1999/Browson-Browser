@@ -2,6 +2,8 @@ package com.example
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -101,8 +103,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
+import com.example.data.BrowserPreferencesStore
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadForegroundService
@@ -147,10 +154,37 @@ import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 class MainActivity : FragmentActivity() {
+
+    private companion object {
+        val coilConfigured = AtomicBoolean(false)
+
+        fun ensureBoundedCoilImageLoader(appContext: Context) {
+            if (!coilConfigured.compareAndSet(false, true)) return
+            Coil.setImageLoader(
+                ImageLoader.Builder(appContext)
+                    .memoryCache {
+                        MemoryCache.Builder(appContext)
+                            .maxSizeBytes(6 * 1024 * 1024)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(File(appContext.cacheDir, "image_cache"))
+                            .maxSizeBytes(16L * 1024L * 1024L)
+                            .build()
+                    }
+                    .allowRgb565(true)
+                    .crossfade(false)
+                    .build()
+            )
+        }
+    }
 
     private val viewModel: BrowserViewModel by viewModels()
     private val tabWebViewPool = TabWebViewPool()
@@ -192,6 +226,7 @@ class MainActivity : FragmentActivity() {
         }
         // Stage 1: Load only critical Home screen state synchronously
         val appCtx = applicationContext
+        ensureBoundedCoilImageLoader(appCtx)
         viewModel.attachPersistence(appCtx)
         handleIncomingIntent(intent)
 
@@ -261,14 +296,20 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.CreateDocument("application/json")
             ) { uri ->
                 if (uri != null) {
-                    runCatching {
-                        contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(viewModel.exportFullBackupJson().toByteArray(Charsets.UTF_8))
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val result = runCatching {
+                            val payload = viewModel.exportFullBackupJson().toByteArray(Charsets.UTF_8)
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(payload)
+                            }
                         }
-                    }.onSuccess {
-                        AppNotificationBus.show("Backup exported successfully")
-                    }.onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Backup export failed", isError = true)
+                        withContext(Dispatchers.Main) {
+                            result.onSuccess {
+                                AppNotificationBus.show("Backup exported successfully")
+                            }.onFailure { err ->
+                                AppNotificationBus.show(err.message ?: "Backup export failed", isError = true)
+                            }
+                        }
                     }
                 }
             }
@@ -276,21 +317,26 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri != null) {
-                    val raw = runCatching {
-                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                    if (raw.isNullOrBlank()) {
-                        AppNotificationBus.show("Could not read backup file", isError = true)
-                    } else {
-                        viewModel.importFullBackupJson(raw)
-                            .onSuccess { summary ->
-                                AppNotificationBus.show(
-                                    "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials"
-                                )
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val raw = runCatching {
+                            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        }.getOrNull()
+                        if (raw.isNullOrBlank()) {
+                            withContext(Dispatchers.Main) {
+                                AppNotificationBus.show("Could not read backup file", isError = true)
                             }
-                            .onFailure { err ->
-                                AppNotificationBus.show(err.message ?: "Invalid backup JSON", isError = true)
+                        } else {
+                            val result = viewModel.importFullBackupJson(raw)
+                            withContext(Dispatchers.Main) {
+                                result.onSuccess { summary ->
+                                    AppNotificationBus.show(
+                                        "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials"
+                                    )
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Invalid backup JSON", isError = true)
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -302,21 +348,28 @@ class MainActivity : FragmentActivity() {
                 val passphrase = pendingEncryptedLoginExportPassphrase
                 pendingEncryptedLoginExportPassphrase = null
                 if (uri != null && !passphrase.isNullOrEmpty()) {
-                    viewModel.exportEncryptedSavedLogins(passphrase)
-                        .onSuccess { encryptedPayload ->
-                            runCatching {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val encResult = viewModel.exportEncryptedSavedLogins(passphrase)
+                        withContext(Dispatchers.Main) {
+                            encResult.onFailure { err ->
+                                AppNotificationBus.show(err.message ?: "Encryption failed", isError = true)
+                            }
+                        }
+                        encResult.onSuccess { encryptedPayload ->
+                            val writeResult = runCatching {
                                 contentResolver.openOutputStream(uri)?.use { out ->
                                     out.write(encryptedPayload.toByteArray(Charsets.UTF_8))
                                 }
-                            }.onSuccess {
-                                AppNotificationBus.show("Encrypted logins exported")
-                            }.onFailure { err ->
-                                AppNotificationBus.show(err.message ?: "Export failed", isError = true)
+                            }
+                            withContext(Dispatchers.Main) {
+                                writeResult.onSuccess {
+                                    AppNotificationBus.show("Encrypted logins exported")
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Export failed", isError = true)
+                                }
                             }
                         }
-                        .onFailure { err ->
-                            AppNotificationBus.show(err.message ?: "Encryption failed", isError = true)
-                        }
+                    }
                 }
             }
             val encryptedLoginsImportLauncher = rememberLauncherForActivityResult(
@@ -325,21 +378,26 @@ class MainActivity : FragmentActivity() {
                 val passphrase = pendingEncryptedLoginImportPassphrase
                 pendingEncryptedLoginImportPassphrase = null
                 if (uri != null && !passphrase.isNullOrEmpty()) {
-                    val raw = runCatching {
-                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                    if (raw.isNullOrBlank()) {
-                        AppNotificationBus.show("Could not read encrypted logins file", isError = true)
-                    } else {
-                        viewModel.importEncryptedSavedLogins(raw, passphrase)
-                            .onSuccess { count ->
-                                AppNotificationBus.show(
-                                    "Imported $count saved ${if (count == 1) "login" else "logins"}"
-                                )
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val raw = runCatching {
+                            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        }.getOrNull()
+                        if (raw.isNullOrBlank()) {
+                            withContext(Dispatchers.Main) {
+                                AppNotificationBus.show("Could not read encrypted logins file", isError = true)
                             }
-                            .onFailure { err ->
-                                AppNotificationBus.show(err.message ?: "Decryption failed", isError = true)
+                        } else {
+                            val importResult = viewModel.importEncryptedSavedLogins(raw, passphrase)
+                            withContext(Dispatchers.Main) {
+                                importResult.onSuccess { count ->
+                                    AppNotificationBus.show(
+                                        "Imported $count saved ${if (count == 1) "login" else "logins"}"
+                                    )
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Decryption failed", isError = true)
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -348,14 +406,20 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.CreateDocument("application/json")
             ) { uri ->
                 if (uri != null) {
-                    runCatching {
-                        contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(viewModel.exportBookmarksAsJson().toByteArray(Charsets.UTF_8))
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val result = runCatching {
+                            val bytes = viewModel.exportBookmarksAsJson().toByteArray(Charsets.UTF_8)
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(bytes)
+                            }
                         }
-                    }.onSuccess {
-                        AppNotificationBus.show("Bookmarks JSON saved")
-                    }.onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
+                        withContext(Dispatchers.Main) {
+                            result.onSuccess {
+                                AppNotificationBus.show("Bookmarks JSON saved")
+                            }.onFailure { err ->
+                                AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
+                            }
+                        }
                     }
                 }
             }
@@ -363,14 +427,20 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.CreateDocument("text/html")
             ) { uri ->
                 if (uri != null) {
-                    runCatching {
-                        contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(viewModel.exportBookmarksAsHtml().toByteArray(Charsets.UTF_8))
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val result = runCatching {
+                            val bytes = viewModel.exportBookmarksAsHtml().toByteArray(Charsets.UTF_8)
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(bytes)
+                            }
                         }
-                    }.onSuccess {
-                        AppNotificationBus.show("Bookmarks HTML saved")
-                    }.onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
+                        withContext(Dispatchers.Main) {
+                            result.onSuccess {
+                                AppNotificationBus.show("Bookmarks HTML saved")
+                            }.onFailure { err ->
+                                AppNotificationBus.show(err.message ?: "Bookmark export failed", isError = true)
+                            }
+                        }
                     }
                 }
             }
@@ -378,20 +448,26 @@ class MainActivity : FragmentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri != null) {
-                    val raw = runCatching {
-                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                    if (raw.isNullOrBlank()) {
-                        AppNotificationBus.show("Could not read bookmarks file", isError = true)
-                    } else {
-                        val (targetId, targetName) = pendingBookmarkImportTarget
-                        val count = viewModel.importBookmarks(raw, targetId, targetName)
-                        val msg = if (count > 0) {
-                            "Imported $count bookmark${if (count == 1) "" else "s"}"
+                    val (targetId, targetName) = pendingBookmarkImportTarget
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val raw = runCatching {
+                            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        }.getOrNull()
+                        if (raw.isNullOrBlank()) {
+                            withContext(Dispatchers.Main) {
+                                AppNotificationBus.show("Could not read bookmarks file", isError = true)
+                            }
                         } else {
-                            "No bookmarks found in selected file"
+                            val count = viewModel.importBookmarks(raw, targetId, targetName)
+                            val msg = if (count > 0) {
+                                "Imported $count bookmark${if (count == 1) "" else "s"}"
+                            } else {
+                                "No bookmarks found in selected file"
+                            }
+                            withContext(Dispatchers.Main) {
+                                AppNotificationBus.show(msg, isError = count <= 0, durationMs = 2800L)
+                            }
                         }
-                        AppNotificationBus.show(msg, isError = count <= 0, durationMs = 2800L)
                     }
                 }
             }
@@ -438,6 +514,7 @@ class MainActivity : FragmentActivity() {
                 val keepMenuOpen = toolId in setOf(
                     "desktop",
                     "ad_block",
+                    "adult_block",
                     "dns",
                     "dark_mode",
                     "night_light",
@@ -470,6 +547,11 @@ class MainActivity : FragmentActivity() {
                         ContentBlockerEngine.setAdBlockerEnabled(next)
                         viewModel.setAdBlockEnabled(next)
                         showToolStatusPill(if (next) "Ad Blocker on" else "Ad Blocker off")
+                    }
+                    "adult_block" -> {
+                        val next = !ContentBlockerEngine.state.value.adultBlockerEnabled
+                        ContentBlockerEngine.setAdultBlockerEnabled(next)
+                        showToolStatusPill(if (next) "Adult Blocker on" else "Adult Blocker off")
                     }
                     "dns" -> {
                         val next = !uiState.dnsEnabled
@@ -727,10 +809,9 @@ class MainActivity : FragmentActivity() {
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
                     val overlayToolbarVisiblePx = if (
                         useOverlayBottomToolbar &&
-                        showBottomToolbar &&
-                        effectiveBottomToolbarVisibility >= 0.99f
+                        (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)
                     ) {
-                        overlayToolbarContentHeightPx
+                        (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
                     } else {
                         0
                     }
@@ -1400,6 +1481,7 @@ class MainActivity : FragmentActivity() {
                             desktopMode = uiState.desktopMode,
                             isIncognito = uiState.isIncognitoMode,
                             adBlockEnabled = uiState.adBlockEnabled,
+                            adultBlockEnabled = menuBlockerState.adultBlockerEnabled,
                             dnsEnabled = uiState.dnsEnabled,
                             isFullscreen = uiState.isFullscreen,
                             blockThirdPartyCookies = uiState.blockThirdPartyCookies,
@@ -1966,7 +2048,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        viewModel.evaluateTimedTabFreeze()
+        viewModel.setAppInForeground(true)
         val state = viewModel.uiState.value
         val isSecondaryScreenOpen = state.showSettingsScreen ||
             state.showPrivacyDashboardScreen ||
@@ -1988,6 +2070,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        viewModel.setAppInForeground(false)
         val state = viewModel.uiState.value
         val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
         tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
@@ -1999,13 +2082,14 @@ class MainActivity : FragmentActivity() {
                 activeTabId = state.activeTabId,
                 allowBackgroundMedia = allowBackgroundMedia
             )
-            viewModel.saveAllStateOnExit(sync = true)
+            viewModel.saveAllStateOnExit(sync = false)
         } else {
             viewModel.cleanupCacheOnExit(sync = true)
         }
         SystemWebViewEngine.flushCookies(force = true)
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val state = viewModel.uiState.value
@@ -2016,6 +2100,17 @@ class MainActivity : FragmentActivity() {
             activeTabId = state.activeTabId,
             incognitoTabIds = incognitoIds
         )
+        runCatching {
+            val memCache = Coil.imageLoader(applicationContext).memoryCache
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            ) {
+                memCache?.clear()
+            } else {
+                memCache?.trimMemory(level)
+            }
+        }
         viewModel.trimMemory(level)
     }
 
@@ -2028,6 +2123,9 @@ class MainActivity : FragmentActivity() {
         if (explicitAppExitRequested) {
             DownloadForegroundService.stop(applicationContext)
             MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+        }
+        if (shouldKillProcess) {
+            BrowserPreferencesStore.flushPendingWrites()
         }
         super.onDestroy()
         if (shouldKillProcess) {

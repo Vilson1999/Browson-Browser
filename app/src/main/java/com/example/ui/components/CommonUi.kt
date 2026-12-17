@@ -126,9 +126,12 @@ fun FaviconImage(
     fallbackCornerRadius: Dp = 8.dp,
     fallback: (@Composable () -> Unit)? = null
 ) {
+    val iconSizePx = with(LocalDensity.current) { iconSize.roundToPx().coerceIn(24, 128) }
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
             .data(url)
+            .size(iconSizePx)
+            .allowRgb565(true)
             .crossfade(false)
             .build(),
         contentDescription = contentDescription,

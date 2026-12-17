@@ -442,6 +442,9 @@ internal fun LazyListScope.settingsAdsBlockerSubPage(
         },
         onRemoveCustomFilterList = { id ->
             ContentBlockerEngine.removeCustomFilterList(id)
+        },
+        onToggleAdultBlocker = { enabled ->
+            ContentBlockerEngine.setAdultBlockerEnabled(enabled)
         }
     )
 }

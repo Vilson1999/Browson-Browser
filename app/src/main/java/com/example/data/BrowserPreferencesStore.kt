@@ -14,6 +14,7 @@ import com.example.ui.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 object BrowserPreferencesStore {
     private const val PREFS_NAME = "browson_app_preferences"
@@ -100,11 +101,14 @@ object BrowserPreferencesStore {
     @Volatile
     private var boundAppContext: java.lang.ref.WeakReference<Context>? = null
 
+    private val pendingAsyncWrites = AtomicInteger(0)
+
     private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "browson-prefs-io").apply { isDaemon = true }
     }
 
     fun flushPendingWrites() {
+        if (pendingAsyncWrites.get() <= 0) return
         runCatching { persistExecutor.submit { }.get() }
     }
 
@@ -119,11 +123,16 @@ object BrowserPreferencesStore {
             editor.block()
             editor.commit()
         } else {
+            pendingAsyncWrites.incrementAndGet()
             persistExecutor.execute {
-                runCatching {
-                    val editor = p.edit()
-                    editor.block()
-                    editor.apply()
+                try {
+                    runCatching {
+                        val editor = p.edit()
+                        editor.block()
+                        editor.apply()
+                    }
+                } finally {
+                    pendingAsyncWrites.decrementAndGet()
                 }
             }
         }

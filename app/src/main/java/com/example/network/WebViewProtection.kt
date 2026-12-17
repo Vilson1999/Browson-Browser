@@ -4,17 +4,27 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.webkit.WebResourceResponse
 import com.example.dns.CustomDnsServer
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.URL
+import java.net.Proxy
 import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 enum class DnsProvider(
     val id: String,
@@ -29,6 +39,21 @@ enum class DnsProvider(
     SYSTEM("system", "System DNS", null, false, "Uses Android OS / Private DNS")
 }
 
+data class ActiveDnsConfig(
+    val enabled: Boolean = true,
+    val provider: DnsProvider = DnsProvider.CLOUDFLARE,
+    val customDns: CustomDnsServer? = null
+) {
+    val effectiveProvider: DnsProvider
+        get() = if (enabled) provider else DnsProvider.SYSTEM
+
+    val effectiveCustomDns: CustomDnsServer?
+        get() = if (enabled) customDns else null
+
+    val usesCustomOrDoh: Boolean
+        get() = effectiveProvider != DnsProvider.SYSTEM || effectiveCustomDns != null
+}
+
 data class DnsLookupResult(
     val host: String,
     val ips: List<String>,
@@ -37,7 +62,9 @@ data class DnsLookupResult(
     val latencyMs: Long,
     val viaDoh: Boolean,
     val timestampMs: Long = System.currentTimeMillis(),
-    val customDnsName: String? = null
+    val customDnsName: String? = null,
+    val ttlSeconds: Long = 300L,
+    val rcode: Int = 0
 )
 
 data class DnsHealthCheckResult(
@@ -101,9 +128,11 @@ object WebViewAdBlocker {
             function collapseEmptyAdWrappers() {
                 try {
                     var ads = document.querySelectorAll(AD_SEL);
+                    if (!ads || ads.length === 0) return;
                     for (var i = 0; i < ads.length; i++) {
                         var parent = ads[i].parentElement;
                         for (var depth = 0; depth < 2 && parent; depth++) {
+                            if (parent.dataset && parent.dataset.browsonAdCollapsed === '1') break;
                             var tag = parent.tagName;
                             if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'ARTICLE' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') break;
                             var idCls = ((parent.id || '') + ' ' + (parent.className || '')).toLowerCase();
@@ -118,6 +147,7 @@ object WebViewAdBlocker {
                             var hasMedia = !!parent.querySelector('img:not([width="1"]):not([height="1"]), video, canvas, svg, input, textarea, select, button');
                             var onlyAdText = text.length === 0 || text === 'ad' || text === 'ads' || text === 'advertisement' || text === 'sponsored';
                             if (!hasMedia && onlyAdText && (looksLikeAdWrapper || parent.children.length <= 2)) {
+                                if (parent.dataset) parent.dataset.browsonAdCollapsed = '1';
                                 parent.style.setProperty('display', 'none', 'important');
                                 parent.style.setProperty('height', '0px', 'important');
                                 parent.style.setProperty('min-height', '0px', 'important');
@@ -135,13 +165,25 @@ object WebViewAdBlocker {
             if (!window.__browsonAdWrapperObserved && window.MutationObserver && document.documentElement) {
                 window.__browsonAdWrapperObserved = true;
                 var adTimer = null;
-                var mo = new MutationObserver(function() {
+                var adScrolling = false;
+                var adScrollTimer = null;
+                window.addEventListener('scroll', function() {
+                    adScrolling = true;
+                    if (adScrollTimer) clearTimeout(adScrollTimer);
+                    adScrollTimer = setTimeout(function() { adScrolling = false; }, 250);
+                }, { passive: true });
+                var scheduleCollapse = function() {
                     if (adTimer) return;
                     adTimer = setTimeout(function() {
                         adTimer = null;
+                        if (adScrolling) {
+                            scheduleCollapse();
+                            return;
+                        }
                         collapseEmptyAdWrappers();
-                    }, 150);
-                });
+                    }, 320);
+                };
+                var mo = new MutationObserver(scheduleCollapse);
                 mo.observe(document.documentElement, { childList: true, subtree: true });
             }
         })();
@@ -256,34 +298,181 @@ object WebViewAdBlocker {
 }
 
 object WebViewDnsResolver {
-    private const val CACHE_TTL_MS = 5 * 60_000L
-    private const val NEGATIVE_TTL_MS = 30_000L
-    private const val DOH_BACKOFF_MS = 10_000L
-    private const val DOH_CONNECT_TIMEOUT_MS = 2500
-    private const val DOH_READ_TIMEOUT_MS = 3000
-    private val DOH_HOSTS = setOf("cloudflare-dns.com", "dns.google", "dns.quad9.net")
+    private const val MIN_CACHE_TTL_MS = 30_000L
+    private const val MAX_CACHE_TTL_MS = 600_000L
+    private const val DEFAULT_CACHE_TTL_MS = 300_000L
+    private const val NEGATIVE_TTL_MS = 15_000L
+    private const val DOH_BACKOFF_MS = 3_000L
+    private const val DOH_CONNECT_TIMEOUT_MS = 2_000L
+    private const val DOH_READ_TIMEOUT_MS = 2_500L
+    private const val DOH_CALL_TIMEOUT_MS = 3_000L
+    internal const val MAX_DNS_CACHE_ENTRIES = 512
+    internal const val MAX_BOOTSTRAP_CACHE_ENTRIES = 128
+    internal const val MAX_BACKOFF_ENTRIES = 64
+
+    private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()
+    private val DOH_HOSTS = setOf(
+        "cloudflare-dns.com",
+        "1dot1dot1dot1.cloudflare-dns.com",
+        "dns.google",
+        "dns.quad9.net",
+        "dns.adguard-dns.com"
+    )
+    private val STATIC_BOOTSTRAP_IPS: Map<String, List<String>> = mapOf(
+        "cloudflare-dns.com" to listOf("1.1.1.1", "1.0.0.1"),
+        "1dot1dot1dot1.cloudflare-dns.com" to listOf("1.1.1.1", "1.0.0.1"),
+        "dns.google" to listOf("8.8.8.8", "8.8.4.4"),
+        "dns.quad9.net" to listOf("9.9.9.9", "149.112.112.112"),
+        "dns.adguard-dns.com" to listOf("94.140.14.14", "94.140.15.15")
+    )
+    private val SINKHOLE_IPS = setOf(
+        "0.0.0.0",
+        "::",
+        "::0",
+        "0:0:0:0:0:0:0:0",
+        "127.0.0.1",
+        "::1"
+    )
+    private val SINKHOLE_CNAME_MARKERS = listOf(
+        "blockpage.",
+        "sinkhole.",
+        "blocked.",
+        "nxdomain."
+    )
+
+    @Volatile
+    private var activeConfig: ActiveDnsConfig = ActiveDnsConfig()
+
     private val cache = ConcurrentHashMap<String, DnsLookupResult>()
     private val endpointBackoffUntil = ConcurrentHashMap<String, Long>()
-    private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
-    private val prefetchExecutor = Executors.newFixedThreadPool(4) { runnable ->
-        Thread(runnable, "browson-dns-prefetch").apply { isDaemon = true }
+    private val inFlightResolves = ConcurrentHashMap<String, CompletableFuture<DnsLookupResult>>()
+    private val bootstrapHostCache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+
+    private val prefetchExecutor = ThreadPoolExecutor(
+        2,
+        8,
+        20L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(256),
+        { runnable ->
+            Thread(runnable, "browson-dns-worker").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.DiscardOldestPolicy()
+    ).apply {
+        allowCoreThreadTimeOut(true)
     }
+
+    private val dohBootstrapDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val clean = hostname.lowercase(Locale.US).trim()
+            STATIC_BOOTSTRAP_IPS[clean]?.let { ips ->
+                val resolved = ips.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
+                if (resolved.isNotEmpty()) return resolved
+            }
+            val now = System.currentTimeMillis()
+            bootstrapHostCache[clean]?.let { (ts, addrs) ->
+                if (now - ts < MAX_CACHE_TTL_MS && addrs.isNotEmpty()) return addrs
+            }
+            val systemAddrs = Dns.SYSTEM.lookup(clean)
+            if (systemAddrs.isNotEmpty()) {
+                bootstrapHostCache[clean] = now to systemAddrs
+                pruneBootstrapCacheIfNeeded(now)
+            }
+            return systemAddrs
+        }
+    }
+
+    private val dohHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .dns(dohBootstrapDns)
+            .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
+            .connectTimeout(DOH_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(DOH_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(DOH_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    fun updateActiveConfig(
+        enabled: Boolean,
+        provider: DnsProvider,
+        customDns: CustomDnsServer?
+    ) {
+        activeConfig = ActiveDnsConfig(
+            enabled = enabled,
+            provider = provider,
+            customDns = customDns
+        )
+    }
+
+    fun currentActiveConfig(): ActiveDnsConfig = activeConfig
 
     fun clearCache() {
         cache.clear()
         endpointBackoffUntil.clear()
+        bootstrapHostCache.clear()
+    }
+
+    fun trimMemory(aggressive: Boolean = false) {
+        if (aggressive) {
+            clearCache()
+            return
+        }
+        val now = System.currentTimeMillis()
+        cache.entries.removeIf { (_, entry) -> now - entry.timestampMs >= effectiveEntryTtlMs(entry) }
+        bootstrapHostCache.entries.removeIf { (_, pair) -> now - pair.first >= MAX_CACHE_TTL_MS }
+        endpointBackoffUntil.entries.removeIf { (_, untilMs) -> untilMs <= now }
+    }
+
+    internal fun cacheEntryCount(): Int = cache.size
+
+    private fun pruneBootstrapCacheIfNeeded(now: Long) {
+        if (bootstrapHostCache.size <= MAX_BOOTSTRAP_CACHE_ENTRIES) return
+        bootstrapHostCache.entries.removeIf { (_, pair) -> now - pair.first >= MAX_CACHE_TTL_MS }
+        val overflow = bootstrapHostCache.size - MAX_BOOTSTRAP_CACHE_ENTRIES
+        if (overflow > 0) {
+            bootstrapHostCache.entries
+                .sortedBy { it.value.first }
+                .take(overflow)
+                .forEach { bootstrapHostCache.remove(it.key) }
+        }
+    }
+
+    private fun pruneDnsCacheIfNeeded(now: Long) {
+        if (cache.size <= MAX_DNS_CACHE_ENTRIES) return
+        cache.entries.removeIf { (_, entry) -> now - entry.timestampMs >= effectiveEntryTtlMs(entry) }
+        val overflow = cache.size - MAX_DNS_CACHE_ENTRIES
+        if (overflow > 0) {
+            cache.entries
+                .sortedBy { it.value.timestampMs }
+                .take(overflow)
+                .forEach { cache.remove(it.key) }
+        }
+        if (endpointBackoffUntil.size > MAX_BACKOFF_ENTRIES) {
+            endpointBackoffUntil.entries.removeIf { (_, untilMs) -> untilMs <= now }
+        }
     }
 
     private fun buildCacheKey(cleanHost: String, provider: DnsProvider, customDns: CustomDnsServer?): String =
-        if (customDns != null) "custom:${customDns.id}:$cleanHost" else "${provider.id}:$cleanHost"
+        if (customDns != null) "custom:${customDns.id}:${customDns.address}:$cleanHost" else "${provider.id}:$cleanHost"
 
     private fun shouldBypassResolver(cleanHost: String, customDns: CustomDnsServer?): Boolean {
-        val customHost = customDns?.hostPort()?.first?.lowercase().orEmpty()
+        val customHost = customDns?.hostPort()?.first?.lowercase(Locale.US).orEmpty()
         return cleanHost.isEmpty() ||
             cleanHost == "localhost" ||
+            cleanHost.endsWith(".localhost") ||
             isIpLiteral(cleanHost) ||
             cleanHost in DOH_HOSTS ||
             (customHost.isNotEmpty() && cleanHost == customHost)
+    }
+
+    private fun effectiveEntryTtlMs(entry: DnsLookupResult): Long {
+        if (entry.ips.isEmpty() && !entry.isBlocked) {
+            return NEGATIVE_TTL_MS
+        }
+        val ttlMs = entry.ttlSeconds * 1000L
+        return if (ttlMs > 0L) ttlMs.coerceIn(MIN_CACHE_TTL_MS, MAX_CACHE_TTL_MS) else DEFAULT_CACHE_TTL_MS
     }
 
     fun getCachedResult(
@@ -291,7 +480,7 @@ object WebViewDnsResolver {
         provider: DnsProvider,
         customDns: CustomDnsServer? = null
     ): DnsLookupResult? {
-        val cleanHost = host.lowercase().trim()
+        val cleanHost = host.lowercase(Locale.US).trim()
         if (shouldBypassResolver(cleanHost, customDns)) {
             return DnsLookupResult(
                 host = cleanHost,
@@ -305,7 +494,7 @@ object WebViewDnsResolver {
         }
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
         val entry = cache[cacheKey] ?: return null
-        val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
+        val ttl = effectiveEntryTtlMs(entry)
         return if (System.currentTimeMillis() - entry.timestampMs < ttl) entry else null
     }
 
@@ -315,17 +504,15 @@ object WebViewDnsResolver {
         customDns: CustomDnsServer? = null,
         onResolved: ((DnsLookupResult) -> Unit)? = null
     ) {
-        val cleanHost = host.lowercase().trim()
+        val cleanHost = host.lowercase(Locale.US).trim()
         if (shouldBypassResolver(cleanHost, customDns)) return
         if (getCachedResult(cleanHost, provider, customDns) != null) return
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
-        if (!inFlightPrefetches.add(cacheKey)) return
-        prefetchExecutor.execute {
-            try {
+        if (inFlightResolves.containsKey(cacheKey)) return
+        runCatching {
+            prefetchExecutor.execute {
                 val res = resolveHost(cleanHost, provider, customDns)
                 onResolved?.invoke(res)
-            } finally {
-                inFlightPrefetches.remove(cacheKey)
             }
         }
     }
@@ -344,7 +531,7 @@ object WebViewDnsResolver {
         }
         val host = runCatching { android.net.Uri.parse(trimmed).host }.getOrNull()
             ?.trim()
-            ?.lowercase(java.util.Locale.US)
+            ?.lowercase(Locale.US)
             .orEmpty()
         if (host.isNotEmpty()) {
             prefetchHostAsync(host, provider, customDns, onResolved)
@@ -355,32 +542,48 @@ object WebViewDnsResolver {
         host: String,
         provider: DnsProvider,
         customDns: CustomDnsServer? = null,
-        timeoutMs: Long = 100L,
+        timeoutMs: Long = 250L,
         onResolved: ((DnsLookupResult) -> Unit)? = null
     ): DnsLookupResult? {
-        val cleanHost = host.lowercase().trim()
+        val cleanHost = host.lowercase(Locale.US).trim()
         getCachedResult(cleanHost, provider, customDns)?.let { return it }
-        if (customDns == null && !provider.blocksAds) {
+        if (customDns == null && provider == DnsProvider.SYSTEM) {
             prefetchHostAsync(cleanHost, provider, customDns, onResolved)
             return null
         }
-        val future = java.util.concurrent.CompletableFuture<DnsLookupResult>()
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
-        if (inFlightPrefetches.add(cacheKey)) {
-            prefetchExecutor.execute {
-                try {
-                    val res = resolveHost(cleanHost, provider, customDns)
-                    onResolved?.invoke(res)
-                    future.complete(res)
-                } finally {
-                    inFlightPrefetches.remove(cacheKey)
-                }
-            }
+        val existingFuture = inFlightResolves[cacheKey]
+        if (existingFuture != null) {
             return runCatching {
-                future.get(timeoutMs.coerceIn(20L, 300L), java.util.concurrent.TimeUnit.MILLISECONDS)
+                existingFuture.get(timeoutMs.coerceIn(20L, 1200L), TimeUnit.MILLISECONDS)
             }.getOrNull()
         }
-        return null
+        val newFuture = CompletableFuture<DnsLookupResult>()
+        val prev = inFlightResolves.putIfAbsent(cacheKey, newFuture)
+        val futureToAwait = if (prev != null) {
+            prev
+        } else {
+            runCatching {
+                prefetchExecutor.execute {
+                    try {
+                        val res = resolveHostDirect(cleanHost, provider, customDns, cacheKey)
+                        onResolved?.invoke(res)
+                        newFuture.complete(res)
+                    } catch (t: Throwable) {
+                        newFuture.completeExceptionally(t)
+                    } finally {
+                        inFlightResolves.remove(cacheKey, newFuture)
+                    }
+                }
+            }.onFailure {
+                inFlightResolves.remove(cacheKey, newFuture)
+                return null
+            }
+            newFuture
+        }
+        return runCatching {
+            futureToAwait.get(timeoutMs.coerceIn(20L, 1200L), TimeUnit.MILLISECONDS)
+        }.getOrNull()
     }
 
     @JvmOverloads
@@ -389,7 +592,7 @@ object WebViewDnsResolver {
         provider: DnsProvider,
         customDns: CustomDnsServer? = null
     ): DnsLookupResult {
-        val cleanHost = host.lowercase().trim()
+        val cleanHost = host.lowercase(Locale.US).trim()
         if (shouldBypassResolver(cleanHost, customDns)) {
             return DnsLookupResult(
                 host = cleanHost,
@@ -402,29 +605,67 @@ object WebViewDnsResolver {
             )
         }
 
+        getCachedResult(cleanHost, provider, customDns)?.let { return it }
+
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
-        cache[cacheKey]?.let { entry ->
-            val ttl = if (entry.ips.isEmpty() && !entry.isBlocked) NEGATIVE_TTL_MS else CACHE_TTL_MS
-            if (System.currentTimeMillis() - entry.timestampMs < ttl) return entry
+        inFlightResolves[cacheKey]?.let { existing ->
+            runCatching { existing.get(DOH_CALL_TIMEOUT_MS + 500L, TimeUnit.MILLISECONDS) }
+                .getOrNull()
+                ?.let { return it }
         }
 
+        val ownFuture = CompletableFuture<DnsLookupResult>()
+        val racer = inFlightResolves.putIfAbsent(cacheKey, ownFuture)
+        if (racer != null) {
+            runCatching { racer.get(DOH_CALL_TIMEOUT_MS + 500L, TimeUnit.MILLISECONDS) }
+                .getOrNull()
+                ?.let { return it }
+        }
+
+        return try {
+            val res = resolveHostDirect(cleanHost, provider, customDns, cacheKey)
+            ownFuture.complete(res)
+            res
+        } catch (t: Throwable) {
+            ownFuture.completeExceptionally(t)
+            querySystemDns(cleanHost, provider, System.currentTimeMillis(), customDnsName = customDns?.name, ttlSeconds = 15L)
+        } finally {
+            inFlightResolves.remove(cacheKey, ownFuture)
+        }
+    }
+
+    fun resolveBypassingCustomBlock(host: String): DnsLookupResult {
+        val cleanHost = host.lowercase(Locale.US).trim()
+        return querySystemDns(cleanHost, DnsProvider.SYSTEM, System.currentTimeMillis(), ttlSeconds = 60L)
+    }
+
+    private fun resolveHostDirect(
+        cleanHost: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer?,
+        cacheKey: String
+    ): DnsLookupResult {
         val start = System.currentTimeMillis()
         val result = if (customDns != null) {
             resolveWithCustomDns(cleanHost, provider, customDns, start)
         } else {
             when (provider) {
                 DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
-                DnsProvider.QUAD9 -> queryDohWire(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: querySystemDns(cleanHost, provider, start)
-                DnsProvider.CLOUDFLARE -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: queryDohWire(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: querySystemDns(cleanHost, provider, start)
+                DnsProvider.QUAD9 -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                DnsProvider.CLOUDFLARE -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start)
+                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
                 DnsProvider.GOOGLE -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: queryDohWire(cleanHost, "https://dns.google/dns-query", provider, start)
-                    ?: querySystemDns(cleanHost, provider, start)
+                    ?: queryDohWirePost(cleanHost, "https://dns.google/dns-query", provider, start)
+                    ?: queryDohWireGet(cleanHost, "https://dns.google/dns-query", provider, start)
+                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
             }
         }
         cache[cacheKey] = result
+        pruneDnsCacheIfNeeded(result.timestampMs)
         return result
     }
 
@@ -438,27 +679,17 @@ object WebViewDnsResolver {
         customDns: CustomDnsServer? = null,
         testHost: String = "example.com"
     ): DnsHealthCheckResult {
-        val cleanHost = testHost.trim().lowercase()
+        val cleanHost = testHost.trim().lowercase(Locale.US)
         val start = System.currentTimeMillis()
         if (customDns != null) {
             val serverLabel = customDns.name
             val protocol = if (customDns.isDoh) "DoH (HTTPS)" else "Custom UDP DNS"
             val result = if (customDns.isDoh) {
-                queryDohWire(
+                queryCustomDoh(
                     host = cleanHost,
-                    endpoint = customDns.address,
-                    provider = provider,
+                    customDns = customDns,
+                    fallbackProvider = provider,
                     startMs = start,
-                    treatNxDomainAsBlock = false,
-                    customDnsName = customDns.name,
-                    bypassBackoff = true
-                ) ?: queryDohJson(
-                    host = cleanHost,
-                    endpoint = customDns.address,
-                    provider = provider,
-                    startMs = start,
-                    treatNxDomainAsBlock = false,
-                    customDnsName = customDns.name,
                     bypassBackoff = true
                 )
             } else {
@@ -487,11 +718,14 @@ object WebViewDnsResolver {
         val protocol = if (provider == DnsProvider.SYSTEM) "OS DNS" else "DoH (HTTPS)"
         val result = when (provider) {
             DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
-            DnsProvider.QUAD9 -> queryDohWire(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
-            DnsProvider.CLOUDFLARE -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
-                ?: queryDohWire(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
+            DnsProvider.QUAD9 -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
+                ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
+            DnsProvider.CLOUDFLARE -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
+                ?: queryDohJson(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
+                ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
             DnsProvider.GOOGLE -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start, bypassBackoff = true)
-                ?: queryDohWire(cleanHost, "https://dns.google/dns-query", provider, start, bypassBackoff = true)
+                ?: queryDohWirePost(cleanHost, "https://dns.google/dns-query", provider, start, bypassBackoff = true)
+                ?: queryDohWireGet(cleanHost, "https://dns.google/dns-query", provider, start, bypassBackoff = true)
         }
         return if (result != null && result.ips.isNotEmpty()) {
             DnsHealthCheckResult(
@@ -520,25 +754,83 @@ object WebViewDnsResolver {
         startMs: Long
     ): DnsLookupResult {
         val resolved = if (customDns.isDoh) {
-            queryDohWire(
-                host = host,
-                endpoint = customDns.address,
-                provider = fallbackProvider,
-                startMs = startMs,
-                treatNxDomainAsBlock = false,
-                customDnsName = customDns.name
-            ) ?: queryDohJson(
-                host = host,
-                endpoint = customDns.address,
-                provider = fallbackProvider,
-                startMs = startMs,
-                treatNxDomainAsBlock = false,
-                customDnsName = customDns.name
-            )
+            queryCustomDoh(host, customDns, fallbackProvider, startMs)
         } else {
             queryUdpDns(host, customDns, fallbackProvider, startMs)
         }
-        return resolved ?: querySystemDns(host, fallbackProvider, startMs, customDnsName = customDns.name)
+        // Only fall back to OS DNS if the custom DNS server failed/timed out completely;
+        // if it answered NXDOMAIN / REFUSED / sinkhole, honor that answer without leaking to OS DNS.
+        return resolved ?: querySystemDns(
+            host = host,
+            provider = fallbackProvider,
+            startMs = startMs,
+            customDnsName = customDns.name,
+            ttlSeconds = 15L
+        )
+    }
+
+    private fun queryCustomDoh(
+        host: String,
+        customDns: CustomDnsServer,
+        fallbackProvider: DnsProvider,
+        startMs: Long,
+        bypassBackoff: Boolean = false
+    ): DnsLookupResult? {
+        val endpoint = customDns.address
+        val treatNx = false
+        return if (endpoint.contains("/resolve", ignoreCase = true)) {
+            queryDohJson(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            ) ?: queryDohWirePost(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            ) ?: queryDohWireGet(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            )
+        } else {
+            queryDohWirePost(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            ) ?: queryDohWireGet(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            ) ?: queryDohJson(
+                host = host,
+                endpoint = endpoint,
+                provider = fallbackProvider,
+                startMs = startMs,
+                treatNxDomainAsBlock = treatNx,
+                customDnsName = customDns.name,
+                bypassBackoff = bypassBackoff
+            )
+        }
     }
 
     private fun queryUdpDns(
@@ -551,17 +843,19 @@ object WebViewDnsResolver {
         if (serverHost.isBlank()) return null
         return runCatching {
             val serverAddr = InetAddress.getByName(serverHost)
-            val query = buildDnsAQuery(host)
+            val txId = ThreadLocalRandom.current().nextInt(1, 0xFFFF)
+            val query = buildDnsAQuery(host, txId, includeEdns0 = false)
             DatagramSocket().use { socket ->
                 socket.soTimeout = 2000
                 socket.send(DatagramPacket(query, query.size, serverAddr, port))
-                val buffer = ByteArray(1024)
+                val buffer = ByteArray(1500)
                 val response = DatagramPacket(buffer, buffer.size)
                 socket.receive(response)
                 val respBytes = buffer.copyOf(response.length)
                 parseDnsAResponse(
                     host = host,
                     data = respBytes,
+                    expectedTxId = txId,
                     provider = fallbackProvider,
                     startMs = startMs,
                     viaDoh = false,
@@ -594,58 +888,71 @@ object WebViewDnsResolver {
         customDnsName: String? = null,
         bypassBackoff: Boolean = false
     ): DnsLookupResult? {
-        if (endpoint.isNullOrBlank() || (!bypassBackoff && isEndpointBackedOff(endpoint))) return null
+        if (endpoint.isNullOrBlank() || (!bypassBackoff && isEndpointBackedOff("json:$endpoint"))) return null
         return runCatching {
             val sep = if (endpoint.contains('?')) '&' else '?'
-            val url = URL("$endpoint${sep}name=${URLEncoder.encode(host, "UTF-8")}&type=A")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = DOH_CONNECT_TIMEOUT_MS
-                readTimeout = DOH_READ_TIMEOUT_MS
-                setRequestProperty("Accept", "application/dns-json")
-                setRequestProperty("User-Agent", "Browson-DoH/1.0")
-            }
-            try {
-                if (conn.responseCode !in 200..299) {
-                    if (!bypassBackoff) markEndpointFailure(endpoint)
+            val url = "$endpoint${sep}name=${URLEncoder.encode(host, "UTF-8")}&type=A"
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept", "application/dns-json")
+                .header("User-Agent", "Browson-DoH/1.0")
+                .build()
+            dohHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (!bypassBackoff) markEndpointFailure("json:$endpoint")
                     return null
                 }
-                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                markEndpointSuccess(endpoint)
+                val bodyStr = resp.body?.string().orEmpty()
+                if (bodyStr.isBlank()) {
+                    if (!bypassBackoff) markEndpointFailure("json:$endpoint")
+                    return null
+                }
+                val json = JSONObject(bodyStr)
+                markEndpointSuccess("json:$endpoint")
                 val status = json.optInt("Status", 0)
                 val answers = json.optJSONArray("Answer")
                 val ips = mutableListOf<String>()
                 var sinkholed = false
+                var minTtl = Long.MAX_VALUE
                 if (answers != null) {
                     for (i in 0 until answers.length()) {
                         val ans = answers.optJSONObject(i) ?: continue
                         val type = ans.optInt("type", 0)
                         val data = ans.optString("data", "").trim()
-                        if (data == "0.0.0.0" || data == "::") {
+                        val ttl = ans.optLong("TTL", 300L)
+                        if (ttl > 0) minTtl = minOf(minTtl, ttl)
+                        val lowerData = data.lowercase(Locale.US)
+                        if (lowerData in SINKHOLE_IPS ||
+                            (type == 5 && SINKHOLE_CNAME_MARKERS.any { lowerData.contains(it) })
+                        ) {
                             sinkholed = true
                         } else if ((type == 1 || type == 28) && data.isNotEmpty()) {
                             ips.add(data)
                         }
                     }
                 }
-                val blocked = sinkholed || (treatNxDomainAsBlock && status == 3 && ips.isEmpty())
+                val blocked = sinkholed ||
+                    (status == 5 && ips.isEmpty()) ||
+                    (treatNxDomainAsBlock && status == 3 && ips.isEmpty())
                 DnsLookupResult(
                     host = host,
-                    ips = ips,
+                    ips = if (blocked) emptyList() else ips,
                     isBlocked = blocked,
                     provider = provider,
                     latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                     viaDoh = true,
-                    customDnsName = customDnsName
+                    customDnsName = customDnsName,
+                    ttlSeconds = if (minTtl == Long.MAX_VALUE) 300L else minTtl,
+                    rcode = status
                 )
-            } finally {
-                conn.disconnect()
             }
         }.onFailure {
-            if (!bypassBackoff) markEndpointFailure(endpoint)
+            if (!bypassBackoff) markEndpointFailure("json:$endpoint")
         }.getOrNull()
     }
 
-    private fun queryDohWire(
+    private fun queryDohWirePost(
         host: String,
         endpoint: String?,
         provider: DnsProvider,
@@ -654,59 +961,124 @@ object WebViewDnsResolver {
         customDnsName: String? = null,
         bypassBackoff: Boolean = false
     ): DnsLookupResult? {
-        if (endpoint.isNullOrBlank() || (!bypassBackoff && isEndpointBackedOff(endpoint))) return null
+        if (endpoint.isNullOrBlank() || (!bypassBackoff && isEndpointBackedOff("post:$endpoint"))) return null
         return runCatching {
-            val queryBytes = buildDnsAQuery(host)
-            val encodedDns = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(queryBytes)
-            val sep = if (endpoint.contains('?')) '&' else '?'
-            val conn = (URL("$endpoint${sep}dns=$encodedDns").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = DOH_CONNECT_TIMEOUT_MS
-                readTimeout = DOH_READ_TIMEOUT_MS
-                setRequestProperty("Accept", "application/dns-message")
-                setRequestProperty("User-Agent", "Browson-DoH/1.0")
-            }
-            try {
-                if (conn.responseCode !in 200..299) {
-                    if (!bypassBackoff) markEndpointFailure(endpoint)
+            val queryBytes = buildDnsAQuery(host, txId = 0)
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(queryBytes.toRequestBody(DNS_MESSAGE_MEDIA_TYPE))
+                .header("Accept", "application/dns-message")
+                .header("Content-Type", "application/dns-message")
+                .header("User-Agent", "Browson-DoH/1.0")
+                .build()
+            dohHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (!bypassBackoff) markEndpointFailure("post:$endpoint")
                     return null
                 }
-                val respBytes = conn.inputStream.use { it.readBytes() }
-                markEndpointSuccess(endpoint)
+                val respBytes = resp.body?.bytes() ?: ByteArray(0)
+                if (respBytes.size < 12) {
+                    if (!bypassBackoff) markEndpointFailure("post:$endpoint")
+                    return null
+                }
+                markEndpointSuccess("post:$endpoint")
                 parseDnsAResponse(
                     host = host,
                     data = respBytes,
+                    expectedTxId = 0,
                     provider = provider,
                     startMs = startMs,
                     viaDoh = true,
                     treatNxDomainAsBlock = treatNxDomainAsBlock,
                     customDnsName = customDnsName
                 )
-            } finally {
-                conn.disconnect()
             }
         }.onFailure {
-            if (!bypassBackoff) markEndpointFailure(endpoint)
+            if (!bypassBackoff) markEndpointFailure("post:$endpoint")
         }.getOrNull()
     }
 
-    private fun buildDnsAQuery(host: String): ByteArray {
+    private fun queryDohWireGet(
+        host: String,
+        endpoint: String?,
+        provider: DnsProvider,
+        startMs: Long,
+        treatNxDomainAsBlock: Boolean = provider.blocksAds,
+        customDnsName: String? = null,
+        bypassBackoff: Boolean = false
+    ): DnsLookupResult? {
+        if (endpoint.isNullOrBlank() || (!bypassBackoff && isEndpointBackedOff("get:$endpoint"))) return null
+        return runCatching {
+            val queryBytes = buildDnsAQuery(host, txId = 0)
+            val encodedDns = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(queryBytes)
+            val sep = if (endpoint.contains('?')) '&' else '?'
+            val request = Request.Builder()
+                .url("$endpoint${sep}dns=$encodedDns")
+                .get()
+                .header("Accept", "application/dns-message")
+                .header("User-Agent", "Browson-DoH/1.0")
+                .build()
+            dohHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (!bypassBackoff) markEndpointFailure("get:$endpoint")
+                    return null
+                }
+                val respBytes = resp.body?.bytes() ?: ByteArray(0)
+                if (respBytes.size < 12) {
+                    if (!bypassBackoff) markEndpointFailure("get:$endpoint")
+                    return null
+                }
+                markEndpointSuccess("get:$endpoint")
+                parseDnsAResponse(
+                    host = host,
+                    data = respBytes,
+                    expectedTxId = 0,
+                    provider = provider,
+                    startMs = startMs,
+                    viaDoh = true,
+                    treatNxDomainAsBlock = treatNxDomainAsBlock,
+                    customDnsName = customDnsName
+                )
+            }
+        }.onFailure {
+            if (!bypassBackoff) markEndpointFailure("get:$endpoint")
+        }.getOrNull()
+    }
+
+    private fun buildDnsAQuery(host: String, txId: Int = 0, includeEdns0: Boolean = true): ByteArray {
         val out = ByteArrayOutputStream()
-        // Header: ID=0x1234, Flags=0x0100 (RD), QDCOUNT=1
-        out.write(byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        val arCountByte: Byte = if (includeEdns0) 0x01 else 0x00
+        // Header: ID, Flags=0x0100 (RD), QDCOUNT=1, ANCOUNT=0, NSCOUNT=0, ARCOUNT=0 or 1 (EDNS0 OPT)
+        out.write(
+            byteArrayOf(
+                ((txId ushr 8) and 0xFF).toByte(),
+                (txId and 0xFF).toByte(),
+                0x01, 0x00,
+                0x00, 0x01,
+                0x00, 0x00,
+                0x00, 0x00,
+                0x00, arCountByte
+            )
+        )
         host.split('.').filter { it.isNotEmpty() }.forEach { label ->
             val bytes = label.toByteArray(Charsets.US_ASCII)
-            out.write(bytes.size.coerceAtMost(63))
-            out.write(bytes, 0, bytes.size.coerceAtMost(63))
+            val len = bytes.size.coerceAtMost(63)
+            out.write(len)
+            out.write(bytes, 0, len)
         }
         out.write(0) // root label
         out.write(byteArrayOf(0x00, 0x01, 0x00, 0x01)) // QTYPE=A, QCLASS=IN
+        if (includeEdns0) {
+            // OPT RR (EDNS0, UDP payload size 1232) so DoH servers can return EDE (RFC 8914) block reason codes
+            out.write(byteArrayOf(0x00, 0x00, 0x29, 0x04, 0xD0.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        }
         return out.toByteArray()
     }
 
     private fun parseDnsAResponse(
         host: String,
         data: ByteArray,
+        expectedTxId: Int = 0,
         provider: DnsProvider,
         startMs: Long,
         viaDoh: Boolean = true,
@@ -714,9 +1086,13 @@ object WebViewDnsResolver {
         customDnsName: String? = null
     ): DnsLookupResult? {
         if (data.size < 12) return null
+        val respTxId = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
+        if (expectedTxId != 0 && respTxId != expectedTxId) return null
         val rcode = data[3].toInt() and 0x0F
         val qdCount = ((data[4].toInt() and 0xFF) shl 8) or (data[5].toInt() and 0xFF)
         val anCount = ((data[6].toInt() and 0xFF) shl 8) or (data[7].toInt() and 0xFF)
+        val nsCount = ((data[8].toInt() and 0xFF) shl 8) or (data[9].toInt() and 0xFF)
+        val arCount = ((data[10].toInt() and 0xFF) shl 8) or (data[11].toInt() and 0xFF)
         var pos = 12
         repeat(qdCount) {
             pos = skipDnsName(data, pos) + 4
@@ -724,7 +1100,51 @@ object WebViewDnsResolver {
         }
         val ips = mutableListOf<String>()
         var sinkholed = false
+        var edeBlocked = false
+        var minTtl = Long.MAX_VALUE
+
         repeat(anCount) {
+            if (pos >= data.size) return@repeat
+            pos = skipDnsName(data, pos)
+            if (pos + 10 > data.size) return@repeat
+            val type = ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
+            val ttl = ((data[pos + 4].toLong() and 0xFFL) shl 24) or
+                ((data[pos + 5].toLong() and 0xFFL) shl 16) or
+                ((data[pos + 6].toLong() and 0xFFL) shl 8) or
+                (data[pos + 7].toLong() and 0xFFL)
+            val rdLen = ((data[pos + 8].toInt() and 0xFF) shl 8) or (data[pos + 9].toInt() and 0xFF)
+            pos += 10
+            if (pos + rdLen > data.size) return@repeat
+            if (ttl > 0) minTtl = minOf(minTtl, ttl)
+            if (type == 1 && rdLen == 4) {
+                val ip = "${data[pos].toInt() and 0xFF}.${data[pos + 1].toInt() and 0xFF}.${data[pos + 2].toInt() and 0xFF}.${data[pos + 3].toInt() and 0xFF}"
+                if (ip in SINKHOLE_IPS) sinkholed = true else ips.add(ip)
+            } else if (type == 28 && rdLen == 16) {
+                val addr = runCatching {
+                    InetAddress.getByAddress(data.copyOfRange(pos, pos + 16)).hostAddress
+                }.getOrNull()
+                val allZero = (0 until 16).all { idx -> data[pos + idx].toInt() == 0 }
+                val isLoopbackV6 = (0 until 15).all { idx -> data[pos + idx].toInt() == 0 } && data[pos + 15].toInt() == 1
+                if (allZero || isLoopbackV6) {
+                    sinkholed = true
+                } else if (!addr.isNullOrBlank()) {
+                    ips.add(addr)
+                }
+            }
+            pos += rdLen
+        }
+
+        // Skip authority section
+        repeat(nsCount) {
+            if (pos >= data.size) return@repeat
+            pos = skipDnsName(data, pos)
+            if (pos + 10 > data.size) return@repeat
+            val rdLen = ((data[pos + 8].toInt() and 0xFF) shl 8) or (data[pos + 9].toInt() and 0xFF)
+            pos += 10 + rdLen
+        }
+
+        // Inspect Additional section for EDNS0 OPT Extended DNS Error (RFC 8914, option code 15)
+        repeat(arCount) {
             if (pos >= data.size) return@repeat
             pos = skipDnsName(data, pos)
             if (pos + 10 > data.size) return@repeat
@@ -732,24 +1152,41 @@ object WebViewDnsResolver {
             val rdLen = ((data[pos + 8].toInt() and 0xFF) shl 8) or (data[pos + 9].toInt() and 0xFF)
             pos += 10
             if (pos + rdLen > data.size) return@repeat
-            if (type == 1 && rdLen == 4) {
-                val ip = "${data[pos].toInt() and 0xFF}.${data[pos + 1].toInt() and 0xFF}.${data[pos + 2].toInt() and 0xFF}.${data[pos + 3].toInt() and 0xFF}"
-                if (ip == "0.0.0.0") sinkholed = true else ips.add(ip)
-            } else if (type == 28 && rdLen == 16) {
-                val allZero = (0 until 16).all { idx -> data[pos + idx].toInt() == 0 }
-                if (allZero) sinkholed = true
+            if (type == 41 && rdLen >= 4) {
+                var optPos = pos
+                val optEnd = pos + rdLen
+                while (optPos + 4 <= optEnd) {
+                    val optCode = ((data[optPos].toInt() and 0xFF) shl 8) or (data[optPos + 1].toInt() and 0xFF)
+                    val optLen = ((data[optPos + 2].toInt() and 0xFF) shl 8) or (data[optPos + 3].toInt() and 0xFF)
+                    optPos += 4
+                    if (optPos + optLen > optEnd) break
+                    // EDE option code 15; info-code 15 (Blocked), 16 (Censored), 17 (Filtered)
+                    if (optCode == 15 && optLen >= 2) {
+                        val infoCode = ((data[optPos].toInt() and 0xFF) shl 8) or (data[optPos + 1].toInt() and 0xFF)
+                        if (infoCode in 15..17) {
+                            edeBlocked = true
+                        }
+                    }
+                    optPos += optLen
+                }
             }
             pos += rdLen
         }
-        val blocked = sinkholed || (treatNxDomainAsBlock && rcode == 3 && ips.isEmpty())
+
+        val blocked = sinkholed ||
+            edeBlocked ||
+            (rcode == 5 && ips.isEmpty()) ||
+            (treatNxDomainAsBlock && rcode == 3 && ips.isEmpty())
         return DnsLookupResult(
             host = host,
-            ips = ips,
+            ips = if (blocked) emptyList() else ips,
             isBlocked = blocked,
             provider = provider,
             latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
             viaDoh = viaDoh,
-            customDnsName = customDnsName
+            customDnsName = customDnsName,
+            ttlSeconds = if (minTtl == Long.MAX_VALUE) 300L else minTtl,
+            rcode = rcode
         )
     }
 
@@ -768,20 +1205,22 @@ object WebViewDnsResolver {
         host: String,
         provider: DnsProvider,
         startMs: Long,
-        customDnsName: String? = null
+        customDnsName: String? = null,
+        ttlSeconds: Long = 300L
     ): DnsLookupResult {
         val ips = runCatching {
             InetAddress.getAllByName(host).mapNotNull { it.hostAddress }.distinct()
         }.getOrDefault(emptyList())
-        val sinkholed = ips.any { it == "0.0.0.0" || it == "::" }
+        val sinkholed = ips.any { it.lowercase(Locale.US) in SINKHOLE_IPS }
         return DnsLookupResult(
             host = host,
-            ips = ips,
+            ips = if (sinkholed) emptyList() else ips,
             isBlocked = sinkholed,
             provider = provider,
             latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
             viaDoh = false,
-            customDnsName = customDnsName
+            customDnsName = customDnsName,
+            ttlSeconds = ttlSeconds
         )
     }
 

@@ -247,9 +247,29 @@ class BrowserDownloadManager(
             cancelProgressNotification(it.id)
         }
         speedTracker.clear()
+        destinationsById.clear()
+        wifiWaiters.clear()
+        controlMutexes.clear()
+        progressMutexes.clear()
         foregroundServiceRunning = false
         DownloadForegroundService.stop(appContext)
         scope.cancel()
+    }
+
+    private fun cleanupIdleMutexes() {
+        if (controlMutexes.size <= 32 && progressMutexes.size <= 32) return
+        val protectedIds = synchronized(jobLock) {
+            buildSet(activeHandles.size + waitingQueue.size) {
+                addAll(activeHandles.keys)
+                waitingQueue.forEach { add(it.item.id) }
+            }
+        }
+        controlMutexes.entries.removeIf { (id, mutex) ->
+            id !in protectedIds && !mutex.isLocked
+        }
+        progressMutexes.entries.removeIf { (id, mutex) ->
+            id !in protectedIds && !mutex.isLocked
+        }
     }
 
     private fun syncForegroundDownloadService(latestItem: DownloadItem? = null) {
@@ -1291,6 +1311,7 @@ class BrowserDownloadManager(
             postCompletionNotification(completed)
         }
         if (completedOk) {
+            cleanupIdleMutexes()
             notifyUser("Downloaded ${completed.fileName}")
             debugStage = "done"
         }
@@ -1395,6 +1416,8 @@ class BrowserDownloadManager(
         )
         cancelProgressNotification(item.id)
         postCompletionNotification(failed)
+        destinationsById.remove(item.id)
+        cleanupIdleMutexes()
         notifyUser("Download failed: $reason")
     }
 
@@ -1764,6 +1787,7 @@ class BrowserDownloadManager(
                 repository.deleteById(item.id)
             }
         }
+        cleanupIdleMutexes()
     }
 
     suspend fun removeFromList(item: DownloadItem) {
@@ -1772,18 +1796,25 @@ class BrowserDownloadManager(
             if (!item.isCompleted) {
                 stopActiveHandle(item.id, awaitCompletionMs = 600L, dispatchNext = true)
             }
+            destinationsById.remove(item.id)
             speedTracker.remove(item.id)
             cancelAllNotificationsForItem(item.id)
             progressMutexFor(item.id).withLock {
                 repository.deleteById(item.id)
             }
         }
+        cleanupIdleMutexes()
     }
 
     suspend fun clearCompleted() {
         val completed = repository.getAllOnce().filter { it.isCompleted }
-        completed.forEach { cancelAllNotificationsForItem(it.id) }
+        completed.forEach {
+            cancelAllNotificationsForItem(it.id)
+            speedTracker.remove(it.id)
+            destinationsById.remove(it.id)
+        }
         repository.deleteCompleted()
+        cleanupIdleMutexes()
     }
 
     suspend fun clearAll() {
@@ -1799,6 +1830,7 @@ class BrowserDownloadManager(
                 if (item.systemDownloadId > 0L) {
                     runCatching { dm?.remove(item.systemDownloadId) }
                 }
+                destinationsById.remove(item.id)
                 speedTracker.remove(item.id)
                 cancelAllNotificationsForItem(item.id)
                 if (!item.isCompleted) {
@@ -1807,6 +1839,7 @@ class BrowserDownloadManager(
             }
         }
         repository.deleteAll()
+        cleanupIdleMutexes()
     }
 
     private fun deleteLocalFileIfOwned(item: DownloadItem) {
@@ -2065,14 +2098,19 @@ class BrowserDownloadManager(
         private const val DEFAULT_MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
-            .build()
+        private val sharedDefaultHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectionPool(okhttp3.ConnectionPool(5, 60L, TimeUnit.SECONDS))
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        fun defaultHttpClient(): OkHttpClient = sharedDefaultHttpClient
 
         private fun partFileFor(dir: File, fileName: String): File = File(dir, "$fileName.part")
         private fun multiThreadMetaFileFor(dir: File, fileName: String): File = File(dir, "$fileName.mt")
