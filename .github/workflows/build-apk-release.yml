@@ -81,7 +81,7 @@ jobs:
 
       - name: Cache Robolectric SDK 36 jar
         id: cache_robolectric
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.robolectric-deps
           key: robolectric-sdk36-16-robolectric-13921718-i7
