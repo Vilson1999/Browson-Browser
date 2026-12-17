@@ -331,8 +331,11 @@ fun PageMediaSheet(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(5.dp))
+                                        val isConvertibleStreamMedia = item.isLiveStream ||
+                                            item.kind == SniffedMediaKind.STREAM ||
+                                            com.example.downloads.BrowserDownloadManager.isConvertibleStream(item.url, item.mimeHint)
                                         Text(
-                                            text = if (item.isLiveStream) "Save Playlist" else "Download",
+                                            text = if (isConvertibleStreamMedia) "Download MP4" else "Download",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )

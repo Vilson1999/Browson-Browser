@@ -2146,12 +2146,19 @@ class BrowserViewModel(
     ) {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isBlank()) return
-        val resolvedMime = BrowserDownloadManager.resolveMimeType(trimmedUrl, mimeType)
-        val suggestedName = BrowserDownloadManager.guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
-        val initialLength = if (contentLength <= 0L && trimmedUrl.startsWith("data:", ignoreCase = true)) {
-            BrowserDownloadManager.decodeDataUriByteLength(trimmedUrl)
+        val initialMime = BrowserDownloadManager.resolveMimeType(trimmedUrl, mimeType)
+        val isStream = BrowserDownloadManager.isConvertibleStream(trimmedUrl, initialMime)
+        val resolvedMime = if (isStream) "video/mp4" else initialMime
+        val suggestedName = if (isStream) {
+            BrowserDownloadManager.guessStreamSafeFileName(trimmedUrl, contentDisposition, initialMime)
         } else {
-            contentLength
+            BrowserDownloadManager.guessSafeFileName(trimmedUrl, contentDisposition, initialMime)
+        }
+        val initialLength = when {
+            isStream -> -1L
+            contentLength <= 0L && trimmedUrl.startsWith("data:", ignoreCase = true) ->
+                BrowserDownloadManager.decodeDataUriByteLength(trimmedUrl)
+            else -> contentLength
         }
         val reqId = UUID.randomUUID().toString()
         val request = PendingDownloadRequest(
@@ -2162,12 +2169,13 @@ class BrowserViewModel(
             contentDisposition = contentDisposition,
             mimeType = resolvedMime,
             contentLength = initialLength,
-            referer = referer
+            referer = referer,
+            isStreamConversion = isStream
         )
         _uiState.update { it.copy(pendingDownloadRequest = request) }
 
         val mgr = downloadManager
-        if (mgr != null && initialLength <= 0L &&
+        if (!isStream && mgr != null && initialLength <= 0L &&
             (trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true))
         ) {
             viewModelScope.launch(Dispatchers.IO) {

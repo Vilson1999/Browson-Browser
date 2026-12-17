@@ -949,6 +949,7 @@ class TabWebViewPool(
                 runCatching { wrapper.baseContext = wv.context.applicationContext }
             }
             (wv.parent as? ViewGroup)?.removeView(wv)
+            SystemWebViewEngine.clearMediaBridgeHandler(wv)
             wv.onPause()
             wv.stopLoading()
             wv.destroy()
@@ -1107,6 +1108,12 @@ object SystemWebViewEngine {
     private val documentStartScriptWebViews = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     )
+    private val mediaSnifferHookWebViews = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
+    )
+    private val mediaBridgeHandlers = Collections.synchronizedMap(
+        WeakHashMap<WebView, (String) -> Unit>()
+    )
     private val lastCookieFlushMs = AtomicLong(0L)
     private val backgroundIoExecutor = ThreadPoolExecutor(
         0,
@@ -1221,6 +1228,45 @@ object SystemWebViewEngine {
             }
         }.onFailure {
             Log.d(TAG, "addDocumentStartJavaScript setup skipped: ${it.message}")
+        }
+    }
+
+    fun setMediaBridgeHandler(webView: WebView, handler: ((String) -> Unit)?) {
+        if (handler == null) {
+            mediaBridgeHandlers.remove(webView)
+        } else {
+            mediaBridgeHandlers[webView] = handler
+        }
+    }
+
+    fun clearMediaBridgeHandler(webView: WebView) {
+        mediaBridgeHandlers.remove(webView)
+    }
+
+    fun installMediaSnifferHooks(webView: WebView) {
+        if (!mediaSnifferHookWebViews.add(webView)) return
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    PageMediaSniffer.buildDocumentStartMediaHookJs(),
+                    setOf("*")
+                )
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(
+                    webView,
+                    "BrowsonMediaBridge",
+                    setOf("*")
+                ) { view, message, _, _, _ ->
+                    val data = message.data
+                    if (data != null) {
+                        mediaBridgeHandlers[view]?.invoke(data)
+                    }
+                }
+            }
+        }.onFailure {
+            Log.d(TAG, "Media sniffer WebViewCompat hook skipped: ${it.message}")
         }
     }
 

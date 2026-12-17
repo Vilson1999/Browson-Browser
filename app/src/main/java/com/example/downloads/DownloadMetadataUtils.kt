@@ -36,7 +36,11 @@ internal object DownloadMetadataUtils {
         "wmv" to "video/x-ms-wmv",
         "3gp" to "video/3gpp",
         "ts" to "video/mp2t",
+        "mts" to "video/mp2t",
+        "m2ts" to "video/mp2t",
         "m3u8" to "application/vnd.apple.mpegurl",
+        "m3u" to "application/vnd.apple.mpegurl",
+        "mpd" to "application/dash+xml",
         "mpg" to "video/mpeg",
         "mpeg" to "video/mpeg",
         "ogv" to "video/ogg",
@@ -166,6 +170,7 @@ internal object DownloadMetadataUtils {
         "video/3gpp" to "3gp",
         "video/mp2t" to "ts",
         "application/vnd.apple.mpegurl" to "m3u8",
+        "application/dash+xml" to "mpd",
         "audio/mpeg" to "mp3",
         "audio/wav" to "wav",
         "audio/aac" to "aac",
@@ -280,6 +285,99 @@ internal object DownloadMetadataUtils {
                 ?.takeIf { it.isNotBlank() }
     }
 
+    val HLS_MIME_TYPES: Set<String> = setOf(
+        "application/vnd.apple.mpegurl",
+        "application/x-mpegurl",
+        "audio/mpegurl",
+        "audio/x-mpegurl"
+    )
+
+    val DASH_MIME_TYPES: Set<String> = setOf(
+        "application/dash+xml"
+    )
+
+    val MPEG_TS_MIME_TYPES: Set<String> = setOf(
+        "video/mp2t",
+        "video/vnd.dlna.mpeg-tts",
+        "video/m2ts"
+    )
+
+    private val HLS_PATH_REGEX = Regex("""(?i)\.m3u8?(?:$|[?&#/])""")
+    private val HLS_QUERY_REGEX = Regex("""(?i)[?&](?:type=m3u8|format=hls|mime=application%2Fvnd\.apple\.mpegurl|mime=application/vnd\.apple\.mpegurl)""")
+    private val DASH_PATH_REGEX = Regex("""(?i)\.mpd(?:$|[?&#/])""")
+    private val DASH_QUERY_REGEX = Regex("""(?i)[?&](?:type=mpd|format=dash|mime=application%2Fdash%2Bxml|mime=application/dash\+xml)""")
+    private val MPEG_TS_PATH_REGEX = Regex("""(?i)\.(?:ts|mts|m2ts)(?:$|[?&#])""")
+    private val GENERIC_MEDIA_TITLES = setOf(
+        "video", "audio", "stream", "media", "hls stream", "dash stream", "playlist", "master"
+    )
+
+    fun isHlsUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return HLS_PATH_REGEX.containsMatchIn(clean) || HLS_QUERY_REGEX.containsMatchIn(clean)
+    }
+
+    fun isHlsMimeType(mimeType: String?): Boolean {
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isEmpty()) return false
+        return normalized in HLS_MIME_TYPES || normalized.contains("mpegurl")
+    }
+
+    fun isHlsStream(url: String?, mimeType: String?): Boolean =
+        isHlsUrl(url) || isHlsMimeType(mimeType)
+
+    fun isDashUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return DASH_PATH_REGEX.containsMatchIn(clean) || DASH_QUERY_REGEX.containsMatchIn(clean)
+    }
+
+    fun isDashMimeType(mimeType: String?): Boolean {
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isEmpty()) return false
+        return normalized in DASH_MIME_TYPES || normalized.contains("dash+xml")
+    }
+
+    fun isDashStream(url: String?, mimeType: String?): Boolean =
+        isDashUrl(url) || isDashMimeType(mimeType)
+
+    fun isMpegTsUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return MPEG_TS_PATH_REGEX.containsMatchIn(clean)
+    }
+
+    fun isMpegTsMimeType(mimeType: String?): Boolean {
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isEmpty()) return false
+        return normalized in MPEG_TS_MIME_TYPES || normalized == "application/mp2t"
+    }
+
+    fun isMpegTsStream(url: String?, mimeType: String?): Boolean {
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (isMpegTsMimeType(normalized)) return true
+        if (normalized.startsWith("text/") ||
+            normalized.contains("typescript") ||
+            normalized.contains("javascript") ||
+            normalized.contains("json")
+        ) {
+            return false
+        }
+        return isMpegTsUrl(url)
+    }
+
+    fun isConvertibleStream(url: String?, mimeType: String?): Boolean =
+        isHlsStream(url, mimeType) || isDashStream(url, mimeType) || isMpegTsStream(url, mimeType)
+
+    fun ensureMp4FileName(rawFileName: String): String {
+        val cleaned = sanitizeDownloadFileName(rawFileName).ifBlank { "video_${System.currentTimeMillis()}" }
+        if (cleaned.endsWith(".mp4", ignoreCase = true)) return cleaned
+        val dotIdx = cleaned.lastIndexOf('.')
+        val stem = if (dotIdx > 0) cleaned.substring(0, dotIdx).trimEnd('.') else cleaned
+        val finalStem = stem.ifBlank { "video_${System.currentTimeMillis()}" }
+        return "$finalStem.mp4"
+    }
+
     fun guessSafeFileName(
         url: String,
         contentDisposition: String?,
@@ -292,6 +390,26 @@ internal object DownloadMetadataUtils {
             if (dispName.contains('.')) return dispName
             val ext = extensionForMimeType(effectiveMime)
             return if (!ext.isNullOrBlank()) "$dispName.$ext" else dispName
+        }
+
+        val lowerMime = effectiveMime?.lowercase(Locale.US).orEmpty()
+        if (contentDisposition.isNullOrBlank() &&
+            !url.startsWith("data:", ignoreCase = true) &&
+            !url.startsWith("blob:", ignoreCase = true) &&
+            (lowerMime.startsWith("text/") ||
+                lowerMime.contains("typescript") ||
+                lowerMime.contains("javascript") ||
+                lowerMime.contains("json"))
+        ) {
+            val pathSegment = url.substringBefore('?').substringBefore('#')
+                .substringAfterLast('/')
+                .let { raw -> runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw) }
+                .let(::sanitizeDownloadFileName)
+            if (pathSegment.endsWith(".ts", ignoreCase = true) ||
+                pathSegment.endsWith(".mts", ignoreCase = true)
+            ) {
+                return pathSegment
+            }
         }
 
         val guessed = runCatching {
@@ -316,6 +434,31 @@ internal object DownloadMetadataUtils {
 
         val ext = extensionForMimeType(effectiveMime)?.let { ".$it" } ?: ".bin"
         return "download_${System.currentTimeMillis()}$ext"
+    }
+
+    fun guessStreamSafeFileName(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        preferredTitle: String? = null
+    ): String {
+        val cleanPreferred = preferredTitle?.trim()
+            ?.takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in GENERIC_MEDIA_TITLES }
+            ?.let(::sanitizeDownloadFileName)
+            ?.takeIf { it.isNotBlank() }
+
+        if (isConvertibleStream(url, mimeType)) {
+            val base = cleanPreferred ?: guessSafeFileName(url, contentDisposition, mimeType)
+            return ensureMp4FileName(base)
+        }
+        return if (cleanPreferred != null && !cleanPreferred.contains('.')) {
+            val ext = extensionForMimeType(mimeType) ?: extractDownloadExtension(
+                url.substringBefore('?').substringBefore('#')
+            ).takeIf { it.isNotBlank() }
+            if (!ext.isNullOrBlank()) "$cleanPreferred.$ext" else guessSafeFileName(url, contentDisposition, mimeType)
+        } else {
+            guessSafeFileName(url, contentDisposition, mimeType)
+        }
     }
 
     fun resolveMimeType(urlOrName: String, rawMime: String?): String {

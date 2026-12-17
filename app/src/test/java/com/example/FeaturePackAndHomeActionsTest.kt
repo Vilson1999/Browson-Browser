@@ -717,4 +717,96 @@ class FeaturePackAndHomeActionsTest {
         assertFalse("android.permission.READ_MEDIA_IMAGES" in requested)
         assertFalse("android.permission.READ_MEDIA_VIDEO" in requested)
     }
+
+    @Test
+    fun `page media sniffer classifies proxy and header-typed streams preserves referer and suppresses mse blobs and variants`() {
+        val headerItem = PageMediaSniffer.classifyMediaResource(
+            url = "https://cdn.vidcloud.se/v/abc123",
+            titleHint = "Episode 1",
+            requestHeaders = mapOf(
+                "Sec-Fetch-Dest" to "video",
+                "Referer" to "https://vidcloud.se/s-1/embed"
+            )
+        )
+        assertNotNull(headerItem)
+        assertEquals(SniffedMediaKind.VIDEO, headerItem?.kind)
+        assertEquals("https://vidcloud.se/s-1/embed", headerItem?.refererUrl)
+
+        val proxyStream = PageMediaSniffer.classifyMediaResource(
+            url = "https://proxy.example.org/stream?url=https%3A%2F%2Fxanivsrc3.org%2Fvideo%2Fa-master.m3u8"
+        )
+        assertNotNull(proxyStream)
+        assertEquals(SniffedMediaKind.STREAM, proxyStream?.kind)
+
+        // Subtitles and init fragments are ignored
+        assertNull(PageMediaSniffer.classifyMediaResource("https://cdn.example.org/subs/en.vtt"))
+        assertNull(PageMediaSniffer.classifyMediaResource("https://cdn.example.org/init-v1.mp4"))
+
+        // Bridge JSON preserves refererUrl and suppresses MSE blob once real HTTP stream is present,
+        // and suppresses redundant variant playlist on same host as master playlist
+        val bridgeItems = PageMediaSniffer.parseFrameBridgeMediaJson(
+            """
+            {
+              "items": [
+                {
+                  "url": "blob:https://xanime.app/1234-5678",
+                  "kind": "video",
+                  "refererUrl": "https://xanime.app/title/92532/32060152-episode-16",
+                  "isMseBlob": true
+                },
+                {
+                  "url": "https://xanivsrc3.org/v1/a-index-f1-v1-a1.ico",
+                  "kind": "stream",
+                  "mime": "application/vnd.apple.mpegurl",
+                  "refererUrl": "https://xanime.app/title/92532/32060152-episode-16",
+                  "isVariantPlaylist": true
+                },
+                {
+                  "url": "https://xanivsrc3.org/v1/a-master.m3u8?t=1",
+                  "kind": "stream",
+                  "mime": "application/vnd.apple.mpegurl",
+                  "refererUrl": "https://xanime.app/title/92532/32060152-episode-16",
+                  "isVariantPlaylist": false
+                }
+              ]
+            }
+            """.trimIndent(),
+            pageTitle = "Episode 16"
+        )
+        val merged = PageMediaSniffer.mergeMediaLists(emptyList(), bridgeItems)
+        assertEquals(1, merged.size)
+        assertEquals("https://xanivsrc3.org/v1/a-master.m3u8?t=1", merged.first().url)
+        assertEquals("https://xanime.app/title/92532/32060152-episode-16", merged.first().refererUrl)
+
+        // Single-variant media playlist parses duration fallback and AVERAGE-BANDWIDTH
+        val singleVariant = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=2400000,RESOLUTION=1280x720
+            720p/index.m3u8
+        """.trimIndent()
+        assertEquals("720p • 2.4 Mbps", PageMediaSniffer.parseHlsMasterManifest(singleVariant).qualityLabel)
+
+        val mediaPlaylist = """
+            #EXTM3U
+            #EXTINF:10.0,
+            seg1.ts
+            #EXTINF:125.0,
+            seg2.ts
+        """.trimIndent()
+        assertEquals("HLS • 2m 15s", PageMediaSniffer.parseHlsMasterManifest(mediaPlaylist).qualityLabel)
+
+        // SPA episode switches clear old media while fragment-only hashes do not
+        assertTrue(
+            com.example.webview.WebViewSessionBinder.hasSpaRouteOrEpisodeChanged(
+                "https://reanime.cz/watch/demon-slayer?ep=1&lang=sub",
+                "https://reanime.cz/watch/demon-slayer?ep=2&lang=sub"
+            )
+        )
+        assertFalse(
+            com.example.webview.WebViewSessionBinder.hasSpaRouteOrEpisodeChanged(
+                "https://anikage.cc/anime/watch/oui9FXBSdF?ep=1#player",
+                "https://anikage.cc/anime/watch/oui9FXBSdF?ep=1#comments"
+            )
+        )
+    }
 }

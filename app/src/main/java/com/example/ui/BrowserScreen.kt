@@ -102,6 +102,7 @@ import com.example.data.CustomSearchEngine
 import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
+import com.example.downloads.BrowserDownloadManager
 import com.example.model.ExternalAppLinkMode
 import com.example.model.SavedLoginEntry
 import com.example.model.WebpageThemeOverride
@@ -130,6 +131,7 @@ import com.example.webview.PageMediaSniffer
 import com.example.webview.SiteThemeColorExtractor
 import com.example.webview.SmartCacheManager
 import com.example.webview.SniffedMediaItem
+import com.example.webview.SniffedMediaKind
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewHostBridge
 import com.example.webview.TabWebViewHostConfig
@@ -272,7 +274,8 @@ fun BrowserScreen(
     showStatusBarSpacer: Boolean = true,
     onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
     savedScrollY: Int = 0,
-    onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> }
+    onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> },
+    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -378,6 +381,7 @@ fun BrowserScreen(
     val latestCapturePreviewSignal by rememberUpdatedState(capturePreviewSignal)
     val latestIsScreenActive by rememberUpdatedState(isScreenActive)
     val latestOnEnqueueDownload by rememberUpdatedState(onEnqueueDownload)
+    val latestOnEnqueueMediaDownload by rememberUpdatedState(onEnqueueMediaDownload)
     val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
     val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
     val latestOnVideoFullscreenChange by rememberUpdatedState(onVideoFullscreenChange)
@@ -537,11 +541,13 @@ fun BrowserScreen(
                 }
                 val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
                     .filter { item ->
-                        when (item.kind) {
-                            com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
-                            com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
-                            com.example.webview.SniffedMediaKind.VIDEO -> true
-                        }
+                        !isMediaGrabberBlacklisted(item.url) &&
+                            !isMediaGrabberBlacklisted(item.refererUrl) &&
+                            when (item.kind) {
+                                com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
+                                com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
+                                com.example.webview.SniffedMediaKind.VIDEO -> true
+                            }
                     }
                 if (domItems.isNotEmpty()) {
                     val merged = pool.sniffedMediaByTab.compute(tabKeySnapshot) { _, existing ->
@@ -579,15 +585,42 @@ fun BrowserScreen(
         )
     }
 
-    fun triggerDownloadForMediaUrl(mediaUrl: String, suggestedMime: String?) {
+    fun triggerDownloadForMediaUrl(
+        mediaUrl: String,
+        suggestedMime: String?,
+        refererUrl: String? = null,
+        suggestedTitle: String? = null,
+        isStreamHint: Boolean = false
+    ) {
         val ua = webViewInstance?.settings?.userAgentString.orEmpty()
         val cleanUrl = mediaUrl.trim()
         if (cleanUrl.isBlank()) return
+        val isDash = BrowserDownloadManager.isDashStream(cleanUrl, suggestedMime)
+        val isMpegTs = !isDash && BrowserDownloadManager.isMpegTsStream(cleanUrl, suggestedMime)
+        val isHls = !isDash && !isMpegTs && (isStreamHint || BrowserDownloadManager.isHlsStream(cleanUrl, suggestedMime))
+        val effectiveMime = when {
+            isDash -> "application/dash+xml"
+            isMpegTs -> "video/mp2t"
+            isHls -> "application/vnd.apple.mpegurl"
+            else -> suggestedMime
+        }
+        val isStreamTarget = isDash || isMpegTs || isHls
+        val syntheticDisposition = if (suggestedTitle != null && (isStreamTarget || !suggestedTitle.isNullOrBlank())) {
+            val streamSafe = BrowserDownloadManager.guessStreamSafeFileName(
+                url = cleanUrl,
+                contentDisposition = null,
+                mimeType = effectiveMime,
+                preferredTitle = suggestedTitle
+            )
+            "attachment; filename=\"$streamSafe\""
+        } else {
+            null
+        }
         if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
-            val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+            val fileName = URLUtil.guessFileName(cleanUrl, syntheticDisposition, effectiveMime)
             val escapedUrl = org.json.JSONObject.quote(cleanUrl)
             val escapedName = org.json.JSONObject.quote(fileName)
-            val escapedMime = org.json.JSONObject.quote(suggestedMime.orEmpty())
+            val escapedMime = org.json.JSONObject.quote(effectiveMime.orEmpty())
             val blobScript = """
                 (function() {
                     try {
@@ -599,19 +632,35 @@ fun BrowserScreen(
                                 }
                             };
                             reader.readAsDataURL(blob);
-                        }).catch(function() {});
-                    } catch (e) {}
+                        }).catch(function() {
+                            if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
+                                window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
+                            }
+                        });
+                    } catch (e) {
+                        if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
+                            window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
+                        }
+                    }
                 })();
             """.trimIndent()
             runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
-            if (latestOnEnqueueDownload == null) {
+            if (latestOnEnqueueDownload == null && latestOnEnqueueMediaDownload == null) {
                 AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
             }
         } else {
+            val mediaEnqueueHandler = latestOnEnqueueMediaDownload
             val enqueueHandler = latestOnEnqueueDownload
-            val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
-            if (enqueueHandler != null) {
-                enqueueHandler(cleanUrl, ua, null, suggestedMime, -1L)
+            val guessedName = BrowserDownloadManager.guessStreamSafeFileName(
+                url = cleanUrl,
+                contentDisposition = syntheticDisposition,
+                mimeType = effectiveMime,
+                preferredTitle = suggestedTitle
+            )
+            if (mediaEnqueueHandler != null) {
+                mediaEnqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L, refererUrl)
+            } else if (enqueueHandler != null) {
+                enqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L)
             } else {
                 val ext = guessedName.substringAfterLast('.', "bin").lowercase()
                 latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
@@ -2039,6 +2088,7 @@ fun BrowserScreen(
                         SystemWebViewEngine.applySettings(this, runtimeConfig)
                         SystemWebViewEngine.installServiceWorkerBlocker()
                         SystemWebViewEngine.installYouTubeDocumentStartScript(this)
+                        SystemWebViewEngine.installMediaSnifferHooks(this)
                         settings.setSupportMultipleWindows(shouldBlockPopups)
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         session.lastAppliedConfig = runtimeConfig to shouldBlockPopups
@@ -2600,7 +2650,7 @@ fun BrowserScreen(
         val currentIsBlacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
         val currentIsWishlisted = isMediaGrabberWishlisted(currentDisplayUrl)
         val probeUrlsKey = remember(pageMediaSheetItems) {
-            pageMediaSheetItems.joinToString("|") { it.url }
+            pageMediaSheetItems.joinToString("|") { "${it.url}@${it.refererUrl.orEmpty()}" }
         }
         LaunchedEffect(showPageMediaSheet, currentIsBlacklisted, probeUrlsKey, effectiveTabKey) {
             if (currentIsBlacklisted) return@LaunchedEffect
@@ -2609,10 +2659,13 @@ fun BrowserScreen(
                 val cached = PageMediaSniffer.getCachedMetadata(item.url)
                 if (cached != null) {
                     cachedUpdates[item.url] = item.copy(
+                        kind = cached.kind,
+                        isLiveStream = cached.isLiveStream,
                         sizeBytes = item.sizeBytes ?: cached.sizeBytes,
                         qualityLabel = item.qualityLabel ?: cached.qualityLabel,
                         audioLanguage = item.audioLanguage ?: cached.audioLanguage,
                         mimeHint = item.mimeHint ?: cached.mimeHint,
+                        refererUrl = item.refererUrl ?: cached.refererUrl,
                         isMetadataLoading = false
                     )
                 }
@@ -2636,11 +2689,25 @@ fun BrowserScreen(
             val cookieMgr = if (!isIncognitoMode) runCatching { CookieManager.getInstance() }.getOrNull() else null
             itemsToProbe.forEach { target ->
                 launch {
+                    val effectiveReferer = target.refererUrl?.takeIf {
+                        it.startsWith("http://", ignoreCase = true) ||
+                            it.startsWith("https://", ignoreCase = true)
+                    } ?: pageRef
                     val enriched = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        val cookieHeader = cookieMgr?.let { cm -> runCatching { cm.getCookie(target.url) }.getOrNull() }
+                        val cookieHeader = cookieMgr?.let { cm ->
+                            runCatching {
+                                val cTarget = cm.getCookie(target.url).orEmpty()
+                                val cRef = cm.getCookie(effectiveReferer).orEmpty()
+                                when {
+                                    cTarget.isNotBlank() && cRef.isNotBlank() && cTarget != cRef -> "$cTarget; $cRef"
+                                    cTarget.isNotBlank() -> cTarget
+                                    else -> cRef
+                                }.ifBlank { null }
+                            }.getOrNull()
+                        }
                         PageMediaSniffer.probeMediaMetadata(
                             item = target,
-                            pageUrl = pageRef,
+                            pageUrl = effectiveReferer,
                             userAgent = ua,
                             cookieHeader = cookieHeader
                         )
@@ -2707,7 +2774,13 @@ fun BrowserScreen(
                 }
             },
             onDownloadItem = { item ->
-                triggerDownloadForMediaUrl(item.url, item.mimeHint)
+                triggerDownloadForMediaUrl(
+                    mediaUrl = item.url,
+                    suggestedMime = item.mimeHint,
+                    refererUrl = item.refererUrl,
+                    suggestedTitle = item.title,
+                    isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
+                )
                 showPageMediaSheet = false
             },
             onCopyUrl = { item ->

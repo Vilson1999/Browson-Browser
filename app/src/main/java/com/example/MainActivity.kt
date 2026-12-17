@@ -1144,6 +1144,16 @@ class MainActivity : FragmentActivity() {
                                         savedScrollY = renderedWebScrollY,
                                         onTabScrollYChanged = { tabId, scrollY ->
                                             viewModel.updateTabScrollY(tabId, scrollY)
+                                        },
+                                        onEnqueueMediaDownload = { dlUrl, ua, cd, mime, len, mediaReferer ->
+                                            viewModel.requestDownloadConfirmation(
+                                                url = dlUrl,
+                                                userAgent = ua,
+                                                contentDisposition = cd,
+                                                mimeType = mime,
+                                                contentLength = len,
+                                                referer = mediaReferer?.takeIf { it.isNotBlank() } ?: renderedWebUrl
+                                            )
                                         }
                                     )
                                 }

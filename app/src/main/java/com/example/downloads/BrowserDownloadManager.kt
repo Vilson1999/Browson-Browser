@@ -63,6 +63,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.PushbackInputStream
 import java.lang.ref.WeakReference
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
@@ -80,10 +81,19 @@ class BrowserDownloadManager(
     private val context: Context,
     private val repository: DownloadRepository,
     private val onStatusNotice: (String) -> Unit = {},
-    private val httpClient: OkHttpClient = defaultHttpClient()
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val hlsMuxerEngine: HlsMp4MuxerEngine = AndroidMediaMuxerEngine
 ) {
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val hlsDownloader = HlsToMp4Downloader(
+        httpClient = httpClient,
+        muxerEngine = hlsMuxerEngine
+    )
+    private val dashDownloader = DashToMp4Downloader(
+        httpClient = httpClient,
+        muxerEngine = hlsMuxerEngine
+    )
 
     private data class SpeedSample(val bytes: Long, val timestampMs: Long, val speedBytesPerSec: Long)
     private data class DownloadDestination(val directoryType: String? = null, val treeUri: String? = null)
@@ -432,10 +442,17 @@ class BrowserDownloadManager(
         targetTreeUri: String? = null
     ): DownloadItem {
         val trimmedUrl = url.trim()
-        val resolvedMime = resolveMimeType(trimmedUrl, mimeType)
+        val initialMime = resolveMimeType(trimmedUrl, mimeType)
+        val isStreamTarget = DownloadMetadataUtils.isConvertibleStream(trimmedUrl, initialMime)
+        val resolvedMime = if (isStreamTarget) "video/mp4" else initialMime
         val sanitizedOverride = overrideFileName?.trim()?.takeIf { it.isNotBlank() }?.let(DownloadMetadataUtils::sanitizeDownloadFileName)
-        val rawFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
-            ?: guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
+        val baseFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
+            ?: guessSafeFileName(trimmedUrl, contentDisposition, initialMime)
+        val rawFileName = if (isStreamTarget) {
+            DownloadMetadataUtils.ensureMp4FileName(baseFileName)
+        } else {
+            baseFileName
+        }
         val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
         val reservedNames = buildSet {
             runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
@@ -634,6 +651,89 @@ class BrowserDownloadManager(
                 if (!runIfHandleActive(handle) { repository.upsert(currentItem) }) return
             }
 
+            val preHls = DownloadMetadataUtils.isHlsUrl(currentItem.url) ||
+                DownloadMetadataUtils.isHlsMimeType(currentItem.mimeType)
+            val preDash = !preHls && (
+                DownloadMetadataUtils.isDashUrl(currentItem.url) ||
+                    DownloadMetadataUtils.isDashMimeType(currentItem.mimeType)
+                )
+            val preMpegTs = !preHls && !preDash &&
+                DownloadMetadataUtils.isMpegTsStream(currentItem.url, currentItem.mimeType)
+
+            if (preHls || preDash || preMpegTs) {
+                try {
+                    when {
+                        preHls -> executeHlsToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            playlistUrlOverride = currentItem.url,
+                            initialManifestBody = null
+                        )
+                        preDash -> executeDashToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            mpdUrlOverride = currentItem.url,
+                            initialManifestBody = null
+                        )
+                        else -> executeMpegTsToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            streamUrlOverride = currentItem.url
+                        )
+                    }
+                    return
+                } catch (_: PauseForWifiException) {
+                    handle.cancelAllResources()
+                    if (!isHandleStillValid(handle)) return
+                    currentItem = currentItem.copy(
+                        isDownloading = true,
+                        status = DownloadStatus.QUEUED,
+                        speedBytesPerSec = 0L,
+                        errorReason = "Waiting for Wi-Fi"
+                    )
+                    if (!runIfHandleActive(handle) {
+                            repository.upsert(currentItem)
+                            postProgressNotification(currentItem)
+                        }
+                    ) return
+                    awaitUnmeteredWifiConnected(
+                        context = appContext,
+                        isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                        onRegisterWaiter = { wifiWaiters.add(it) },
+                        onUnregisterWaiter = { wifiWaiters.remove(it) }
+                    )
+                    if (!isHandleStillValid(handle)) return
+                    continue
+                } catch (ce: CancellationException) {
+                    debugStage = "cancelled:stream:${ce.message}"
+                    throw ce
+                } catch (t: Throwable) {
+                    if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) return
+                    val err = (t as? Exception) ?: IOException(t.message ?: "Stream conversion failed", t)
+                    markFailedIfActive(
+                        handle,
+                        currentItem,
+                        currentItem.downloadedBytes,
+                        friendlyNetworkError(err)
+                    )
+                    return
+                } finally {
+                    handle.cancelAllResources()
+                }
+            }
+
             val initialPartFile = partFileFor(downloadsDir, currentItem.fileName)
             var existingBytes = if (initialPartFile.exists()) initialPartFile.length() else 0L
             if (existingBytes == 0L) {
@@ -735,6 +835,56 @@ class BrowserDownloadManager(
                 handle.registerResponse(probeResp)
                 if (!isHandleStillValid(handle)) return
 
+                val probeMimeHeader = probeResp.header("Content-Type")?.substringBefore(';')?.trim()
+                val probeEffectiveUrl = probeResp.request.url.toString()
+                val probeIsHls = DownloadMetadataUtils.isHlsMimeType(probeMimeHeader) ||
+                    DownloadMetadataUtils.isHlsUrl(probeEffectiveUrl)
+                val probeIsDash = !probeIsHls && (
+                    DownloadMetadataUtils.isDashMimeType(probeMimeHeader) ||
+                        DownloadMetadataUtils.isDashUrl(probeEffectiveUrl)
+                    )
+                val probeIsMpegTs = !probeIsHls && !probeIsDash && (
+                    DownloadMetadataUtils.isMpegTsMimeType(probeMimeHeader) ||
+                        DownloadMetadataUtils.isMpegTsUrl(probeEffectiveUrl)
+                    )
+                if (probeIsHls || probeIsDash || probeIsMpegTs) {
+                    probeResp.close()
+                    handle.unregisterResponse(probeResp)
+                    response = null
+                    when {
+                        probeIsHls -> executeHlsToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            playlistUrlOverride = probeEffectiveUrl,
+                            initialManifestBody = null
+                        )
+                        probeIsDash -> executeDashToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            mpdUrlOverride = probeEffectiveUrl,
+                            initialManifestBody = null
+                        )
+                        else -> executeMpegTsToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            streamUrlOverride = probeEffectiveUrl
+                        )
+                    }
+                    return
+                }
+
                 if (probeResp.code == 206) {
                     val contentRangeHeader = probeResp.header("Content-Range")
                     val totalFromRange = parseContentRangeTotal(contentRangeHeader)
@@ -746,11 +896,10 @@ class BrowserDownloadManager(
                         !contentEncoding.equals("gzip", ignoreCase = true)
 
                     val respDisposition = probeResp.header("Content-Disposition") ?: contentDisposition
-                    val respMimeHeader = probeResp.header("Content-Type")?.substringBefore(';')?.trim()
-                    finalMime = resolveMimeType(currentItem.fileName, respMimeHeader ?: currentItem.mimeType)
+                    finalMime = resolveMimeType(currentItem.fileName, probeMimeHeader ?: currentItem.mimeType)
 
                     if (supportsMulti) {
-                        val effectiveUrl = probeResp.request.url.toString()
+                        val effectiveUrl = probeEffectiveUrl
                         val probeFirstByte: ByteArray? = runCatching {
                             if (rangeWindowEnd == 0L) {
                                 val buf = ByteArray(1)
@@ -898,11 +1047,51 @@ class BrowserDownloadManager(
 
                 val respDisposition = activeResp.header("Content-Disposition") ?: contentDisposition
                 val respMimeHeader = activeResp.header("Content-Type")?.substringBefore(';')?.trim()
+                val effectiveUrl = activeResp.request.url.toString()
+
+                val respIsHls = !isResumed && (
+                    DownloadMetadataUtils.isHlsMimeType(respMimeHeader) ||
+                        DownloadMetadataUtils.isHlsUrl(effectiveUrl)
+                    )
+                val respIsDash = !isResumed && !respIsHls && (
+                    DownloadMetadataUtils.isDashMimeType(respMimeHeader) ||
+                        DownloadMetadataUtils.isDashUrl(effectiveUrl)
+                    )
+                if (respIsHls || respIsDash) {
+                    activeResp.close()
+                    handle.unregisterResponse(activeResp)
+                    response = null
+                    if (respIsHls) {
+                        executeHlsToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            playlistUrlOverride = effectiveUrl,
+                            initialManifestBody = null
+                        )
+                    } else {
+                        executeDashToMp4Download(
+                            handle = handle,
+                            initialItem = currentItem,
+                            downloadsDir = downloadsDir,
+                            destination = destination,
+                            userAgent = userAgent,
+                            referer = referer,
+                            mpdUrlOverride = effectiveUrl,
+                            initialManifestBody = null
+                        )
+                    }
+                    return
+                }
+
                 finalMime = resolveMimeType(currentItem.fileName, respMimeHeader ?: currentItem.mimeType)
 
                 if (!isResumed && (resolvedFileName.startsWith("download_") || resolvedFileName.endsWith(".bin"))) {
                     val refinedRaw = guessSafeFileName(
-                        activeResp.request.url.toString(),
+                        effectiveUrl,
                         respDisposition,
                         finalMime
                     )
@@ -921,6 +1110,89 @@ class BrowserDownloadManager(
                 val body = activeResp.body ?: run {
                     markFailedIfActive(handle, currentItem, existingBytes, "Empty server response")
                     return
+                }
+
+                val rawByteStream = body.byteStream()
+                val sourceStream = if (!isResumed) {
+                    val pushback = PushbackInputStream(rawByteStream, 768)
+                    val peekBuf = ByteArray(768)
+                    var peekRead = 0
+                    while (peekRead < 768) {
+                        val n = runCatching {
+                            pushback.read(peekBuf, peekRead, peekBuf.size - peekRead)
+                        }.getOrDefault(-1)
+                        if (n <= 0) break
+                        peekRead += n
+                        if (peekRead >= 128 && (
+                                HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) ||
+                                    DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead)
+                                )
+                        ) {
+                            break
+                        }
+                    }
+                    if (peekRead > 0) {
+                        when {
+                            HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) -> {
+                                pushback.unread(peekBuf, 0, peekRead)
+                                val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
+                                activeResp.close()
+                                handle.unregisterResponse(activeResp)
+                                response = null
+                                executeHlsToMp4Download(
+                                    handle = handle,
+                                    initialItem = currentItem,
+                                    downloadsDir = downloadsDir,
+                                    destination = destination,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    playlistUrlOverride = effectiveUrl,
+                                    initialManifestBody = manifestText
+                                )
+                                return
+                            }
+                            DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead) -> {
+                                pushback.unread(peekBuf, 0, peekRead)
+                                val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
+                                activeResp.close()
+                                handle.unregisterResponse(activeResp)
+                                response = null
+                                executeDashToMp4Download(
+                                    handle = handle,
+                                    initialItem = currentItem,
+                                    downloadsDir = downloadsDir,
+                                    destination = destination,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    mpdUrlOverride = effectiveUrl,
+                                    initialManifestBody = manifestText
+                                )
+                                return
+                            }
+                            DownloadMetadataUtils.isMpegTsStream(effectiveUrl, respMimeHeader) ||
+                                (
+                                    !HlsToMp4Downloader.startsWithIsoBmffBytes(peekBuf, peekRead) &&
+                                        HlsToMp4Downloader.findMpegTsSyncOffset(peekBuf, peekRead).let { off ->
+                                            off == 0 || (off > 0 && peekRead >= off + 377)
+                                        }
+                                    ) -> {
+                                pushback.unread(peekBuf, 0, peekRead)
+                                executeMpegTsFromStreamDownload(
+                                    handle = handle,
+                                    initialItem = currentItem,
+                                    downloadsDir = downloadsDir,
+                                    destination = destination,
+                                    inputStream = pushback,
+                                    expectedTotalBytes = body.contentLength()
+                                )
+                                return
+                            }
+                        }
+                        pushback.unread(peekBuf, 0, peekRead)
+                    }
+                    pushback
+                } else {
+                    rawByteStream
                 }
 
                 val contentLength = body.contentLength()
@@ -957,7 +1229,7 @@ class BrowserDownloadManager(
                 speedTracker[currentItem.id] = SpeedSample(downloaded, lastReportTimeMs, 0L)
 
                 debugStage = "openStreams"
-                body.byteStream().use { input ->
+                sourceStream.use { input ->
                     debugStage = "openFileOutputStream:${partFile.absolutePath}"
                     FileOutputStream(partFile, isResumed).use { output ->
                         debugStage = "readingLoop"
@@ -1071,6 +1343,342 @@ class BrowserDownloadManager(
             runCatching { response?.close() }
         }
         }
+    }
+
+    private suspend fun executeHlsToMp4Download(
+        handle: ActiveDownloadHandle,
+        initialItem: DownloadItem,
+        downloadsDir: File,
+        destination: DownloadDestination?,
+        userAgent: String,
+        referer: String?,
+        playlistUrlOverride: String,
+        initialManifestBody: String?
+    ) {
+        executeStreamConversionDownload(
+            handle = handle,
+            initialItem = initialItem,
+            downloadsDir = downloadsDir,
+            destination = destination,
+            stageLabel = "hlsStart"
+        ) { currentItem, workDir, muxedTempMp4, reportProgress ->
+            hlsDownloader.downloadAndConvertToMp4(
+                playlistUrl = playlistUrlOverride,
+                initialManifestBody = initialManifestBody,
+                userAgent = userAgent,
+                referer = referer,
+                workDir = workDir,
+                outputPartMp4File = muxedTempMp4,
+                isStillActive = { isHandleStillValid(handle) },
+                registerCall = { call -> handle.registerCall(call) },
+                unregisterCall = { call -> handle.unregisterCall(call) },
+                onProgress = reportProgress
+            )
+        }
+    }
+
+    private suspend fun executeDashToMp4Download(
+        handle: ActiveDownloadHandle,
+        initialItem: DownloadItem,
+        downloadsDir: File,
+        destination: DownloadDestination?,
+        userAgent: String,
+        referer: String?,
+        mpdUrlOverride: String,
+        initialManifestBody: String?
+    ) {
+        executeStreamConversionDownload(
+            handle = handle,
+            initialItem = initialItem,
+            downloadsDir = downloadsDir,
+            destination = destination,
+            stageLabel = "dashStart"
+        ) { _, workDir, muxedTempMp4, reportProgress ->
+            dashDownloader.downloadAndConvertToMp4(
+                mpdUrl = mpdUrlOverride,
+                initialManifestBody = initialManifestBody,
+                userAgent = userAgent,
+                referer = referer,
+                workDir = workDir,
+                outputPartMp4File = muxedTempMp4,
+                isStillActive = { isHandleStillValid(handle) },
+                registerCall = { call -> handle.registerCall(call) },
+                unregisterCall = { call -> handle.unregisterCall(call) },
+                onProgress = reportProgress
+            )
+        }
+    }
+
+    private suspend fun executeMpegTsToMp4Download(
+        handle: ActiveDownloadHandle,
+        initialItem: DownloadItem,
+        downloadsDir: File,
+        destination: DownloadDestination?,
+        userAgent: String,
+        referer: String?,
+        streamUrlOverride: String
+    ) {
+        var streamResp: Response? = null
+        try {
+            streamResp = openHttpCall(
+                handle = handle,
+                url = streamUrlOverride,
+                userAgent = userAgent,
+                referer = referer,
+                rangeStart = 0L
+            )
+            handle.registerResponse(streamResp)
+            if (!isHandleStillValid(handle)) return
+            if (!streamResp.isSuccessful && streamResp.code != 206) {
+                val msg = when (streamResp.code) {
+                    401, 403 -> "Access denied (HTTP ${streamResp.code})"
+                    404 -> "File not found (HTTP 404)"
+                    else -> "HTTP ${streamResp.code}"
+                }
+                throw IOException(msg)
+            }
+            val body = streamResp.body ?: throw IOException("Empty stream response")
+            val effectiveUrl = streamResp.request.url.toString()
+            val pushback = PushbackInputStream(body.byteStream(), 768)
+            val peekBuf = ByteArray(768)
+            var peekRead = 0
+            while (peekRead < 768) {
+                val n = runCatching { pushback.read(peekBuf, peekRead, peekBuf.size - peekRead) }.getOrDefault(-1)
+                if (n <= 0) break
+                peekRead += n
+                if (peekRead >= 128 && (
+                        HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) ||
+                            DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead)
+                        )
+                ) {
+                    break
+                }
+            }
+            if (peekRead > 0) {
+                if (HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead)) {
+                    pushback.unread(peekBuf, 0, peekRead)
+                    val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
+                    streamResp.close()
+                    handle.unregisterResponse(streamResp)
+                    streamResp = null
+                    executeHlsToMp4Download(
+                        handle = handle,
+                        initialItem = initialItem,
+                        downloadsDir = downloadsDir,
+                        destination = destination,
+                        userAgent = userAgent,
+                        referer = referer,
+                        playlistUrlOverride = effectiveUrl,
+                        initialManifestBody = manifestText
+                    )
+                    return
+                }
+                if (DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead)) {
+                    pushback.unread(peekBuf, 0, peekRead)
+                    val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
+                    streamResp.close()
+                    handle.unregisterResponse(streamResp)
+                    streamResp = null
+                    executeDashToMp4Download(
+                        handle = handle,
+                        initialItem = initialItem,
+                        downloadsDir = downloadsDir,
+                        destination = destination,
+                        userAgent = userAgent,
+                        referer = referer,
+                        mpdUrlOverride = effectiveUrl,
+                        initialManifestBody = manifestText
+                    )
+                    return
+                }
+                pushback.unread(peekBuf, 0, peekRead)
+            }
+            executeMpegTsFromStreamDownload(
+                handle = handle,
+                initialItem = initialItem,
+                downloadsDir = downloadsDir,
+                destination = destination,
+                inputStream = pushback,
+                expectedTotalBytes = body.contentLength()
+            )
+        } finally {
+            streamResp?.let {
+                handle.unregisterResponse(it)
+                runCatching { it.close() }
+            }
+        }
+    }
+
+    private suspend fun executeMpegTsFromStreamDownload(
+        handle: ActiveDownloadHandle,
+        initialItem: DownloadItem,
+        downloadsDir: File,
+        destination: DownloadDestination?,
+        inputStream: java.io.InputStream,
+        expectedTotalBytes: Long
+    ) {
+        executeStreamConversionDownload(
+            handle = handle,
+            initialItem = initialItem,
+            downloadsDir = downloadsDir,
+            destination = destination,
+            stageLabel = "mpegTsStart"
+        ) { _, workDir, muxedTempMp4, reportProgress ->
+            val rawRunFile = File(workDir, "video_run_0.ts")
+            val headBuf = ByteArray(4096)
+            var headRead = 0
+            while (headRead < headBuf.size) {
+                currentCoroutineContext().ensureActive()
+                if (!isHandleStillValid(handle)) throw CancellationException("Download paused or cancelled")
+                val n = inputStream.read(headBuf, headRead, headBuf.size - headRead)
+                if (n <= 0) break
+                headRead += n
+            }
+            if (headRead <= 0) {
+                throw HlsConversionException("Stream returned no video data")
+            }
+
+            val isFmp4 = HlsToMp4Downloader.startsWithIsoBmffBytes(headBuf, headRead)
+            val syncOffset = if (isFmp4) 0 else HlsToMp4Downloader.findMpegTsSyncOffset(headBuf, headRead).coerceAtLeast(0)
+            var totalDownloaded = 0L
+
+            FileOutputStream(rawRunFile, false).use { out ->
+                val cleanHeadLen = (headRead - syncOffset).coerceAtLeast(0)
+                if (cleanHeadLen > 0) {
+                    out.write(headBuf, syncOffset, cleanHeadLen)
+                    totalDownloaded += cleanHeadLen.toLong()
+                }
+                val buf = ByteArray(16 * 1024)
+                var lastReportMs = System.currentTimeMillis()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    if (!isHandleStillValid(handle)) throw CancellationException("Download paused or cancelled")
+                    val n = inputStream.read(buf)
+                    if (n == -1) break
+                    if (n > 0) {
+                        out.write(buf, 0, n)
+                        totalDownloaded += n.toLong()
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportMs >= 250L) {
+                            lastReportMs = now
+                            reportProgress(totalDownloaded, maxOf(expectedTotalBytes, totalDownloaded))
+                        }
+                    }
+                }
+                out.flush()
+            }
+
+            reportProgress(totalDownloaded, maxOf(expectedTotalBytes, totalDownloaded))
+            hlsMuxerEngine.muxRunsToMp4(
+                videoRuns = listOf(HlsTrackRun(file = rawRunFile, isFmp4 = isFmp4)),
+                audioRuns = emptyList(),
+                outputMp4File = muxedTempMp4,
+                onProgress = { _ -> }
+            )
+            val finalSize = muxedTempMp4.length().coerceAtLeast(1L)
+            if (!muxedTempMp4.exists() || finalSize <= 0L) {
+                throw HlsConversionException("Converted MP4 file is empty")
+            }
+            HlsToMp4Downloader.ConversionResult(
+                outputFile = muxedTempMp4,
+                outputBytes = finalSize,
+                segmentCount = 1
+            )
+        }
+    }
+
+    private suspend fun executeStreamConversionDownload(
+        handle: ActiveDownloadHandle,
+        initialItem: DownloadItem,
+        downloadsDir: File,
+        destination: DownloadDestination?,
+        stageLabel: String,
+        converter: suspend (
+            currentItem: DownloadItem,
+            workDir: File,
+            muxedTempMp4: File,
+            reportProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
+        ) -> HlsToMp4Downloader.ConversionResult
+    ) {
+        if (!isHandleStillValid(handle)) return
+        val desiredMp4Name = if (initialItem.fileName.endsWith(".mp4", ignoreCase = true)) {
+            initialItem.fileName
+        } else {
+            val mp4Candidate = DownloadMetadataUtils.ensureMp4FileName(initialItem.fileName)
+            deduplicateFileName(appContext, mp4Candidate, downloadsDir)
+        }
+
+        val currentItem = initialItem.copy(
+            fileName = desiredMp4Name,
+            extension = "mp4",
+            mimeType = "video/mp4",
+            isDownloading = true,
+            status = DownloadStatus.RUNNING,
+            errorReason = null
+        )
+        debugStage = stageLabel
+        if (!runIfHandleActive(handle) {
+                repository.upsert(currentItem)
+                postProgressNotification(currentItem)
+            }
+        ) return
+
+        val workDir = hlsWorkDirFor(downloadsDir, currentItem.id).apply { mkdirs() }
+        val muxedTempMp4 = File(workDir, "muxed_output.mp4")
+        speedTracker[currentItem.id] = SpeedSample(currentItem.downloadedBytes, System.currentTimeMillis(), 0L)
+
+        val reportProgress: suspend (Long, Long) -> Unit = { downloadedBytes, estimatedTotalBytes ->
+            val now = System.currentTimeMillis()
+            val speed = computeSpeed(currentItem.id, downloadedBytes, now)
+            val wrote = runIfHandleActive(handle) {
+                repository.updateProgress(
+                    id = currentItem.id,
+                    downloadedBytes = downloadedBytes,
+                    totalBytes = estimatedTotalBytes,
+                    speedBytesPerSec = speed,
+                    isDownloading = true,
+                    status = DownloadStatus.RUNNING,
+                    localUri = null,
+                    errorReason = null
+                )
+                postProgressNotification(
+                    currentItem.copy(
+                        downloadedBytes = downloadedBytes,
+                        totalBytes = estimatedTotalBytes,
+                        speedBytesPerSec = speed,
+                        isDownloading = true,
+                        status = DownloadStatus.RUNNING
+                    )
+                )
+            }
+            if (!wrote) throw CancellationException("Download paused or cancelled")
+            if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                throw PauseForWifiException()
+            }
+        }
+
+        val result = converter(currentItem, workDir, muxedTempMp4, reportProgress)
+
+        if (!isHandleStillValid(handle)) return
+        val partFile = partFileFor(downloadsDir, desiredMp4Name)
+        if (partFile.exists()) partFile.delete()
+        if (!result.outputFile.renameTo(partFile)) {
+            result.outputFile.copyTo(partFile, overwrite = true)
+            result.outputFile.delete()
+        }
+        runCatching { workDir.deleteRecursively() }
+
+        finalizeDownloadedPartFile(
+            handle = handle,
+            currentItem = currentItem,
+            downloadsDir = downloadsDir,
+            destination = destination,
+            resolvedFileNameInitial = desiredMp4Name,
+            resolvedExt = "mp4",
+            finalMime = "video/mp4",
+            resolvedTotalBytes = result.outputBytes,
+            downloaded = result.outputBytes
+        )
     }
 
     private suspend fun executeMultiThreadSegments(
@@ -1331,6 +1939,9 @@ class BrowserDownloadManager(
             .header("Accept", "*/*")
         if (!referer.isNullOrBlank()) {
             builder.header("Referer", referer)
+            deriveOriginHeader(referer)?.let { origin ->
+                builder.header("Origin", origin)
+            }
         }
         val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         if (!cookies.isNullOrBlank()) {
@@ -1866,6 +2477,7 @@ class BrowserDownloadManager(
             val part = partFileFor(dir, item.fileName)
             if (part.exists()) part.delete()
             cleanupMultiThreadTempFiles(dir, item.fileName)
+            hlsWorkDirFor(dir, item.id).deleteRecursively()
         }
     }
 
@@ -2115,6 +2727,7 @@ class BrowserDownloadManager(
         private fun partFileFor(dir: File, fileName: String): File = File(dir, "$fileName.part")
         private fun multiThreadMetaFileFor(dir: File, fileName: String): File = File(dir, "$fileName.mt")
         private fun segmentFileFor(dir: File, fileName: String, index: Int): File = File(dir, "$fileName.part.seg$index")
+        private fun hlsWorkDirFor(dir: File, downloadId: String): File = File(dir, ".hls_work_$downloadId")
 
         private fun downloadedBytesOnDisk(dir: File, fileName: String): Long {
             val partLen = partFileFor(dir, fileName).takeIf { it.exists() }?.length() ?: 0L
@@ -2670,6 +3283,39 @@ class BrowserDownloadManager(
             contentDisposition: String?,
             mimeType: String?
         ): String = DownloadMetadataUtils.guessSafeFileName(url, contentDisposition, mimeType)
+
+        fun guessStreamSafeFileName(
+            url: String,
+            contentDisposition: String?,
+            mimeType: String?,
+            preferredTitle: String? = null
+        ): String = DownloadMetadataUtils.guessStreamSafeFileName(url, contentDisposition, mimeType, preferredTitle)
+
+        fun isHlsStream(url: String?, mimeType: String?): Boolean =
+            DownloadMetadataUtils.isHlsStream(url, mimeType)
+
+        fun isDashStream(url: String?, mimeType: String?): Boolean =
+            DownloadMetadataUtils.isDashStream(url, mimeType)
+
+        fun isMpegTsStream(url: String?, mimeType: String?): Boolean =
+            DownloadMetadataUtils.isMpegTsStream(url, mimeType)
+
+        fun isConvertibleStream(url: String?, mimeType: String?): Boolean =
+            DownloadMetadataUtils.isConvertibleStream(url, mimeType)
+
+        fun ensureMp4FileName(rawFileName: String): String =
+            DownloadMetadataUtils.ensureMp4FileName(rawFileName)
+
+        private fun deriveOriginHeader(url: String?): String? {
+            val trimmed = url?.trim().orEmpty()
+            val schemeEnd = trimmed.indexOf("://")
+            if (schemeEnd <= 0) return null
+            val scheme = trimmed.substring(0, schemeEnd).lowercase(Locale.US)
+            val rest = trimmed.substring(schemeEnd + 3)
+            val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+            if (authority.isBlank()) return null
+            return "$scheme://$authority"
+        }
 
         fun resolveMimeType(urlOrName: String, rawMime: String?): String =
             DownloadMetadataUtils.resolveMimeType(urlOrName, rawMime)

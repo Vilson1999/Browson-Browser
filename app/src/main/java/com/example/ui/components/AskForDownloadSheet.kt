@@ -115,10 +115,13 @@ fun AskForDownloadSheet(
             BrowserDownloadManager.extensionForMimeType(request.mimeType).orEmpty()
         }
     val (fileIcon, fileTint) = resolveAskDownloadFileVisual(resolvedExt, appTheme.primary)
-    val fileSizeText = if (request.contentLength > 0L) {
-        BrowserDownloadManager.formatBytes(request.contentLength)
-    } else {
-        "Unknown size"
+    val isStreamConversion = remember(request.id, request.url, request.mimeType, request.isStreamConversion) {
+        request.isStreamConversion || BrowserDownloadManager.isConvertibleStream(request.url, request.mimeType)
+    }
+    val fileSizeText = when {
+        request.contentLength > 0L && !isStreamConversion -> BrowserDownloadManager.formatBytes(request.contentLength)
+        isStreamConversion -> "Stream → MP4"
+        else -> "Unknown size"
     }
     val securityVerdict = remember(request.id, request.url, displayFileName, request.mimeType, appSecurityEnabled) {
         AppSecurityGuard.inspectDownload(
@@ -319,10 +322,10 @@ fun AskForDownloadSheet(
                                 modifier = Modifier.testTag("ask_download_file_size")
                             )
                             Text(
-                                text = if (resolvedExt.isNotBlank()) {
-                                    "${resolvedExt.uppercase()} file"
-                                } else {
-                                    "File download"
+                                text = when {
+                                    isStreamConversion -> "Converts stream into playable MP4"
+                                    resolvedExt.isNotBlank() -> "${resolvedExt.uppercase()} file"
+                                    else -> "File download"
                                 },
                                 fontSize = 12.sp,
                                 color = appTheme.onSurfaceVariant,

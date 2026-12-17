@@ -65,6 +65,17 @@ object WebViewSessionBinder {
     private fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String =
         WebViewBinderHelpers.resolvePopupDisplayDomain(urlOrHost, fallbackHost)
 
+    internal fun hasSpaRouteOrEpisodeChanged(previousUrl: String?, currentUrl: String?): Boolean {
+        val prev = previousUrl?.substringBefore('#')?.trim().orEmpty()
+        val curr = currentUrl?.substringBefore('#')?.trim().orEmpty()
+        if (prev.isEmpty() || curr.isEmpty() || prev == curr) return false
+        val prevUri = runCatching { Uri.parse(prev) }.getOrNull() ?: return true
+        val currUri = runCatching { Uri.parse(curr) }.getOrNull() ?: return true
+        if (!prevUri.host.equals(currUri.host, ignoreCase = true)) return true
+        if (prevUri.encodedPath != currUri.encodedPath) return true
+        return prevUri.encodedQuery != currUri.encodedQuery
+    }
+
     fun bindSession(
         session: TabWebViewSession,
         tabKey: String,
@@ -153,6 +164,54 @@ object WebViewSessionBinder {
             }
         }
 
+        fun mergeAndNotifyMediaItems(
+            rawItems: List<SniffedMediaItem>,
+            pageContextUrl: String,
+            notifyIfWishlistFound: Boolean
+        ) {
+            val liveCfg = cfg() ?: return
+            if (!liveCfg.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(pageContextUrl, liveCfg)) {
+                return
+            }
+            val filtered = rawItems.filter { item ->
+                !isMediaGrabberBlacklisted(item.url, liveCfg) &&
+                    !isMediaGrabberBlacklisted(item.refererUrl, liveCfg) &&
+                    when (item.kind) {
+                        SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
+                        SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
+                        SniffedMediaKind.VIDEO -> true
+                    }
+            }
+            if (filtered.isEmpty() || session.isDestroyed) return
+            val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
+                PageMediaSniffer.mergeMediaLists(existing.orEmpty(), filtered)
+            }.orEmpty()
+            val curTab = isCurrentTab()
+            if (curTab && liveCfg.showPageMediaSheet) {
+                session.webView.post {
+                    if (!session.isDestroyed && isCurrentTab()) {
+                        ui()?.onPageMediaSheetItemsUpdatedUi(merged)
+                    }
+                }
+            }
+            if (notifyIfWishlistFound &&
+                isMediaGrabberWishlisted(pageContextUrl, liveCfg) &&
+                filtered.any { !it.isMseBlob }
+            ) {
+                val normalizedPageKey = pageContextUrl.substringBefore('#').trim()
+                if (normalizedPageKey.isNotBlank() && session.lastAutoMediaScanUrl != normalizedPageKey) {
+                    session.lastAutoMediaScanUrl = normalizedPageKey
+                    if (curTab) {
+                        session.webView.post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         fun runDomMediaScanForSession(
             wv: WebView?,
             pageTitleSnapshot: String,
@@ -176,33 +235,30 @@ object WebViewSessionBinder {
                         pool.sniffedMediaByTab.remove(tabKey)
                         return@evaluateJavascript
                     }
-                    val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
-                        .filter { item ->
-                            when (item.kind) {
-                                SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
-                                SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
-                                SniffedMediaKind.VIDEO -> true
-                            }
-                        }
-                    if (domItems.isNotEmpty()) {
-                        val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
-                            PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
-                        }.orEmpty()
-                        if (isCurrentTab() && liveCfg.showPageMediaSheet) {
-                            ui()?.onPageMediaSheetItemsUpdatedUi(merged)
-                        }
-                        if (notifyIfWishlistFound && isMediaGrabberWishlisted(targetUrlSnapshot, liveCfg)) {
-                            val normalizedPageKey = targetUrlSnapshot?.substringBefore('#')?.trim().orEmpty()
-                            if (normalizedPageKey.isNotBlank() && session.lastAutoMediaScanUrl != normalizedPageKey) {
-                                session.lastAutoMediaScanUrl = normalizedPageKey
-                                if (isCurrentTab()) {
-                                    AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
-                                }
-                            }
-                        }
+                    val pageContext = targetUrlSnapshot.orEmpty().ifBlank {
+                        session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                     }
+                    val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
+                    mergeAndNotifyMediaItems(
+                        rawItems = domItems,
+                        pageContextUrl = pageContext,
+                        notifyIfWishlistFound = notifyIfWishlistFound
+                    )
                 }
             }
+        }
+
+        SystemWebViewEngine.installMediaSnifferHooks(session.webView)
+        SystemWebViewEngine.setMediaBridgeHandler(session.webView) { rawJson ->
+            if (session.isDestroyed) return@setMediaBridgeHandler
+            val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+            val titleSnapshot = session.pageTitle.ifBlank { session.webView.title.orEmpty() }.ifBlank { pageContextUrl }
+            val bridgeItems = PageMediaSniffer.parseFrameBridgeMediaJson(rawJson, titleSnapshot)
+            mergeAndNotifyMediaItems(
+                rawItems = bridgeItems,
+                pageContextUrl = pageContextUrl,
+                notifyIfWishlistFound = true
+            )
         }
 
         fun captureTopPreviewForPage(
@@ -337,6 +393,17 @@ object WebViewSessionBinder {
                                     p.onDownloadStarted(displayName, cleanData, 0L, ext)
                                     ui()?.onNotifyDownloadFallback("Downloading $displayName")
                                 }
+                            }
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun onBlobError(message: String?) {
+                        val cleanMsg = message?.trim()?.takeIf { it.isNotBlank() }
+                            ?: "Streamed blob URLs cannot be downloaded directly — use the .m3u8/.mpd stream link instead."
+                        post {
+                            if (!session.isDestroyed) {
+                                AppNotificationBus.show(cleanMsg, isError = true)
                             }
                         }
                     }
@@ -696,8 +763,16 @@ object WebViewSessionBinder {
                                         }
                                     };
                                     reader.readAsDataURL(blob);
-                                }).catch(function() {});
-                            } catch (e) {}
+                                }).catch(function() {
+                                    if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
+                                        window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
+                                    }
+                                });
+                            } catch (e) {
+                                if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
+                                    window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
+                                }
+                            }
                         })();
                     """.trimIndent()
                     runCatching { evaluateJavascript(blobScript, null) }
@@ -1135,29 +1210,18 @@ object WebViewSessionBinder {
                     }
 
                     if (!request.isForMainFrame && liveCfg.pageMediaSniffingEnabled) {
-                        PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
-                            val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-                            val mediaBlockedByBlacklist = isMediaGrabberBlacklisted(pageContextUrl, liveCfg) ||
-                                isMediaGrabberBlacklisted(reqUrl, liveCfg)
-                            if (!mediaBlockedByBlacklist) {
-                                val allowed = when (mediaItem.kind) {
-                                    SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
-                                    SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
-                                    SniffedMediaKind.VIDEO -> true
-                                }
-                                if (allowed && !session.isDestroyed) {
-                                    val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
-                                        PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
-                                    }.orEmpty()
-                                    if (isCurrentTab() && liveCfg.showPageMediaSheet) {
-                                        view?.post {
-                                            if (!session.isDestroyed && isCurrentTab()) {
-                                                ui()?.onPageMediaSheetItemsUpdatedUi(merged)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                        val itemTitleHint = session.pageTitle.takeIf { it.isNotBlank() }
+                        PageMediaSniffer.classifyMediaResource(
+                            url = reqUrl,
+                            titleHint = itemTitleHint,
+                            requestHeaders = request.requestHeaders
+                        )?.let { mediaItem ->
+                            mergeAndNotifyMediaItems(
+                                rawItems = listOf(mediaItem),
+                                pageContextUrl = pageContextUrl,
+                                notifyIfWishlistFound = false
+                            )
                         }
                     }
                     return super.shouldInterceptRequest(view, request)
@@ -1387,6 +1451,13 @@ object WebViewSessionBinder {
                         }
                         if (baseChanged) {
                             session.lastAutoMediaScanUrl = null
+                            val spaRouteChanged = !isReload && hasSpaRouteOrEpisodeChanged(previousHistoryUrl, targetUrl)
+                            if (spaRouteChanged) {
+                                pool.sniffedMediaByTab.remove(tabKey)
+                                if (isCurrentTabNow && liveCfg?.showPageMediaSheet == true) {
+                                    ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                                }
+                            }
                             if (isMediaGrabberBlacklisted(targetUrl, liveCfg)) {
                                 pool.sniffedMediaByTab.remove(tabKey)
                                 if (isCurrentTabNow) {
@@ -1398,7 +1469,10 @@ object WebViewSessionBinder {
                                     scanAndApplyWebpageTheme(view)
                                 }
                             }, 250L)
-                            if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                            if (liveCfg?.pageMediaSniffingEnabled == true &&
+                                !isMediaGrabberBlacklisted(targetUrl, liveCfg) &&
+                                !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
+                            ) {
                                 view?.postDelayed({
                                     if (!session.isDestroyed) {
                                         runDomMediaScanForSession(
@@ -1408,7 +1482,7 @@ object WebViewSessionBinder {
                                             notifyIfWishlistFound = true
                                         )
                                     }
-                                }, 500L)
+                                }, 550L)
                             }
                         }
                     }
@@ -1641,7 +1715,10 @@ object WebViewSessionBinder {
                             }
                         }
                     }
-                    if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                    if (liveCfg?.pageMediaSniffingEnabled == true &&
+                        !isMediaGrabberBlacklisted(targetUrl, liveCfg) &&
+                        !isPureBenchmark
+                    ) {
                         runDomMediaScanForSession(
                             wv = view,
                             pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },

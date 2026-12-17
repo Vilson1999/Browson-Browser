@@ -24,7 +24,10 @@ data class SniffedMediaItem(
     val sizeBytes: Long? = null,
     val qualityLabel: String? = null,
     val audioLanguage: String? = null,
-    val isMetadataLoading: Boolean = false
+    val isMetadataLoading: Boolean = false,
+    val refererUrl: String? = null,
+    val isMseBlob: Boolean = false,
+    val isVariantPlaylist: Boolean = false
 )
 
 data class ParsedStreamManifestMetadata(
@@ -36,9 +39,15 @@ data class ParsedStreamManifestMetadata(
 object PageMediaSniffer {
     private val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "m4v", "mkv", "3gp", "avi", "flv")
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "weba")
-    private val STREAM_EXTENSIONS = setOf("m3u8", "mpd")
+    private val STREAM_EXTENSIONS = setOf("m3u8", "mpd", "m3u")
+    private val STATIC_NON_MEDIA_EXTENSIONS = setOf(
+        "js", "mjs", "css", "html", "htm", "png", "jpg", "jpeg", "gif", "webp",
+        "svg", "ico", "woff", "woff2", "ttf", "eot", "map", "xml", "pdf",
+        "vtt", "srt", "ass", "ssa", "ttml", "key"
+    )
+    private val SUBTITLE_OR_KEY_EXTENSIONS = setOf("vtt", "srt", "ass", "ssa", "ttml", "key")
 
-    private val IGNORED_SEGMENT_PREFIXES = listOf("seg-", "seg_", "chunk-", "chunk_", "frag-", "frag_")
+    private val IGNORED_SEGMENT_PREFIXES = listOf("seg-", "seg_", "chunk-", "chunk_", "frag-", "frag_", "init-", "init_")
     private val AD_OR_BEACON_TOKENS = listOf(
         "doubleclick",
         "googlesyndication",
@@ -46,7 +55,14 @@ object PageMediaSniffer {
         "/ads/",
         "adservice",
         "analytics",
-        "pixel."
+        "pixel.",
+        "popads",
+        "popcash",
+        "exoclick",
+        "adsterra",
+        "acscdn",
+        "cloudflareinsights",
+        "/beacon"
     )
 
     private val ALL_MEDIA_EXTENSIONS = VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + STREAM_EXTENSIONS
@@ -56,10 +72,13 @@ object PageMediaSniffer {
     private val KEYWORD_RES_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(8k|4k|uhd|qhd|2k|full\s*hd|fhd|hd|sd)(?:[^a-z0-9]|$)""")
     private val AUDIO_KBPS_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(\d{2,4})\s*k(?:bps)?(?:[^a-z0-9]|$)""")
     private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
-    private val HLS_BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
+    private val HLS_BANDWIDTH_REGEX = Regex("""(?:AVERAGE-)?BANDWIDTH=(\d+)""")
     private val HLS_RESOLUTION_REGEX = Regex("""RESOLUTION=(\d+)x(\d+)""")
-    private val HLS_AUDIO_TAG_REGEX = Regex("""#EXT-X-MEDIA:([^\r\n]+)""")
+    private val HLS_EXTINF_REGEX = Regex("""#EXTINF:([0-9]+(?:\.[0-9]+)?)""")
+    private val HLS_ATTR_REGEX = Regex("""([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^,\r\n]*))""")
     private val MPD_ATTR_REGEX = Regex("""(\w+)\s*=\s*"([^"]*)"""")
+    private val MPD_PATH_HINT_REGEX = Regex("""(?i)\.mpd(?:$|[?&#/])""")
+    private val M3U8_PATH_HINT_REGEX = Regex("""(?i)\.m3u8?(?:$|[?&#/])""")
 
     private val LANGUAGE_CODE_MAP = mapOf(
         "en" to "English",
@@ -157,11 +176,38 @@ object PageMediaSniffer {
 
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(3500L, TimeUnit.MILLISECONDS)
-            .readTimeout(3500L, TimeUnit.MILLISECONDS)
+            .connectTimeout(5000L, TimeUnit.MILLISECONDS)
+            .readTimeout(5000L, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    private fun Map<String, String>.headerIgnoreCase(name: String): String? {
+        for ((k, v) in this) {
+            if (k.equals(name, ignoreCase = true) && v.isNotBlank()) {
+                return v.trim()
+            }
+        }
+        return null
+    }
+
+    private fun deriveOriginHeader(url: String?): String? {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("http://", ignoreCase = true) &&
+            !clean.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val uri = runCatching { Uri.parse(clean) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val port = uri.port
+        return if (port > 0 && port != 80 && port != 443) {
+            "$scheme://$host:$port"
+        } else {
+            "$scheme://$host"
+        }
     }
 
     fun normalizeSiteDomain(rawSite: String?): String {
@@ -202,6 +248,19 @@ object PageMediaSniffer {
             bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
             bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
             else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
+
+    private fun formatDurationLabel(totalSeconds: Double): String? {
+        val secs = totalSeconds.toLong()
+        if (secs <= 0L) return null
+        val h = secs / 3600L
+        val m = (secs % 3600L) / 60L
+        val s = secs % 60L
+        return when {
+            h > 0 -> String.format(Locale.US, "%dh %02dm", h, m)
+            m > 0 -> String.format(Locale.US, "%dm %02ds", m, s)
+            else -> "${s}s"
         }
     }
 
@@ -383,12 +442,45 @@ object PageMediaSniffer {
                 break
             }
         }
-        if (url.contains(".m3u8", ignoreCase = true)) return true
+        if (M3U8_PATH_HINT_REGEX.containsMatchIn(url) || MPD_PATH_HINT_REGEX.containsMatchIn(url)) return true
         val lastSlash = url.lastIndexOf('/', pathEnd - 1).coerceAtLeast(pathStart - 1)
         val dotIdx = url.lastIndexOf('.', pathEnd - 1)
         if (dotIdx <= lastSlash || dotIdx >= pathEnd - 1) return false
         val ext = url.substring(dotIdx + 1, pathEnd).lowercase(Locale.ROOT)
         return ext in ALL_MEDIA_EXTENSIONS
+    }
+
+    private fun inferKindFromQueryOrProxy(uri: Uri?): SniffedMediaKind? {
+        if (uri == null) return null
+        val mimeParam = runCatching { uri.getQueryParameter("mime") ?: uri.getQueryParameter("mimetype") }
+            .getOrNull()?.lowercase(Locale.ROOT).orEmpty()
+        if (mimeParam.isNotEmpty()) {
+            when {
+                mimeParam.contains("mpegurl") || mimeParam.contains("dash+xml") -> return SniffedMediaKind.STREAM
+                mimeParam.startsWith("video/") -> return SniffedMediaKind.VIDEO
+                mimeParam.startsWith("audio/") -> return SniffedMediaKind.AUDIO
+            }
+        }
+        val typeOrFormat = runCatching {
+            uri.getQueryParameter("format") ?: uri.getQueryParameter("type")
+        }.getOrNull()?.lowercase(Locale.ROOT).orEmpty()
+        if (typeOrFormat in setOf("hls", "m3u8", "dash", "mpd")) return SniffedMediaKind.STREAM
+        if (typeOrFormat in VIDEO_EXTENSIONS) return SniffedMediaKind.VIDEO
+        if (typeOrFormat in AUDIO_EXTENSIONS) return SniffedMediaKind.AUDIO
+
+        val wrappedParams = listOf("url", "src", "file", "stream", "link", "u", "path", "target")
+        for (name in wrappedParams) {
+            val raw = runCatching { uri.getQueryParameter(name) }.getOrNull()?.trim().orEmpty()
+            if (raw.isEmpty()) continue
+            val lower = raw.lowercase(Locale.ROOT)
+            if (M3U8_PATH_HINT_REGEX.containsMatchIn(lower) || MPD_PATH_HINT_REGEX.containsMatchIn(lower)) {
+                return SniffedMediaKind.STREAM
+            }
+            val cleanExt = lower.substringBefore('?').substringBefore('#').substringAfterLast('.', "")
+            if (cleanExt in VIDEO_EXTENSIONS) return SniffedMediaKind.VIDEO
+            if (cleanExt in AUDIO_EXTENSIONS) return SniffedMediaKind.AUDIO
+        }
+        return null
     }
 
     fun classifyMediaResource(
@@ -398,7 +490,11 @@ object PageMediaSniffer {
         allowBlob: Boolean = false,
         sizeBytes: Long? = null,
         qualityLabel: String? = null,
-        audioLanguage: String? = null
+        audioLanguage: String? = null,
+        refererUrl: String? = null,
+        requestHeaders: Map<String, String>? = null,
+        isMseBlob: Boolean = false,
+        isVariantPlaylist: Boolean = false
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
@@ -406,7 +502,6 @@ object PageMediaSniffer {
             cleanUrl.regionMatches(0, "http://", 0, 7, ignoreCase = true)
         val isBlob = allowBlob && cleanUrl.regionMatches(0, "blob:", 0, 5, ignoreCase = true)
         if (!isHttp && !isBlob) return null
-        if (mimeType == null && !isBlob && !hasPotentialMediaExtension(cleanUrl)) return null
 
         val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
         if (AD_OR_BEACON_TOKENS.any { lowerUrl.contains(it) }) return null
@@ -416,30 +511,74 @@ object PageMediaSniffer {
         val lastSegment = uri?.lastPathSegment?.lowercase(Locale.ROOT).orEmpty()
         val ext = lastSegment.substringAfterLast('.', "").takeIf { lastSegment.contains('.') }.orEmpty()
 
-        // Skip individual HLS/DASH media chunks (.ts / .m4s / init fragments)
-        if (ext == "ts" || ext == "m4s") return null
+        // Skip individual HLS/DASH media chunks (.ts / .m4s / init fragments) and subtitles/DRM keys
+        if (ext == "ts" || ext == "m4s" || ext in SUBTITLE_OR_KEY_EXTENSIONS) return null
         if (IGNORED_SEGMENT_PREFIXES.any { lastSegment.startsWith(it) } && ext !in STREAM_EXTENSIONS) return null
 
+        val secFetchDest = requestHeaders?.headerIgnoreCase("Sec-Fetch-Dest")?.lowercase(Locale.ROOT)
+        val acceptHeader = requestHeaders?.headerIgnoreCase("Accept")?.lowercase(Locale.ROOT)
         val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotBlank() && it != "*/*" && it != "application/octet-stream" }
+
+        if (cleanMime == null && ext in STATIC_NON_MEDIA_EXTENSIONS &&
+            secFetchDest != "video" && secFetchDest != "audio"
+        ) {
+            return null
+        }
+
+        val queryKind = if (isHttp) inferKindFromQueryOrProxy(uri) else null
+        val pathIsVideoPlayback = path.endsWith("/videoplayback") || path.endsWith("/master.txt") || path.endsWith("/playlist.txt")
+        val hasAnyHint = cleanMime != null ||
+            isBlob ||
+            hasPotentialMediaExtension(cleanUrl) ||
+            queryKind != null ||
+            secFetchDest == "video" ||
+            secFetchDest == "audio" ||
+            pathIsVideoPlayback ||
+            (acceptHeader != null && (
+                acceptHeader.contains("mpegurl") ||
+                    acceptHeader.contains("dash+xml") ||
+                    acceptHeader.startsWith("video/") ||
+                    acceptHeader.startsWith("audio/")
+                ))
+        if (!hasAnyHint) return null
+
         val detectedKind: SniffedMediaKind? = when {
             ext in STREAM_EXTENSIONS ||
+                M3U8_PATH_HINT_REGEX.containsMatchIn(path) ||
+                MPD_PATH_HINT_REGEX.containsMatchIn(path) ||
                 cleanMime == "application/vnd.apple.mpegurl" ||
                 cleanMime == "application/x-mpegurl" ||
-                cleanMime == "application/dash+xml" -> SniffedMediaKind.STREAM
+                cleanMime == "audio/mpegurl" ||
+                cleanMime == "audio/x-mpegurl" ||
+                cleanMime == "application/dash+xml" ||
+                acceptHeader?.contains("mpegurl") == true ||
+                acceptHeader?.contains("dash+xml") == true ||
+                queryKind == SniffedMediaKind.STREAM -> SniffedMediaKind.STREAM
 
             ext in VIDEO_EXTENSIONS ||
-                (cleanMime?.startsWith("video/") == true && !cleanMime.contains("mp2t")) -> SniffedMediaKind.VIDEO
+                (cleanMime?.startsWith("video/") == true && !cleanMime.contains("mp2t")) ||
+                secFetchDest == "video" ||
+                queryKind == SniffedMediaKind.VIDEO ||
+                pathIsVideoPlayback -> SniffedMediaKind.VIDEO
 
             ext in AUDIO_EXTENSIONS ||
-                cleanMime?.startsWith("audio/") == true -> SniffedMediaKind.AUDIO
+                cleanMime?.startsWith("audio/") == true ||
+                secFetchDest == "audio" ||
+                queryKind == SniffedMediaKind.AUDIO ||
+                (acceptHeader?.startsWith("audio/") == true && !acceptHeader.contains("text/html")) -> SniffedMediaKind.AUDIO
 
             isBlob && cleanMime != null && cleanMime.startsWith("audio/") -> SniffedMediaKind.AUDIO
             isBlob -> SniffedMediaKind.VIDEO
-            path.contains(".m3u8") -> SniffedMediaKind.STREAM
+            acceptHeader?.startsWith("video/") == true && !acceptHeader.contains("text/html") -> SniffedMediaKind.VIDEO
             else -> null
         }
 
         val kind = detectedKind ?: return null
+        val resolvedReferer = refererUrl?.trim()?.takeIf { it.isNotBlank() }
+            ?: requestHeaders?.headerIgnoreCase("Referer")
+            ?: requestHeaders?.headerIgnoreCase("Origin")
+
         val derivedTitle = titleHint?.trim()?.takeIf { it.isNotBlank() }
             ?: lastSegment.takeIf { it.isNotBlank() && it != "/" }
             ?: uri?.host?.takeIf { it.isNotBlank() }?.let { host -> "${kind.label} from $host" }
@@ -461,7 +600,10 @@ object PageMediaSniffer {
             isLiveStream = kind == SniffedMediaKind.STREAM,
             sizeBytes = resolvedSize,
             qualityLabel = resolvedQuality,
-            audioLanguage = resolvedLanguage
+            audioLanguage = resolvedLanguage,
+            refererUrl = resolvedReferer,
+            isMseBlob = isMseBlob,
+            isVariantPlaylist = isVariantPlaylist
         )
     }
 
@@ -480,23 +622,350 @@ object PageMediaSniffer {
             } else {
                 byUrl[item.url] = prev.copy(
                     title = item.title.takeIf { it.isNotBlank() && it != prev.url } ?: prev.title,
+                    kind = if (prev.kind == SniffedMediaKind.VIDEO && item.kind == SniffedMediaKind.STREAM) {
+                        SniffedMediaKind.STREAM
+                    } else {
+                        prev.kind
+                    },
+                    isLiveStream = prev.isLiveStream || item.isLiveStream,
                     mimeHint = item.mimeHint ?: prev.mimeHint,
                     sizeBytes = item.sizeBytes ?: prev.sizeBytes,
                     qualityLabel = item.qualityLabel ?: prev.qualityLabel,
                     audioLanguage = item.audioLanguage ?: prev.audioLanguage,
+                    refererUrl = prev.refererUrl ?: item.refererUrl,
+                    isMseBlob = prev.isMseBlob || item.isMseBlob,
+                    isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
                     isMetadataLoading = item.isMetadataLoading &&
                         (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
                 )
             }
         }
-        return byUrl.values.toList().takeLast(maxItems)
+        val mergedValues = byUrl.values.toList()
+        val hasHttpVideoOrStream = mergedValues.any {
+            !it.url.startsWith("blob:", ignoreCase = true) &&
+                (it.kind == SniffedMediaKind.VIDEO || it.kind == SniffedMediaKind.STREAM)
+        }
+        val masterHosts = mergedValues
+            .filter { it.kind == SniffedMediaKind.STREAM && !it.isVariantPlaylist }
+            .mapNotNull { runCatching { Uri.parse(it.url).host?.lowercase(Locale.ROOT) }.getOrNull() }
+            .toSet()
+
+        val filtered = mergedValues.filter { item ->
+            if (item.isMseBlob && hasHttpVideoOrStream) return@filter false
+            if (item.isVariantPlaylist) {
+                val itemHost = runCatching { Uri.parse(item.url).host?.lowercase(Locale.ROOT) }.getOrNull()
+                if (itemHost != null && itemHost in masterHosts) return@filter false
+            }
+            true
+        }
+        val sorted = filtered.sortedBy { item ->
+            when {
+                item.url.startsWith("blob:", ignoreCase = true) -> 3
+                item.isVariantPlaylist -> 2
+                item.kind == SniffedMediaKind.AUDIO -> 1
+                else -> 0
+            }
+        }
+        return sorted.take(maxItems)
     }
+
+    fun buildDocumentStartMediaHookJs(): String = """
+        (function() {
+            if (window.__browsonMediaHookInstalled) return;
+            window.__browsonMediaHookInstalled = true;
+            var mseBlobMap = Object.create(null);
+            window.__browsonMseBlobs = mseBlobMap;
+            var reportedUrls = Object.create(null);
+
+            function sendToBridge(items) {
+                try {
+                    if (!items || !items.length) return;
+                    var bridge = window.BrowsonMediaBridge;
+                    if (bridge && typeof bridge.postMessage === 'function') {
+                        bridge.postMessage(JSON.stringify({ items: items }));
+                    }
+                } catch (_) {}
+            }
+
+            function normalizeFoundUrl(raw) {
+                if (!raw || typeof raw !== 'string') return '';
+                var u = raw.trim()
+                    .replace(/\\u0026/gi, '&')
+                    .replace(/\\\//g, '/')
+                    .replace(/&amp;/gi, '&');
+                if (u.indexOf('//') === 0) {
+                    u = (location.protocol || 'https:') + u;
+                } else if (u.charAt(0) === '/' && location && location.origin) {
+                    u = location.origin + u;
+                }
+                return u;
+            }
+
+            function looksLikeMediaUrl(u) {
+                if (!u) return false;
+                var lower = u.toLowerCase();
+                if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) return false;
+                if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key)(?:$|[?#])/i.test(lower)) return false;
+                if (/(?:doubleclick|googlesyndication|pagead|popads|exoclick|acscdn|cloudflareinsights)/i.test(lower)) return false;
+                if (/\.(?:m3u8?|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(lower)) return true;
+                if (lower.indexOf('.m3u8') !== -1 || lower.indexOf('.mpd') !== -1) return true;
+                if (/[?&](?:mime=video|mime=audio|type=m3u8|format=hls)/i.test(lower)) return true;
+                return false;
+            }
+
+            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist) {
+                var u = (url || '').trim();
+                if (!u || u.indexOf('data:') === 0) return;
+                if (u.indexOf('blob:') === 0 && mseBlobMap[u]) {
+                    isMseBlob = true;
+                }
+                var key = u + '|' + (mime || '') + '|' + (quality || '');
+                if (reportedUrls[key]) return;
+                reportedUrls[key] = true;
+                var ref = '';
+                try { ref = location.href || ''; } catch (_) {}
+                var title = '';
+                try { title = document.title || ''; } catch (_) {}
+                sendToBridge([{
+                    url: u,
+                    kind: kind || '',
+                    title: title,
+                    mime: (mime || '').trim(),
+                    quality: (quality || '').trim(),
+                    sizeBytes: sizeBytes > 0 ? sizeBytes : 0,
+                    audioLanguage: (audioLang || '').trim(),
+                    refererUrl: ref,
+                    isMseBlob: !!isMseBlob,
+                    isVariantPlaylist: !!isVariantPlaylist
+                }]);
+            }
+
+            function scanTextForMediaUrls(text) {
+                if (!text || typeof text !== 'string') return;
+                var slice = text.length > 350000 ? text.slice(0, 350000) : text;
+                var re = /https?:\\?\/\\?\/[^\s"'<>\\`\)\]]+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.mp3|\.m4a)(?:[^\s"'<>\\`\)\]]*)?/gi;
+                var m;
+                var count = 0;
+                while ((m = re.exec(slice)) !== null && count < 25) {
+                    var candidate = normalizeFoundUrl(m[0]);
+                    if (looksLikeMediaUrl(candidate)) {
+                        count++;
+                        var isStream = /\.m3u8?|\.mpd/i.test(candidate);
+                        reportItem(candidate, isStream ? 'stream' : '', '', '', 0, '', false, false);
+                    }
+                }
+            }
+
+            function inspectTextPayload(reqUrl, contentType, bodyText) {
+                if (!bodyText || typeof bodyText !== 'string') return;
+                var trimmed = bodyText.trimStart();
+                if (trimmed.indexOf('#EXTM3U') === 0) {
+                    var isMaster = trimmed.indexOf('#EXT-X-STREAM-INF') !== -1 || trimmed.indexOf('#EXT-X-MEDIA:') !== -1;
+                    reportItem(reqUrl, 'stream', 'application/vnd.apple.mpegurl', '', 0, '', false, !isMaster);
+                    return;
+                }
+                if (trimmed.indexOf('<MPD') !== -1 && trimmed.indexOf('<MPD') < 256) {
+                    reportItem(reqUrl, 'stream', 'application/dash+xml', '', 0, '', false, false);
+                    return;
+                }
+                if (contentType && (contentType.indexOf('json') !== -1 ||
+                    /(?:\/api\/|\/ajax\/|source|server|stream|embed|episode|watch|play)/i.test(reqUrl))) {
+                    scanTextForMediaUrls(bodyText);
+                }
+            }
+
+            try {
+                if (window.URL && typeof window.URL.createObjectURL === 'function') {
+                    var origCreateObjectUrl = window.URL.createObjectURL;
+                    window.URL.createObjectURL = function(obj) {
+                        var blobUrl = origCreateObjectUrl.apply(this, arguments);
+                        try {
+                            if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource && typeof blobUrl === 'string') {
+                                mseBlobMap[blobUrl] = true;
+                            }
+                        } catch (_) {}
+                        return blobUrl;
+                    };
+                }
+            } catch (_) {}
+
+            try {
+                if (typeof window.fetch === 'function') {
+                    var origFetch = window.fetch;
+                    window.fetch = function(input, init) {
+                        var reqUrl = '';
+                        try {
+                            reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                            reqUrl = normalizeFoundUrl(reqUrl);
+                            if (looksLikeMediaUrl(reqUrl)) {
+                                reportItem(reqUrl, '', '', '', 0, '', false, false);
+                            }
+                        } catch (_) {}
+                        return origFetch.apply(this, arguments).then(function(resp) {
+                            try {
+                                var finalUrl = normalizeFoundUrl((resp && resp.url) || reqUrl);
+                                var ct = (resp && resp.headers && resp.headers.get('content-type') || '').toLowerCase();
+                                var cl = parseInt((resp && resp.headers && resp.headers.get('content-length')) || '0', 10) || 0;
+                                if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('dash+xml') !== -1 ||
+                                    ((ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0) && ct.indexOf('mp2t') === -1)) {
+                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                } else if (finalUrl && looksLikeMediaUrl(finalUrl)) {
+                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                } else if (resp && resp.clone && cl <= 262144 &&
+                                    (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 || ct.indexOf('octet-stream') !== -1)) {
+                                    var shouldRead = /(?:m3u|mpd|playlist|master|manifest|chunklist|index[-_]|\/api\/|\/ajax\/|source|server|stream|embed|episode|play)/i.test(finalUrl) ||
+                                        ct.indexOf('json') !== -1 || ct.indexOf('text/plain') === 0;
+                                    if (shouldRead) {
+                                        resp.clone().text().then(function(txt) {
+                                            inspectTextPayload(finalUrl, ct, txt);
+                                        }).catch(function() {});
+                                    }
+                                }
+                            } catch (_) {}
+                            return resp;
+                        });
+                    };
+                }
+            } catch (_) {}
+
+            try {
+                if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+                    var origOpen = XMLHttpRequest.prototype.open;
+                    var origSend = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.open = function(method, url) {
+                        try {
+                            this.__browsonReqUrl = normalizeFoundUrl(typeof url === 'string' ? url : String(url || ''));
+                        } catch (_) {}
+                        return origOpen.apply(this, arguments);
+                    };
+                    XMLHttpRequest.prototype.send = function() {
+                        try {
+                            var xhr = this;
+                            if (!xhr.__browsonListenerBound) {
+                                xhr.__browsonListenerBound = true;
+                                xhr.addEventListener('loadend', function() {
+                                    try {
+                                        var finalUrl = normalizeFoundUrl(xhr.responseURL || xhr.__browsonReqUrl || '');
+                                        if (!finalUrl) return;
+                                        var ct = (xhr.getResponseHeader('content-type') || '').toLowerCase();
+                                        var cl = parseInt(xhr.getResponseHeader('content-length') || '0', 10) || 0;
+                                        if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('dash+xml') !== -1 ||
+                                            ((ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0) && ct.indexOf('mp2t') === -1)) {
+                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                        } else if (looksLikeMediaUrl(finalUrl)) {
+                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                        } else if ((xhr.responseType === '' || xhr.responseType === 'text') &&
+                                            typeof xhr.responseText === 'string' && xhr.responseText.length <= 262144) {
+                                            inspectTextPayload(finalUrl, ct, xhr.responseText);
+                                        }
+                                    } catch (_) {}
+                                });
+                            }
+                        } catch (_) {}
+                        return origSend.apply(this, arguments);
+                    };
+                }
+            } catch (_) {}
+
+            function scanLocalMediaElements(includeScripts) {
+                try {
+                    var els = document.querySelectorAll('video, audio');
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        var tagKind = el.tagName.toLowerCase();
+                        var title = el.getAttribute('title') || el.getAttribute('aria-label') || document.title || '';
+                        var vw = el.videoWidth || 0;
+                        var vh = el.videoHeight || 0;
+                        var q = (vw > 0 && vh > 0) ? (vw + 'x' + vh) : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
+                        var sz = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
+                        var lang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') || '';
+                        if (el.currentSrc) reportItem(el.currentSrc, tagKind, '', q, sz, lang, !!mseBlobMap[el.currentSrc], false);
+                        if (el.src) reportItem(el.src, tagKind, '', q, sz, lang, !!mseBlobMap[el.src], false);
+                        var srcs = el.querySelectorAll('source');
+                        for (var j = 0; j < srcs.length; j++) {
+                            var s = srcs[j];
+                            if (s.src) {
+                                reportItem(
+                                    s.src,
+                                    tagKind,
+                                    s.type || '',
+                                    s.getAttribute('data-quality') || s.getAttribute('res') || s.getAttribute('label') || q,
+                                    parseInt(s.getAttribute('data-size') || s.getAttribute('size') || '0', 10) || sz,
+                                    s.getAttribute('srclang') || s.getAttribute('lang') || lang,
+                                    !!mseBlobMap[s.src],
+                                    false
+                                );
+                            }
+                        }
+                    }
+                    if (includeScripts) {
+                        var scripts = document.querySelectorAll('script');
+                        for (var k = 0; k < scripts.length; k++) {
+                            var txt = scripts[k].textContent || '';
+                            if (txt.indexOf('.m3u8') !== -1 || txt.indexOf('.mp4') !== -1 || txt.indexOf('.mpd') !== -1) {
+                                scanTextForMediaUrls(txt);
+                            }
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            try {
+                var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+                if (desc && desc.set) {
+                    var origSet = desc.set;
+                    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+                        configurable: true,
+                        enumerable: desc.enumerable,
+                        get: desc.get,
+                        set: function(val) {
+                            try {
+                                if (typeof val === 'string' && val.trim()) {
+                                    var tag = (this.tagName || 'video').toLowerCase();
+                                    reportItem(val.trim(), tag, '', '', 0, '', !!mseBlobMap[val.trim()], false);
+                                }
+                            } catch (_) {}
+                            return origSet.apply(this, arguments);
+                        }
+                    });
+                }
+            } catch (_) {}
+
+            try {
+                var onMediaEvent = function(e) {
+                    var el = e && e.target;
+                    if (!el || !el.tagName) return;
+                    var tag = el.tagName.toLowerCase();
+                    if (tag !== 'video' && tag !== 'audio') return;
+                    var vw = el.videoWidth || 0;
+                    var vh = el.videoHeight || 0;
+                    var q = (vw > 0 && vh > 0) ? (vw + 'x' + vh) : '';
+                    if (el.currentSrc) reportItem(el.currentSrc, tag, '', q, 0, '', !!mseBlobMap[el.currentSrc], false);
+                    if (el.src) reportItem(el.src, tag, '', q, 0, '', !!mseBlobMap[el.src], false);
+                };
+                document.addEventListener('loadedmetadata', onMediaEvent, true);
+                document.addEventListener('play', onMediaEvent, true);
+                document.addEventListener('playing', onMediaEvent, true);
+            } catch (_) {}
+
+            try {
+                window.addEventListener('message', function(ev) {
+                    if (ev && (ev.data === '__browson_rescan_media' || (ev.data && ev.data.type === '__browson_rescan_media'))) {
+                        scanLocalMediaElements(true);
+                    }
+                });
+            } catch (_) {}
+        })();
+    """.trimIndent()
 
     fun buildDomMediaExtractJs(): String = """
         (function() {
             try {
                 var results = [];
                 var seen = {};
+                var mseMap = window.__browsonMseBlobs || {};
+                var pageRef = '';
+                try { pageRef = location.href || ''; } catch (_) {}
                 function extractAudioLangs(el, fallbackLang) {
                     var langs = [];
                     var seenLang = {};
@@ -523,9 +992,12 @@ object PageMediaSniffer {
                     }
                     return langs.join(',');
                 }
-                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang) {
+                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer) {
                     if (!url || typeof url !== 'string') return;
-                    var u = url.trim();
+                    var u = url.trim()
+                        .replace(/\\u0026/gi, '&')
+                        .replace(/\\\//g, '/')
+                        .replace(/&amp;/gi, '&');
                     if (!u || u.indexOf('data:') === 0 || seen[u]) return;
                     seen[u] = true;
                     results.push({
@@ -535,36 +1007,93 @@ object PageMediaSniffer {
                         mime: (mime || '').trim(),
                         quality: (quality || '').trim(),
                         sizeBytes: sizeBytes > 0 ? sizeBytes : 0,
-                        audioLanguage: (audioLang || '').trim()
+                        audioLanguage: (audioLang || '').trim(),
+                        refererUrl: (referer || pageRef || '').trim(),
+                        isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u])
                     });
                 }
-                var els = document.querySelectorAll('video, audio');
-                for (var i = 0; i < els.length; i++) {
-                    var el = els[i];
-                    var tagKind = el.tagName.toLowerCase();
-                    var title = el.getAttribute('title') || el.getAttribute('aria-label') || document.title || '';
-                    var vw = el.videoWidth || 0;
-                    var vh = el.videoHeight || 0;
-                    var domQuality = (vw > 0 && vh > 0)
-                        ? (vw + 'x' + vh)
-                        : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
-                    var domSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
-                    var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
-                        (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
-                    var audioLang = extractAudioLangs(el, elLang);
-                    if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang);
-                    if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang);
-                    var sources = el.querySelectorAll('source');
-                    for (var j = 0; j < sources.length; j++) {
-                        var s = sources[j];
-                        var srcQuality = s.getAttribute('data-quality') || s.getAttribute('data-res') ||
-                            s.getAttribute('res') || s.getAttribute('label') || domQuality;
-                        var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || domSize;
-                        var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
-                            s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                        pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang);
+                function scanRoot(root, docRef, docTitle) {
+                    if (!root) return;
+                    var els = root.querySelectorAll('video, audio');
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        var tagKind = el.tagName.toLowerCase();
+                        var title = el.getAttribute('title') || el.getAttribute('aria-label') || docTitle || '';
+                        var vw = el.videoWidth || 0;
+                        var vh = el.videoHeight || 0;
+                        var domQuality = (vw > 0 && vh > 0)
+                            ? (vw + 'x' + vh)
+                            : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
+                        var domSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
+                        var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
+                            (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
+                        var audioLang = extractAudioLangs(el, elLang);
+                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef);
+                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef);
+                        var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file'];
+                        for (var a = 0; a < attrCandidates.length; a++) {
+                            var dv = el.getAttribute(attrCandidates[a]);
+                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef);
+                        }
+                        var sources = el.querySelectorAll('source');
+                        for (var j = 0; j < sources.length; j++) {
+                            var s = sources[j];
+                            var srcQuality = s.getAttribute('data-quality') || s.getAttribute('data-res') ||
+                                s.getAttribute('res') || s.getAttribute('label') || domQuality;
+                            var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || domSize;
+                            var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
+                                s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef);
+                        }
+                    }
+                    var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
+                    for (var l = 0; l < links.length && l < 20; l++) {
+                        var href = links[l].href || '';
+                        if (href) pushItem(href, '', links[l].textContent || docTitle || '', '', '', 0, '', docRef);
+                    }
+                    var scripts = root.querySelectorAll('script');
+                    var urlRegex = /https?:\\?\/\\?\/[^\s"'<>\\`\)\]]+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv)(?:[^\s"'<>\\`\)\]]*)?/gi;
+                    var scriptFound = 0;
+                    for (var k = 0; k < scripts.length && scriptFound < 20; k++) {
+                        var txt = scripts[k].textContent || '';
+                        if (!txt || (txt.indexOf('.m3u8') === -1 && txt.indexOf('.mp4') === -1 && txt.indexOf('.mpd') === -1 && txt.indexOf('.webm') === -1)) continue;
+                        var slice = txt.length > 350000 ? txt.slice(0, 350000) : txt;
+                        var match;
+                        urlRegex.lastIndex = 0;
+                        while ((match = urlRegex.exec(slice)) !== null && scriptFound < 20) {
+                            var cand = match[0].replace(/\\u0026/gi, '&').replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+                            if (!/\.(?:ts|m4s|vtt|srt)(?:$|[?#])/i.test(cand)) {
+                                scriptFound++;
+                                var kindHint = /\.m3u8?|\.mpd/i.test(cand) ? 'stream' : 'video';
+                                pushItem(cand, kindHint, docTitle || '', '', '', 0, '', docRef);
+                            }
+                        }
+                    }
+                    var all = root.querySelectorAll('*');
+                    for (var n = 0; n < all.length && n < 2500; n++) {
+                        if (all[n].shadowRoot) {
+                            scanRoot(all[n].shadowRoot, docRef, docTitle);
+                        }
+                    }
+                    var iframes = root.querySelectorAll('iframe');
+                    for (var f = 0; f < iframes.length; f++) {
+                        var fr = iframes[f];
+                        try {
+                            if (fr.contentWindow) {
+                                fr.contentWindow.postMessage('__browson_rescan_media', '*');
+                            }
+                        } catch (_) {}
+                        try {
+                            var subDoc = fr.contentDocument;
+                            if (subDoc) {
+                                var subRef = '';
+                                try { subRef = subDoc.location.href || fr.src || docRef; } catch (_) { subRef = fr.src || docRef; }
+                                scanRoot(subDoc, subRef, subDoc.title || docTitle);
+                            }
+                        } catch (_) {}
                     }
                 }
+                scanRoot(document, pageRef, document.title || '');
                 return JSON.stringify(results);
             } catch (_) {
                 return '[]';
@@ -583,36 +1112,61 @@ object PageMediaSniffer {
         if (unwrapped.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(unwrapped)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val url = obj.optString("url").trim()
-                    if (url.isBlank()) continue
-                    val tagKind = obj.optString("kind").lowercase(Locale.ROOT)
-                    val title = obj.optString("title").ifBlank { pageTitle.orEmpty() }
-                    val mime = obj.optString("mime").ifBlank {
-                        if (tagKind == "audio") "audio/*" else if (tagKind == "video") "video/*" else ""
-                    }
-                    val rawQuality = obj.optString("quality").trim().ifBlank { null }
-                    val normalizedQuality = rawQuality?.let {
-                        it.toIntOrNull()?.takeIf { h -> h >= 120 }?.let { h -> formatQualityFromDimensions(0, h) }
-                            ?: extractQualityFromText(it)
-                            ?: it
-                    }
-                    val sizeBytes = obj.optLong("sizeBytes", 0L).takeIf { it > 0L }
-                    val rawAudioLang = obj.optString("audioLanguage").trim().ifBlank { null }
-                    classifyMediaResource(
-                        url = url,
-                        mimeType = mime.ifBlank { null },
-                        titleHint = title.ifBlank { null },
-                        allowBlob = true,
-                        sizeBytes = sizeBytes,
-                        qualityLabel = normalizedQuality,
-                        audioLanguage = rawAudioLang
-                    )?.let { add(it) }
-                }
-            }
+            parseJsonMediaArray(arr, pageTitle)
         }.getOrDefault(emptyList())
+    }
+
+    fun parseFrameBridgeMediaJson(rawJson: String?, pageTitle: String? = null): List<SniffedMediaItem> {
+        val cleaned = rawJson?.trim().orEmpty()
+        if (cleaned.isEmpty()) return emptyList()
+        return runCatching {
+            val obj = org.json.JSONObject(cleaned)
+            val arr = obj.optJSONArray("items") ?: return emptyList()
+            parseJsonMediaArray(arr, pageTitle)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseJsonMediaArray(arr: JSONArray, pageTitle: String?): List<SniffedMediaItem> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url").trim()
+                if (url.isBlank()) continue
+                val tagKind = obj.optString("kind").lowercase(Locale.ROOT)
+                val title = obj.optString("title").ifBlank { pageTitle.orEmpty() }
+                val mime = obj.optString("mime").ifBlank {
+                    when (tagKind) {
+                        "audio" -> "audio/*"
+                        "video" -> "video/*"
+                        "stream" -> "application/vnd.apple.mpegurl"
+                        else -> ""
+                    }
+                }
+                val rawQuality = obj.optString("quality").trim().ifBlank { null }
+                val normalizedQuality = rawQuality?.let {
+                    it.toIntOrNull()?.takeIf { h -> h >= 120 }?.let { h -> formatQualityFromDimensions(0, h) }
+                        ?: extractQualityFromText(it)
+                        ?: it
+                }
+                val sizeBytes = obj.optLong("sizeBytes", 0L).takeIf { it > 0L }
+                val rawAudioLang = obj.optString("audioLanguage").trim().ifBlank { null }
+                val refererUrl = obj.optString("refererUrl").trim().ifBlank { null }
+                val isMseBlob = obj.optBoolean("isMseBlob", false)
+                val isVariantPlaylist = obj.optBoolean("isVariantPlaylist", false)
+                classifyMediaResource(
+                    url = url,
+                    mimeType = mime.ifBlank { null },
+                    titleHint = title.ifBlank { null },
+                    allowBlob = true,
+                    sizeBytes = sizeBytes,
+                    qualityLabel = normalizedQuality,
+                    audioLanguage = rawAudioLang,
+                    refererUrl = refererUrl,
+                    isMseBlob = isMseBlob,
+                    isVariantPlaylist = isVariantPlaylist
+                )?.let { add(it) }
+            }
+        }
     }
 
     fun parseHlsMasterManifest(manifestText: String): ParsedStreamManifestMetadata {
@@ -622,6 +1176,7 @@ object PageMediaSniffer {
         var bestBandwidth = 0L
         val allHeights = linkedSetOf<Int>()
         val audioLanguages = linkedSetOf<String>()
+        var totalDurationSec = 0.0
 
         val lines = manifestText.lineSequence()
         for (rawLine in lines) {
@@ -642,12 +1197,18 @@ object PageMediaSniffer {
                     bestBandwidth = bandwidth
                 }
             } else if (line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true)) {
-                val attrs = MPD_ATTR_REGEX.findAll(line).associate { it.groupValues[1].uppercase(Locale.ROOT) to it.groupValues[2] }
+                val attrs = HLS_ATTR_REGEX.findAll(line).associate {
+                    it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
+                }
                 val lang = normalizeAudioLanguage(attrs["LANGUAGE"])
                     ?: normalizeAudioLanguage(attrs["NAME"])
                     ?: attrs["NAME"]?.trim()?.takeIf { it.isNotBlank() }
                 if (!lang.isNullOrBlank()) {
                     audioLanguages.add(lang)
+                }
+            } else if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                HLS_EXTINF_REGEX.find(line)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { d ->
+                    if (d > 0.0) totalDurationSec += d
                 }
             }
         }
@@ -669,6 +1230,7 @@ object PageMediaSniffer {
                 height = bestHeight,
                 bandwidthBps = bestBandwidth.takeIf { it > 0L }
             )
+            totalDurationSec >= 1.0 -> formatDurationLabel(totalDurationSec)?.let { "HLS • $it" }
             else -> null
         }
 
@@ -759,10 +1321,13 @@ object PageMediaSniffer {
 
         metadataCache[cleanUrl]?.let { cached ->
             val mergedCached = item.copy(
+                kind = cached.kind,
+                isLiveStream = cached.isLiveStream,
                 sizeBytes = item.sizeBytes ?: cached.sizeBytes,
                 qualityLabel = item.qualityLabel ?: cached.qualityLabel,
                 audioLanguage = item.audioLanguage ?: cached.audioLanguage,
                 mimeHint = item.mimeHint ?: cached.mimeHint,
+                refererUrl = item.refererUrl ?: cached.refererUrl,
                 isMetadataLoading = false
             )
             if (mergedCached.sizeBytes != null || mergedCached.kind == SniffedMediaKind.STREAM) {
@@ -770,32 +1335,44 @@ object PageMediaSniffer {
             }
         }
 
+        val effectiveReferer = item.refererUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: pageUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val effectiveOrigin = deriveOriginHeader(effectiveReferer)
+
         fun Request.Builder.applyCommonHeaders(): Request.Builder {
             if (!userAgent.isNullOrBlank()) header("User-Agent", userAgent)
-            if (!pageUrl.isNullOrBlank() && pageUrl.startsWith("http", ignoreCase = true)) {
-                header("Referer", pageUrl)
-            }
+            if (!effectiveReferer.isNullOrBlank()) header("Referer", effectiveReferer)
+            if (!effectiveOrigin.isNullOrBlank()) header("Origin", effectiveOrigin)
             if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
             return this
         }
 
+        var foundKind = item.kind
+        var foundIsLive = item.isLiveStream
         var foundSize = item.sizeBytes
         var foundQuality = item.qualityLabel
         var foundLanguage = item.audioLanguage
         var foundMime = item.mimeHint
+        var probeSucceeded = false
 
         if (item.kind == SniffedMediaKind.STREAM) {
             runCatching {
                 val req = Request.Builder().url(cleanUrl).get().applyCommonHeaders().build()
                 probeClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
+                        probeSucceeded = true
+                        val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                        if (foundMime == null && !respMime.isNullOrBlank()) {
+                            foundMime = respMime
+                        }
                         val contentLen = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
                         val bodyText = resp.body?.source()?.let { src ->
                             src.request(262_144L)
                             src.buffer.clone().readUtf8()
                         }.orEmpty()
                         val parsed = if (cleanUrl.contains(".mpd", ignoreCase = true) ||
-                            bodyText.contains("<MPD", ignoreCase = true)
+                            bodyText.contains("<MPD", ignoreCase = true) ||
+                            respMime == "application/dash+xml"
                         ) {
                             parseDashManifest(bodyText)
                         } else {
@@ -813,9 +1390,18 @@ object PageMediaSniffer {
                     val headReq = Request.Builder().url(cleanUrl).head().applyCommonHeaders().build()
                     probeClient.newCall(headReq).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            probeSucceeded = true
                             foundSize = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
-                            if (foundMime == null) {
-                                foundMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                            val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                            if (foundMime == null && !respMime.isNullOrBlank()) {
+                                foundMime = respMime
+                            }
+                            if (respMime == "application/vnd.apple.mpegurl" ||
+                                respMime == "application/x-mpegurl" ||
+                                respMime == "application/dash+xml"
+                            ) {
+                                foundKind = SniffedMediaKind.STREAM
+                                foundIsLive = true
                             }
                             if (foundLanguage == null) {
                                 foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
@@ -824,7 +1410,26 @@ object PageMediaSniffer {
                     }
                 }
             }
-            if (foundSize == null) {
+            if (foundKind == SniffedMediaKind.STREAM && (foundQuality == null || foundLanguage == null)) {
+                runCatching {
+                    val streamReq = Request.Builder().url(cleanUrl).get().applyCommonHeaders().build()
+                    probeClient.newCall(streamReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val bodyText = resp.body?.source()?.let { src ->
+                                src.request(262_144L)
+                                src.buffer.clone().readUtf8()
+                            }.orEmpty()
+                            val parsed = if (foundMime == "application/dash+xml" || bodyText.contains("<MPD", ignoreCase = true)) {
+                                parseDashManifest(bodyText)
+                            } else {
+                                parseHlsMasterManifest(bodyText)
+                            }
+                            if (foundQuality == null) foundQuality = parsed.qualityLabel
+                            if (foundLanguage == null) foundLanguage = parsed.audioLanguage
+                        }
+                    }
+                }
+            } else if (foundSize == null) {
                 runCatching {
                     val rangeReq = Request.Builder()
                         .url(cleanUrl)
@@ -834,6 +1439,7 @@ object PageMediaSniffer {
                         .build()
                     probeClient.newCall(rangeReq).execute().use { resp ->
                         if (resp.code == 206 || resp.isSuccessful) {
+                            probeSucceeded = true
                             val contentRange = resp.header("Content-Range")
                             val rangeTotal = contentRange?.let { cr ->
                                 CONTENT_RANGE_TOTAL_REGEX.find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull()
@@ -857,13 +1463,18 @@ object PageMediaSniffer {
         }
 
         val updated = item.copy(
+            kind = foundKind,
+            isLiveStream = foundIsLive,
             mimeHint = foundMime,
             sizeBytes = foundSize,
             qualityLabel = foundQuality,
             audioLanguage = foundLanguage,
+            refererUrl = effectiveReferer,
             isMetadataLoading = false
         )
-        metadataCache[cleanUrl] = updated
+        if (probeSucceeded || foundSize != null || foundQuality != null || foundLanguage != null) {
+            metadataCache[cleanUrl] = updated
+        }
         return updated
     }
 }

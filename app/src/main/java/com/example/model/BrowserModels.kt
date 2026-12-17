@@ -312,7 +312,8 @@ data class PendingDownloadRequest(
     val contentDisposition: String? = null,
     val mimeType: String = "*/*",
     val contentLength: Long = -1L,
-    val referer: String? = null
+    val referer: String? = null,
+    val isStreamConversion: Boolean = false
 )
 
 data class SavedLoginEntry(
