@@ -1,0 +1,2481 @@
+package com.example.webview
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Message
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SafeBrowsingResponse
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.example.blocker.AdultContentBlocker
+import com.example.blocker.BlockDecision
+import com.example.blocker.BlockerCategory
+import com.example.blocker.BlockerResourceType
+import com.example.blocker.ContentBlockerEngine
+import com.example.blocker.ElementZapper
+import com.example.blocker.FilterListParser
+import com.example.blocker.YouTubeAdBlocker
+import com.example.data.SiteSettingsStore
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.ExternalAppLinkMode
+import com.example.network.DnsProvider
+import com.example.network.WebViewAdBlocker
+import com.example.network.WebViewDnsResolver
+import com.example.ui.components.AppNotificationBus
+import com.example.ui.components.extractDomain
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import kotlin.math.abs
+
+object WebViewSessionBinder {
+    private val DEFAULT_VIDEO_POSTER_BITMAP: Bitmap by lazy {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLACK)
+        }
+    }
+
+    internal const val VIDEO_PLAYBACK_OBSERVER_JS = """
+        (function() {
+            try {
+                if (window.__browsonVideoObserverAttached) return;
+                window.__browsonVideoObserverAttached = true;
+                var notify = function(playing) {
+                    try {
+                        if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChanged) {
+                            window.BrowsonVideoBridge.onVideoPlaybackChanged(!!playing);
+                        }
+                    } catch (e) {}
+                };
+                document.addEventListener('playing', function(e) {
+                    if (e && e.target && e.target.tagName === 'VIDEO') notify(true);
+                }, true);
+                document.addEventListener('pause', function(e) {
+                    if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
+                }, true);
+                document.addEventListener('ended', function(e) {
+                    if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
+                }, true);
+            } catch (e) {}
+        })();
+    """
+
+    fun isBlankOrAboutBlank(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        return trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)
+    }
+
+    private fun isInternalErrorUrl(url: String?): Boolean {
+        if (url == null) return false
+        return isBlankOrAboutBlank(url) ||
+            url.startsWith("chrome-error://", ignoreCase = true) ||
+            url.contains("chromewebdata", ignoreCase = true)
+    }
+
+    private fun formatSslErrorDescription(error: SslError?): String {
+        val code = error?.primaryError ?: return "SSL certificate verification failed"
+        return when (code) {
+            SslError.SSL_EXPIRED -> "Certificate expired"
+            SslError.SSL_IDMISMATCH -> "Certificate hostname mismatch"
+            SslError.SSL_NOTYETVALID -> "Certificate not yet valid"
+            SslError.SSL_UNTRUSTED -> "Untrusted certificate authority"
+            SslError.SSL_DATE_INVALID -> "Certificate date invalid"
+            else -> "SSL certificate error ($code)"
+        }
+    }
+
+    private fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String {
+        val raw = urlOrHost?.trim().orEmpty()
+        val extracted = if (raw.contains("://")) {
+            runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
+        } else {
+            raw
+        }
+        return extracted
+            .trim()
+            .removePrefix("www.")
+            .ifBlank { fallbackHost?.trim()?.removePrefix("www.").orEmpty() }
+            .ifBlank { "popup" }
+    }
+
+    fun bindSession(
+        session: TabWebViewSession,
+        tabKey: String,
+        pool: TabWebViewPool,
+        fallbackContext: Context
+    ) {
+        if (session.isDestroyed || session.isClientBound) return
+        session.isClientBound = true
+        val appContext = fallbackContext.applicationContext ?: fallbackContext
+
+        fun bridge(): TabWebViewHostBridge? = if (session.isDestroyed) null else session.hostBridge
+        fun cfg(): TabWebViewHostConfig? = bridge()?.config
+        fun persistent(): TabWebViewPersistentCallbacks? = bridge()?.persistent
+        fun ui(): TabWebViewUiCallbacks? = bridge()?.ui
+        fun activeCtx(): Context = ui()?.currentContext() ?: session.contextWrapper ?: appContext
+        fun isCurrentTab(): Boolean = cfg()?.let { it.activeTabId.ifBlank { "default-single-tab" } == tabKey } == true
+
+        fun isMediaGrabberBlacklisted(targetUrl: String?, config: TabWebViewHostConfig?): Boolean =
+            PageMediaSniffer.matchesSiteDomain(targetUrl, config?.mediaGrabberBlacklist.orEmpty())
+
+        fun isMediaGrabberWishlisted(targetUrl: String?, config: TabWebViewHostConfig?): Boolean =
+            !isMediaGrabberBlacklisted(targetUrl, config) &&
+                PageMediaSniffer.matchesSiteDomain(targetUrl, config?.mediaGrabberWishlist.orEmpty())
+
+        fun applyCustomHiddenCssNow(wv: WebView?, targetUrl: String?, forceWhenEmpty: Boolean = false) {
+            if (wv == null || session.isDestroyed) return
+            val selectors = SiteSettingsStore.getRule(targetUrl)?.hiddenSelectors.orEmpty()
+            if (selectors.isEmpty() && !forceWhenEmpty) return
+            runCatching {
+                wv.evaluateJavascript(ElementZapper.buildApplyCustomHideCssJs(selectors), null)
+            }
+        }
+
+        fun resolveDesiredCssTheme(config: TabWebViewHostConfig?): Pair<WebpageCssThemeMode, Boolean> {
+            val override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO
+            val forceDark = config?.forceDarkWeb == true
+            return when (override) {
+                com.example.model.WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
+                com.example.model.WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
+                com.example.model.WebpageThemeOverride.AUTO -> {
+                    if (forceDark) WebpageCssThemeMode.FORCE_DARK to true
+                    else WebpageCssThemeMode.NONE to false
+                }
+            }
+        }
+
+        fun extractAndApplySiteThemeColor(wv: WebView?) {
+            val config = cfg()
+            if (config?.siteThemeColorBarEnabled != true || wv == null || session.isDestroyed) {
+                session.siteThemeColorArgb = null
+                if (isCurrentTab()) {
+                    ui()?.onSiteThemeColorExtractedUi(null)
+                }
+                return
+            }
+            runCatching {
+                wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractSiteColorJs()) { rawColor ->
+                    if (session.isDestroyed) return@evaluateJavascript
+                    val parsed = SiteThemeColorExtractor.parseCssColorToArgb(rawColor)
+                    session.siteThemeColorArgb = parsed
+                    if (isCurrentTab()) {
+                        ui()?.onSiteThemeColorExtractedUi(parsed)
+                    }
+                }
+            }
+        }
+
+        fun scanAndApplyWebpageTheme(wv: WebView?, applyCss: Boolean = true) {
+            if (wv == null || session.isDestroyed) return
+            val config = cfg()
+            val (cssMode, skipIfDark) = resolveDesiredCssTheme(config)
+            val shouldApplyCss = applyCss && (cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss)
+            runCatching {
+                wv.evaluateJavascript(SystemWebViewEngine.buildScanWebpageThemeJs()) { rawTheme ->
+                    if (session.isDestroyed) return@evaluateJavascript
+                    val isNativeDark = SystemWebViewEngine.parseScannedWebpageIsDark(rawTheme)
+                    persistent()?.onWebpageNativeThemeDetected(tabKey, isNativeDark)
+                }
+                if (shouldApplyCss) {
+                    session.hasInjectedThemeCss = cssMode != WebpageCssThemeMode.NONE
+                    wv.evaluateJavascript(
+                        SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                        null
+                    )
+                }
+            }
+        }
+
+        fun runDomMediaScanForSession(
+            wv: WebView?,
+            pageTitleSnapshot: String,
+            targetUrlSnapshot: String?,
+            notifyIfWishlistFound: Boolean = false
+        ) {
+            if (wv == null || session.isDestroyed) return
+            val config = cfg() ?: return
+            if (!config.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, config)) {
+                pool.sniffedMediaByTab.remove(tabKey)
+                if (isCurrentTab()) {
+                    ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                }
+                return
+            }
+            runCatching {
+                wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
+                    if (session.isDestroyed) return@evaluateJavascript
+                    val liveCfg = cfg() ?: return@evaluateJavascript
+                    if (!liveCfg.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)) {
+                        pool.sniffedMediaByTab.remove(tabKey)
+                        return@evaluateJavascript
+                    }
+                    val domItems = PageMediaSniffer.parseDomMediaJson(rawJson, pageTitleSnapshot)
+                        .filter { item ->
+                            when (item.kind) {
+                                SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
+                                SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
+                                SniffedMediaKind.VIDEO -> true
+                            }
+                        }
+                    if (domItems.isNotEmpty()) {
+                        val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
+                            PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
+                        }.orEmpty()
+                        if (isCurrentTab() && liveCfg.showPageMediaSheet) {
+                            ui()?.onPageMediaSheetItemsUpdatedUi(merged)
+                        }
+                        if (notifyIfWishlistFound && isMediaGrabberWishlisted(targetUrlSnapshot, liveCfg)) {
+                            val normalizedPageKey = targetUrlSnapshot?.substringBefore('#')?.trim().orEmpty()
+                            if (normalizedPageKey.isNotBlank() && session.lastAutoMediaScanUrl != normalizedPageKey) {
+                                session.lastAutoMediaScanUrl = normalizedPageKey
+                                if (isCurrentTab()) {
+                                    AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun captureTopPreviewForPage(
+            view: WebView?,
+            rawUrl: String?,
+            lockAfterSuccess: Boolean
+        ) {
+            val wv = view ?: return
+            if (session.isDestroyed || tabKey.isBlank()) return
+            val liveUi = ui()
+            if (liveUi != null && !liveUi.isCurrentCommittedTab(tabKey)) return
+            val poolSession = pool.peek(tabKey) ?: return
+            if (poolSession !== session || poolSession.isDestroyed || poolSession.webView !== wv) return
+            if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
+            if (wv.scrollY > 4) return
+
+            val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
+                ?: poolSession.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+                ?: session.pageUrlRef.get().takeUnless { isBlankOrAboutBlank(it) }
+                ?: return
+            val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
+            if (pageKey.isBlank()) return
+
+            if (poolSession.previewLockedForCurrentPage &&
+                poolSession.previewCapturedPageKey == pageKey &&
+                !poolSession.pendingBackForwardPreviewUpdate
+            ) {
+                return
+            }
+
+            val config = cfg()
+            val captureGen = poolSession.previewCaptureGeneration
+            val allowPixelCopy = config != null &&
+                config.isScreenActive &&
+                !config.capturePreviewSignal &&
+                !config.showMenu &&
+                !config.showProtectionDialog &&
+                !config.hasLongPressTarget &&
+                !config.hasBlockedSecurityTarget
+
+            SystemWebViewEngine.captureTopTabPreviewBitmap(
+                webView = wv,
+                maxWidthPx = 200,
+                jpegQuality = 40,
+                backgroundColor = config?.webViewBgArgb ?: android.graphics.Color.WHITE,
+                allowPixelCopy = allowPixelCopy,
+                shouldCancel = {
+                    session.isDestroyed ||
+                        poolSession.isDestroyed ||
+                        poolSession.webView !== wv ||
+                        poolSession.previewCaptureGeneration != captureGen ||
+                        (ui()?.isCurrentCommittedTab(tabKey) == false) ||
+                        wv.scrollY > 4
+                }
+            ) { preview ->
+                if (preview != null && !preview.isRecycled &&
+                    !session.isDestroyed && !poolSession.isDestroyed &&
+                    poolSession.previewCaptureGeneration == captureGen &&
+                    wv.scrollY <= 4
+                ) {
+                    persistent()?.onTabPreviewCapturedForPage(tabKey, pageKey, preview)
+                    poolSession.previewCapturedPageKey = pageKey
+                    poolSession.pendingBackForwardPreviewUpdate = false
+                    if (lockAfterSuccess) {
+                        poolSession.previewLockedForCurrentPage = true
+                    }
+                }
+            }
+        }
+
+        fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
+            if (wv == null || session.isDestroyed) return
+            val config = cfg() ?: return
+            val liveUi = ui() ?: return
+            if (config.isIncognitoMode || !config.saveLoginDetailsEnabled) {
+                liveUi.onAutofillSuggestionsUi(emptyList())
+                return
+            }
+            if (targetUrl.isBlank() || targetUrl.startsWith("about:", ignoreCase = true)) {
+                liveUi.onAutofillSuggestionsUi(emptyList())
+                return
+            }
+            runCatching {
+                wv.evaluateJavascript(WebLoginScripts.buildLoginCaptureJs(), null)
+                val matching = persistent()?.savedLoginsForSite(targetUrl).orEmpty()
+                if (matching.isEmpty()) {
+                    liveUi.onAutofillSuggestionsUi(emptyList())
+                } else {
+                    val detectJs = WebLoginScripts.buildDetectLoginFormJs()
+                    fun probeForm() {
+                        if (session.isDestroyed) return
+                        val u = ui() ?: return
+                        if (!isCurrentTab()) return
+                        runCatching {
+                            wv.evaluateJavascript(detectJs) { rawResult ->
+                                if (session.isDestroyed || !isCurrentTab()) return@evaluateJavascript
+                                val clean = rawResult?.trim()?.removeSurrounding("\"")
+                                    ?.replace("\\\"", "\"")
+                                    .orEmpty()
+                                val hasLoginForm = runCatching {
+                                    val json = JSONObject(clean)
+                                    json.optBoolean("hasPasswordField") || json.optBoolean("hasUsernameField")
+                                }.getOrDefault(false)
+                                u.onAutofillSuggestionsUi(if (hasLoginForm) matching else emptyList())
+                            }
+                        }
+                    }
+                    probeForm()
+                    wv.postDelayed({ probeForm() }, 600L)
+                }
+            }
+        }
+
+        session.webView.apply {
+            runCatching { removeJavascriptInterface("BrowsonBlobBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onBlobData(dataUrl: String?, fileName: String?, mimeType: String?) {
+                        val cleanData = dataUrl?.trim().orEmpty()
+                        if (!cleanData.startsWith("data:", ignoreCase = true)) return
+                        val safeName = fileName?.trim()?.takeIf { it.isNotBlank() }
+                        val cd = safeName?.let { "attachment; filename=\"$it\"" }
+                        post {
+                            if (session.isDestroyed) return@post
+                            val p = persistent()
+                            if (p != null) {
+                                val handled = p.onEnqueueDownload(cleanData, "", cd, mimeType, -1L)
+                                if (!handled) {
+                                    val displayName = safeName ?: "download"
+                                    val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
+                                    p.onDownloadStarted(displayName, cleanData, 0L, ext)
+                                    ui()?.onNotifyDownloadFallback("Downloading $displayName")
+                                }
+                            }
+                        }
+                    }
+                },
+                "BrowsonBlobBridge"
+            )
+
+            runCatching { removeJavascriptInterface("BrowsonLoginBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onCredentialsSubmitted(originUrl: String?, username: String?, password: String?) {
+                        val config = cfg() ?: return
+                        if (config.isIncognitoMode || !config.saveLoginDetailsEnabled) return
+                        val u = username?.trim().orEmpty()
+                        val p = password.orEmpty()
+                        val resolvedPageUrl = originUrl?.trim()?.takeIf { it.isNotBlank() }
+                            ?: session.pageUrlRef.get().orEmpty()
+                        if (u.isEmpty() || p.isEmpty() || resolvedPageUrl.isBlank()) return
+                        post {
+                            if (!session.isDestroyed) {
+                                persistent()?.onLoginCredentialsSubmitted(resolvedPageUrl, u, p)
+                            }
+                        }
+                    }
+                },
+                "BrowsonLoginBridge"
+            )
+
+            runCatching { removeJavascriptInterface("BrowsonFsBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onFullscreenChanged(inFullscreen: Boolean) {
+                        post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                ui()?.onDomVideoFullscreenUi(inFullscreen)
+                            }
+                        }
+                    }
+                },
+                "BrowsonFsBridge"
+            )
+
+            runCatching { removeJavascriptInterface("BrowsonVideoBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onVideoPlaybackChanged(playing: Boolean) {
+                        post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                persistent()?.onVideoPlaybackChanged(playing)
+                            }
+                        }
+                    }
+                },
+                "BrowsonVideoBridge"
+            )
+
+            runCatching { removeJavascriptInterface("BrowsonZapperBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onElementSelected(selector: String?, label: String?, canExpandParent: Boolean) {
+                        val cleanSelector = ElementZapper.sanitizeSelector(selector)
+                        post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                ui()?.onZapperElementSelectedUi(cleanSelector, label?.trim(), canExpandParent)
+                            }
+                        }
+                    }
+                },
+                "BrowsonZapperBridge"
+            )
+
+            runCatching { removeJavascriptInterface("BrowsonTouchBridge") }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun setNestedScrollActive(active: Boolean) {
+                        session.isTouchInNestedScroller.set(active)
+                        if (active) {
+                            post {
+                                ui()?.onPullRefreshOffsetUi(0f)
+                            }
+                        }
+                    }
+                },
+                "BrowsonTouchBridge"
+            )
+
+            var accumulatedScrollDy = 0
+            var lastBarToggleTimeMs = 0L
+            var lastLayoutResizeTimeMs = 0L
+            var lastTouchCssX = 0f
+            var lastTouchCssY = 0f
+            var activePointerDown = false
+            var lastTouchRawY = 0f
+            var netFingerDragY = 0f
+            var pullStartRawX = 0f
+            var pullStartRawY = 0f
+            var isPullTracking = false
+            val hideThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
+            val showThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
+            val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
+            val minScrollYToHidePx = (72f * resources.displayMetrics.density).toInt().coerceAtLeast(108)
+            val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
+
+            session.layoutChangeListener?.let { prevListener ->
+                runCatching { removeOnLayoutChangeListener(prevListener) }
+            }
+            val layoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) {
+                    lastLayoutResizeTimeMs = SystemClock.uptimeMillis()
+                }
+            }
+            session.layoutChangeListener = layoutListener
+            addOnLayoutChangeListener(layoutListener)
+
+            setOnTouchListener { v, event ->
+                val liveCfg = cfg()
+                val liveUi = ui()
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        if (liveCfg?.showZoomBar == true) {
+                            liveUi?.onDismissZoomBarUi()
+                        }
+                        activePointerDown = true
+                        session.isTouchInNestedScroller.set(false)
+                        val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                        lastTouchCssX = event.x / d
+                        lastTouchCssY = event.y / d
+                        lastTouchRawY = event.rawY
+                        netFingerDragY = 0f
+                        if (liveCfg?.pullToRefreshEnabled == true &&
+                            v.scrollY <= 4 &&
+                            !liveCfg.isVideoFullscreenActive &&
+                            !liveCfg.isEditingUrl
+                        ) {
+                            pullStartRawX = event.rawX
+                            pullStartRawY = event.rawY
+                            isPullTracking = true
+                        } else {
+                            isPullTracking = false
+                        }
+                        liveUi?.onPullRefreshOffsetUi(0f)
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                        lastTouchCssX = event.x / d
+                        lastTouchCssY = event.y / d
+                        isPullTracking = false
+                        liveUi?.onPullRefreshOffsetUi(0f)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                        lastTouchCssX = event.x / d
+                        lastTouchCssY = event.y / d
+                        netFingerDragY += (event.rawY - lastTouchRawY)
+                        lastTouchRawY = event.rawY
+                        if (isPullTracking) {
+                            if (session.isTouchInNestedScroller.get() ||
+                                v.scrollY > 4 ||
+                                liveCfg?.pullToRefreshEnabled != true
+                            ) {
+                                isPullTracking = false
+                                liveUi?.onPullRefreshOffsetUi(0f)
+                            } else {
+                                val dx = abs(event.rawX - pullStartRawX)
+                                val dy = event.rawY - pullStartRawY
+                                val pullSlopPx = (24f * d).coerceAtLeast(32f)
+                                if (dx > abs(dy) && dx > 16f * d) {
+                                    isPullTracking = false
+                                    liveUi?.onPullRefreshOffsetUi(0f)
+                                } else if (dy > pullSlopPx) {
+                                    val nextOffset = ((dy - pullSlopPx) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
+                                    liveUi?.onPullRefreshOffsetUi(nextOffset)
+                                } else {
+                                    liveUi?.onPullRefreshOffsetUi(0f)
+                                }
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        activePointerDown = false
+                        if (isPullTracking &&
+                            !session.isTouchInNestedScroller.get() &&
+                            event.actionMasked == MotionEvent.ACTION_UP
+                        ) {
+                            val pullDy = event.rawY - pullStartRawY
+                            val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                            val pullSlopPx = (24f * d).coerceAtLeast(32f)
+                            val pulledOffset = ((pullDy - pullSlopPx) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
+                            if (pulledOffset >= pullTriggerPx) {
+                                liveUi?.onPullRefreshTriggeredUi()
+                                session.clearBackForwardPending()
+                                (v as? WebView)?.let { wv ->
+                                    wv.settings.cacheMode = if (liveCfg?.isIncognitoMode == true) {
+                                        WebSettings.LOAD_NO_CACHE
+                                    } else {
+                                        WebSettings.LOAD_DEFAULT
+                                    }
+                                    if (isBlankOrAboutBlank(wv.url)) {
+                                        val targetFallback = liveUi?.currentUrlForSession(session.currentDisplayUrl)
+                                            ?: session.currentDisplayUrl
+                                        if (!isBlankOrAboutBlank(targetFallback)) {
+                                            wv.settings.allowFileAccess = SystemWebViewEngine.isLocalOfflineArchiveUrl(targetFallback)
+                                            wv.loadUrl(targetFallback)
+                                        }
+                                    } else {
+                                        wv.reload()
+                                    }
+                                }
+                            }
+                        }
+                        isPullTracking = false
+                        liveUi?.onPullRefreshOffsetUi(0f)
+                        netFingerDragY = 0f
+                        session.isTouchInNestedScroller.set(false)
+                    }
+                }
+                false
+            }
+
+            setOnLongClickListener { view ->
+                val wv = view as? WebView ?: return@setOnLongClickListener false
+                if (session.isDestroyed) return@setOnLongClickListener false
+                val hit = wv.hitTestResult
+                val hitType = hit.type
+                val hitExtra = hit.extra
+                val currentPage = session.pageUrlRef.get().orEmpty()
+                val likelyInteractive = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    hitType == WebView.HitTestResult.IMAGE_TYPE ||
+                    hitType == WebView.HitTestResult.UNKNOWN_TYPE
+                if (!likelyInteractive) {
+                    return@setOnLongClickListener false
+                }
+                runCatching {
+                    wv.evaluateJavascript(
+                        SystemWebViewEngine.buildHitTestDetailsJs(lastTouchCssX, lastTouchCssY)
+                    ) { jsResult ->
+                        if (session.isDestroyed || !isCurrentTab()) return@evaluateJavascript
+                        val resolved = SystemWebViewEngine.mergeLongPressTarget(
+                            hitType = hitType,
+                            hitExtra = hitExtra,
+                            jsJson = jsResult,
+                            pageUrl = currentPage
+                        )
+                        if (resolved != null) {
+                            ui()?.onLongPressResolvedUi(resolved)
+                        }
+                    }
+                }
+                hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    hitType == WebView.HitTestResult.IMAGE_TYPE
+            }
+
+            setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                if (session.isDestroyed) return@setOnScrollChangeListener
+                val liveCfg = cfg() ?: return@setOnScrollChangeListener
+                if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) ||
+                    liveCfg.capturePreviewSignal ||
+                    !liveCfg.isScreenActive ||
+                    liveCfg.isEditingUrl ||
+                    liveCfg.showFindInPage ||
+                    liveCfg.showZoomBar ||
+                    SystemWebViewEngine.isPureBenchmarkHost(session.pageUrlRef.get())
+                ) {
+                    accumulatedScrollDy = 0
+                    return@setOnScrollChangeListener
+                }
+                val now = SystemClock.uptimeMillis()
+                if (now - lastLayoutResizeTimeMs < 300L || session.isTouchInNestedScroller.get()) {
+                    accumulatedScrollDy = 0
+                    return@setOnScrollChangeListener
+                }
+                val dy = scrollY - oldScrollY
+                if (dy == 0) return@setOnScrollChangeListener
+
+                if (scrollY <= topSnapThresholdPx) {
+                    accumulatedScrollDy = 0
+                    if (!liveCfg.areBarsVisible && now - lastBarToggleTimeMs > 240L) {
+                        lastBarToggleTimeMs = now
+                        persistent()?.onBarsVisibilityChange(true)
+                    }
+                    return@setOnScrollChangeListener
+                }
+
+                if (now - lastBarToggleTimeMs < 420L) {
+                    accumulatedScrollDy = 0
+                    return@setOnScrollChangeListener
+                }
+
+                if (abs(dy) <= 2) return@setOnScrollChangeListener
+
+                if (activePointerDown &&
+                    ((netFingerDragY < -14f && dy < 0) || (netFingerDragY > 14f && dy > 0))
+                ) {
+                    accumulatedScrollDy = 0
+                    return@setOnScrollChangeListener
+                }
+
+                if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
+                    accumulatedScrollDy = 0
+                }
+                accumulatedScrollDy += dy
+                if (accumulatedScrollDy > hideThresholdPx && scrollY > minScrollYToHidePx) {
+                    accumulatedScrollDy = 0
+                    if (liveCfg.areBarsVisible) {
+                        lastBarToggleTimeMs = now
+                        persistent()?.onBarsVisibilityChange(false)
+                    }
+                } else if (accumulatedScrollDy < -showThresholdPx) {
+                    accumulatedScrollDy = 0
+                    if (!liveCfg.areBarsVisible) {
+                        lastBarToggleTimeMs = now
+                        persistent()?.onBarsVisibilityChange(true)
+                    }
+                }
+            }
+
+            setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
+                if (session.isDestroyed) return@setDownloadListener
+                val cleanUrl = dlUrl?.trim().orEmpty()
+                if (cleanUrl.isBlank()) return@setDownloadListener
+                val resolvedMime = BrowserDownloadManager.resolveMimeType(cleanUrl, mimetype)
+                val fileName = BrowserDownloadManager.guessSafeFileName(cleanUrl, contentDisposition, resolvedMime)
+                val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
+
+                if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
+                    val escapedUrl = JSONObject.quote(cleanUrl)
+                    val escapedName = JSONObject.quote(fileName)
+                    val escapedMime = JSONObject.quote(mimetype ?: "")
+                    val blobScript = """
+                        (function() {
+                            try {
+                                fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+                                    var reader = new FileReader();
+                                    reader.onloadend = function() {
+                                        if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
+                                            window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                        }
+                                    };
+                                    reader.readAsDataURL(blob);
+                                }).catch(function() {});
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    runCatching { evaluateJavascript(blobScript, null) }
+                    return@setDownloadListener
+                }
+
+                val p = persistent()
+                if (p != null) {
+                    val handled = p.onEnqueueDownload(cleanUrl, userAgent.orEmpty(), contentDisposition, mimetype, contentLength)
+                    if (!handled) {
+                        p.onDownloadStarted(fileName, cleanUrl, contentLength.coerceAtLeast(0L), ext)
+                        ui()?.onNotifyDownloadFallback("Downloading $fileName")
+                    }
+                }
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    if (session.isDestroyed) return false
+                    val reqUri = request?.url ?: return false
+                    val reqUrl = reqUri.toString()
+                    val scheme = reqUri.scheme?.lowercase().orEmpty()
+                    val host = reqUri.host?.lowercase()
+                    val liveCfg = cfg()
+                    val ctx = activeCtx()
+
+                    if (scheme == "http" || scheme == "https") {
+                        val isMainFrame = request?.isForMainFrame ?: true
+                        val currentPageUrl = session.pageUrlRef.get().orEmpty()
+                        val inYouTube = YouTubeAdBlocker.isYouTubeContext(
+                            pageUrl = currentPageUrl,
+                            requestUrl = reqUrl,
+                            isMainFrame = isMainFrame
+                        )
+                        if (inYouTube) {
+                            if (YouTubeAdBlocker.shouldBlockNavigation(reqUrl, currentPageUrl)) {
+                                return true
+                            }
+                            if (isMainFrame && liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
+                                view?.loadUrl(SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true))
+                                return true
+                            }
+                            return false
+                        }
+                        val siteAdBlockOverride = SiteSettingsStore.getRule(currentPageUrl)?.adBlockEnabled
+                        val blockAdsHere = siteAdBlockOverride ?: (liveCfg?.adBlockEnabled ?: true)
+                        if (!isMainFrame) {
+                            if (blockAdsHere) {
+                                if (ContentBlockerEngine.shouldBlockResource(
+                                        requestUrl = reqUrl,
+                                        pageUrl = currentPageUrl,
+                                        resourceType = BlockerResourceType.SUBDOCUMENT
+                                    ) != null
+                                ) {
+                                    persistent()?.onAdBlocked()
+                                    return true
+                                }
+                                if (WebViewAdBlocker.isBlockedRequest(reqUrl, host, session.pageHostRef.get())) {
+                                    ContentBlockerEngine.recordFallbackAdBlocked(
+                                        host = host.orEmpty(),
+                                        pageHost = session.pageHostRef.get().orEmpty(),
+                                        rule = "WebViewAdBlocker"
+                                    )
+                                    persistent()?.onAdBlocked()
+                                    return true
+                                }
+                            }
+                            return false
+                        }
+                        val popupOpenBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(reqUrl) ||
+                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(host.orEmpty()) ||
+                            ContentBlockerEngine.isUnsafeHostAllowedForSession(host.orEmpty())
+                        val navDecision = if (popupOpenBypass) {
+                            ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)
+                        } else {
+                            ContentBlockerEngine.shouldBlockNavigation(reqUrl, currentPageUrl)
+                        }
+                        navDecision?.let { decision ->
+                            val isSecurityBlock = decision.category == BlockerCategory.MALWARE
+                            if (isSecurityBlock || blockAdsHere) {
+                                persistent()?.onAdBlocked()
+                                if (isSecurityBlock) {
+                                    view?.post {
+                                        if (session.isDestroyed) return@post
+                                        val resolvedHost = host ?: decision.matchedHost
+                                        session.blockedSecurityTarget = reqUrl to decision
+                                        session.currentDisplayUrl = reqUrl
+                                        session.isLoading = false
+                                        session.hasPageCommitted = true
+                                        session.pageUrlRef.set(reqUrl)
+                                        session.pageHostRef.set(resolvedHost)
+                                        if (isCurrentTab()) {
+                                            ui()?.onSecurityBlockedUi(reqUrl, decision, resolvedHost)
+                                        }
+                                        persistent()?.dispatchNavigationUpdate(tabKey, reqUrl, null, view.canGoBack(), view.canGoForward(), false)
+                                    }
+                                } else {
+                                    view?.post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            ui()?.showBlockedPopupNoticeUi(
+                                                urlOrHost = host ?: decision.matchedHost,
+                                                targetUrl = reqUrl,
+                                                openInNewTab = false,
+                                                fallbackHost = session.pageHostRef.get()
+                                            )
+                                        }
+                                    }
+                                }
+                                return true
+                            }
+                        }
+                        if (blockAdsHere && !popupOpenBypass &&
+                            WebViewAdBlocker.isBlockedRequest(reqUrl, host, session.pageHostRef.get())
+                        ) {
+                            ContentBlockerEngine.recordFallbackAdBlocked(
+                                host = host.orEmpty(),
+                                pageHost = session.pageHostRef.get().orEmpty(),
+                                rule = "WebViewAdBlocker"
+                            )
+                            persistent()?.onAdBlocked()
+                            view?.post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    ui()?.showBlockedPopupNoticeUi(
+                                        urlOrHost = host,
+                                        targetUrl = reqUrl,
+                                        openInNewTab = false,
+                                        fallbackHost = session.pageHostRef.get()
+                                    )
+                                }
+                            }
+                            return true
+                        }
+                        val isGetRequest = request?.method == null || request.method.equals("GET", ignoreCase = true)
+                        val isHttpRedirect = request?.isRedirect == true
+                        val preserveAuthUrl = !isGetRequest || isHttpRedirect || WebLoginScripts.isAuthFlowUrl(reqUrl)
+                        if (liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
+                            val httpsUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true)
+                            val upgraded = if (preserveAuthUrl) httpsUrl else ContentBlockerEngine.stripTrackingQueryParams(httpsUrl)
+                            view?.loadUrl(upgraded)
+                            return true
+                        }
+                        if (!preserveAuthUrl) {
+                            val cleanedUrl = ContentBlockerEngine.stripTrackingQueryParams(reqUrl)
+                            if (cleanedUrl != reqUrl) {
+                                view?.loadUrl(cleanedUrl)
+                                return true
+                            }
+                        }
+                        return false
+                    }
+
+                    if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "view-source" || scheme == "javascript" || scheme == "file") {
+                        return false
+                    }
+
+                    val extMode = liveCfg?.externalAppLinkMode ?: ExternalAppLinkMode.ASK
+                    if (scheme == "intent") {
+                        val handled = runCatching {
+                            val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            val resolved = intent.resolveActivity(ctx.packageManager)
+                            if (resolved != null && resolved.packageName != ctx.packageName) {
+                                when (extMode) {
+                                    ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                                    ExternalAppLinkMode.BROWSER_ONLY -> {
+                                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                        if (!fallbackUrl.isNullOrBlank() &&
+                                            (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                                        ) {
+                                            view?.loadUrl(fallbackUrl)
+                                        } else {
+                                            AppNotificationBus.show("Blocked external app launch", isError = true)
+                                        }
+                                    }
+                                    ExternalAppLinkMode.ASK -> {
+                                        val appLabel = runCatching {
+                                            val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                            ctx.packageManager.getApplicationLabel(ai).toString()
+                                        }.getOrDefault(resolved.packageName)
+                                        view?.post {
+                                            if (!session.isDestroyed && isCurrentTab()) {
+                                                ui()?.onExternalAppPromptUi(appLabel, intent)
+                                            }
+                                        }
+                                    }
+                                }
+                                true
+                            } else {
+                                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                if (!fallbackUrl.isNullOrBlank() &&
+                                    (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                                ) {
+                                    view?.loadUrl(fallbackUrl)
+                                }
+                                true
+                            }
+                        }.getOrDefault(false)
+                        if (handled) return true
+                    }
+
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val resolved = intent.resolveActivity(ctx.packageManager)
+                        if (resolved != null && resolved.packageName != ctx.packageName) {
+                            when (extMode) {
+                                ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                                ExternalAppLinkMode.BROWSER_ONLY -> AppNotificationBus.show("Blocked external app launch", isError = true)
+                                ExternalAppLinkMode.ASK -> {
+                                    val appLabel = runCatching {
+                                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                        ctx.packageManager.getApplicationLabel(ai).toString()
+                                    }.getOrDefault(resolved.packageName)
+                                    view?.post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            ui()?.onExternalAppPromptUi(appLabel, intent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return true
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val liveBridge = bridge() ?: return super.shouldInterceptRequest(view, request)
+                    val liveCfg = liveBridge.config
+                    val livePersistent = liveBridge.persistent
+                    val reqUri = request?.url ?: return super.shouldInterceptRequest(view, request)
+                    val reqUrl = reqUri.toString()
+                    val scheme = reqUri.scheme?.lowercase().orEmpty()
+                    if (scheme != "http" && scheme != "https") return super.shouldInterceptRequest(view, request)
+
+                    val host = reqUri.host?.lowercase()
+                    if (host != null && (host == "googlevideo.com" || host.endsWith(".googlevideo.com"))) {
+                        val lowerReqUrl = reqUrl.lowercase()
+                        if (!lowerReqUrl.contains("adformat=") &&
+                            !lowerReqUrl.contains("&oad=") &&
+                            !lowerReqUrl.contains("?oad=") &&
+                            !lowerReqUrl.contains("/pagead/")
+                        ) {
+                            return super.shouldInterceptRequest(view, request)
+                        }
+                    }
+                    val pageHost = session.pageHostRef.get()
+                    val pageUrl = session.pageUrlRef.get().orEmpty()
+                    val effectivePageUrl = ContentBlockerEngine.resolveEffectivePageUrl(pageUrl, request.requestHeaders)
+
+                    if (YouTubeAdBlocker.isYouTubeContext(effectivePageUrl, reqUrl, isMainFrame = request.isForMainFrame)) {
+                        YouTubeAdBlocker.shouldInterceptRequest(request, effectivePageUrl)?.let { ytBlocked ->
+                            return ytBlocked
+                        }
+                        if (request.isForMainFrame &&
+                            !liveCfg.isIncognitoMode &&
+                            liveCfg.smartCacheEnabled &&
+                            session.forceSmartCacheServeOnce
+                        ) {
+                            SmartCacheManager.openCachedWebResourceResponse(appContext, tabKey, reqUrl)
+                                ?.let { cachedYt ->
+                                    session.forceSmartCacheServeOnce = false
+                                    return cachedYt
+                                }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    if (request.isForMainFrame) {
+                        SystemWebViewEngine.updateActivePageUrl(reqUrl)
+                        ContentBlockerEngine.shouldBlockMainFrameSecurity(reqUrl)?.let { decision ->
+                            livePersistent.onAdBlocked()
+                            view?.post {
+                                if (session.isDestroyed) return@post
+                                val resolvedHost = host ?: decision.matchedHost
+                                session.blockedSecurityTarget = reqUrl to decision
+                                session.currentDisplayUrl = reqUrl
+                                session.isLoading = false
+                                session.hasPageCommitted = true
+                                session.pageUrlRef.set(reqUrl)
+                                session.pageHostRef.set(resolvedHost)
+                                if (isCurrentTab()) {
+                                    ui()?.onSecurityBlockedUi(reqUrl, decision, resolvedHost)
+                                }
+                            }
+                            return ContentBlockerEngine.buildSecurityBlockedHtmlResponse(decision)
+                        }
+
+                        if (!liveCfg.isIncognitoMode &&
+                            liveCfg.smartCacheEnabled &&
+                            (session.pendingBackForwardNav || session.forceSmartCacheServeOnce)
+                        ) {
+                            val reqKey = SmartCacheManager.normalizeCacheUrlKey(reqUrl)
+                            val targetKey = session.pendingBackForwardTargetKey
+                            val matchesBackForward = reqKey != null &&
+                                (session.forceSmartCacheServeOnce || targetKey == null || targetKey == reqKey)
+                            val dnsCachedBlocked = host?.let { h ->
+                                WebViewDnsResolver.getCachedResult(h, liveCfg.dnsProvider, liveCfg.customDns)?.isBlocked == true &&
+                                    !ContentBlockerEngine.isUnsafeHostAllowedForSession(h)
+                            } ?: false
+                            if (matchesBackForward && !dnsCachedBlocked) {
+                                SmartCacheManager.openCachedWebResourceResponse(appContext, tabKey, reqUrl)
+                                    ?.let { cachedPage ->
+                                        session.forceSmartCacheServeOnce = false
+                                        return cachedPage
+                                    }
+                            }
+                        }
+                    }
+
+                    val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
+                    val provider = liveCfg.dnsProvider
+                    val customDns = liveCfg.customDns
+                    val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
+                    val dnsCanBlockDomains = provider.blocksAds || customDns != null
+                    var inferredType: BlockerResourceType? = null
+
+                    if (blockAdsHere) {
+                        val resourceType = ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                        inferredType = resourceType
+                        ContentBlockerEngine.shouldInterceptWebResource(
+                            request = request,
+                            pageUrl = effectivePageUrl,
+                            precomputedResourceType = resourceType,
+                            skipYouTubeCheck = true
+                        )?.let { blocked ->
+                            livePersistent.onAdBlocked()
+                            return blocked
+                        }
+
+                        if (WebViewAdBlocker.isBlockedRequest(reqUrl, host, pageHost)) {
+                            ContentBlockerEngine.recordFallbackAdBlocked(
+                                host = host.orEmpty(),
+                                pageHost = pageHost.orEmpty(),
+                                rule = "WebViewAdBlocker"
+                            )
+                            livePersistent.onAdBlocked()
+                            return WebViewAdBlocker.blockedResponse(reqUrl, resourceType)
+                        }
+                    }
+
+                    if (!host.isNullOrBlank()) {
+                        if (!usesCustomOrDohDns || !dnsCanBlockDomains) {
+                            if (request.isForMainFrame) {
+                                val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                if (cached != null) {
+                                    session.lastReportedHostRef.set(host)
+                                    livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                } else {
+                                    WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
+                                        session.lastReportedHostRef.set(host)
+                                        livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                    }
+                                }
+                            }
+                        } else if (request.isForMainFrame) {
+                            val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                ?: WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 180L)
+                            if (dnsResult == null) {
+                                WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { resolved ->
+                                    session.lastReportedHostRef.set(host)
+                                    livePersistent.onHostResolved(host, resolved.ips.firstOrNull(), resolved.latencyMs)
+                                }
+                            } else {
+                                session.lastReportedHostRef.set(host)
+                                livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                if (dnsResult.isBlocked && !ContentBlockerEngine.isUnsafeHostAllowedForSession(host)) {
+                                    val providerLabel = customDns?.name ?: provider.label
+                                    ContentBlockerEngine.recordDnsBlockedEvent(
+                                        host = host,
+                                        pageHost = pageHost.orEmpty(),
+                                        providerLabel = providerLabel
+                                    )
+                                    livePersistent.onDnsBlocked()
+                                    val dnsDecision = BlockDecision(BlockerCategory.MALWARE, "dns:$providerLabel", host)
+                                    view?.post {
+                                        if (session.isDestroyed) return@post
+                                        session.blockedSecurityTarget = reqUrl to dnsDecision
+                                        session.currentDisplayUrl = reqUrl
+                                        session.isLoading = false
+                                        session.hasPageCommitted = true
+                                        session.pageUrlRef.set(reqUrl)
+                                        session.pageHostRef.set(host)
+                                        if (isCurrentTab()) {
+                                            ui()?.onSecurityBlockedUi(reqUrl, dnsDecision, host)
+                                        }
+                                    }
+                                    return ContentBlockerEngine.buildDnsBlockedHtmlResponse(host, providerLabel)
+                                }
+                            }
+                        } else if (host != pageHost) {
+                            val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                            if (cached != null) {
+                                if (session.lastReportedHostRef.get() == null) {
+                                    session.lastReportedHostRef.set(host)
+                                    livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                }
+                                if (cached.isBlocked) {
+                                    ContentBlockerEngine.recordDnsBlockedEvent(
+                                        host = host,
+                                        pageHost = pageHost.orEmpty(),
+                                        providerLabel = customDns?.name ?: provider.label
+                                    )
+                                    livePersistent.onDnsBlocked()
+                                    val type = inferredType ?: ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                    return WebViewAdBlocker.blockedResponse(reqUrl, type)
+                                }
+                            } else {
+                                val type = inferredType ?: ContentBlockerEngine.inferResourceType(reqUrl, request.requestHeaders)
+                                if (type == BlockerResourceType.SCRIPT || type == BlockerResourceType.SUBDOCUMENT) {
+                                    val brief = WebViewDnsResolver.resolveHostWithBriefWait(host, provider, customDns, timeoutMs = 25L)
+                                    if (brief != null) {
+                                        if (session.lastReportedHostRef.get() == null) {
+                                            session.lastReportedHostRef.set(host)
+                                            livePersistent.onHostResolved(host, brief.ips.firstOrNull(), brief.latencyMs)
+                                        }
+                                        if (brief.isBlocked) {
+                                            ContentBlockerEngine.recordDnsBlockedEvent(
+                                                host = host,
+                                                pageHost = pageHost.orEmpty(),
+                                                providerLabel = customDns?.name ?: provider.label
+                                            )
+                                            livePersistent.onDnsBlocked()
+                                            return WebViewAdBlocker.blockedResponse(reqUrl, type)
+                                        }
+                                    } else {
+                                        WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                    }
+                                } else {
+                                    WebViewDnsResolver.prefetchHostAsync(host, provider, customDns)
+                                }
+                            }
+                        }
+                    }
+
+                    if (!request.isForMainFrame && liveCfg.pageMediaSniffingEnabled) {
+                        PageMediaSniffer.classifyMediaResource(reqUrl)?.let { mediaItem ->
+                            val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                            val mediaBlockedByBlacklist = isMediaGrabberBlacklisted(pageContextUrl, liveCfg) ||
+                                isMediaGrabberBlacklisted(reqUrl, liveCfg)
+                            if (!mediaBlockedByBlacklist) {
+                                val allowed = when (mediaItem.kind) {
+                                    SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
+                                    SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
+                                    SniffedMediaKind.VIDEO -> true
+                                }
+                                if (allowed && !session.isDestroyed) {
+                                    val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
+                                        PageMediaSniffer.mergeMediaLists(existing.orEmpty(), listOf(mediaItem))
+                                    }.orEmpty()
+                                    if (isCurrentTab() && liveCfg.showPageMediaSheet) {
+                                        view?.post {
+                                            if (!session.isDestroyed && isCurrentTab()) {
+                                                ui()?.onPageMediaSheetItemsUpdatedUi(merged)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    if (session.isDestroyed) return
+                    if (isInternalErrorUrl(url)) return
+                    val isCurrentTabNow = isCurrentTab()
+                    val currentBlockedUrl = session.blockedSecurityTarget?.first
+                    if (currentBlockedUrl != null && !url.isNullOrBlank() && url != currentBlockedUrl) {
+                        session.blockedSecurityTarget = null
+                    }
+                    session.isLoading = true
+                    session.pageError = null
+                    session.lastTlsError = null
+                    if (isCurrentTabNow && session.blockedSecurityTarget == null) {
+                        view?.visibility = View.VISIBLE
+                    }
+                    val startedPageKey = SystemWebViewEngine.normalizePreviewPageKey(url)
+                    if (startedPageKey.isNotBlank() &&
+                        (startedPageKey != session.previewCapturedPageKey || session.pendingBackForwardPreviewUpdate)
+                    ) {
+                        session.previewCaptureGeneration++
+                        session.lastPreviewProgressCaptured = 0
+                        if (persistent()?.onRestoreCachedTabPreview(tabKey, startedPageKey) == true) {
+                            session.previewCapturedPageKey = startedPageKey
+                            session.previewLockedForCurrentPage = true
+                            session.pendingBackForwardPreviewUpdate = false
+                        } else {
+                            session.previewLockedForCurrentPage = false
+                        }
+                    }
+                    val pageChangedFromCommitted = url != null && url != session.lastCommittedUrlRef.get()
+                    if (pageChangedFromCommitted) {
+                        session.hasPageCommitted = false
+                        session.progress = 0f
+                        session.lastAutoMediaScanUrl = null
+                        session.lastSmartCacheCaptureKey = null
+                        session.lastSmartCacheCaptureMs = 0L
+                        pool.sniffedMediaByTab.remove(tabKey)
+                    }
+                    url?.let {
+                        session.currentDisplayUrl = it
+                        session.pageUrlRef.set(it)
+                    }
+                    val startedTargetUrl = url ?: session.currentDisplayUrl
+                    SystemWebViewEngine.updateActivePageUrl(startedTargetUrl)
+                    val startedHost = runCatching { Uri.parse(startedTargetUrl).host?.lowercase() }.getOrNull()
+                    val previousHost = session.pageHostRef.get()?.lowercase()
+                    val hostChanged = startedHost != null && startedHost != previousHost
+                    if (hostChanged) {
+                        session.siteThemeColorArgb = null
+                    }
+                    if (url != null) {
+                        session.pageHostRef.set(runCatching { Uri.parse(url).host }.getOrNull())
+                    }
+                    if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
+                        SystemWebViewEngine.warmUpYouTubeHosts()
+                        val ytStartJs = buildString {
+                            YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
+                            SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
+                        }
+                        if (ytStartJs.isNotEmpty()) {
+                            runCatching { view?.evaluateJavascript(ytStartJs, null) }
+                        }
+                    } else {
+                        runCatching {
+                            view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                        }
+                    }
+                    url?.let {
+                        persistent()?.dispatchNavigationUpdate(
+                            sourceTabId = tabKey,
+                            navUrl = it,
+                            navTitle = view?.title,
+                            canBack = view?.canGoBack() == true,
+                            canFwd = view?.canGoForward() == true,
+                            recordHistory = false
+                        )
+                    }
+                    if (isCurrentTabNow) {
+                        ui()?.apply {
+                            setCurrentCommittedTab(tabKey)
+                            onPageStartedUi(
+                                url = url,
+                                host = session.pageHostRef.get(),
+                                hostChanged = hostChanged,
+                                pageChangedFromCommitted = pageChangedFromCommitted
+                            )
+                        }
+                        if (pageChangedFromCommitted) {
+                            persistent()?.onBarsVisibilityChange(true)
+                        }
+                    }
+                }
+
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (session.isDestroyed) return
+                    if (isInternalErrorUrl(url)) return
+                    val liveCfg = cfg()
+                    val isCurrentTabNow = isCurrentTab()
+                    session.hasPageCommitted = true
+                    url?.let {
+                        session.currentDisplayUrl = it
+                        session.lastCommittedUrlRef.set(it)
+                        session.pageUrlRef.set(it)
+                        session.pageHostRef.set(runCatching { Uri.parse(it).host }.getOrNull())
+                    }
+                    if (isCurrentTabNow) {
+                        ui()?.apply {
+                            setCurrentCommittedTab(tabKey)
+                            onPageCommitVisibleUi(url, tabKey)
+                        }
+                    }
+                    val targetUrl = url ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                    val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
+                    val adBlock = liveCfg?.adBlockEnabled ?: true
+                    val webZoom = liveCfg?.webZoomPercent ?: 100
+                    val pinchZoom = liveCfg?.pinchToZoomEnabled ?: true
+                    runCatching {
+                        val batchedCommitJs = buildString {
+                            if (inYouTube) {
+                                YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { append(it).append('\n') }
+                            } else {
+                                val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: adBlock
+                                if (blockAdsHere && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
+                                    append(WebViewAdBlocker.COSMETIC_FILTER_JS).append('\n')
+                                }
+                                if (blockAdsHere) {
+                                    ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { append(it).append('\n') }
+                                }
+                            }
+                            SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { append(it).append('\n') }
+                            append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
+                            append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                            append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                            append(SystemWebViewEngine.buildWebZoomJs(webZoom, pinchZoom))
+                        }
+                        view?.evaluateJavascript(batchedCommitJs, null)
+                    }
+                    applyCustomHiddenCssNow(view, targetUrl)
+                    extractAndApplySiteThemeColor(view)
+                    scanAndApplyWebpageTheme(view)
+                    if (!inYouTube &&
+                        !SystemWebViewEngine.isPureBenchmarkHost(targetUrl) &&
+                        session.blockedSecurityTarget == null &&
+                        ContentBlockerEngine.state.value.adultBlockerEnabled
+                    ) {
+                        runCatching {
+                            view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
+                                if (session.isDestroyed || session.blockedSecurityTarget != null) {
+                                    return@evaluateJavascript
+                                }
+                                ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
+                                    persistent()?.onAdBlocked()
+                                    view.post {
+                                        if (session.isDestroyed) return@post
+                                        runCatching { view.stopLoading() }
+                                        view.visibility = View.INVISIBLE
+                                        session.blockedSecurityTarget = targetUrl to adultDecision
+                                        session.isLoading = false
+                                        session.hasPageCommitted = true
+                                        if (isCurrentTab()) {
+                                            ui()?.onSecurityBlockedUi(targetUrl, adultDecision, adultDecision.matchedHost)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                        runDomMediaScanForSession(
+                            wv = view,
+                            pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },
+                            targetUrlSnapshot = targetUrl,
+                            notifyIfWishlistFound = true
+                        )
+                    }
+                    val commitPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
+                    if (session.pendingBackForwardPreviewUpdate &&
+                        commitPageKey.isNotBlank() &&
+                        persistent()?.onRestoreCachedTabPreview(tabKey, commitPageKey) == true
+                    ) {
+                        session.previewCapturedPageKey = commitPageKey
+                        session.previewLockedForCurrentPage = true
+                        session.pendingBackForwardPreviewUpdate = false
+                        session.previewCaptureGeneration++
+                    }
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    if (session.isDestroyed) return
+                    if (isInternalErrorUrl(url)) return
+                    val liveCfg = cfg()
+                    val isCurrentTabNow = isCurrentTab()
+                    val targetUrl = url ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                    val previousHistoryUrl = session.lastHistoryUrlRef.getAndSet(targetUrl)
+                    val baseChanged = targetUrl.substringBefore('#') != previousHistoryUrl?.substringBefore('#')
+
+                    url?.let {
+                        session.currentDisplayUrl = it
+                        session.pageUrlRef.set(it)
+                        session.pageHostRef.set(runCatching { Uri.parse(it).host }.getOrNull())
+                        SystemWebViewEngine.updateActivePageUrl(it)
+                    }
+                    view?.title?.takeUnless { isBlankOrAboutBlank(it) }?.let { session.pageTitle = it }
+
+                    if (url != null) {
+                        val nowMs = SystemClock.uptimeMillis()
+                        val shouldNotifyUi = baseChanged ||
+                            (nowMs - session.lastSpaNavUpdateMs.get()) >= 200L
+                        if (shouldNotifyUi) {
+                            session.lastSpaNavUpdateMs.set(nowMs)
+                            persistent()?.dispatchNavigationUpdate(
+                                sourceTabId = tabKey,
+                                navUrl = url,
+                                navTitle = view?.title,
+                                canBack = view?.canGoBack() == true,
+                                canFwd = view?.canGoForward() == true,
+                                recordHistory = false
+                            )
+                        }
+                        if (isCurrentTabNow) {
+                            ui()?.onHistoryUrlUpdatedUi(url, shouldNotifyUi)
+                        }
+                        if (baseChanged) {
+                            session.lastAutoMediaScanUrl = null
+                            if (isMediaGrabberBlacklisted(targetUrl, liveCfg)) {
+                                pool.sniffedMediaByTab.remove(tabKey)
+                                if (isCurrentTabNow) {
+                                    ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                                }
+                            }
+                            view?.postDelayed({
+                                if (!session.isDestroyed) {
+                                    scanAndApplyWebpageTheme(view)
+                                }
+                            }, 250L)
+                            if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                                view?.postDelayed({
+                                    if (!session.isDestroyed) {
+                                        runDomMediaScanForSession(
+                                            wv = view,
+                                            pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
+                                            targetUrlSnapshot = targetUrl,
+                                            notifyIfWishlistFound = true
+                                        )
+                                    }
+                                }, 500L)
+                            }
+                        }
+                    }
+                    if (session.pendingBackForwardPreviewUpdate && url != null) {
+                        val bfPageKey = SystemWebViewEngine.normalizePreviewPageKey(url)
+                        if (bfPageKey.isNotBlank() && persistent()?.onRestoreCachedTabPreview(tabKey, bfPageKey) == true) {
+                            session.previewCapturedPageKey = bfPageKey
+                            session.previewLockedForCurrentPage = true
+                            session.pendingBackForwardPreviewUpdate = false
+                            session.previewCaptureGeneration++
+                        } else if (bfPageKey.isNotBlank()) {
+                            session.previewLockedForCurrentPage = false
+                            val gen = session.previewCaptureGeneration
+                            view?.postDelayed({
+                                if (!session.isDestroyed &&
+                                    session.previewCaptureGeneration == gen &&
+                                    (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS &&
+                                    view.scrollY <= 4
+                                ) {
+                                    captureTopPreviewForPage(
+                                        view = view,
+                                        rawUrl = url,
+                                        lockAfterSuccess = true
+                                    )
+                                }
+                            }, 260L)
+                        }
+                    }
+                    if (baseChanged && targetUrl != previousHistoryUrl) {
+                        val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
+                        runCatching {
+                            if (inYouTube) {
+                                YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
+                                    view?.evaluateJavascript(ytFastAdJs) { res ->
+                                        if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
+                                            YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
+                                                runCatching { view.evaluateJavascript(ytAdJs, null) }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { cosmeticJs ->
+                                    view?.evaluateJavascript(cosmeticJs, null)
+                                }
+                            }
+                            SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
+                                view?.evaluateJavascript(ytFastLayoutJs) { res ->
+                                    if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
+                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
+                                            runCatching { view.evaluateJavascript(ytJs, null) }
+                                        }
+                                    }
+                                }
+                            }
+                            view?.evaluateJavascript(SystemWebViewEngine.buildNestedScrollDetectorJs(), null)
+                            view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                            val webZoom = liveCfg?.webZoomPercent ?: 100
+                            val pinchZoom = liveCfg?.pinchToZoomEnabled ?: true
+                            if (webZoom != 100 || !pinchZoom) {
+                                view?.evaluateJavascript(
+                                    SystemWebViewEngine.buildWebZoomJs(webZoom, pinchZoom),
+                                    null
+                                )
+                            }
+                        }
+                        applyCustomHiddenCssNow(view, targetUrl)
+                        if (liveCfg?.isIncognitoMode != true && liveCfg?.keepWebsitesLoggedIn != false) {
+                            SystemWebViewEngine.flushCookies()
+                        }
+                        if (isCurrentTabNow) {
+                            ui()?.onAutofillBarDismissedUi(false)
+                            injectLoginScriptsAndDetectAutofill(view, targetUrl)
+                        }
+                        extractAndApplySiteThemeColor(view)
+                        if (liveCfg?.isIncognitoMode != true && liveCfg?.smartCacheEnabled == true && view != null) {
+                            val (historyUrls, currentIdx) = SmartCacheManager.extractHistoryUrlsAndIndex(view)
+                            if (historyUrls.isNotEmpty() && currentIdx in historyUrls.indices) {
+                                val window = SmartCacheManager.computeSmartWindow(historyUrls, currentIdx)
+                                SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
+                                    SmartCacheManager.pruneTabWindow(appContext, tabKey, window)
+                                }
+                                val cacheUrlKey = SmartCacheManager.normalizeCacheUrlKey(targetUrl)
+                                val nowCaptureMs = SystemClock.uptimeMillis()
+                                if (!session.isLoading && cacheUrlKey != null &&
+                                    (session.lastSmartCacheCaptureKey != cacheUrlKey ||
+                                        nowCaptureMs - session.lastSmartCacheCaptureMs > 8_000L)
+                                ) {
+                                    session.lastSmartCacheCaptureKey = cacheUrlKey
+                                    session.lastSmartCacheCaptureMs = nowCaptureMs
+                                    view.postDelayed({
+                                        if (!session.isDestroyed) {
+                                            runCatching {
+                                                view.evaluateJavascript(SmartCacheManager.buildCaptureSnapshotJs()) { jsRaw ->
+                                                    val latestSmart = cfg()?.smartCacheEnabled ?: true
+                                                    val latestIncog = cfg()?.isIncognitoMode ?: false
+                                                    SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
+                                                        SmartCacheManager.saveSnapshotFromJsResult(
+                                                            context = appContext,
+                                                            tabId = tabKey,
+                                                            jsResult = jsRaw,
+                                                            historyUrls = historyUrls,
+                                                            currentIndex = currentIdx,
+                                                            isIncognito = latestIncog,
+                                                            smartCacheEnabled = latestSmart
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }, 250L)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (session.isDestroyed) return
+                    if (isInternalErrorUrl(url)) return
+                    val liveCfg = cfg()
+                    val isCurrentTabNow = isCurrentTab()
+                    session.isLoading = false
+                    session.hasPageCommitted = true
+                    url?.let {
+                        session.currentDisplayUrl = it
+                        session.lastCommittedUrlRef.set(it)
+                        session.pageUrlRef.set(it)
+                        session.pageHostRef.set(runCatching { Uri.parse(it).host }.getOrNull())
+                    }
+                    view?.title?.takeUnless { isBlankOrAboutBlank(it) }?.let { session.pageTitle = it }
+
+                    url?.let {
+                        persistent()?.dispatchNavigationUpdate(
+                            sourceTabId = tabKey,
+                            navUrl = it,
+                            navTitle = view?.title,
+                            canBack = view?.canGoBack() == true,
+                            canFwd = view?.canGoForward() == true,
+                            recordHistory = true
+                        )
+                    }
+                    if (isCurrentTabNow) {
+                        ui()?.apply {
+                            setCurrentCommittedTab(tabKey)
+                            onPageFinishedUi(url, view?.title, tabKey)
+                        }
+                    }
+                    val targetUrl = url ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                    val isPureBenchmark = SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
+                    val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
+                    val adBlock = liveCfg?.adBlockEnabled ?: true
+                    val webZoom = liveCfg?.webZoomPercent ?: 100
+                    val pinchZoom = liveCfg?.pinchToZoomEnabled ?: true
+                    runCatching {
+                        if (inYouTube) {
+                            YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
+                                view?.evaluateJavascript(ytFastAdJs) { res ->
+                                    if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
+                                        YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { ytAdJs ->
+                                            runCatching { view.evaluateJavascript(ytAdJs, null) }
+                                        }
+                                    }
+                                }
+                            }
+                            SystemWebViewEngine.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastLayoutJs ->
+                                view?.evaluateJavascript(ytFastLayoutJs) { res ->
+                                    if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
+                                        SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
+                                            runCatching { view.evaluateJavascript(ytJs, null) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val batchedFinishJs = buildString {
+                            if (!inYouTube) {
+                                val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: adBlock
+                                if (blockAdsHere && !isPureBenchmark) {
+                                    append(WebViewAdBlocker.COSMETIC_FILTER_JS).append('\n')
+                                }
+                                if (blockAdsHere) {
+                                    ContentBlockerEngine.buildCosmeticFilterJs(targetUrl)?.let { append(it).append('\n') }
+                                }
+                            }
+                            append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
+                            append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                            append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                            val (cssMode, skipIfDark) = resolveDesiredCssTheme(liveCfg)
+                            if (cssMode != WebpageCssThemeMode.NONE) {
+                                session.hasInjectedThemeCss = true
+                                append(SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark)).append('\n')
+                            } else if (session.hasInjectedThemeCss) {
+                                session.hasInjectedThemeCss = false
+                                append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
+                            }
+                            append(SystemWebViewEngine.buildWebZoomJs(webZoom, pinchZoom))
+                        }
+                        view?.evaluateJavascript(batchedFinishJs, null)
+                    }
+                    applyCustomHiddenCssNow(view, targetUrl)
+                    if (liveCfg?.siteThemeColorBarEnabled != false) {
+                        extractAndApplySiteThemeColor(view)
+                    }
+                    scanAndApplyWebpageTheme(view, applyCss = false)
+                    if (!inYouTube &&
+                        !isPureBenchmark &&
+                        session.blockedSecurityTarget == null &&
+                        ContentBlockerEngine.state.value.adultBlockerEnabled
+                    ) {
+                        runCatching {
+                            view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
+                                if (session.isDestroyed || session.blockedSecurityTarget != null) {
+                                    return@evaluateJavascript
+                                }
+                                ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
+                                    persistent()?.onAdBlocked()
+                                    view.post {
+                                        if (session.isDestroyed) return@post
+                                        runCatching { view.stopLoading() }
+                                        view.visibility = View.INVISIBLE
+                                        session.blockedSecurityTarget = targetUrl to adultDecision
+                                        session.isLoading = false
+                                        session.hasPageCommitted = true
+                                        if (isCurrentTab()) {
+                                            ui()?.onSecurityBlockedUi(targetUrl, adultDecision, adultDecision.matchedHost)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                        runDomMediaScanForSession(
+                            wv = view,
+                            pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },
+                            targetUrlSnapshot = targetUrl,
+                            notifyIfWishlistFound = true
+                        )
+                        view?.postDelayed({
+                            if (!session.isDestroyed) {
+                                runDomMediaScanForSession(
+                                    wv = view,
+                                    pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
+                                    targetUrlSnapshot = targetUrl,
+                                    notifyIfWishlistFound = true
+                                )
+                            }
+                        }, 700L)
+                    }
+                    view?.postDelayed({
+                        if (!session.isDestroyed) {
+                            val delayedCfg = cfg()
+                            if (delayedCfg?.siteThemeColorBarEnabled != false) {
+                                extractAndApplySiteThemeColor(view)
+                            }
+                            val (delayedCssMode, _) = resolveDesiredCssTheme(delayedCfg)
+                            if (delayedCssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss) {
+                                scanAndApplyWebpageTheme(view)
+                            }
+                        }
+                    }, 450L)
+                    if (liveCfg?.isIncognitoMode != true && liveCfg?.keepWebsitesLoggedIn != false) {
+                        SystemWebViewEngine.flushCookies()
+                    }
+                    if (isCurrentTabNow) {
+                        injectLoginScriptsAndDetectAutofill(view, targetUrl)
+                    }
+                    val finishPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
+                    session.lastPreviewProgressCaptured = 100
+                    if ((session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != finishPageKey) &&
+                        finishPageKey.isNotBlank() &&
+                        persistent()?.onRestoreCachedTabPreview(tabKey, finishPageKey) == true
+                    ) {
+                        session.previewCapturedPageKey = finishPageKey
+                        session.previewLockedForCurrentPage = true
+                        session.pendingBackForwardPreviewUpdate = false
+                        session.previewCaptureGeneration++
+                    } else if (!session.previewLockedForCurrentPage ||
+                        session.previewCapturedPageKey != finishPageKey ||
+                        session.pendingBackForwardPreviewUpdate
+                    ) {
+                        val gen = session.previewCaptureGeneration
+                        view?.postDelayed({
+                            if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
+                                if (view.scrollY <= 4) {
+                                    captureTopPreviewForPage(
+                                        view = view,
+                                        rawUrl = targetUrl,
+                                        lockAfterSuccess = true
+                                    )
+                                } else if (session.previewCapturedPageKey == finishPageKey) {
+                                    session.previewLockedForCurrentPage = true
+                                    session.pendingBackForwardPreviewUpdate = false
+                                }
+                            }
+                        }, 320L)
+                    }
+
+                    val incog = liveCfg?.isIncognitoMode == true
+                    val smartEnabled = liveCfg?.smartCacheEnabled == true
+                    view?.settings?.cacheMode = if (incog) {
+                        WebSettings.LOAD_NO_CACHE
+                    } else {
+                        WebSettings.LOAD_DEFAULT
+                    }
+                    val restoreScrollY = if (session.pendingBackForwardNav) {
+                        session.pendingBackForwardScrollY
+                    } else {
+                        0
+                    }
+                    session.clearBackForwardPending()
+                    if (restoreScrollY > 0 && view != null) {
+                        val restoreJs = SmartCacheManager.buildRestoreScrollJs(restoreScrollY)
+                        view.postDelayed({
+                            if (!session.isDestroyed) {
+                                runCatching { view.evaluateJavascript(restoreJs, null) }
+                            }
+                        }, 120L)
+                    }
+                    if (!incog && smartEnabled && view != null) {
+                        val (historyUrls, currentIdx) = SmartCacheManager.extractHistoryUrlsAndIndex(view)
+                        if (historyUrls.isNotEmpty() && currentIdx in historyUrls.indices) {
+                            val window = SmartCacheManager.computeSmartWindow(historyUrls, currentIdx)
+                            SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
+                                SmartCacheManager.pruneTabWindow(appContext, tabKey, window)
+                            }
+                            val cacheUrlKey = SmartCacheManager.normalizeCacheUrlKey(targetUrl)
+                            val nowCaptureMs = SystemClock.uptimeMillis()
+                            if (cacheUrlKey != null &&
+                                (session.lastSmartCacheCaptureKey != cacheUrlKey ||
+                                    nowCaptureMs - session.lastSmartCacheCaptureMs > 8_000L)
+                            ) {
+                                session.lastSmartCacheCaptureKey = cacheUrlKey
+                                session.lastSmartCacheCaptureMs = nowCaptureMs
+                                runCatching {
+                                    view.evaluateJavascript(SmartCacheManager.buildCaptureSnapshotJs()) { jsRaw ->
+                                        val latestSmart = cfg()?.smartCacheEnabled ?: true
+                                        val latestIncog = cfg()?.isIncognitoMode ?: false
+                                        SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
+                                            SmartCacheManager.saveSnapshotFromJsResult(
+                                                context = appContext,
+                                                tabId = tabKey,
+                                                jsResult = jsRaw,
+                                                historyUrls = historyUrls,
+                                                currentIndex = currentIdx,
+                                                isIncognito = latestIncog,
+                                                smartCacheEnabled = latestSmart
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!incog && session.pageError == null && session.blockedSecurityTarget == null && view != null) {
+                        val saveSig = "${session.loadedNavId}|$targetUrl|${session.pageTitle}"
+                        if (session.lastSavedStateSignature != saveSig) {
+                            val saved = WebViewTabStateStore.saveWebViewStateAsync(
+                                context = appContext,
+                                tabId = tabKey,
+                                isIncognito = false,
+                                webView = view,
+                                fallbackUrl = targetUrl
+                            )
+                            if (saved) {
+                                session.lastSavedStateSignature = saveSig
+                            }
+                        }
+                    }
+                }
+
+                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                    if (session.isDestroyed) return
+                    if (request?.isForMainFrame == true) {
+                        val errorCode = error?.errorCode ?: ERROR_UNKNOWN
+                        val rawDesc = error?.description?.toString()?.trim().orEmpty()
+                        if (rawDesc.contains("ERR_ABORTED", ignoreCase = true)) {
+                            return
+                        }
+                        if (session.blockedSecurityTarget != null || errorCode == ERROR_UNSAFE_RESOURCE) {
+                            return
+                        }
+                        val liveCfg = cfg()
+                        val incog = liveCfg?.isIncognitoMode == true
+                        val smartEnabled = liveCfg?.smartCacheEnabled == true
+                        val reqUrl = request.url?.toString().orEmpty()
+                        if (!incog &&
+                            smartEnabled &&
+                            session.pendingBackForwardNav &&
+                            !session.forceSmartCacheServeOnce &&
+                            reqUrl.isNotBlank() &&
+                            SmartCacheManager.getEntryForUrl(appContext, tabKey, reqUrl) != null
+                        ) {
+                            session.forceSmartCacheServeOnce = true
+                            view?.post {
+                                if (!session.isDestroyed) {
+                                    view.reload()
+                                }
+                            }
+                            return
+                        }
+                        session.clearBackForwardPending()
+                        view?.settings?.cacheMode = if (incog) {
+                            WebSettings.LOAD_NO_CACHE
+                        } else {
+                            WebSettings.LOAD_DEFAULT
+                        }
+                        val msg = when {
+                            rawDesc.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ->
+                                "No internet connection. Turn on mobile data or Wi-Fi and try again."
+                            rawDesc.contains("ERR_NAME_NOT_RESOLVED", ignoreCase = true) ||
+                                rawDesc.contains("ERR_ADDRESS_UNREACHABLE", ignoreCase = true) ||
+                                rawDesc.contains("ERR_CONNECTION_REFUSED", ignoreCase = true) ||
+                                rawDesc.contains("ERR_CONNECTION_RESET", ignoreCase = true) ||
+                                rawDesc.contains("ERR_CONNECTION_CLOSED", ignoreCase = true) ||
+                                rawDesc.contains("ERR_TIMED_OUT", ignoreCase = true) ||
+                                rawDesc.contains("ERR_CONNECTION_TIMED_OUT", ignoreCase = true) ||
+                                rawDesc.contains("ERR_NETWORK_CHANGED", ignoreCase = true) ||
+                                errorCode == ERROR_HOST_LOOKUP ||
+                                errorCode == ERROR_CONNECT ||
+                                errorCode == ERROR_TIMEOUT ->
+                                "Could not reach this website. Check your connection or try again later."
+                            else -> rawDesc.ifBlank { "Unable to load page" }
+                        }
+                        session.isLoading = false
+                        session.hasPageCommitted = true
+                        session.pageError = msg
+                        if (reqUrl.isNotBlank()) {
+                            session.currentDisplayUrl = reqUrl
+                            session.pageUrlRef.set(reqUrl)
+                            session.pageHostRef.set(runCatching { Uri.parse(reqUrl).host }.getOrNull())
+                        }
+                        if (isCurrentTab()) {
+                            view?.visibility = View.INVISIBLE
+                            ui()?.onPageErrorUi(msg, reqUrl.ifBlank { null })
+                        }
+                    }
+                }
+
+                override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                    handler?.cancel()
+                    if (session.isDestroyed) return
+                    if (session.blockedSecurityTarget != null) return
+                    val errUrl = error?.url.orEmpty()
+                    val errHost = runCatching { Uri.parse(errUrl).host?.lowercase() }.getOrNull()
+                    val activeHost = session.pageHostRef.get()?.lowercase()
+                    if (session.hasPageCommitted && errHost != null && activeHost != null && errHost != activeHost) {
+                        return
+                    }
+                    val tlsDetail = formatSslErrorDescription(error)
+                    session.lastTlsError = tlsDetail
+                    val msg = "Secure connection failed ($tlsDetail)"
+                    session.isLoading = false
+                    session.hasPageCommitted = true
+                    session.pageError = msg
+                    if (isCurrentTab()) {
+                        view?.visibility = View.INVISIBLE
+                        ui()?.onPageErrorUi(msg, errUrl.ifBlank { null })
+                    }
+                }
+
+                override fun onSafeBrowsingHit(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    threatType: Int,
+                    callback: SafeBrowsingResponse?
+                ) {
+                    if (session.isDestroyed) {
+                        callback?.proceed(false)
+                        return
+                    }
+                    val reqUrl = request?.url?.toString().orEmpty()
+                    val reqHost = FilterListParser.extractHost(reqUrl).ifBlank {
+                        session.pageHostRef.get().orEmpty()
+                    }
+                    if (request?.isForMainFrame == false) {
+                        callback?.backToSafety(false)
+                        return
+                    }
+                    val safeBrowsingEnabled = cfg()?.safeBrowsingEnabled ?: true
+                    if (!safeBrowsingEnabled || ContentBlockerEngine.isUnsafeHostAllowedForSession(reqHost)) {
+                        callback?.proceed(false)
+                        return
+                    }
+                    callback?.backToSafety(false)
+                    val resolvedUrl = reqUrl.ifBlank { session.currentDisplayUrl }
+                    val matchedHost = reqHost.ifBlank { extractDomain(resolvedUrl) }
+                    val decision = BlockDecision(
+                        category = BlockerCategory.MALWARE,
+                        matchedRule = "safe-browsing:$threatType",
+                        matchedHost = matchedHost
+                    )
+                    persistent()?.onAdBlocked()
+                    view?.post {
+                        if (session.isDestroyed) return@post
+                        session.blockedSecurityTarget = resolvedUrl to decision
+                        session.isLoading = false
+                        session.hasPageCommitted = true
+                        session.pageError = null
+                        if (resolvedUrl.isNotBlank()) {
+                            session.currentDisplayUrl = resolvedUrl
+                            session.pageUrlRef.set(resolvedUrl)
+                            session.pageHostRef.set(matchedHost)
+                        }
+                        if (isCurrentTab()) {
+                            ui()?.onSecurityBlockedUi(resolvedUrl, decision, matchedHost)
+                        }
+                    }
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    val liveUi = ui()
+                    val isCurrent = isCurrentTab()
+                    val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else true
+                    session.isLoading = false
+                    session.hasPageCommitted = true
+                    pool.destroySession(tabKey, session)
+                    if (isCurrent && liveUi?.onRenderProcessAutoRecoverUi(view, session, didCrash) == true) {
+                        return true
+                    }
+                    val msg = if (didCrash) {
+                        "Web page renderer stopped unexpectedly. Tap Retry to reload."
+                    } else {
+                        "Web renderer ran low on memory. Tap Retry to reload."
+                    }
+                    session.pageError = msg
+                    if (isCurrent) {
+                        liveUi?.onRenderProcessFatalUi(view, session, msg)
+                    }
+                    return true
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap = DEFAULT_VIDEO_POSTER_BITMAP
+
+                override fun onCloseWindow(window: WebView?) {
+                    if (session.isDestroyed) return
+                    val target = window ?: session.webView
+                    if (target === session.webView && isCurrentTab() && !target.canGoBack()) {
+                        post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                persistent()?.onCloseTab()
+                            }
+                        }
+                    }
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    if (session.isDestroyed) {
+                        runCatching { request.deny() }
+                        return
+                    }
+                    val originScheme = request.origin?.scheme?.lowercase().orEmpty()
+                    val reqOrigin = request.origin?.toString().orEmpty()
+                    val reqHost = SiteSettingsStore.normalizeHost(reqOrigin.ifBlank { session.pageUrlRef.get() })
+                    val safeProtectedResources = if (originScheme == "https") {
+                        request.resources.filter { res ->
+                            res == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ||
+                                res == PermissionRequest.RESOURCE_MIDI_SYSEX
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    if (safeProtectedResources.isNotEmpty() && safeProtectedResources.size == request.resources.size) {
+                        runCatching { request.grant(safeProtectedResources.toTypedArray()) }
+                        return
+                    }
+
+                    val wantsCam = PermissionRequest.RESOURCE_VIDEO_CAPTURE in request.resources
+                    val wantsMic = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+                    if (!wantsCam && !wantsMic) {
+                        runCatching { request.deny() }
+                        return
+                    }
+                    val incog = cfg()?.isIncognitoMode == true
+                    val rule = SiteSettingsStore.getRule(reqHost)
+                    val camSaved = rule?.cameraAllowed
+                    val micSaved = rule?.micAllowed
+                    val explicitlyBlocked = (wantsCam && camSaved == false) || (wantsMic && micSaved == false)
+                    val explicitlyAllowed = !incog &&
+                        (!wantsCam || camSaved == true) &&
+                        (!wantsMic || micSaved == true)
+                    post {
+                        val liveUi = ui()
+                        if (session.isDestroyed || explicitlyBlocked || liveUi == null) {
+                            runCatching { request.deny() }
+                        } else {
+                            liveUi.onPermissionRequestUi(
+                                host = reqHost,
+                                origin = reqOrigin,
+                                wantsCam = wantsCam,
+                                wantsMic = wantsMic,
+                                isLocation = false,
+                                permissionRequest = request,
+                                geoCallback = null,
+                                explicitlyBlocked = false,
+                                explicitlyAllowed = explicitlyAllowed
+                            )
+                        }
+                    }
+                }
+
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    if (callback == null || origin.isNullOrBlank() || session.isDestroyed) {
+                        callback?.invoke(origin, false, false)
+                        return
+                    }
+                    val incog = cfg()?.isIncognitoMode == true
+                    val reqHost = SiteSettingsStore.normalizeHost(origin.ifBlank { session.pageUrlRef.get() })
+                    val saved = SiteSettingsStore.getRule(reqHost)?.locationAllowed
+                    post {
+                        val liveUi = ui()
+                        when {
+                            session.isDestroyed || saved == false || liveUi == null -> callback.invoke(origin, false, false)
+                            else -> liveUi.onPermissionRequestUi(
+                                host = reqHost,
+                                origin = origin,
+                                wantsCam = false,
+                                wantsMic = false,
+                                isLocation = true,
+                                permissionRequest = null,
+                                geoCallback = callback,
+                                explicitlyBlocked = false,
+                                explicitlyAllowed = saved == true && !incog
+                            )
+                        }
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    if (filePathCallback == null || session.isDestroyed) return false
+                    return ui()?.onOpenFileChooserUi(filePathCallback, fileChooserParams) ?: false
+                }
+
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    if (session.isDestroyed) return
+                    val nextProg = newProgress / 100f
+                    session.progress = nextProg
+                    if (newProgress >= 35) session.hasPageCommitted = true
+                    if (newProgress == 100) {
+                        session.isLoading = false
+                        session.hasPageCommitted = true
+                    }
+                    if (isCurrentTab()) {
+                        ui()?.onProgressChangedUi(nextProg, newProgress)
+                    }
+                    if (newProgress in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100 &&
+                        session.hasPageCommitted &&
+                        session.pageError == null &&
+                        view != null &&
+                        view.scrollY <= 4 &&
+                        SystemWebViewEngine.shouldCapturePreviewAtProgress(
+                            progressPercent = newProgress,
+                            lastCapturedProgress = session.lastPreviewProgressCaptured
+                        )
+                    ) {
+                        val progressUrl = view.url?.takeIf { it.isNotBlank() }
+                            ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                        val progressPageKey = SystemWebViewEngine.normalizePreviewPageKey(progressUrl)
+                        if (progressPageKey.isNotBlank() &&
+                            (!session.previewLockedForCurrentPage ||
+                                session.previewCapturedPageKey != progressPageKey ||
+                                session.pendingBackForwardPreviewUpdate)
+                        ) {
+                            session.lastPreviewProgressCaptured = newProgress
+                            val gen = session.previewCaptureGeneration
+                            view.postDelayed({
+                                if (!session.isDestroyed &&
+                                    session.previewCaptureGeneration == gen &&
+                                    view.scrollY <= 4
+                                ) {
+                                    captureTopPreviewForPage(
+                                        view = view,
+                                        rawUrl = progressUrl,
+                                        lockAfterSuccess = false
+                                    )
+                                }
+                            }, 150L)
+                        }
+                    }
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    if (session.isDestroyed) return
+                    title?.takeUnless { isBlankOrAboutBlank(it) }?.let { cleanTitle ->
+                        session.pageTitle = cleanTitle
+                        if (isCurrentTab()) {
+                            ui()?.onTitleChangedUi(cleanTitle)
+                        }
+                    }
+                }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    if (session.isDestroyed) return false
+                    val liveCfg = cfg()
+                    val currentPageUrl = session.pageUrlRef.get().orEmpty()
+                    val currentPageHost = session.pageHostRef.get().orEmpty()
+                    val inYouTubeWindow = YouTubeAdBlocker.isYouTubePage(currentPageUrl)
+                    val shouldBlockPopups = liveCfg?.shouldBlockPopups ?: true
+                    val adBlockHere = liveCfg?.adBlockEnabled ?: true
+                    val incog = liveCfg?.isIncognitoMode == true
+                    val jsEnabled = liveCfg?.javaScriptEnabled ?: true
+                    val hit = runCatching { view?.hitTestResult }.getOrNull()
+                    val hitExtra = if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                        hit.extra?.trim().orEmpty()
+                    } else {
+                        ""
+                    }
+                    if (inYouTubeWindow) {
+                        if (!isUserGesture) return false
+                    } else if (shouldBlockPopups && !isUserGesture &&
+                        !ContentBlockerEngine.isPopupHostTemporarilyAllowed(currentPageHost)
+                    ) {
+                        val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
+                        val hasHttpHit = hitExtra.startsWith("http://", ignoreCase = true) ||
+                            hitExtra.startsWith("https://", ignoreCase = true)
+                        ContentBlockerEngine.recordPopupBlocked(
+                            host = hitHost.orEmpty().ifBlank { currentPageHost.ifBlank { "popup-window" } },
+                            pageHost = currentPageHost,
+                            rule = "window.open-no-gesture"
+                        )
+                        persistent()?.onAdBlocked()
+                        if (hasHttpHit) {
+                            view?.post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    ui()?.showBlockedPopupNoticeUi(
+                                        urlOrHost = hitHost,
+                                        targetUrl = hitExtra,
+                                        openInNewTab = true,
+                                        fallbackHost = currentPageHost
+                                    )
+                                }
+                            }
+                            return false
+                        }
+                        val peekTransport = resultMsg?.obj as? WebView.WebViewTransport
+                        if (peekTransport != null && !session.isDestroyed) {
+                            val noticeId = if (isCurrentTab()) {
+                                ui()?.showBlockedPopupNoticeUi(
+                                    urlOrHost = currentPageHost,
+                                    targetUrl = null,
+                                    openInNewTab = true,
+                                    fallbackHost = currentPageHost
+                                ) ?: 0L
+                            } else {
+                                0L
+                            }
+                            val peekView = WebView(activeCtx()).apply {
+                                settings.javaScriptEnabled = false
+                                settings.domStorageEnabled = false
+                                webViewClient = object : WebViewClient() {
+                                    var captured = false
+                                    private fun destroyPeek() {
+                                        post {
+                                            runCatching {
+                                                stopLoading()
+                                                destroy()
+                                            }
+                                        }
+                                    }
+
+                                    private fun captureUrl(candidate: String?): Boolean {
+                                        if (captured) return true
+                                        val clean = candidate?.trim().orEmpty()
+                                        if (clean.startsWith("http://", ignoreCase = true) ||
+                                            clean.startsWith("https://", ignoreCase = true)
+                                        ) {
+                                            captured = true
+                                            val resolvedHost = resolvePopupDisplayDomain(clean, currentPageHost)
+                                            post {
+                                                if (!session.isDestroyed && isCurrentTab() && noticeId > 0L) {
+                                                    ui()?.updateBlockedPopupNoticeDomainUi(noticeId, resolvedHost, clean)
+                                                }
+                                            }
+                                            destroyPeek()
+                                            return true
+                                        }
+                                        return false
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                        return captureUrl(req?.url?.toString())
+                                    }
+
+                                    override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                        captureUrl(url)
+                                    }
+                                }
+                                postDelayed({
+                                    runCatching {
+                                        stopLoading()
+                                        destroy()
+                                    }
+                                }, 1200L)
+                            }
+                            peekTransport.webView = peekView
+                            resultMsg.sendToTarget()
+                            return true
+                        }
+                        view?.post {
+                            if (!session.isDestroyed && isCurrentTab()) {
+                                ui()?.showBlockedPopupNoticeUi(
+                                    urlOrHost = currentPageHost,
+                                    targetUrl = null,
+                                    openInNewTab = true,
+                                    fallbackHost = currentPageHost
+                                )
+                            }
+                        }
+                        return false
+                    }
+                    if (hitExtra.startsWith("http://", ignoreCase = true) ||
+                        hitExtra.startsWith("https://", ignoreCase = true)
+                    ) {
+                        if (inYouTubeWindow) {
+                            if (YouTubeAdBlocker.shouldBlockNavigation(hitExtra, currentPageUrl)) {
+                                return false
+                            }
+                            persistent()?.onOpenUrlInNewTab(hitExtra, incog)
+                            return false
+                        }
+                        val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
+                        val hitBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(hitExtra) ||
+                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(hitHost.orEmpty())
+                        val navDecision = if (hitBypass) {
+                            ContentBlockerEngine.shouldBlockMainFrameSecurity(hitExtra)
+                        } else {
+                            ContentBlockerEngine.shouldBlockNavigation(hitExtra, currentPageUrl)
+                        }
+                        val isFallbackAd = !hitBypass && adBlockHere &&
+                            WebViewAdBlocker.isBlockedRequest(hitExtra, hitHost, currentPageHost)
+                        if (navDecision != null || isFallbackAd) {
+                            ContentBlockerEngine.recordPopupBlocked(
+                                host = hitHost.orEmpty().ifBlank { "popup-window" },
+                                pageHost = currentPageHost,
+                                rule = navDecision?.matchedRule ?: "popup-target-blank"
+                            )
+                            persistent()?.onAdBlocked()
+                            if (navDecision?.category == BlockerCategory.MALWARE) {
+                                view?.post {
+                                    if (session.isDestroyed) return@post
+                                    val resolvedHost = hitHost ?: navDecision.matchedHost
+                                    session.blockedSecurityTarget = hitExtra to navDecision
+                                    session.currentDisplayUrl = hitExtra
+                                    session.isLoading = false
+                                    session.hasPageCommitted = true
+                                    session.pageUrlRef.set(hitExtra)
+                                    session.pageHostRef.set(resolvedHost)
+                                    if (isCurrentTab()) {
+                                        ui()?.onSecurityBlockedUi(hitExtra, navDecision, resolvedHost)
+                                    }
+                                }
+                            } else {
+                                view?.post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.showBlockedPopupNoticeUi(
+                                            urlOrHost = hitHost,
+                                            targetUrl = hitExtra,
+                                            openInNewTab = true,
+                                            fallbackHost = currentPageHost
+                                        )
+                                    }
+                                }
+                            }
+                            return false
+                        }
+                        val cleaned = ContentBlockerEngine.stripTrackingQueryParams(hitExtra)
+                        persistent()?.onOpenUrlInNewTab(cleaned, incog)
+                        return false
+                    }
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val inspectorView = WebView(activeCtx()).apply {
+                        settings.javaScriptEnabled = jsEnabled
+                        settings.domStorageEnabled = true
+                        view?.settings?.userAgentString?.takeIf { it.isNotBlank() }?.let {
+                            settings.userAgentString = it
+                        }
+                        webViewClient = object : WebViewClient() {
+                            var handled = false
+                            private fun destroyInspector() {
+                                post {
+                                    runCatching {
+                                        stopLoading()
+                                        destroy()
+                                    }
+                                }
+                            }
+
+                            private fun inspectAndRoute(targetUrl: String?): Boolean {
+                                if (handled) return true
+                                val cleanTarget = targetUrl?.trim().orEmpty()
+                                val lowerTarget = cleanTarget.lowercase()
+                                if (cleanTarget.isEmpty() ||
+                                    lowerTarget.startsWith("about:") ||
+                                    lowerTarget.startsWith("javascript:") ||
+                                    lowerTarget.startsWith("data:")
+                                ) {
+                                    return false
+                                }
+                                if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
+                                    handled = true
+                                    val liveNow = cfg()
+                                    val incogNow = liveNow?.isIncognitoMode ?: incog
+                                    val adBlockNow = liveNow?.adBlockEnabled ?: adBlockHere
+                                    if (inYouTubeWindow) {
+                                        if (!YouTubeAdBlocker.shouldBlockNavigation(cleanTarget, currentPageUrl)) {
+                                            persistent()?.onOpenUrlInNewTab(cleanTarget, incogNow)
+                                        }
+                                    } else {
+                                        val targetHost = runCatching { Uri.parse(cleanTarget).host?.lowercase() }.getOrNull()
+                                        val targetBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(cleanTarget) ||
+                                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(targetHost.orEmpty())
+                                        val decision = if (targetBypass) {
+                                            ContentBlockerEngine.shouldBlockMainFrameSecurity(cleanTarget)
+                                        } else {
+                                            ContentBlockerEngine.shouldBlockNavigation(cleanTarget, currentPageUrl)
+                                        }
+                                        val isFallbackBlocked = !targetBypass && adBlockNow &&
+                                            WebViewAdBlocker.isBlockedRequest(cleanTarget, targetHost, currentPageHost)
+                                        if (decision != null || isFallbackBlocked) {
+                                            ContentBlockerEngine.recordPopupBlocked(
+                                                host = targetHost.orEmpty().ifBlank { "popup-window" },
+                                                pageHost = currentPageHost,
+                                                rule = decision?.matchedRule ?: "popup-window"
+                                            )
+                                            persistent()?.onAdBlocked()
+                                            if (decision?.category == BlockerCategory.MALWARE) {
+                                                view?.post {
+                                                    if (session.isDestroyed) return@post
+                                                    val resolvedHost = targetHost ?: decision.matchedHost
+                                                    session.blockedSecurityTarget = cleanTarget to decision
+                                                    session.currentDisplayUrl = cleanTarget
+                                                    session.isLoading = false
+                                                    session.hasPageCommitted = true
+                                                    session.pageUrlRef.set(cleanTarget)
+                                                    session.pageHostRef.set(resolvedHost)
+                                                    if (isCurrentTab()) {
+                                                        ui()?.onSecurityBlockedUi(cleanTarget, decision, resolvedHost)
+                                                    }
+                                                }
+                                            } else {
+                                                view?.post {
+                                                    if (!session.isDestroyed && isCurrentTab()) {
+                                                        ui()?.showBlockedPopupNoticeUi(
+                                                            urlOrHost = targetHost,
+                                                            targetUrl = cleanTarget,
+                                                            openInNewTab = true,
+                                                            fallbackHost = currentPageHost
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            val cleaned = ContentBlockerEngine.stripTrackingQueryParams(cleanTarget)
+                                            persistent()?.onOpenUrlInNewTab(cleaned, incogNow)
+                                        }
+                                    }
+                                    destroyInspector()
+                                    return true
+                                }
+                                if (lowerTarget.startsWith("intent://")) {
+                                    handled = true
+                                    runCatching {
+                                        val intent = Intent.parseUri(cleanTarget, Intent.URI_INTENT_SCHEME)
+                                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                        if (!fallbackUrl.isNullOrBlank() &&
+                                            (fallbackUrl.startsWith("http://", ignoreCase = true) ||
+                                                fallbackUrl.startsWith("https://", ignoreCase = true))
+                                        ) {
+                                            persistent()?.onOpenUrlInNewTab(fallbackUrl, cfg()?.isIncognitoMode ?: incog)
+                                        }
+                                    }
+                                    destroyInspector()
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                if (req?.method.equals("POST", ignoreCase = true)) {
+                                    return false
+                                }
+                                return inspectAndRoute(req?.url?.toString())
+                            }
+
+                            override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                if (url?.startsWith("http", ignoreCase = true) == true) {
+                                    inspectAndRoute(url)
+                                }
+                            }
+                        }
+                        postDelayed({
+                            runCatching {
+                                stopLoading()
+                                destroy()
+                            }
+                        }, 6000L)
+                    }
+                    transport.webView = inspectorView
+                    resultMsg.sendToTarget()
+                    return true
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (session.isDestroyed) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    ui()?.onShowCustomViewUi(view, callback)
+                }
+
+                override fun onHideCustomView() {
+                    ui()?.onHideCustomViewUi()
+                }
+            }
+        }
+    }
+}

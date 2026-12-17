@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,16 +13,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -40,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,10 +60,11 @@ import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
-import com.example.ui.components.MediaGrabberSiteFolderCard
+import com.example.ui.components.MediaGrabberSiteFolderRow
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.PageMediaSniffer
 
 internal fun LazyListScope.settingsPageElementsSubPage(
     uiState: BrowserUiState,
@@ -299,13 +306,35 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
     onToggleDetectHlsStreams: (Boolean) -> Unit,
     onToggleDetectAudioMedia: (Boolean) -> Unit,
     onToggleBackgroundMediaPlayback: (Boolean) -> Unit,
-    onAddWishlistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
-    onRemoveWishlistSite: (String) -> Unit = {},
-    onClearWishlist: () -> Unit = {},
-    onAddBlacklistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
-    onRemoveBlacklistSite: (String) -> Unit = {},
-    onClearBlacklist: () -> Unit = {}
+    onOpenFolderPage: (SettingsMenuPage) -> Unit = {}
 ) {
+    item {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_media_grabber_folders_top"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MediaGrabberSiteFolderRow(
+                folderTitle = "Wish list",
+                folderSubtitle = "Auto-scan website media when opening Wish-list sites",
+                siteCount = uiState.mediaGrabberWishlist.size,
+                accentColor = Color(0xFF10B981),
+                testTag = "media_grabber_wishlist_folder_card",
+                onClick = { onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_WISHLIST) }
+            )
+
+            MediaGrabberSiteFolderRow(
+                folderTitle = "Blocklist",
+                folderSubtitle = "Media Grabber stays disabled on Blocklist sites",
+                siteCount = uiState.mediaGrabberBlacklist.size,
+                accentColor = Color(0xFFEF4444),
+                testTag = "media_grabber_blacklist_folder_card",
+                onClick = { onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_BLACKLIST) }
+            )
+        }
+    }
+
     item {
         SettingsOptionCard(
             title = "Media Detection",
@@ -355,72 +384,6 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
     }
 
     item {
-        val currentSiteHost = if (uiState.isViewingWeb && uiState.currentUrl.isNotBlank()) {
-            com.example.webview.PageMediaSniffer.normalizeSiteDomain(uiState.currentUrl)
-        } else ""
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            MediaGrabberSiteFolderCard(
-                folderTitle = "Wish list",
-                folderSubtitle = "Auto-scan website media when opening Wish-list sites",
-                emptyText = "No Wish-list websites added yet.",
-                inputPlaceholder = "Website (e.g. youtube.com)",
-                addButtonLabel = "Add Website",
-                clearButtonLabel = "Clear Wish list",
-                sites = uiState.mediaGrabberWishlist,
-                currentSiteHost = currentSiteHost,
-                accentColor = Color(0xFF10B981),
-                badgeIcon = Icons.Filled.Star,
-                testTagPrefix = "media_grabber_wishlist",
-                onAddSite = { site ->
-                    onAddWishlistSite(site).onSuccess { added ->
-                        AppNotificationBus.show("Added $added to Wish list")
-                    }.onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
-                    }
-                },
-                onRemoveSite = { domain ->
-                    onRemoveWishlistSite(domain)
-                    AppNotificationBus.show("Removed $domain from Wish list")
-                },
-                onClearAll = {
-                    onClearWishlist()
-                    AppNotificationBus.show("Cleared Wish list folder")
-                }
-            )
-
-            MediaGrabberSiteFolderCard(
-                folderTitle = "Black list",
-                folderSubtitle = "Media Grabber does not run on Black-list sites",
-                emptyText = "No Black-list websites added yet.",
-                inputPlaceholder = "Website (e.g. example.com)",
-                addButtonLabel = "Add Website",
-                clearButtonLabel = "Clear Black list",
-                sites = uiState.mediaGrabberBlacklist,
-                currentSiteHost = currentSiteHost,
-                accentColor = Color(0xFFEF4444),
-                badgeIcon = Icons.Filled.Block,
-                testTagPrefix = "media_grabber_blacklist",
-                onAddSite = { site ->
-                    onAddBlacklistSite(site).onSuccess { added ->
-                        AppNotificationBus.show("Added $added to Black list")
-                    }.onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
-                    }
-                },
-                onRemoveSite = { domain ->
-                    onRemoveBlacklistSite(domain)
-                    AppNotificationBus.show("Removed $domain from Black list")
-                },
-                onClearAll = {
-                    onClearBlacklist()
-                    AppNotificationBus.show("Cleared Black list folder")
-                }
-            )
-        }
-    }
-
-    item {
         SettingsOptionCard(
             title = "Playback",
             subtitle = "Background audio & video behavior",
@@ -453,4 +416,243 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
             )
         }
     }
+}
+
+internal fun LazyListScope.settingsMediaGrabberSiteListSubPage(
+    uiState: BrowserUiState,
+    folderTitle: String,
+    folderSubtitle: String,
+    emptyTitle: String,
+    emptyHint: String,
+    clearButtonLabel: String,
+    sites: List<String>,
+    accentColor: Color,
+    badgeIcon: ImageVector,
+    testTagPrefix: String,
+    onAddSite: (String) -> Result<String>,
+    onRemoveSite: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val currentSiteHost = if (uiState.isViewingWeb && uiState.currentUrl.isNotBlank()) {
+        PageMediaSniffer.normalizeSiteDomain(uiState.currentUrl)
+    } else ""
+
+    item {
+        val appTheme = LocalAppTheme.current
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = appTheme.cardBg,
+            border = BorderStroke(1.dp, appTheme.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_page_header")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = accentColor.copy(alpha = 0.14f),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = folderTitle,
+                            tint = accentColor,
+                            modifier = Modifier.padding(9.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = folderTitle,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appTheme.onSurface
+                        )
+                        Text(
+                            text = folderSubtitle,
+                            fontSize = 12.sp,
+                            color = appTheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accentColor.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "${sites.size} site${if (sites.size == 1) "" else "s"}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (currentSiteHost.isNotBlank() && currentSiteHost !in sites) {
+                    BouncyOutlinedButton(
+                        onClick = { onAddSite(currentSiteHost) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTagPrefix}_add_current_btn")
+                    ) {
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Add current site ($currentSiteHost)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (sites.isNotEmpty()) {
+                    BouncyOutlinedButton(
+                        onClick = onClearAll,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTagPrefix}_clear_all_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = clearButtonLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFDC2626)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (sites.isEmpty()) {
+        item {
+            val appTheme = LocalAppTheme.current
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = appTheme.cardBg,
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accentColor.copy(alpha = 0.12f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = badgeIcon,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = emptyTitle,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface,
+                        modifier = Modifier.testTag("${testTagPrefix}_empty_text")
+                    )
+                    Text(
+                        text = emptyHint,
+                        fontSize = 12.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    } else {
+        items(sites, key = { it }) { domain ->
+            val appTheme = LocalAppTheme.current
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = appTheme.cardBg,
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_item_$domain")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accentColor.copy(alpha = 0.12f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = domain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    BouncyIconButton(
+                        onClick = { onRemoveSite(domain) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("${testTagPrefix}_remove_$domain")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Remove $domain",
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    item { Spacer(modifier = Modifier.height(84.dp)) }
 }

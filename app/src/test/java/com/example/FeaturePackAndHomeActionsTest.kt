@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.down
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.up
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.ElementZapper
 import com.example.data.BackupRestoreManager
@@ -342,16 +344,102 @@ class FeaturePackAndHomeActionsTest {
     }
 
     @Test
-    fun `page media sheet triggers download copy and open callbacks`() {
+    fun `page media sniffer extracts size quality and audio language from url dom and manifests`() {
+        val richVideo = PageMediaSniffer.classifyMediaResource(
+            url = "https://cdn.example.com/videos/episode_1080p.mp4?clen=52428800&lang=hi",
+            titleHint = "Episode 1 Dual Audio"
+        )
+        assertNotNull(richVideo)
+        assertEquals(SniffedMediaKind.VIDEO, richVideo?.kind)
+        assertEquals(52_428_800L, richVideo?.sizeBytes)
+        assertEquals("50.0 MB", PageMediaSniffer.formatMediaSize(richVideo?.sizeBytes))
+        assertEquals("1080p", richVideo?.qualityLabel)
+        assertEquals("Hindi", richVideo?.audioLanguage)
+
+        val domItems = PageMediaSniffer.parseDomMediaJson(
+            """[{"url":"https://media.example.org/movie.webm","kind":"video","title":"Movie","mime":"video/webm","quality":"1920x1080","sizeBytes":104857600,"audioLanguage":"en,ja"}]"""
+        )
+        assertEquals(1, domItems.size)
+        assertEquals(104_857_600L, domItems.first().sizeBytes)
+        assertEquals("1080p", domItems.first().qualityLabel)
+        assertEquals("English, Japanese", domItems.first().audioLanguage)
+
+        val hlsManifest = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hi"
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="aud"
+            1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,AUDIO="aud"
+            720p.m3u8
+        """.trimIndent()
+        val parsedHls = PageMediaSniffer.parseHlsMasterManifest(hlsManifest)
+        assertEquals("1080p / 720p (4.5 Mbps)", parsedHls.qualityLabel)
+        assertEquals("English, Hindi", parsedHls.audioLanguage)
+
+        val dashManifest = """
+            <MPD>
+              <Period>
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation width="3840" height="2160" bandwidth="8200000"/>
+                  <Representation width="1920" height="1080" bandwidth="4000000"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="es"/>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="en"/>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val parsedDash = PageMediaSniffer.parseDashManifest(dashManifest)
+        assertEquals("4K / 1080p (8.2 Mbps)", parsedDash.qualityLabel)
+        assertEquals("Spanish, English", parsedDash.audioLanguage)
+
+        val merged = PageMediaSniffer.mergeMediaLists(
+            existing = listOf(
+                SniffedMediaItem(
+                    url = "https://media.example.org/movie.webm",
+                    title = "Movie",
+                    kind = SniffedMediaKind.VIDEO,
+                    sizeBytes = 104_857_600L,
+                    qualityLabel = "1080p",
+                    audioLanguage = "English"
+                )
+            ),
+            incoming = listOf(
+                SniffedMediaItem(
+                    url = "https://media.example.org/movie.webm",
+                    title = "Movie",
+                    kind = SniffedMediaKind.VIDEO
+                )
+            )
+        )
+        assertEquals(1, merged.size)
+        assertEquals(104_857_600L, merged.first().sizeBytes)
+        assertEquals("1080p", merged.first().qualityLabel)
+        assertEquals("English", merged.first().audioLanguage)
+    }
+
+    @Test
+    fun `page media sheet shows size quality audio language and omits bottom website folders`() {
         var downloadedUrl: String? = null
         var copiedUrl: String? = null
         var openedUrl: String? = null
         val items = listOf(
             SniffedMediaItem(
-                url = "https://cdn.example.org/demo.mp4",
+                url = "https://cdn.example.org/demo_1080p.mp4",
                 title = "Demo Video",
                 kind = SniffedMediaKind.VIDEO,
-                mimeHint = "video/mp4"
+                mimeHint = "video/mp4",
+                sizeBytes = 25_600_000L,
+                qualityLabel = "1080p",
+                audioLanguage = "English, Hindi"
+            ),
+            SniffedMediaItem(
+                url = "https://cdn.example.org/live/master.m3u8",
+                title = "Live Stream",
+                kind = SniffedMediaKind.STREAM,
+                mimeHint = "application/vnd.apple.mpegurl",
+                isLiveStream = true,
+                isMetadataLoading = true
             )
         )
 
@@ -370,13 +458,132 @@ class FeaturePackAndHomeActionsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("page_media_download_0").performClick()
-        composeRule.onNodeWithTag("page_media_copy_0").performClick()
-        composeRule.onNodeWithTag("page_media_open_0").performClick()
+        composeRule.onNodeWithTag("page_media_size_0").assertIsDisplayed()
+        composeRule.onNodeWithText("Size: 24.4 MB").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_quality_0").assertIsDisplayed()
+        composeRule.onNodeWithText("Quality: 1080p").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_audio_lang_0").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
 
-        assertEquals("https://cdn.example.org/demo.mp4", downloadedUrl)
-        assertEquals("https://cdn.example.org/demo.mp4", copiedUrl)
-        assertEquals("https://cdn.example.org/demo.mp4", openedUrl)
+        composeRule.onNodeWithTag("page_media_size_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_quality_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_audio_lang_1").performScrollTo().assertIsDisplayed()
+
+        // Bottom website folders (Wish list / Black list website menu) must not be present
+        composeRule.onAllNodesWithTag("page_media_folders_heading").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sheet_media_grabber_wishlist_folder_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sheet_media_grabber_blacklist_folder_card").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("page_media_download_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("page_media_copy_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("page_media_open_0").performScrollTo().performClick()
+
+        assertEquals("https://cdn.example.org/demo_1080p.mp4", downloadedUrl)
+        assertEquals("https://cdn.example.org/demo_1080p.mp4", copiedUrl)
+        assertEquals("https://cdn.example.org/demo_1080p.mp4", openedUrl)
+    }
+
+    @Test
+    fun `media grabber settings shows wishlist and blocklist folders on top and opens dedicated pages with floating add`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+        val viewModel = BrowserViewModel()
+        viewModel.clearMediaGrabberWishlist()
+        viewModel.clearMediaGrabberBlacklist()
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    uiState = state,
+                    initialSubPage = SettingsMenuPage.MEDIA_VIDEOS,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {},
+                    onAddMediaGrabberWishlistSite = viewModel::addMediaGrabberWishlistSite,
+                    onRemoveMediaGrabberWishlistSite = viewModel::removeMediaGrabberWishlistSite,
+                    onClearMediaGrabberWishlist = viewModel::clearMediaGrabberWishlist,
+                    onAddMediaGrabberBlacklistSite = viewModel::addMediaGrabberBlacklistSite,
+                    onRemoveMediaGrabberBlacklistSite = viewModel::removeMediaGrabberBlacklistSite,
+                    onClearMediaGrabberBlacklist = viewModel::clearMediaGrabberBlacklist
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Both Wish list and Blocklist folders are positioned ABOVE Media Detection
+        composeRule.onNodeWithTag("settings_media_grabber_folders_top").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_wishlist_folder_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_blacklist_folder_card").assertIsDisplayed()
+        val foldersTop = composeRule.onNodeWithTag("settings_media_grabber_folders_top").getBoundsInRoot().top
+        val detectionTop = composeRule.onNodeWithTag("settings_media_videos_content").getBoundsInRoot().top
+        assertTrue(foldersTop < detectionTop)
+
+        // Tap Wish list folder -> opens dedicated Wish list page with floating + button
+        composeRule.onNodeWithTag("media_grabber_wishlist_folder_card").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_media_grabber_wishlist").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_wishlist_empty_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_wishlist_fab_add").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("media_grabber_wishlist_manual_input").performTextReplacement("https://www.vimeo.com/123")
+        composeRule.onNodeWithTag("media_grabber_wishlist_manual_confirm_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("media_grabber_wishlist_item_vimeo.com").assertIsDisplayed()
+
+        // Back button returns to Media/Video Grabber settings page
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_media_videos").assertIsDisplayed()
+
+        // Tap Blocklist folder -> opens dedicated Blocklist page with floating + button
+        composeRule.onNodeWithTag("media_grabber_blacklist_folder_card").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_media_grabber_blacklist").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_blacklist_empty_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_grabber_blacklist_fab_add").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("media_grabber_blacklist_manual_input").performTextReplacement("ads.example.org")
+        composeRule.onNodeWithTag("media_grabber_blacklist_manual_confirm_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("media_grabber_blacklist_item_ads.example.org").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("media_grabber_blacklist_remove_ads.example.org").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("media_grabber_blacklist_empty_text").assertIsDisplayed()
     }
 
     @Test

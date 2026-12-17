@@ -5,7 +5,7 @@
 <h1 align="center">Browson Browser</h1>
 
 <p align="center">
-  A fast, lightweight, privacy-focused, and customizable native browser for Android.
+  A fast, privacy-focused, and deeply customizable native Android browser built with Jetpack Compose and Material 3 Expressive.
 </p>
 
 <p align="center">
@@ -15,87 +15,92 @@
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%26%20M3%20Expressive-4285F4" alt="Jetpack Compose and Material 3 Expressive" />
 </p>
 
-## About
+## Screenshots
 
-Browson is a native Android web browser developed by **Vilson Sonkar**. It combines everyday browsing tools, built-in ad blocking, DNS-over-HTTPS privacy controls, and smooth mobile video playback with a full **Jetpack Compose** interface and an optional **Material 3 Expressive** UI mode.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/tabs_switcher.png" alt="Tab Switcher &amp; Speed Dial" width="240" /><br />
+      <sub><b>Tab Switcher &amp; Speed Dial</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/privacy_dashboard.png" alt="Privacy Dashboard" width="240" /><br />
+      <sub><b>Privacy Dashboard</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/settings_general.png" alt="General &amp; Appearance Settings" width="240" /><br />
+      <sub><b>Settings — General &amp; Appearance</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/settings_privacy.png" alt="Tabs, Smart Features &amp; Security Settings" width="240" /><br />
+      <sub><b>Settings — Tabs, Privacy &amp; DNS</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/tool_menu.png" alt="Quick Tool Menu" width="240" /><br />
+      <sub><b>Quick Tool Menu</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/home_bookmarks.png" alt="Home Bookmarks Grid" width="240" /><br />
+      <sub><b>Home Bookmarks Grid</b></sub>
+    </td>
+  </tr>
+</table>
 
-## App Details
+## What's New
 
-| Detail | Value |
-| --- | --- |
-| App name | Browson |
-| Application ID | `com.browson.vilson` |
-| Version | 1.1.0 (version code 2) |
-| Developer | Vilson Sonkar |
-| Platform | Android 9.0 (API 28) – Android 16 (API 36) |
-| Language | Kotlin |
-| UI | Jetpack Compose & Material 3 (Expressive UI toggle) |
-| Engine | Android System WebView |
-
-## What's New in v1.1.0
-
-- **New Package ID:** Updated application ID to `com.browson.vilson`.
-- **Material 3 Expressive UI Toggle:** Switch between the default Jetpack Compose UI and Material 3 Expressive styling (expressive rounded shapes, bold typography, tonal cards, larger icon badges, dynamic colors, and a floating pill bottom toolbar) directly in **Settings → Appearance**.
-- **Frosted-Glass App Icon:** Refined adaptive launcher icon with a frosted glass sheen, soft blur, smaller center chakra, and 20% tighter scaling across all densities.
-- **Dynamic Address Bar & Loading Bar:** Address bar automatically matches website header/topbar (or logo/poster) colors, falling back to clean white/black. Includes a persistent 3dp loading bar with an animated multicolor glow while pages load.
-- **Improved YouTube Experience:** Cleaner native mobile YouTube layout (edge-to-edge thumbnails, 2-column Shorts grid on Home, clean watch player layering) and faster video startup by optimizing ad-payload filtering in place.
-- **Upgraded DNS Controls:** Streamlined **DNS** section with an On/Off toggle, built-in DoH providers, and support for multiple **Custom DNS** servers with a 3-dot Edit/Delete menu and live status indicators (loading spinner, green checkmark, or red X).
-- **Webpage Zoom & Text Scaling:** Added 5% snap dots from **70% to 150%** (default **100%**) across Webpage Zoom, Text Font Size, and the quick in-browser Page Zoom bar.
-- **Refined Tab Switcher & Menus:** Larger tab preview cards, top-right 3-dot tab menu, long-press drag-to-reorder and drag-to-group support, cleaner 3-dot browser menu, and matching bottom toolbar icon colors.
-- **Download Manager Updates:** Cleaner Download Preferences showing your chosen folder location right above **Choose Folder**, plus reordered summary bar with file size before remaining time.
-- **Smaller App Footprint:** Removed unused icon assets and compressed drawables, with R8 minification, resource shrinking, PNG crunching, and ABI splits enabled for release builds.
+- **Diamond Shield & Privacy Dashboard:** Live visual breakdown of blocked ads, trackers, security threats, pop-ups, and DNS blocks, with one-tap Lite / Normal / High shield levels and filter list syncing.
+- **Smart Tab Control:** Set maximum active tabs, auto-freeze idle background tabs to save memory, organize tabs into groups, and switch cleanly without losing page state.
+- **Smart Features & Cache Cleaner:** Smart Cache pre-warming and one-tap unnecessary cache cleanup (including optional clean-on-exit).
+- **Saved Logins & Encrypted Sessions:** Automatic login capture and autofill prompt bar, per-site controls, biometric protection, and passphrase-encrypted backup/restore.
+- **Media Grabber & Background Playback:** Detect downloadable video, audio, and HLS streams on webpages with wishlist/blacklist rules, plus background media playback with notification controls.
+- **Page Element Zapper:** Pick and hide annoying banners, overlays, or page elements permanently per site.
+- **Material 3 Expressive & Custom Themes:** Light, Dark, and AMOLED Pure Black modes, Solid and Dual-Tone accent palettes, website-tinted address bar, and customizable bottom toolbar and 3x3 tool grid.
 
 ## Features
 
-### Browsing & Tabs
-- Fast tabbed browsing with back/forward navigation, pull-to-refresh, Find in Page, Page Zoom, and Incognito mode.
-- Drag-to-reorder tabs, drag-to-group tabs, tab previews, and customizable toolbar tools.
-- Reader mode, QR code scanner, and desktop site toggle.
-- Dynamic site-colored address bar and clean reload behavior while editing URLs.
+### Home Screen & Navigation
+- **Speed Dial, Bookmarks & Recent:** Toggleable home sections with custom folders, icon favicons, and drag-and-drop reordering.
+- **Smart Address & Search Bar:** Live search suggestions, recent search history, voice input, and built-in QR code scanner.
+- **Search Engines:** Choose from preset search engines or add custom search URL templates.
+- **Auto-Hide Bars:** Independently toggle hiding the address bar and bottom toolbar while scrolling.
 
-### Privacy, Security & Blocking
-- Built-in ad, tracker, popup, and malware blocker.
-- Dedicated YouTube ad blocker with fast in-place response filtering and media host preconnect hints.
-- DNS-over-HTTPS (DoH) with On/Off toggle, built-in providers (Cloudflare, Google, Quad9), and multiple custom DNS servers with live reachability checks.
-- Saved logins, optional biometric app lock, and private browsing cookie/storage isolation.
+### Tabs & Smart Tab Control
+- **Visual Tab Switcher:** Preview cards, drag-to-reorder, tab grouping, quick close, undo recently closed tabs, and swipe-on-toolbar tab switching.
+- **Incognito Browsing:** Isolated private tabs with no saved history or persistent cookies and optional biometric lock.
+- **Freeze & Tab Limits:** Cap concurrent running WebViews and automatically freeze inactive background tabs.
 
-### Home Screen & Speed Dials
-- Customizable speed dials and folders with drag-and-drop organization.
-- Home screen wallpaper options, recent history, and quick bookmark access.
+### Privacy Dashboard & Content Blocking
+- **Diamond Shield:** Built-in Ad, Tracker, Pop-up, Malware, and Adult Content blockers with **Lite**, **Normal**, and **High** filter tiers plus custom filter list import.
+- **YouTube Ad Filtering:** Optimized in-place response and player cleanup for smoother mobile YouTube playback.
+- **Per-Site Shield Controls:** Inspect site TLS/SSL certificate status and override blocking, JavaScript, third-party cookies, or desktop mode per domain.
 
-### Bookmarks, Downloads & History
-- Save, edit, organize, import, and export bookmarks (JSON / HTML) with folder support.
-- Download manager with Wi-Fi-only option, custom folder picker, pause/resume, delete, and live speed/size/ETA summary bar.
-- Full browsing history management stored locally with Room.
+### DNS & Security
+- **Encrypted DNS (DoH):** Toggle DNS protection with Cloudflare, Google, Quad9, or custom DoH servers with live reachability checks.
+- **Safety Guards:** HTTPS-Only mode (with localhost exemptions), Safe Browsing, and suspicious link inspection.
+- **Biometric & App Lock:** Lock app launch, Incognito tabs, or Saved Logins behind device biometrics.
+
+### Saved Logins, Autofill & Backup
+- **Password Autofill:** Prompts to save sign-in credentials and autofills saved accounts directly on login pages.
+- **Encrypted Backup:** Export and import saved logins with a user passphrase, plus full browser backup and restore.
+
+### Media, Downloads & Offline Reading
+- **Page Media Grabber:** Sniffs videos, audio, and HLS streams with per-domain wishlist and blacklist rules.
+- **Background Playback & PiP:** Keep web video/audio playing in the background with media notification controls, fullscreen orientation support, and Picture-in-Picture.
+- **Multi-Thread Download Manager:** Concurrent multi-part downloads, Wi-Fi-only option, custom download folder / SD storage picker, and live progress/speed/ETA pills.
+- **Offline Archives & PDF:** Save webpages for offline reading (MHT) or export any page as PDF.
+
+### Page Controls & Smart Cache
+- **Page Element Zapper:** Interactively select, expand, and hide unwanted DOM elements per domain.
+- **Zoom & View Modes:** Instant Desktop (PC) mode, Force Dark web pages, Find in Page, and 70%–150% page and text zoom with 5% snap steps.
+- **Smart Cache:** Pre-cache speed and storage management with manual or on-exit cleanup.
 
 ### Appearance & Customization
-- **Material Design UI** toggle in Settings to switch between **Default Compose UI** and **Material 3 Expressive**.
-- System, Light, Dark, and AMOLED theme modes with custom colors and UI gradients.
-- Custom search engines, animation controls, and toolbar customization.
-
-## Build
-
-Build the debug APK with the included Gradle wrapper:
-
-```bash
-./gradlew assembleDebug
-```
-
-Build compressed release APKs (`armeabi-v7a`, `arm64-v8a`, and `universal`):
-
-```bash
-./gradlew assembleRelease
-```
-
-Run unit tests:
-
-```bash
-./gradlew :app:testDebugUnitTest
-```
-
-Generated APKs are located under `app/build/outputs/apk/`.
+- **Material 3 Expressive UI:** Switch between Default Compose UI and Material 3 Expressive cards, typography, and floating bars.
+- **Themes & Color Palettes:** System, Light, Dark, and AMOLED Pure Black modes with Solid and Dual-Tone color themes plus dynamic site-colored top bars.
+- **Custom Tool Menu & Toolbar:** Reorder, add, or remove shortcuts in the 3x3 Quick Tool Menu and bottom navigation bar, and tune animation speed and Lite/Normal motion modes.
 
 ## Project
 
 - **Repository:** [Vilson1999/Browson-Browser](https://github.com/Vilson1999/Browson-Browser)
-- **Application ID:** `com.browson.vilson`

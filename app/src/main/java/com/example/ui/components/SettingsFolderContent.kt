@@ -121,7 +121,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_media_videos),
-            subtitle = "Grabber, wish list, black list & play",
+            subtitle = "Grabber, wish list, blocklist & play",
             icon = Icons.Filled.VideoLibrary,
             iconTint = Color(0xFF7C3AED),
             trailingValue = if (uiState.pageMediaSniffingEnabled) "On" else "Off",

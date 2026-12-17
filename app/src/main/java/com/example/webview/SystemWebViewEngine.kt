@@ -44,6 +44,9 @@ import com.example.blocker.BlockDecision
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.YouTubeAdBlocker
 import com.example.network.WebViewAdBlocker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,12 +61,146 @@ import java.net.URLEncoder
 import java.util.Collections
 import java.util.UUID
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+
+data class TabWebViewHostConfig(
+    val activeTabId: String = "",
+    val isScreenActive: Boolean = true,
+    val isIncognitoMode: Boolean = false,
+    val capturePreviewSignal: Boolean = false,
+    val adBlockEnabled: Boolean = true,
+    val javaScriptEnabled: Boolean = true,
+    val shouldBlockPopups: Boolean = true,
+    val dnsProvider: com.example.network.DnsProvider = com.example.network.DnsProvider.CLOUDFLARE,
+    val customDns: com.example.dns.CustomDnsServer? = null,
+    val httpsOnlyMode: Boolean = false,
+    val safeBrowsingEnabled: Boolean = true,
+    val forceDarkWeb: Boolean = false,
+    val webpageThemeOverride: com.example.model.WebpageThemeOverride = com.example.model.WebpageThemeOverride.AUTO,
+    val webZoomPercent: Int = 100,
+    val pinchToZoomEnabled: Boolean = true,
+    val hideAddressBarOnScroll: Boolean = true,
+    val hideToolbarOnScroll: Boolean = true,
+    val areBarsVisible: Boolean = true,
+    val smartCacheEnabled: Boolean = true,
+    val siteThemeColorBarEnabled: Boolean = true,
+    val pageMediaSniffingEnabled: Boolean = true,
+    val detectHlsStreamsEnabled: Boolean = true,
+    val detectAudioMediaEnabled: Boolean = true,
+    val mediaGrabberWishlist: List<String> = emptyList(),
+    val mediaGrabberBlacklist: List<String> = emptyList(),
+    val saveLoginDetailsEnabled: Boolean = true,
+    val keepWebsitesLoggedIn: Boolean = true,
+    val externalAppLinkMode: com.example.model.ExternalAppLinkMode = com.example.model.ExternalAppLinkMode.ASK,
+    val pullToRefreshEnabled: Boolean = true,
+    val webViewBgArgb: Int = android.graphics.Color.WHITE,
+    val isVideoFullscreenActive: Boolean = false,
+    val isEditingUrl: Boolean = false,
+    val showFindInPage: Boolean = false,
+    val showZoomBar: Boolean = false,
+    val showMenu: Boolean = false,
+    val showProtectionDialog: Boolean = false,
+    val showPageMediaSheet: Boolean = false,
+    val hasLongPressTarget: Boolean = false,
+    val hasBlockedSecurityTarget: Boolean = false,
+    val activeBlockedPopupNoticeId: Long? = null
+)
+
+interface TabWebViewPersistentCallbacks {
+    fun dispatchNavigationUpdate(
+        sourceTabId: String,
+        navUrl: String?,
+        navTitle: String?,
+        canBack: Boolean,
+        canFwd: Boolean,
+        recordHistory: Boolean
+    )
+    fun onAdBlocked()
+    fun onDnsBlocked()
+    fun onHostResolved(host: String, ip: String?, latencyMs: Long)
+    fun onWebpageNativeThemeDetected(tabId: String, isNativeDark: Boolean)
+    fun onRestoreCachedTabPreview(tabId: String, pageUrl: String): Boolean
+    fun onTabPreviewCapturedForPage(tabId: String, pageUrl: String, bitmap: Bitmap)
+    fun savedLoginsForSite(url: String): List<com.example.model.SavedLoginEntry>
+    fun onLoginCredentialsSubmitted(url: String, username: String, password: String)
+    fun onEnqueueDownload(url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long): Boolean
+    fun onDownloadStarted(fileName: String, url: String, totalBytes: Long, ext: String)
+    fun onOpenUrlInNewTab(url: String, isIncognito: Boolean)
+    fun onVideoPlaybackChanged(playing: Boolean)
+    fun onCloseTab()
+    fun onBarsVisibilityChange(visible: Boolean)
+}
+
+interface TabWebViewUiCallbacks {
+    fun currentContext(): Context
+    fun currentUrlForSession(fallback: String): String
+    fun currentPageTitleForSession(fallback: String): String
+    fun isCurrentCommittedTab(tabId: String): Boolean
+    fun setCurrentCommittedTab(tabId: String)
+    fun onPageStartedUi(
+        url: String?,
+        host: String?,
+        hostChanged: Boolean,
+        pageChangedFromCommitted: Boolean
+    )
+    fun onPageCommitVisibleUi(url: String?, tabId: String)
+    fun onHistoryUrlUpdatedUi(url: String, notifyUi: Boolean)
+    fun onPageFinishedUi(url: String?, title: String?, tabId: String)
+    fun onProgressChangedUi(nextProgress: Float, newProgressInt: Int)
+    fun onTitleChangedUi(title: String)
+    fun onPageErrorUi(msg: String, reqUrl: String?)
+    fun onSecurityBlockedUi(blockedUrl: String, decision: BlockDecision, host: String?)
+    fun onSiteThemeColorExtractedUi(colorArgb: Int?)
+    fun onDomVideoFullscreenUi(inFullscreen: Boolean)
+    fun onShowCustomViewUi(view: View?, callback: android.webkit.WebChromeClient.CustomViewCallback?)
+    fun onHideCustomViewUi()
+    fun onZapperElementSelectedUi(selector: String?, label: String?, canExpandParent: Boolean)
+    fun onPullRefreshOffsetUi(offsetPx: Float)
+    fun onPullRefreshTriggeredUi()
+    fun onDismissZoomBarUi()
+    fun onLongPressResolvedUi(target: WebLongPressTarget)
+    fun onAutofillSuggestionsUi(logins: List<com.example.model.SavedLoginEntry>)
+    fun onAutofillBarDismissedUi(dismissed: Boolean)
+    fun showBlockedPopupNoticeUi(
+        urlOrHost: String?,
+        targetUrl: String?,
+        openInNewTab: Boolean,
+        fallbackHost: String?
+    ): Long
+    fun updateBlockedPopupNoticeDomainUi(noticeId: Long, resolvedHost: String, cleanUrl: String)
+    fun onExternalAppPromptUi(appName: String, intent: Intent)
+    fun onPageMediaSheetItemsUpdatedUi(items: List<SniffedMediaItem>)
+    fun onOpenFileChooserUi(
+        filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+        fileChooserParams: android.webkit.WebChromeClient.FileChooserParams?
+    ): Boolean
+    fun onPermissionRequestUi(
+        host: String,
+        origin: String,
+        wantsCam: Boolean,
+        wantsMic: Boolean,
+        isLocation: Boolean,
+        permissionRequest: android.webkit.PermissionRequest?,
+        geoCallback: android.webkit.GeolocationPermissions.Callback?,
+        explicitlyBlocked: Boolean,
+        explicitlyAllowed: Boolean
+    )
+    fun onRenderProcessAutoRecoverUi(view: WebView?, session: TabWebViewSession, didCrash: Boolean): Boolean
+    fun onRenderProcessFatalUi(view: WebView?, session: TabWebViewSession, msg: String)
+    fun onNotifyDownloadFallback(message: String)
+}
+
+class TabWebViewHostBridge(
+    @Volatile var config: TabWebViewHostConfig,
+    @Volatile var persistent: TabWebViewPersistentCallbacks,
+    @Volatile var ui: TabWebViewUiCallbacks? = null
+)
 
 data class WebViewEngineInfo(
     val packageName: String = "com.google.android.webview",
@@ -192,7 +329,21 @@ class TabWebViewSession(
     @Volatile var lastSmartCacheCaptureKey: String? = null,
     @Volatile var lastSmartCacheCaptureMs: Long = 0L,
     @Volatile var lastAutoMediaScanUrl: String? = null,
-    @Volatile var hasInjectedThemeCss: Boolean = false
+    @Volatile var hasInjectedThemeCss: Boolean = false,
+    @Volatile var lastTlsError: String? = null,
+    @Volatile var lastAttemptedNavId: Long = -1L,
+    @Volatile var isClientBound: Boolean = false,
+    var layoutChangeListener: View.OnLayoutChangeListener? = null,
+    var contextWrapper: MutableContextWrapper? = null,
+    @Volatile var hostBridge: TabWebViewHostBridge? = null,
+    val pageUrlRef: AtomicReference<String> = AtomicReference(""),
+    val pageHostRef: AtomicReference<String?> = AtomicReference(null),
+    val lastCommittedUrlRef: AtomicReference<String?> = AtomicReference(null),
+    val lastHistoryUrlRef: AtomicReference<String?> = AtomicReference(null),
+    val lastReportedHostRef: AtomicReference<String?> = AtomicReference(null),
+    val lastSpaNavUpdateMs: AtomicLong = AtomicLong(0L),
+    val isTouchInNestedScroller: AtomicBoolean = AtomicBoolean(false),
+    val destroyedOnce: AtomicBoolean = AtomicBoolean(false)
 ) {
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
@@ -220,6 +371,7 @@ class TabWebViewPool(
     private val maxPoolSize: Int = 5
 ) {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
+    val sniffedMediaByTab = ConcurrentHashMap<String, List<SniffedMediaItem>>()
     private var dynamicMaxPoolSize: Int = maxPoolSize.coerceAtLeast(1)
     private var spareWebView: WebView? = null
     private var spareContextWrapper: MutableContextWrapper? = null
@@ -285,6 +437,10 @@ class TabWebViewPool(
         handler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
     }
 
+    fun peek(tabId: String): TabWebViewSession? {
+        return sessions[tabId]?.takeIf { !it.isDestroyed }
+    }
+
     fun get(tabId: String): TabWebViewSession? {
         val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return null
         // Touch entry in LRU order
@@ -302,6 +458,14 @@ class TabWebViewPool(
         val existing = sessions[tabId]
         if (existing != null && !existing.isDestroyed) {
             existing.lastTouchedAtMs = System.currentTimeMillis()
+            if (activityContext != null) {
+                val wrapper = existing.contextWrapper ?: (existing.webView.context as? MutableContextWrapper)?.also {
+                    existing.contextWrapper = it
+                }
+                if (wrapper != null && wrapper.baseContext !== activityContext) {
+                    runCatching { wrapper.baseContext = activityContext }
+                }
+            }
             sessions.remove(tabId)
             sessions[tabId] = existing
             return existing
@@ -311,7 +475,9 @@ class TabWebViewPool(
         }
         evictOldestIfNeeded(excludingTabId = tabId)
         val prewarmed = spareWebView
-        val webView = if (prewarmed != null) {
+        val webView: WebView
+        val boundWrapper: MutableContextWrapper?
+        if (prewarmed != null) {
             spareWebView = null
             val wrapper = spareContextWrapper
             spareContextWrapper = null
@@ -319,15 +485,34 @@ class TabWebViewPool(
                 runCatching { wrapper.baseContext = activityContext }
             }
             runCatching { (prewarmed.parent as? ViewGroup)?.removeView(prewarmed) }
-            prewarmed
+            webView = prewarmed
+            boundWrapper = wrapper ?: (prewarmed.context as? MutableContextWrapper)
         } else {
-            factory()
+            webView = factory()
+            boundWrapper = webView.context as? MutableContextWrapper
         }
-        val created = TabWebViewSession(webView = webView).also { sessions[tabId] = it }
+        val created = TabWebViewSession(
+            webView = webView,
+            contextWrapper = boundWrapper
+        ).also { sessions[tabId] = it }
         (activityContext ?: runCatching { webView.context }.getOrNull())?.let { ctx ->
             scheduleSparePrewarm(ctx, delayMs = 250L)
         }
         return created
+    }
+
+    fun markForegroundAttached(session: TabWebViewSession) {
+        if (session.isDestroyed) return
+        session.isFrozen = false
+        session.lastTouchedAtMs = System.currentTimeMillis()
+        session.lastAppliedPowerState = POWER_STATE_ACTIVE_FOREGROUND
+        runCatching {
+            session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
+            session.webView.onResume()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
+        }
     }
 
     private fun evictOldestIfNeeded(excludingTabId: String) {
@@ -345,13 +530,24 @@ class TabWebViewPool(
     }
 
     fun remove(tabId: String) {
+        sniffedMediaByTab.remove(tabId)
         val session = sessions.remove(tabId) ?: return
+        destroySessionSafely(session)
+    }
+
+    fun destroySession(tabId: String, session: TabWebViewSession) {
+        sniffedMediaByTab.remove(tabId)
+        val current = sessions[tabId]
+        if (current === session) {
+            sessions.remove(tabId)
+        }
         destroySessionSafely(session)
     }
 
     fun retainOnlyTabs(activeWebTabIds: Set<String>) {
         val toRemove = sessions.keys.filter { it !in activeWebTabIds }
         toRemove.forEach { id ->
+            sniffedMediaByTab.remove(id)
             sessions.remove(id)?.let { destroySessionSafely(it) }
         }
     }
@@ -732,14 +928,23 @@ class TabWebViewPool(
         }
         val all = sessions.values.toList()
         sessions.clear()
+        sniffedMediaByTab.clear()
         all.forEach { destroySessionSafely(it) }
     }
 
     private fun destroySessionSafely(session: TabWebViewSession) {
-        if (session.isDestroyed) return
+        if (!session.destroyedOnce.compareAndSet(false, true)) return
         session.isDestroyed = true
+        session.hostBridge = null
         runCatching {
             val wv = session.webView
+            session.layoutChangeListener?.let { listener ->
+                wv.removeOnLayoutChangeListener(listener)
+                session.layoutChangeListener = null
+            }
+            session.contextWrapper?.let { wrapper ->
+                runCatching { wrapper.baseContext = wv.context.applicationContext }
+            }
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.onPause()
             wv.stopLoading()
@@ -908,6 +1113,29 @@ object SystemWebViewEngine {
         LinkedBlockingQueue()
     ) { runnable ->
         Thread(runnable, "browson-webview-io").apply { isDaemon = true }
+    }
+
+    val engineIoScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun isLocalOfflineArchiveUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        return clean.startsWith("file://", ignoreCase = true) && clean.contains("/offline_pages/")
+    }
+
+    fun isLocalhostUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isBlank()) return false
+        val host = runCatching {
+            Uri.parse(clean).host?.lowercase()?.removeSurrounding("[", "]")
+        }.getOrNull().orEmpty()
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    fun upgradeToHttpsIfNeeded(url: String, httpsOnlyMode: Boolean): String {
+        val clean = url.trim()
+        if (!httpsOnlyMode || !clean.startsWith("http://", ignoreCase = true)) return clean
+        if (isLocalhostUrl(clean)) return clean
+        return "https://" + clean.substring(7)
     }
 
     fun updateActivePageUrl(url: String?) {

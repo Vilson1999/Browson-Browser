@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
@@ -80,16 +81,7 @@ fun PageMediaSheet(
     isWishlisted: Boolean = false,
     isBlacklisted: Boolean = false,
     onToggleWishlist: (() -> Unit)? = null,
-    onToggleBlacklist: (() -> Unit)? = null,
-    wishlistSites: List<String> = emptyList(),
-    blacklistSites: List<String> = emptyList(),
-    onAddWishlistSite: ((String) -> Result<String>)? = null,
-    onRemoveWishlistSite: ((String) -> Unit)? = null,
-    onClearWishlist: (() -> Unit)? = null,
-    onAddBlacklistSite: ((String) -> Result<String>)? = null,
-    onRemoveBlacklistSite: ((String) -> Unit)? = null,
-    onClearBlacklist: (() -> Unit)? = null,
-    onOpenSiteInNewTab: ((String) -> Unit)? = null
+    onToggleBlacklist: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     val subtitleText = when {
@@ -97,10 +89,6 @@ fun PageMediaSheet(
         isWishlisted -> "${host.ifBlank { "Current page" }} • Wish listed • ${items.size} detected"
         else -> "${host.ifBlank { "Current page" }} • ${items.size} detected"
     }
-    val showFolderSection = onAddWishlistSite != null ||
-        onAddBlacklistSite != null ||
-        wishlistSites.isNotEmpty() ||
-        blacklistSites.isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -237,6 +225,21 @@ fun PageMediaSheet(
                             SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
                             SniffedMediaKind.STREAM -> Icons.Filled.LiveTv to Color(0xFFD97706)
                         }
+                        val sizeText = com.example.webview.PageMediaSniffer.formatMediaSize(item.sizeBytes)
+                            ?: when {
+                                item.isMetadataLoading -> "Checking..."
+                                item.isLiveStream -> "Stream"
+                                else -> "Unknown"
+                            }
+                        val qualityText = item.qualityLabel?.takeIf { it.isNotBlank() }
+                            ?: when {
+                                item.isMetadataLoading -> "Checking..."
+                                item.isLiveStream -> "Auto"
+                                else -> "Unknown"
+                            }
+                        val audioLangText = item.audioLanguage?.takeIf { it.isNotBlank() }
+                            ?: if (item.isMetadataLoading) "Checking..." else "Unknown"
+
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = appTheme.surfaceVariant.copy(alpha = 0.4f),
@@ -284,6 +287,27 @@ fun PageMediaSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    MediaMetadataBadge(
+                                        label = "Size: $sizeText",
+                                        accent = Color(0xFF0284C7),
+                                        modifier = Modifier.testTag("page_media_size_$idx")
+                                    )
+                                    MediaMetadataBadge(
+                                        label = "Quality: $qualityText",
+                                        accent = Color(0xFF7C3AED),
+                                        modifier = Modifier.testTag("page_media_quality_$idx")
+                                    )
+                                    MediaMetadataBadge(
+                                        label = "Audio: $audioLangText",
+                                        accent = Color(0xFF059669),
+                                        modifier = Modifier.testTag("page_media_audio_lang_$idx")
+                                    )
                                 }
 
                                 FlowRow(
@@ -355,93 +379,6 @@ fun PageMediaSheet(
                         }
                     }
                 }
-
-                if (showFolderSection) {
-                    HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
-                    Text(
-                        text = "Website Folders",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = appTheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("page_media_folders_heading")
-                    )
-
-                    MediaGrabberSiteFolderCard(
-                        folderTitle = "Wish list",
-                        folderSubtitle = "Auto-scan website media on these sites",
-                        emptyText = "No Wish-list websites added yet.",
-                        inputPlaceholder = "Website (e.g. youtube.com)",
-                        addButtonLabel = "Add Website",
-                        clearButtonLabel = "Clear Wish list",
-                        sites = wishlistSites,
-                        currentSiteHost = host,
-                        accentColor = Color(0xFF10B981),
-                        badgeIcon = Icons.Filled.Star,
-                        testTagPrefix = "sheet_media_grabber_wishlist",
-                        onAddSite = { site ->
-                            val addFn = onAddWishlistSite ?: return@MediaGrabberSiteFolderCard Result.failure(
-                                IllegalStateException("Unable to add site")
-                            )
-                            addFn(site).onSuccess { added ->
-                                AppNotificationBus.show("Added $added to Wish list")
-                            }.onFailure { err ->
-                                AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
-                            }
-                        },
-                        onRemoveSite = { domain ->
-                            onRemoveWishlistSite?.invoke(domain)
-                            AppNotificationBus.show("Removed $domain from Wish list")
-                        },
-                        onClearAll = {
-                            onClearWishlist?.invoke()
-                            AppNotificationBus.show("Cleared Wish list folder")
-                        },
-                        onOpenSite = onOpenSiteInNewTab?.let { opener ->
-                            { domain ->
-                                onDismiss()
-                                opener("https://$domain")
-                            }
-                        }
-                    )
-
-                    MediaGrabberSiteFolderCard(
-                        folderTitle = "Black list",
-                        folderSubtitle = "Media Grabber stays off on these sites",
-                        emptyText = "No Black-list websites added yet.",
-                        inputPlaceholder = "Website (e.g. example.com)",
-                        addButtonLabel = "Add Website",
-                        clearButtonLabel = "Clear Black list",
-                        sites = blacklistSites,
-                        currentSiteHost = host,
-                        accentColor = Color(0xFFEF4444),
-                        badgeIcon = Icons.Filled.Block,
-                        testTagPrefix = "sheet_media_grabber_blacklist",
-                        onAddSite = { site ->
-                            val addFn = onAddBlacklistSite ?: return@MediaGrabberSiteFolderCard Result.failure(
-                                IllegalStateException("Unable to add site")
-                            )
-                            addFn(site).onSuccess { added ->
-                                AppNotificationBus.show("Added $added to Black list")
-                            }.onFailure { err ->
-                                AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
-                            }
-                        },
-                        onRemoveSite = { domain ->
-                            onRemoveBlacklistSite?.invoke(domain)
-                            AppNotificationBus.show("Removed $domain from Black list")
-                        },
-                        onClearAll = {
-                            onClearBlacklist?.invoke()
-                            AppNotificationBus.show("Cleared Black list folder")
-                        },
-                        onOpenSite = onOpenSiteInNewTab?.let { opener ->
-                            { domain ->
-                                onDismiss()
-                                opener("https://$domain")
-                            }
-                        }
-                    )
-                }
             }
         },
         confirmButton = {
@@ -452,6 +389,209 @@ fun PageMediaSheet(
                     .testTag("page_media_close_btn")
             ) {
                 Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun MediaMetadataBadge(
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = accent.copy(alpha = 0.11f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun MediaGrabberSiteFolderRow(
+    folderTitle: String,
+    folderSubtitle: String,
+    siteCount: Int,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val bounce = rememberBouncyClickAnimation(pressedScale = 0.96f)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = appTheme.cardBg,
+        border = BorderStroke(1.dp, appTheme.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bouncyScale(bounce)
+            .clickable(
+                interactionSource = bounce.interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = bounce.wrap(onClick)
+            )
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accentColor.copy(alpha = 0.14f),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = "$folderTitle folder",
+                    tint = accentColor,
+                    modifier = Modifier.padding(9.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folderTitle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = folderSubtitle,
+                    fontSize = 12.sp,
+                    color = appTheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accentColor.copy(alpha = 0.12f)
+            ) {
+                Text(
+                    text = "$siteCount site${if (siteCount == 1) "" else "s"}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open $folderTitle folder",
+                tint = appTheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun MediaGrabberAddSiteDialog(
+    folderTitle: String,
+    inputPlaceholder: String,
+    accentColor: Color,
+    testTagPrefix: String,
+    onAddSite: (String) -> Result<String>,
+    onDismiss: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    var siteInput by remember { mutableStateOf("") }
+    var manualInputError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = appTheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Language,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Add Website to $folderTitle",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter a website domain or URL to add to your $folderTitle folder.",
+                    fontSize = 12.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = siteInput,
+                    onValueChange = {
+                        siteInput = it
+                        manualInputError = null
+                    },
+                    label = { Text(inputPlaceholder, fontSize = 12.sp) },
+                    singleLine = true,
+                    isError = manualInputError != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${testTagPrefix}_manual_input")
+                )
+                manualInputError?.let { errText ->
+                    Text(
+                        text = errText,
+                        fontSize = 11.sp,
+                        color = Color(0xFFDC2626),
+                        modifier = Modifier.testTag("${testTagPrefix}_manual_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            BouncyButton(
+                onClick = {
+                    val result = onAddSite(siteInput)
+                    if (result.isSuccess) {
+                        onDismiss()
+                    } else {
+                        manualInputError = result.exceptionOrNull()?.message ?: "Enter a valid website domain"
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("${testTagPrefix}_manual_confirm_btn")
+            ) {
+                Text("Add Website")
+            }
+        },
+        dismissButton = {
+            BouncyTextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("${testTagPrefix}_manual_cancel_btn")
+            ) {
+                Text("Cancel")
             }
         }
     )

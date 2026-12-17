@@ -27,15 +27,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -71,9 +79,12 @@ import com.example.model.AnimationType
 import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
 import com.example.network.DnsProvider
+import com.example.ui.components.AppNotificationBus
+import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.LiteTopAppBar
+import com.example.ui.components.MediaGrabberAddSiteDialog
 import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.computeWindowWidthClass
@@ -97,6 +108,8 @@ enum class SettingsMenuPage(val titleResId: Int) {
     WEBPAGE_ZOOM(R.string.settings_webpage_zoom),
     PAGE_ELEMENTS(R.string.settings_page_elements),
     MEDIA_VIDEOS(R.string.settings_media_videos),
+    MEDIA_GRABBER_WISHLIST(R.string.settings_media_wishlist),
+    MEDIA_GRABBER_BLACKLIST(R.string.settings_media_blacklist),
     DEVELOPER_ABOUT(R.string.settings_about)
 }
 
@@ -234,6 +247,38 @@ fun SettingsScreen(
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
     var showEncryptedLoginDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedLoginPassphrase by remember { mutableStateOf("") }
+    var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
+
+    fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
+        SettingsMenuPage.MEDIA_GRABBER_WISHLIST,
+        SettingsMenuPage.MEDIA_GRABBER_BLACKLIST -> SettingsMenuPage.MEDIA_VIDEOS
+        else -> null
+    }
+
+    @Composable
+    fun MediaFolderFloatingAddButton(
+        page: SettingsMenuPage?,
+        modifier: Modifier = Modifier
+    ) {
+        if (page != SettingsMenuPage.MEDIA_GRABBER_WISHLIST && page != SettingsMenuPage.MEDIA_GRABBER_BLACKLIST) {
+            return
+        }
+        val isWishlist = page == SettingsMenuPage.MEDIA_GRABBER_WISHLIST
+        val accent = if (isWishlist) Color(0xFF10B981) else Color(0xFFEF4444)
+        val fabTag = if (isWishlist) "media_grabber_wishlist_fab_add" else "media_grabber_blacklist_fab_add"
+        val fabDesc = if (isWishlist) "Add website to Wish list" else "Add website to Blocklist"
+        FloatingActionButton(
+            onClick = { showMediaFolderAddDialogFor = page },
+            containerColor = accent,
+            contentColor = Color.White,
+            modifier = modifier.testTag(fabTag)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = fabDesc
+            )
+        }
+    }
 
     val badgeBgColor = when {
         appTheme.isAmoled -> Color(0xFF141416)
@@ -415,12 +460,61 @@ fun SettingsScreen(
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
                 onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback,
-                onAddWishlistSite = onAddMediaGrabberWishlistSite,
-                onRemoveWishlistSite = onRemoveMediaGrabberWishlistSite,
-                onClearWishlist = onClearMediaGrabberWishlist,
-                onAddBlacklistSite = onAddMediaGrabberBlacklistSite,
-                onRemoveBlacklistSite = onRemoveMediaGrabberBlacklistSite,
-                onClearBlacklist = onClearMediaGrabberBlacklist
+                onOpenFolderPage = { folderPage -> currentSubPage = folderPage }
+            )
+            SettingsMenuPage.MEDIA_GRABBER_WISHLIST -> settingsMediaGrabberSiteListSubPage(
+                uiState = uiState,
+                folderTitle = "Wish list",
+                folderSubtitle = "Auto-scan website media when opening Wish-list sites",
+                emptyTitle = "No Wish-list websites added yet",
+                emptyHint = "Tap the + button below to add a website manually.",
+                clearButtonLabel = "Clear Wish list",
+                sites = uiState.mediaGrabberWishlist,
+                accentColor = Color(0xFF10B981),
+                badgeIcon = Icons.Filled.Star,
+                testTagPrefix = "media_grabber_wishlist",
+                onAddSite = { site ->
+                    onAddMediaGrabberWishlistSite(site).onSuccess { added ->
+                        AppNotificationBus.show("Added $added to Wish list")
+                    }.onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
+                    }
+                },
+                onRemoveSite = { domain ->
+                    onRemoveMediaGrabberWishlistSite(domain)
+                    AppNotificationBus.show("Removed $domain from Wish list")
+                },
+                onClearAll = {
+                    onClearMediaGrabberWishlist()
+                    AppNotificationBus.show("Cleared Wish list folder")
+                }
+            )
+            SettingsMenuPage.MEDIA_GRABBER_BLACKLIST -> settingsMediaGrabberSiteListSubPage(
+                uiState = uiState,
+                folderTitle = "Blocklist",
+                folderSubtitle = "Media Grabber stays disabled on Blocklist sites",
+                emptyTitle = "No Blocklist websites added yet",
+                emptyHint = "Tap the + button below to add a website manually.",
+                clearButtonLabel = "Clear Blocklist",
+                sites = uiState.mediaGrabberBlacklist,
+                accentColor = Color(0xFFEF4444),
+                badgeIcon = Icons.Filled.Block,
+                testTagPrefix = "media_grabber_blacklist",
+                onAddSite = { site ->
+                    onAddMediaGrabberBlacklistSite(site).onSuccess { added ->
+                        AppNotificationBus.show("Added $added to Blocklist")
+                    }.onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Enter a valid website", isError = true)
+                    }
+                },
+                onRemoveSite = { domain ->
+                    onRemoveMediaGrabberBlacklistSite(domain)
+                    AppNotificationBus.show("Removed $domain from Blocklist")
+                },
+                onClearAll = {
+                    onClearMediaGrabberBlacklist()
+                    AppNotificationBus.show("Cleared Blocklist folder")
+                }
             )
             SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onExportBackup = onExportBackup,
@@ -434,10 +528,14 @@ fun SettingsScreen(
         val widthClass = computeWindowWidthClass(maxWidth)
         if (widthClass == BrowserWindowWidthClass.EXPANDED) {
             val detailPage = currentSubPage ?: SettingsMenuPage.HOME_SCREEN
+            val detailParent = parentSubPageFor(detailPage)
             val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
             PredictiveBackSurface(
                 enabled = true,
-                onBack = onBack,
+                onBack = {
+                    val parent = parentSubPageFor(currentSubPage)
+                    if (parent != null) currentSubPage = parent else onBack()
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 Row(
@@ -496,13 +594,28 @@ fun SettingsScreen(
                                 .background(appTheme.topBarBg)
                                 .statusBarsPadding()
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(56.dp)
-                                    .padding(horizontal = 20.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .padding(horizontal = if (detailParent != null) 8.dp else 20.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (detailParent != null) {
+                                    BouncyIconButton(
+                                        onClick = { currentSubPage = detailParent },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("settings_subpage_back_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = appTheme.onSurface
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
                                 Text(
                                     text = stringResource(detailPage.titleResId),
                                     fontSize = 18.sp,
@@ -529,6 +642,12 @@ fun SettingsScreen(
                                 renderSubPageContent(detailPage)
                                 item { Spacer(modifier = Modifier.height(24.dp)) }
                             }
+                            MediaFolderFloatingAddButton(
+                                page = detailPage,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 20.dp, bottom = 20.dp + navBottomPadding)
+                            )
                         }
                     }
                 }
@@ -538,7 +657,8 @@ fun SettingsScreen(
             PredictiveBackSurface(
                 enabled = true,
                 onBack = {
-                    if (currentSubPage != null) currentSubPage = null else onBack()
+                    val sub = currentSubPage
+                    if (sub != null) currentSubPage = parentSubPageFor(sub) else onBack()
                 },
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -570,7 +690,7 @@ fun SettingsScreen(
                 ) { targetPage ->
                     val screenTag = if (targetPage != null) "settings_subpage_${targetPage.name.lowercase()}" else "settings_screen"
                     val topBarTitle = if (targetPage != null) stringResource(targetPage.titleResId) else stringResource(R.string.settings_title)
-                    val backDesc = if (targetPage != null) "Back to Settings" else stringResource(R.string.nav_back)
+                    val backDesc = if (targetPage != null) "Back" else stringResource(R.string.nav_back)
                     val backTag = if (targetPage != null) "settings_subpage_back_button" else "settings_back_button"
 
                     Scaffold(
@@ -580,9 +700,15 @@ fun SettingsScreen(
                         topBar = {
                             LiteTopAppBar(
                                 title = topBarTitle,
-                                onBack = { if (targetPage != null) currentSubPage = null else onBack() },
+                                onBack = { if (targetPage != null) currentSubPage = parentSubPageFor(targetPage) else onBack() },
                                 backContentDescription = backDesc,
                                 backButtonTestTag = backTag
+                            )
+                        },
+                        floatingActionButton = {
+                            MediaFolderFloatingAddButton(
+                                page = targetPage,
+                                modifier = Modifier.padding(bottom = navBottomPadding)
                             )
                         }
                     ) { innerPadding ->
@@ -689,6 +815,28 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    showMediaFolderAddDialogFor?.let { folderPage ->
+        val isWishlist = folderPage == SettingsMenuPage.MEDIA_GRABBER_WISHLIST
+        MediaGrabberAddSiteDialog(
+            folderTitle = if (isWishlist) "Wish list" else "Blocklist",
+            inputPlaceholder = if (isWishlist) "Website (e.g. youtube.com)" else "Website (e.g. example.com)",
+            accentColor = if (isWishlist) Color(0xFF10B981) else Color(0xFFEF4444),
+            testTagPrefix = if (isWishlist) "media_grabber_wishlist" else "media_grabber_blacklist",
+            onAddSite = { site ->
+                if (isWishlist) {
+                    onAddMediaGrabberWishlistSite(site).onSuccess { added ->
+                        AppNotificationBus.show("Added $added to Wish list")
+                    }
+                } else {
+                    onAddMediaGrabberBlacklistSite(site).onSuccess { added ->
+                        AppNotificationBus.show("Added $added to Blocklist")
+                    }
+                }
+            },
+            onDismiss = { showMediaFolderAddDialogFor = null }
         )
     }
 }

@@ -909,7 +909,13 @@ class BrowserViewModel(
         }
     }
 
-    fun clearWebCommand() = _uiState.update { it.copy(webCommand = null) }
+    fun clearWebCommand(handledTimestamp: Long? = null) = _uiState.update {
+        if (handledTimestamp == null || it.webCommand?.first == handledTimestamp) {
+            it.copy(webCommand = null)
+        } else {
+            it
+        }
+    }
 
     // Speed Dial actions
     fun openAddSpeedDialDialog() = _uiState.update { it.copy(showAddSpeedDialDialog = true) }

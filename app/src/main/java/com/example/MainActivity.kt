@@ -920,6 +920,7 @@ class MainActivity : FragmentActivity() {
                                         navigationTriggerId = uiState.navigationTriggerId,
                                         webCommand = uiState.webCommand,
                                         onWebCommandHandled = { viewModel.clearWebCommand() },
+                                        onWebCommandHandledWithId = { viewModel.clearWebCommand(it) },
                                         defaultSearchEngine = uiState.defaultSearchEngine,
                                         desktopMode = uiState.desktopMode,
                                         javaScriptEnabled = uiState.javaScriptEnabled,
