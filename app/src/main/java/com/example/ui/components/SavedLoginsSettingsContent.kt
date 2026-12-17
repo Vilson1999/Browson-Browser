@@ -47,14 +47,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,11 +69,9 @@ import com.example.model.SavedLoginEntry
 
 fun LazyListScope.savedLoginsSettingsItems(
     saveLoginDetailsEnabled: Boolean,
-    @Suppress("UNUSED_PARAMETER") keepWebsitesLoggedIn: Boolean = true,
     savedLogins: List<SavedLoginEntry>,
     neverSaveDomains: Set<String>,
     onToggleSaveLoginDetails: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
     onDeleteLogin: (String) -> Unit,
     onClearAllLogins: () -> Unit,
     onClearNeverSaveDomains: () -> Unit,
@@ -388,8 +390,6 @@ private fun SavedLoginCardItem(
     onRequireAuth: ((() -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
     var showPassword by remember(entry.id) { mutableStateOf(false) }
 
     Card(
@@ -474,7 +474,7 @@ private fun SavedLoginCardItem(
                 )
                 BouncyIconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(entry.username))
+                        copyTextToClipboard(context, label = "Username", text = entry.username, isSensitive = false)
                         AppNotificationBus.show("Username copied")
                     },
                     modifier = Modifier
@@ -535,7 +535,7 @@ private fun SavedLoginCardItem(
                 BouncyIconButton(
                     onClick = {
                         val copyAction = {
-                            clipboard.setText(AnnotatedString(entry.password))
+                            copyTextToClipboard(context, label = "Password", text = entry.password, isSensitive = true)
                             AppNotificationBus.show("Password copied")
                         }
                         if (onRequireAuth != null) onRequireAuth(copyAction) else copyAction()
@@ -554,4 +554,21 @@ private fun SavedLoginCardItem(
             }
         }
     }
+}
+
+private fun copyTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    isSensitive: Boolean
+) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val clip = ClipData.newPlainText(label, text).apply {
+        if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+    }
+    cm.setPrimaryClip(clip)
 }

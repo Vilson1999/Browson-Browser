@@ -50,7 +50,6 @@ object ContentBlockerEngine {
     private const val KEY_POPUP_ENABLED = "popup_blocker_enabled"
     private const val KEY_ADULT_ENABLED = "adult_blocker_enabled"
     private const val KEY_AUTO_UPDATE = "auto_update_filters"
-    private const val KEY_USE_ALL_FILTERS = "use_all_filter_lists"
     private const val KEY_CUSTOM_LISTS_JSON = "custom_filter_lists_json"
     private const val KEY_LAST_SYNC = "last_sync_millis"
     private const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
@@ -91,6 +90,7 @@ object ContentBlockerEngine {
     // Fallback in-memory storage when called in unit tests before init(context)
     private val inMemoryCustomContents = ConcurrentHashMap<String, String>()
     private val parsedFileCache = ConcurrentHashMap<String, CachedParsedFile>()
+    private val parsedAssetBucketCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val parsedAssetRuleCounts = ConcurrentHashMap<String, Int>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
@@ -134,10 +134,16 @@ object ContentBlockerEngine {
         )
     }
 
+    internal fun isHighTierAssetCached(): Boolean =
+        parsedAssetBucketCache.containsKey(BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH)
+
     fun trimMemory(aggressive: Boolean = false) {
         if (aggressive) {
             parsedFileCache.clear()
+            parsedAssetBucketCache.clear()
             lastExtractedPageHostPair = null
+        } else if (_state.value.adBlockerMode != AdBlockerMode.HIGH) {
+            parsedAssetBucketCache.remove(BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH)
         }
         val now = System.currentTimeMillis()
         allowedPopupUrlsOnce.entries.removeIf { it.value < now }
@@ -182,7 +188,6 @@ object ContentBlockerEngine {
                 popupBlockerEnabled = p.getBoolean(KEY_POPUP_ENABLED, true),
                 adultBlockerEnabled = p.getBoolean(KEY_ADULT_ENABLED, true),
                 autoUpdateFilters = p.getBoolean(KEY_AUTO_UPDATE, true),
-                useAllFilterLists = false,
                 lastSyncMillis = p.getLong(KEY_LAST_SYNC, 0L),
                 customFilterLists = savedCustomLists
             )
@@ -252,12 +257,6 @@ object ContentBlockerEngine {
         if (enabled) {
             scope.launch { syncMissingActiveSources() }
         }
-    }
-
-    fun setUseAllFilterLists(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
-        prefs?.edit()?.putBoolean(KEY_USE_ALL_FILTERS, false)?.apply()
-        _state.update { it.copy(useAllFilterLists = false) }
-        scheduleReload()
     }
 
     fun importCustomFilterList(
@@ -552,7 +551,6 @@ object ContentBlockerEngine {
             ?.putBoolean(KEY_POPUP_ENABLED, true)
             ?.putBoolean(KEY_ADULT_ENABLED, true)
             ?.putBoolean(KEY_AUTO_UPDATE, true)
-            ?.putBoolean(KEY_USE_ALL_FILTERS, false)
             ?.apply()
         _state.update {
             it.copy(
@@ -562,8 +560,7 @@ object ContentBlockerEngine {
                 malwareBlockerEnabled = true,
                 popupBlockerEnabled = true,
                 adultBlockerEnabled = true,
-                autoUpdateFilters = true,
-                useAllFilterLists = false
+                autoUpdateFilters = true
             )
         }
         scheduleReload(preferSync = true)
@@ -1349,11 +1346,20 @@ object ContentBlockerEngine {
     }
 
     private fun parseAssetDirect(ctx: Context, assetPath: String): ParsedFilterBucket? {
-        return runCatching {
+        parsedAssetBucketCache[assetPath]?.let { return it }
+        val parsed = runCatching {
             ctx.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
                 FilterListParser.parse(reader)
             }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        // Cache lightweight & active assets so toggling trackers/popups doesn't re-parse,
+        // and lazily keep HIGH-tier rules only while HIGH mode is selected.
+        if (assetPath != BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH ||
+            _state.value.adBlockerMode == AdBlockerMode.HIGH
+        ) {
+            parsedAssetBucketCache[assetPath] = parsed
+        }
+        return parsed
     }
 
     private fun parseDiskFileCached(file: File): ParsedFilterBucket? {
@@ -1395,17 +1401,26 @@ object ContentBlockerEngine {
 
         val parsedCountsByAsset = mutableMapOf<String, Int>()
 
+        if (effectiveMode != AdBlockerMode.HIGH || !s.adBlockerEnabled) {
+            // Lazy memory release: do not hold 1.9 MB HIGH-tier rules in memory on LITE/NORMAL startup
+            parsedAssetBucketCache.remove(BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH)
+        }
+
         if (ctx != null) {
             val activeSources = BlockerFilterCatalog.activeSources(
                 adBlockerEnabled = s.adBlockerEnabled,
                 adBlockerMode = s.adBlockerMode,
                 trackerEnabled = s.trackerBlockerEnabled,
                 malwareEnabled = s.malwareBlockerEnabled,
-                popupEnabled = s.popupBlockerEnabled,
-                useAllFilterLists = s.useAllFilterLists
+                popupEnabled = s.popupBlockerEnabled
             )
             activeSources.distinctBy { it.assetPath to it.category }.forEach { source ->
                 if (_state.value.adBlockerMode != effectiveMode) return effectiveMode
+                if (source.assetPath == BlockerFilterCatalog.ASSET_DIAMOND_ADS_HIGH &&
+                    effectiveMode != AdBlockerMode.HIGH
+                ) {
+                    return@forEach
+                }
                 val parsed = parseAssetDirect(ctx, source.assetPath) ?: return@forEach
                 parsedCountsByAsset[source.assetPath] = parsed.totalRuleCount
                 when (source.category) {

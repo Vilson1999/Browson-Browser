@@ -167,7 +167,8 @@ data class BrowserTab(
     val navId: Long = 0L,
     val groupName: String? = null,
     val groupColorHex: Long? = null,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val scrollY: Int = 0
 )
 
 const val MAX_TABS_PER_GROUP = 4

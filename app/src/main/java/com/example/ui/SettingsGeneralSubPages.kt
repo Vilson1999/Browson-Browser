@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -1427,6 +1429,8 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
 internal fun LazyListScope.settingsDeveloperAboutSubPage(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onExportEncryptedBackup: (() -> Unit)? = null,
+    onImportEncryptedBackup: (() -> Unit)? = null,
     onResetAllSettings: () -> Unit
 ) {
     item {
@@ -1466,7 +1470,7 @@ internal fun LazyListScope.settingsDeveloperAboutSubPage(
             iconTint = Color(0xFF2563EB)
         ) {
             Text(
-                text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON. Saved passwords stay excluded for security.",
+                text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON or a passphrase-encrypted AES-GCM archive. Saved passwords stay excluded for security.",
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant
             )
@@ -1493,6 +1497,34 @@ internal fun LazyListScope.settingsDeveloperAboutSubPage(
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Import JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (onExportEncryptedBackup != null || onImportEncryptedBackup != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BouncyOutlinedButton(
+                        onClick = { onExportEncryptedBackup?.invoke() },
+                        enabled = onExportEncryptedBackup != null,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).testTag("settings_export_encrypted_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Export Encrypted", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    BouncyOutlinedButton(
+                        onClick = { onImportEncryptedBackup?.invoke() },
+                        enabled = onImportEncryptedBackup != null,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).testTag("settings_import_encrypted_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Import Encrypted", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

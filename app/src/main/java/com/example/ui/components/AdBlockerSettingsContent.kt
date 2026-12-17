@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.blocker.AdBlockerMode
-import com.example.blocker.BlockerCategory
 import com.example.blocker.BlockerSettingsState
 
 fun LazyListScope.adBlockerSettingsItems(
@@ -61,8 +59,6 @@ fun LazyListScope.adBlockerSettingsItems(
     onToggleTrackerBlocker: (Boolean) -> Unit,
     onToggleMalwareBlocker: (Boolean) -> Unit,
     onTogglePopupBlocker: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleAutoUpdate: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSyncFiltersNow: () -> Unit,
     onResetCounters: () -> Unit,
     cardBgColor: Color,
     cardBorderColor: Color,
@@ -70,10 +66,6 @@ fun LazyListScope.adBlockerSettingsItems(
     accentTint: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
-    @Suppress("UNUSED_PARAMETER") onToggleUseAllFilterLists: (Boolean) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onImportCustomFilterList: (Uri, BlockerCategory) -> Unit = { _, _ -> },
-    @Suppress("UNUSED_PARAMETER") onToggleCustomFilterList: (String, Boolean) -> Unit = { _, _ -> },
-    @Suppress("UNUSED_PARAMETER") onRemoveCustomFilterList: (String) -> Unit = {},
     onToggleAdultBlocker: (Boolean) -> Unit = {}
 ) {
     // 0. Shield Overview Card

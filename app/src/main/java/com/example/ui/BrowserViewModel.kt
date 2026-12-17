@@ -70,6 +70,16 @@ enum class ThemeMode {
     SYSTEM, DARK, LIGHT
 }
 
+enum class BrowserDestination {
+    NONE,
+    SETTINGS,
+    PRIVACY_DASHBOARD,
+    HISTORY,
+    DOWNLOADS,
+    BOOKMARKS,
+    OFFLINE_READING
+}
+
 val DEFAULT_BOOKMARK_FOLDERS = listOf(
     BookmarkFolder("folder-all", "All Bookmarks", 0xFF6366F1, isDefault = true),
     BookmarkFolder("folder-mobile", "Mobile Bookmarks", 0xFF10B981, isDefault = true),
@@ -117,6 +127,7 @@ data class BrowserUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoledMode: Boolean = false,
     val materialDesignUi: Boolean = false,
+    val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,
     val showPrivacyDashboardScreen: Boolean = false,
@@ -254,6 +265,21 @@ data class BrowserUiState(
             WebpageThemeOverride.FORCE_DARK -> true
             WebpageThemeOverride.FORCE_LIGHT -> false
             WebpageThemeOverride.AUTO -> forceDarkWeb || activeWebpageNativeIsDark
+        }
+
+    val isAnySecondaryScreenOpen: Boolean
+        get() = resolvedDestination != BrowserDestination.NONE
+
+    val resolvedDestination: BrowserDestination
+        get() = when {
+            activeDestination != BrowserDestination.NONE -> activeDestination
+            showSettingsScreen -> BrowserDestination.SETTINGS
+            showPrivacyDashboardScreen -> BrowserDestination.PRIVACY_DASHBOARD
+            showHistoryScreen -> BrowserDestination.HISTORY
+            showDownloadScreen -> BrowserDestination.DOWNLOADS
+            showBookmarkScreen -> BrowserDestination.BOOKMARKS
+            showOfflineReadingScreen -> BrowserDestination.OFFLINE_READING
+            else -> BrowserDestination.NONE
         }
 
     val isWebpageThemeForced: Boolean
@@ -770,7 +796,17 @@ class BrowserViewModel(
             val nextTabHost = extractDomain(cleanUrl)
             val hostChanged = prevTabHost.isNotBlank() && nextTabHost.isNotBlank() && !prevTabHost.equals(nextTabHost, ignoreCase = true)
             val updateTab: (BrowserTab) -> BrowserTab = { tab ->
-                if (tab.id == targetTabId) tab.copy(title = resolvedTitle, url = cleanUrl, isHome = false) else tab
+                if (tab.id == targetTabId) {
+                    val sameUrl = tab.url.equals(cleanUrl, ignoreCase = false)
+                    tab.copy(
+                        title = resolvedTitle,
+                        url = cleanUrl,
+                        isHome = false,
+                        scrollY = if (sameUrl) tab.scrollY else 0
+                    )
+                } else {
+                    tab
+                }
             }
             state.copy(
                 currentUrl = if (isTargetActiveWeb) cleanUrl else state.currentUrl,
@@ -794,6 +830,40 @@ class BrowserViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 historyRepository?.recordVisit(cleanUrl, resolvedTitle)
             }
+        }
+    }
+
+    fun updateTabScrollY(tabId: String, scrollY: Int) {
+        if (tabId.isBlank()) return
+        val clampedY = scrollY.coerceAtLeast(0)
+        var changedNormalTab = false
+        _uiState.update { state ->
+            var mutated = false
+            val nextNormal = state.tabs.map { tab ->
+                if (tab.id == tabId && !tab.isHome && tab.scrollY != clampedY) {
+                    mutated = true
+                    changedNormalTab = true
+                    tab.copy(scrollY = clampedY)
+                } else {
+                    tab
+                }
+            }
+            val nextIncognito = if (!mutated) {
+                state.incognitoTabs.map { tab ->
+                    if (tab.id == tabId && !tab.isHome && tab.scrollY != clampedY) {
+                        mutated = true
+                        tab.copy(scrollY = clampedY)
+                    } else {
+                        tab
+                    }
+                }
+            } else {
+                state.incognitoTabs
+            }
+            if (!mutated) state else state.copy(tabs = nextNormal, incognitoTabs = nextIncognito)
+        }
+        if (changedNormalTab) {
+            persistNormalTabs()
         }
     }
 
@@ -966,12 +1036,48 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
     }
 
-    // Bookmark actions
-    fun openBookmarkScreen() = _uiState.update {
-        it.copy(showBookmarkScreen = true, showMenuSheet = false, showTabsSheet = false)
+    private fun applySecondaryDestination(
+        state: BrowserUiState,
+        destination: BrowserDestination,
+        settingsSubPage: SettingsMenuPage? = null
+    ): BrowserUiState = state.copy(
+        activeDestination = destination,
+        showSettingsScreen = destination == BrowserDestination.SETTINGS,
+        initialSettingsSubPage = if (destination == BrowserDestination.SETTINGS) settingsSubPage else null,
+        showPrivacyDashboardScreen = destination == BrowserDestination.PRIVACY_DASHBOARD,
+        showHistoryScreen = destination == BrowserDestination.HISTORY,
+        showDownloadScreen = destination == BrowserDestination.DOWNLOADS,
+        showBookmarkScreen = destination == BrowserDestination.BOOKMARKS,
+        showOfflineReadingScreen = destination == BrowserDestination.OFFLINE_READING,
+        showMenuSheet = if (destination != BrowserDestination.NONE) false else state.showMenuSheet,
+        showTabsSheet = if (destination != BrowserDestination.NONE) false else state.showTabsSheet
+    )
+
+    fun openSecondaryDestination(
+        destination: BrowserDestination,
+        settingsSubPage: SettingsMenuPage? = null
+    ) {
+        if (destination == BrowserDestination.OFFLINE_READING) {
+            openOfflineReadingScreen()
+            return
+        }
+        _uiState.update { applySecondaryDestination(it, destination, settingsSubPage) }
     }
 
-    fun closeBookmarkScreen() = _uiState.update { it.copy(showBookmarkScreen = false) }
+    fun closeSecondaryDestination() = _uiState.update {
+        applySecondaryDestination(it, BrowserDestination.NONE)
+    }
+
+    // Bookmark actions
+    fun openBookmarkScreen() = _uiState.update {
+        applySecondaryDestination(it, BrowserDestination.BOOKMARKS)
+    }
+
+    fun closeBookmarkScreen() = _uiState.update {
+        if (it.resolvedDestination == BrowserDestination.BOOKMARKS || it.showBookmarkScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else it
+    }
     fun selectBookmarkFolder(folderId: String) = _uiState.update { it.copy(selectedBookmarkFolderId = folderId) }
 
     fun createBookmarkFolder(name: String, colorHex: Long) {
@@ -1632,37 +1738,36 @@ class BrowserViewModel(
     fun closeMenuSheet() = _uiState.update { it.copy(showMenuSheet = false) }
 
     fun openSettingsScreen(subPage: SettingsMenuPage? = null) = _uiState.update {
-        it.copy(
-            showSettingsScreen = true,
-            initialSettingsSubPage = subPage,
-            showPrivacyDashboardScreen = false,
-            showMenuSheet = false,
-            showTabsSheet = false
-        )
+        applySecondaryDestination(it, BrowserDestination.SETTINGS, subPage)
     }
 
     fun closeSettingsScreen() = _uiState.update {
-        it.copy(showSettingsScreen = false, initialSettingsSubPage = null)
+        if (it.resolvedDestination == BrowserDestination.SETTINGS || it.showSettingsScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else {
+            it.copy(initialSettingsSubPage = null)
+        }
     }
 
     fun openPrivacyDashboardScreen() = _uiState.update {
-        it.copy(
-            showPrivacyDashboardScreen = true,
-            showSettingsScreen = false,
-            showMenuSheet = false,
-            showTabsSheet = false
-        )
+        applySecondaryDestination(it, BrowserDestination.PRIVACY_DASHBOARD)
     }
 
     fun closePrivacyDashboardScreen() = _uiState.update {
-        it.copy(showPrivacyDashboardScreen = false)
+        if (it.resolvedDestination == BrowserDestination.PRIVACY_DASHBOARD || it.showPrivacyDashboardScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else it
     }
 
     fun openHistoryScreen() = _uiState.update {
-        it.copy(showHistoryScreen = true, showMenuSheet = false, showTabsSheet = false)
+        applySecondaryDestination(it, BrowserDestination.HISTORY)
     }
 
-    fun closeHistoryScreen() = _uiState.update { it.copy(showHistoryScreen = false) }
+    fun closeHistoryScreen() = _uiState.update {
+        if (it.resolvedDestination == BrowserDestination.HISTORY || it.showHistoryScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else it
+    }
 
     fun deleteHistory(selectedIds: Set<String>? = null) {
         _uiState.update { state ->
@@ -1704,10 +1809,14 @@ class BrowserViewModel(
     }
 
     fun openDownloadScreen() = _uiState.update {
-        it.copy(showDownloadScreen = true, showMenuSheet = false, showTabsSheet = false)
+        applySecondaryDestination(it, BrowserDestination.DOWNLOADS)
     }
 
-    fun closeDownloadScreen() = _uiState.update { it.copy(showDownloadScreen = false) }
+    fun closeDownloadScreen() = _uiState.update {
+        if (it.resolvedDestination == BrowserDestination.DOWNLOADS || it.showDownloadScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else it
+    }
 
     fun deleteDownload(id: String) {
         val target = _uiState.value.downloadItems.firstOrNull { it.id == id }
@@ -4636,11 +4745,7 @@ class BrowserViewModel(
 
     fun openOfflineReadingScreen() {
         _uiState.update {
-            it.copy(
-                showOfflineReadingScreen = true,
-                showMenuSheet = false,
-                showTabsSheet = false
-            )
+            applySecondaryDestination(it, BrowserDestination.OFFLINE_READING)
         }
         val ctx = appContextRef ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -4649,7 +4754,11 @@ class BrowserViewModel(
         }
     }
 
-    fun closeOfflineReadingScreen() = _uiState.update { it.copy(showOfflineReadingScreen = false) }
+    fun closeOfflineReadingScreen() = _uiState.update {
+        if (it.resolvedDestination == BrowserDestination.OFFLINE_READING || it.showOfflineReadingScreen) {
+            applySecondaryDestination(it, BrowserDestination.NONE)
+        } else it
+    }
 
     fun onOfflinePageSaved(item: OfflinePageItem) {
         _uiState.update { state ->
@@ -4668,7 +4777,11 @@ class BrowserViewModel(
     }
 
     fun openSavedOfflinePage(item: OfflinePageItem) {
-        _uiState.update { it.copy(showOfflineReadingScreen = false) }
+        _uiState.update {
+            if (it.resolvedDestination == BrowserDestination.OFFLINE_READING || it.showOfflineReadingScreen) {
+                applySecondaryDestination(it, BrowserDestination.NONE)
+            } else it
+        }
         navigateToUrl("file://${item.filePath}", item.title.ifBlank { "Offline Page" })
     }
 
@@ -4678,202 +4791,41 @@ class BrowserViewModel(
         }
     }
 
-    fun exportFullBackupJson(): String = BackupRestoreManager.exportBackupJson(_uiState.value)
+    fun exportFullBackupJson(): String = BrowserBackupDelegate.exportFullBackupJson(_uiState.value)
+
+    fun exportEncryptedFullBackupJson(passphrase: String): Result<String> =
+        BrowserBackupDelegate.exportEncryptedFullBackupJson(_uiState.value, passphrase)
 
     fun importFullBackupJson(rawJson: String): Result<BackupRestoreSummary> {
         val payload = BackupRestoreManager.parseBackupJson(rawJson).getOrElse {
             return Result.failure(it)
         }
-        SiteSettingsStore.replaceCustomSearchEngines(payload.customSearchEngines)
-        SiteSettingsStore.replaceAllRules(payload.siteRules)
-        SiteSettingsStore.setSessionRestoreMode(payload.sessionRestoreMode)
-        SiteSettingsStore.setSuggestionsPrivacyMode(payload.suggestionsPrivacyMode)
-        CustomDnsStore.saveProvider(payload.dnsProvider)
-        CustomDnsStore.saveCustomServers(payload.customDnsServers)
-        SearchSettingsStore.setSuggestionsEnabled(payload.searchSuggestionsEnabled)
-        WebViewDnsResolver.clearCache()
-
-        _uiState.update { state ->
-            state.copy(
-                speedDials = if (payload.speedDials.isNotEmpty()) payload.speedDials else state.speedDials,
-                speedDialFolders = payload.speedDialFolders,
-                homeBookmarkFolders = payload.homeBookmarkFolders,
-                homeRecentFolders = payload.homeRecentFolders,
-                homeBookmarkOrder = payload.homeBookmarkOrder,
-                homeRecentOrder = payload.homeRecentOrder,
-                bookmarks = payload.bookmarks,
-                bookmarkFolders = if (payload.bookmarkFolders.isNotEmpty()) payload.bookmarkFolders else DEFAULT_BOOKMARK_FOLDERS,
-                customDnsServers = payload.customDnsServers,
-                customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
-                siteRulesVersion = state.siteRulesVersion + 1,
-                themeMode = payload.themeMode,
-                amoledMode = payload.amoledMode,
-                materialDesignUi = payload.materialDesignUi,
-                defaultSearchEngine = payload.defaultSearchEngine,
-                searchSuggestionsEnabled = payload.searchSuggestionsEnabled,
-                suggestionsPrivacyMode = payload.suggestionsPrivacyMode,
-                sessionRestoreMode = payload.sessionRestoreMode,
-                desktopMode = payload.desktopMode,
-                javaScriptEnabled = payload.javaScriptEnabled,
-                blockThirdPartyCookies = payload.blockThirdPartyCookies,
-                adBlockEnabled = payload.adBlockEnabled,
-                dnsProvider = payload.dnsProvider,
-                safeBrowsingEnabled = payload.safeBrowsingEnabled,
-                httpsOnlyMode = payload.httpsOnlyMode,
-                forceDarkWeb = payload.forceDarkWeb,
-                textZoomPercent = payload.textZoomPercent,
-                webZoomPercent = payload.webZoomPercent,
-                pinchToZoomEnabled = payload.pinchToZoomEnabled,
-                hideAddressBarOnScroll = payload.hideAddressBarOnScroll,
-                hideToolbarOnScroll = payload.hideToolbarOnScroll,
-                siteThemeColorBarEnabled = payload.siteThemeColorBarEnabled,
-                wifiOnlyDownloads = payload.wifiOnlyDownloads,
-                maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(payload.maxConcurrentDownloads),
-                multiThreadEnabled = payload.multiThreadEnabled,
-                multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(payload.multiThreadCount),
-                externalAppLinkMode = payload.externalAppLinkMode,
-                pullToRefreshEnabled = payload.pullToRefreshEnabled,
-                swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled,
-                smartTabControlEnabled = payload.smartTabControlEnabled,
-                runningTabLimitEnabled = payload.runningTabLimitEnabled,
-                runningTabLimitCount = payload.runningTabLimitCount.coerceIn(1, 20),
-                tabFreezeEnabled = payload.tabFreezeEnabled,
-                tabFreezeTimeoutMinutes = payload.tabFreezeTimeoutMinutes.coerceIn(
-                    TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
-                    TabWebViewPool.MAX_TAB_FREEZE_MINUTES
-                ),
-                smartCacheEnabled = payload.smartCacheEnabled,
-                clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit,
-                mediaGrabberWishlist = payload.mediaGrabberWishlist,
-                mediaGrabberBlacklist = payload.mediaGrabberBlacklist
-            ).let { imported ->
-                recomputeTabPolicy(imported, bumpedTabId = imported.activeTabId)
-            }
-        }
-        syncTabFreezeTicker()
-        syncActiveDnsResolverConfig()
-
-        val current = _uiState.value
-        downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
-        downloadManager?.multiThreadEnabled = current.multiThreadEnabled
-        downloadManager?.setMultiThreadCount(current.multiThreadCount)
-        BrowserPreferencesStore.saveSettings(current, sync = true)
-        BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
-        BrowserPreferencesStore.saveHomeFolders(
-            speedDialFolders = current.speedDialFolders,
-            homeBookmarkFolders = current.homeBookmarkFolders,
-            homeRecentFolders = current.homeRecentFolders,
-            sync = true
-        )
-        BrowserPreferencesStore.saveHomeBookmarkOrder(current.homeBookmarkOrder, sync = true)
-        BrowserPreferencesStore.saveHomeRecentOrder(current.homeRecentOrder, sync = true)
-
-        val bmRepo = bookmarkRepository
-        if (bmRepo != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                bmRepo.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-                payload.bookmarkFolders.forEach { bmRepo.saveFolder(it) }
-                bmRepo.clearAllBookmarks()
-                if (payload.bookmarks.isNotEmpty()) {
-                    bmRepo.saveBookmarks(payload.bookmarks)
-                }
-            }
-        }
-
-        return Result.success(
-            BackupRestoreSummary(
-                speedDialsCount = payload.speedDials.size,
-                bookmarksCount = payload.bookmarks.size,
-                customDnsCount = payload.customDnsServers.size,
-                searchEnginesCount = payload.customSearchEngines.size,
-                siteRulesCount = payload.siteRules.size
-            )
-        )
+        return Result.success(applyBackupPayloadInternal(payload))
     }
+
+    fun importEncryptedFullBackupJson(rawPayload: String, passphrase: String): Result<BackupRestoreSummary> {
+        val payload = BackupRestoreManager.importEncryptedBackupJson(rawPayload, passphrase).getOrElse {
+            return Result.failure(it)
+        }
+        return Result.success(applyBackupPayloadInternal(payload))
+    }
+
+    private fun applyBackupPayloadInternal(payload: com.example.data.BackupPayload): BackupRestoreSummary =
+        BrowserBackupDelegate.applyBackupPayload(
+            payload = payload,
+            uiState = _uiState,
+            downloadManager = downloadManager,
+            bookmarkRepository = bookmarkRepository,
+            scope = viewModelScope,
+            recomputeTabPolicy = { state, bumpedTabId ->
+                recomputeTabPolicy(state, bumpedTabId = bumpedTabId)
+            },
+            syncTabFreezeTicker = ::syncTabFreezeTicker,
+            syncActiveDnsResolverConfig = ::syncActiveDnsResolverConfig
+        )
 
     companion object {
         private const val MAX_TAB_PREVIEW_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB cap across all tab previews
         private const val TAB_FREEZE_CHECK_INTERVAL_MS = 30_000L
-    }
-}
-
-internal class PreviewBitmapCache(
-    private val maxBytes: Int = 12 * 1024 * 1024
-) {
-    private data class Entry(
-        val tabId: String,
-        val bitmap: Bitmap,
-        val byteSize: Int
-    )
-
-    private val entries = LinkedHashMap<String, Entry>(32, 0.75f, true)
-    private var totalBytes: Int = 0
-
-    @Synchronized
-    fun get(tabId: String, urlKey: String): Bitmap? {
-        val compositeKey = "$tabId|$urlKey"
-        val entry = entries[compositeKey] ?: return null
-        if (entry.bitmap.isRecycled) {
-            entries.remove(compositeKey)
-            totalBytes = (totalBytes - entry.byteSize).coerceAtLeast(0)
-            return null
-        }
-        return entry.bitmap
-    }
-
-    @Synchronized
-    fun put(tabId: String, urlKey: String, bitmap: Bitmap) {
-        if (bitmap.isRecycled) return
-        val compositeKey = "$tabId|$urlKey"
-        val size = estimateBytes(bitmap)
-        entries.remove(compositeKey)?.let { old ->
-            totalBytes = (totalBytes - old.byteSize).coerceAtLeast(0)
-        }
-        if (size <= maxBytes) {
-            entries[compositeKey] = Entry(tabId = tabId, bitmap = bitmap, byteSize = size)
-            totalBytes += size
-        }
-        trimToMaxBytesLocked(maxBytes)
-    }
-
-    @Synchronized
-    fun retainTabs(allowedTabIds: Set<String>) {
-        val iterator = entries.entries.iterator()
-        while (iterator.hasNext()) {
-            val item = iterator.next()
-            if (item.value.tabId !in allowedTabIds) {
-                totalBytes = (totalBytes - item.value.byteSize).coerceAtLeast(0)
-                iterator.remove()
-            }
-        }
-    }
-
-    @Synchronized
-    fun trimToMaxBytes(targetBytes: Int) {
-        trimToMaxBytesLocked(targetBytes.coerceAtLeast(0))
-    }
-
-    @Synchronized
-    fun clear() {
-        entries.clear()
-        totalBytes = 0
-    }
-
-    @Synchronized
-    fun currentByteCount(): Int = totalBytes
-
-    private fun trimToMaxBytesLocked(limit: Int) {
-        val iterator = entries.entries.iterator()
-        while (totalBytes > limit && iterator.hasNext()) {
-            val eldest = iterator.next()
-            totalBytes = (totalBytes - eldest.value.byteSize).coerceAtLeast(0)
-            iterator.remove()
-        }
-    }
-
-    private fun estimateBytes(bitmap: Bitmap): Int {
-        val bytes = runCatching { bitmap.allocationByteCount }
-            .getOrElse { bitmap.byteCount }
-        return bytes.coerceAtLeast(1)
     }
 }

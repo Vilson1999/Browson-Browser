@@ -119,8 +119,13 @@ jobs:
             exit 1
           fi
 
+      - name: Run Android Lint and Debug build on Pull Requests
+        if: github.event_name == 'pull_request'
+        run: ./gradlew :app:lintDebug :app:assembleDebug --build-cache --parallel --max-workers=4 --stacktrace --console=plain
+
       - name: Prepare release signing keystore and version
         id: keystore
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
@@ -209,10 +214,12 @@ jobs:
           echo "signing_mode=github-secret" >> "$GITHUB_OUTPUT"
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
+        if: github.event_name != 'pull_request'
         run: ./gradlew :app:assembleRelease --build-cache --parallel --max-workers=4 --stacktrace --console=plain
 
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks
+        if: github.event_name != 'pull_request'
         run: |
           VERSION_NAME="${APP_VERSION_NAME:-1.1.0}"
           TAG="v${VERSION_NAME}"
@@ -245,7 +252,7 @@ jobs:
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload ARMv7, ARMv8 & Universal APK artifacts
-        if: always() && (steps.collect_apks.outcome == 'success')
+        if: github.event_name != 'pull_request' && steps.collect_apks.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
           name: browson-apks-${{ steps.collect_apks.outputs.version }}

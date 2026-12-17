@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,10 +102,6 @@ import com.example.ui.components.dnsSettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -383,8 +378,6 @@ internal fun LazyListScope.settingsAppearanceSubPage(
 }
 
 internal fun LazyListScope.settingsAdsBlockerSubPage(
-    context: Context,
-    coroutineScope: CoroutineScope,
     blockerState: BlockerSettingsState,
     badgeBgColor: Color,
     accentTint: Color,
@@ -410,8 +403,6 @@ internal fun LazyListScope.settingsAdsBlockerSubPage(
         onToggleTrackerBlocker = { ContentBlockerEngine.setTrackerBlockerEnabled(it) },
         onToggleMalwareBlocker = { ContentBlockerEngine.setMalwareBlockerEnabled(it) },
         onTogglePopupBlocker = { ContentBlockerEngine.setPopupBlockerEnabled(it) },
-        onToggleAutoUpdate = { ContentBlockerEngine.setAutoUpdateFilters(it) },
-        onSyncFiltersNow = { ContentBlockerEngine.syncFilterLists(forceRefresh = true) },
         onResetCounters = onResetPrivacyStats,
         cardBgColor = cardBgColor,
         cardBorderColor = cardBorderColor,
@@ -419,30 +410,6 @@ internal fun LazyListScope.settingsAdsBlockerSubPage(
         accentTint = accentTint,
         primaryTextColor = primaryTextColor,
         secondaryTextColor = secondaryTextColor,
-        onToggleUseAllFilterLists = { ContentBlockerEngine.setUseAllFilterLists(it) },
-        onImportCustomFilterList = { uri, category ->
-            coroutineScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    ContentBlockerEngine.importCustomFilterList(context, uri, category)
-                }
-                result
-                    .onSuccess { added ->
-                        AppNotificationBus.show("Imported ${added.name}")
-                    }
-                    .onFailure { err ->
-                        AppNotificationBus.show(
-                            err.message ?: "Failed to import filter list",
-                            isError = true
-                        )
-                    }
-            }
-        },
-        onToggleCustomFilterList = { id, enabled ->
-            ContentBlockerEngine.setCustomFilterListEnabled(id, enabled)
-        },
-        onRemoveCustomFilterList = { id ->
-            ContentBlockerEngine.removeCustomFilterList(id)
-        },
         onToggleAdultBlocker = { enabled ->
             ContentBlockerEngine.setAdultBlockerEnabled(enabled)
         }
@@ -497,7 +464,6 @@ internal fun LazyListScope.settingsSavedLoginsSubPage(
     primaryTextColor: Color,
     secondaryTextColor: Color,
     onToggleSaveLoginDetails: (Boolean) -> Unit,
-    onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit,
     onDeleteSavedLogin: (String) -> Unit,
     onClearAllSavedLogins: () -> Unit,
     onClearNeverSaveDomains: () -> Unit,
@@ -507,11 +473,9 @@ internal fun LazyListScope.settingsSavedLoginsSubPage(
 ) {
     savedLoginsSettingsItems(
         saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
-        keepWebsitesLoggedIn = uiState.keepWebsitesLoggedIn,
         savedLogins = uiState.savedLogins,
         neverSaveDomains = uiState.neverSaveDomains,
         onToggleSaveLoginDetails = onToggleSaveLoginDetails,
-        onToggleKeepWebsitesLoggedIn = onToggleKeepWebsitesLoggedIn,
         onDeleteLogin = onDeleteSavedLogin,
         onClearAllLogins = onClearAllSavedLogins,
         onClearNeverSaveDomains = onClearNeverSaveDomains,

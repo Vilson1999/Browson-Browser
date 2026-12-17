@@ -63,8 +63,10 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -93,6 +95,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,6 +113,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.AppUpgradeManager
+import com.example.data.BackupRestoreManager
 import com.example.data.BrowserPreferencesStore
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
@@ -122,15 +127,11 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
 import com.example.model.WebpageThemeOverride
 import com.example.security.BiometricAuthHelper
-import com.example.ui.BookmarkScreen
 import com.example.ui.BrowserScreen
+import com.example.ui.BrowserSecondaryDestinationHost
 import com.example.ui.BrowserViewModel
-import com.example.ui.DownloadScreen
-import com.example.ui.HistoryScreen
 import com.example.ui.HomeScreen
-import com.example.ui.PrivacyDashboardScreen
 import com.example.ui.SettingsMenuPage
-import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
@@ -313,6 +314,10 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+            var pendingEncryptedBackupExportPassphrase by remember { mutableStateOf<String?>(null) }
+            var pendingEncryptedBackupImportPassphrase by remember { mutableStateOf<String?>(null) }
+            var pendingEncryptedBackupRawPayload by remember { mutableStateOf<String?>(null) }
+            var mainBackupImportPassphraseInput by remember { mutableStateOf("") }
             val backupImportLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
@@ -325,6 +330,11 @@ class MainActivity : FragmentActivity() {
                             withContext(Dispatchers.Main) {
                                 AppNotificationBus.show("Could not read backup file", isError = true)
                             }
+                        } else if (BackupRestoreManager.isEncryptedBackupPayload(raw)) {
+                            withContext(Dispatchers.Main) {
+                                mainBackupImportPassphraseInput = ""
+                                pendingEncryptedBackupRawPayload = raw
+                            }
                         } else {
                             val result = viewModel.importFullBackupJson(raw)
                             withContext(Dispatchers.Main) {
@@ -334,6 +344,65 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }.onFailure { err ->
                                     AppNotificationBus.show(err.message ?: "Invalid backup JSON", isError = true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val encryptedBackupExportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                val passphrase = pendingEncryptedBackupExportPassphrase
+                pendingEncryptedBackupExportPassphrase = null
+                if (uri != null && !passphrase.isNullOrEmpty()) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val encResult = viewModel.exportEncryptedFullBackupJson(passphrase)
+                        withContext(Dispatchers.Main) {
+                            encResult.onFailure { err ->
+                                AppNotificationBus.show(err.message ?: "Backup encryption failed", isError = true)
+                            }
+                        }
+                        encResult.onSuccess { encryptedPayload ->
+                            val writeResult = runCatching {
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(encryptedPayload.toByteArray(Charsets.UTF_8))
+                                }
+                            }
+                            withContext(Dispatchers.Main) {
+                                writeResult.onSuccess {
+                                    AppNotificationBus.show("Encrypted backup exported successfully")
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Encrypted backup export failed", isError = true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val encryptedBackupImportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val passphrase = pendingEncryptedBackupImportPassphrase
+                pendingEncryptedBackupImportPassphrase = null
+                if (uri != null && !passphrase.isNullOrEmpty()) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val raw = runCatching {
+                            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        }.getOrNull()
+                        if (raw.isNullOrBlank()) {
+                            withContext(Dispatchers.Main) {
+                                AppNotificationBus.show("Could not read encrypted backup file", isError = true)
+                            }
+                        } else {
+                            val result = viewModel.importEncryptedFullBackupJson(raw, passphrase)
+                            withContext(Dispatchers.Main) {
+                                result.onSuccess { summary ->
+                                    AppNotificationBus.show(
+                                        "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials"
+                                    )
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Encrypted backup restore failed", isError = true)
                                 }
                             }
                         }
@@ -640,12 +709,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val isSecondaryScreenOpen = uiState.showSettingsScreen ||
-                uiState.showPrivacyDashboardScreen ||
-                uiState.showHistoryScreen ||
-                uiState.showDownloadScreen ||
-                uiState.showBookmarkScreen ||
-                uiState.showOfflineReadingScreen
+            val isSecondaryScreenOpen = uiState.isAnySecondaryScreenOpen
 
             val activeWebTabIds = remember(uiState.tabs, uiState.incognitoTabs) {
                 (uiState.tabs + uiState.incognitoTabs)
@@ -915,6 +979,9 @@ class MainActivity : FragmentActivity() {
                                     val renderedWebTabId = if (uiState.isViewingWeb) uiState.activeTabId else lastWebTabId
                                     val renderedWebTabNavId = if (uiState.isViewingWeb) uiState.activeTabNavId else lastWebTabNavId
                                     val renderedWebIncognito = if (uiState.isViewingWeb) uiState.isIncognitoMode else lastWebTabIncognito
+                                    val renderedWebScrollY = (uiState.tabs + uiState.incognitoTabs)
+                                        .firstOrNull { it.id == renderedWebTabId }
+                                        ?.scrollY ?: 0
                                     BrowserScreen(
                                         url = renderedWebUrl,
                                         navigationTriggerId = uiState.navigationTriggerId,
@@ -1073,6 +1140,10 @@ class MainActivity : FragmentActivity() {
                                                 record,
                                                 sourceTabId = sourceTabId
                                             )
+                                        },
+                                        savedScrollY = renderedWebScrollY,
+                                        onTabScrollYChanged = { tabId, scrollY ->
+                                            viewModel.updateTabScrollY(tabId, scrollY)
                                         }
                                     )
                                 }
@@ -1512,264 +1583,77 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
-                    when {
-                        uiState.showSettingsScreen -> SettingsScreen(
-                            uiState = uiState,
-                            onBack = { viewModel.closeSettingsScreen() },
-                            onThemeModeChange = { viewModel.setThemeMode(it) },
-                            onToggleAmoledMode = { viewModel.setAmoledMode(it) },
-                            onToggleMaterialDesignUi = { viewModel.setMaterialDesignUi(it) },
-                            onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
-                            onAnimationScaleChange = { viewModel.setAnimationScale(it) },
-                            onToggleAnimationsEnabled = { viewModel.setAnimationsEnabled(it) },
-                            onAnimationTypeChange = { viewModel.setAnimationType(it) },
-                            onDefaultSearchEngineChange = { viewModel.setDefaultSearchEngine(it) },
-                            onToggleSearchSuggestions = { viewModel.setSearchSuggestionsEnabled(it) },
-                            onToggleSpeedDialsOnHome = { viewModel.setShowSpeedDialsOnHome(it) },
-                            onToggleBookmarksOnHome = { viewModel.setShowBookmarksOnHome(it) },
-                            onToggleRecentOnHome = { viewModel.setShowRecentOnHome(it) },
-                            onToggleHideAddressBarOnScroll = { viewModel.setHideAddressBarOnScroll(it) },
-                            onToggleHideToolbarOnScroll = { viewModel.setHideToolbarOnScroll(it) },
-                            onRemoveTool = { viewModel.removeToolFromMenu(it) },
-                            onAddTool = { viewModel.addToolToMenu(it) },
-                            onMoveTool = { from, to -> viewModel.moveToolInMenu(from, to) },
-                            onResetTools = { viewModel.resetToolMenu() },
-                            onRemoveToolbarTool = { viewModel.removeToolFromToolbar(it) },
-                            onAddToolbarTool = { viewModel.addToolToToolbar(it) },
-                            onMoveToolbarTool = { from, to -> viewModel.moveToolInToolbar(from, to) },
-                            onResetToolbar = { viewModel.resetToolbar() },
-                            onOpenBookmarks = { viewModel.closeSettingsScreen(); viewModel.openBookmarkScreen() },
-                            onOpenDownloads = { viewModel.closeSettingsScreen(); viewModel.openDownloadScreen() },
-                            onClearCompletedDownloads = { viewModel.clearCompletedDownloads() },
-                            onClearAllDownloads = { viewModel.clearAllDownloads() },
-                            onSelectUiGradient = { viewModel.setUiGradient(it) },
-                            onSelectNormalColor = { viewModel.setSingleAppColor(it) },
-                            onResetColor = { viewModel.resetAppColor() },
-                            onToggleDesktopMode = { viewModel.setDesktopMode(it) },
-                            onToggleJavaScript = { viewModel.setJavaScriptEnabled(it) },
-                            onToggleBlockThirdPartyCookies = { viewModel.setBlockThirdPartyCookies(it) },
-                            onToggleAdBlock = { enabled ->
-                                ContentBlockerEngine.setAdBlockerEnabled(enabled)
-                                viewModel.setAdBlockEnabled(enabled)
-                            },
-                            onDnsProviderChange = { viewModel.setDnsProvider(it) },
-                            onToggleSafeBrowsing = { viewModel.setSafeBrowsingEnabled(it) },
-                            onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
-                            onToggleForceDarkWeb = { viewModel.setForceDarkWeb(it) },
-                            onToggleSiteThemeColorBar = { viewModel.setSiteThemeColorBarEnabled(it) },
-                            onTextZoomChange = { viewModel.setTextZoomPercent(it) },
-                            onWebZoomChange = { viewModel.setWebZoomPercent(it) },
-                            onTogglePinchToZoom = { viewModel.setPinchToZoomEnabled(it) },
-                            onToggleFullscreen = { viewModel.toggleFullscreen() },
-                            onClearBrowsingData = { viewModel.clearBrowsingData() },
-                            onResetAllSettings = {
-                                ContentBlockerEngine.resetToDefaults()
-                                viewModel.resetAllSettings()
-                            },
-                            onToggleDnsEnabled = { viewModel.setDnsEnabled(it) },
-                            onAddCustomDns = { name, address, forceDoh -> viewModel.addCustomDns(name, address, forceDoh) },
-                            onUpdateCustomDns = { id, name, address, forceDoh -> viewModel.updateCustomDns(id, name, address, forceDoh) },
-                            onSelectCustomDns = { viewModel.selectCustomDns(it) },
-                            onRemoveCustomDns = { viewModel.removeCustomDns(it) },
-                            initialSubPage = uiState.initialSettingsSubPage,
-                            onOpenPrivacyDashboard = {
-                                viewModel.closeSettingsScreen()
-                                viewModel.openPrivacyDashboardScreen()
-                            },
-                            onResetPrivacyStats = { viewModel.resetPrivacyStats() },
-                            onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },
-                            onToggleShowDownloadPreview = { viewModel.setShowDownloadPreview(it) },
-                            onMaxConcurrentDownloadsChange = { viewModel.setMaxConcurrentDownloads(it) },
-                            onToggleMultiThreadDownloads = { viewModel.setMultiThreadEnabled(it) },
-                            onMultiThreadCountChange = { viewModel.setMultiThreadCount(it) },
-                            onToggleSaveLoginDetails = { viewModel.setSaveLoginDetailsEnabled(it) },
-                            onToggleKeepWebsitesLoggedIn = { viewModel.setKeepWebsitesLoggedIn(it) },
-                            onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
-                            onClearAllSavedLogins = { viewModel.clearAllSavedLogins() },
-                            onClearNeverSaveDomains = { viewModel.clearNeverSaveDomains() },
-                            onToggleAppSecurity = { viewModel.setAppSecurityEnabled(it) },
-                            onAddCustomSearchEngine = { name, tpl -> viewModel.addCustomSearchEngine(name, tpl) },
-                            onRemoveCustomSearchEngine = { id -> viewModel.removeCustomSearchEngine(id) },
-                            onSuggestionsPrivacyModeChange = { viewModel.setSuggestionsPrivacyMode(it) },
-                            onSessionRestoreModeChange = { viewModel.setSessionRestoreMode(it) },
-                            onToggleLockIncognito = { next ->
-                                authenticateOrRun(!next && uiState.lockIncognito, "Authenticate to disable Incognito lock") {
-                                    viewModel.setLockIncognito(next)
-                                }
-                            },
-                            onToggleLockSavedLogins = { next ->
-                                authenticateOrRun(!next && uiState.lockSavedLogins, "Authenticate to disable Saved Logins lock") {
-                                    viewModel.setLockSavedLogins(next)
-                                }
-                            },
-                            onRequireSavedLoginAuth = { proceed ->
-                                authenticateOrRun(uiState.lockSavedLogins, "Authenticate to view or copy saved password", proceed)
-                            },
-                            onExportBackup = {
-                                val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.json"
-                                runCatching { backupExportLauncher.launch(fileName) }.onFailure {
+                    BrowserSecondaryDestinationHost(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        authenticateOrRun = authenticateOrRun,
+                        onExportBackup = {
+                            val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.json"
+                            runCatching { backupExportLauncher.launch(fileName) }.onFailure {
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onImportBackup = {
+                            runCatching { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onExportEncryptedBackup = { passphrase ->
+                            pendingEncryptedBackupExportPassphrase = passphrase
+                            val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.enc.json"
+                            runCatching { encryptedBackupExportLauncher.launch(fileName) }.onFailure {
+                                pendingEncryptedBackupExportPassphrase = null
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onImportEncryptedBackup = { passphrase ->
+                            pendingEncryptedBackupImportPassphrase = passphrase
+                            runCatching { encryptedBackupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                                pendingEncryptedBackupImportPassphrase = null
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onExportEncryptedLogins = { passphrase ->
+                            pendingEncryptedLoginExportPassphrase = passphrase
+                            val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
+                            runCatching { encryptedLoginsExportLauncher.launch(fileName) }.onFailure {
+                                pendingEncryptedLoginExportPassphrase = null
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onImportEncryptedLogins = { passphrase ->
+                            pendingEncryptedLoginImportPassphrase = passphrase
+                            runCatching { encryptedLoginsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                                pendingEncryptedLoginImportPassphrase = null
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
+                        },
+                        onChooseCustomDownloadFolder = {
+                            runCatching { customFolderLauncher.launch(null) }.onFailure {
+                                AppNotificationBus.show("Folder picker unavailable", isError = true, sizeScale = 1.3f)
+                            }
+                        },
+                        onExportBookmarks = { format ->
+                            val stamp = System.currentTimeMillis() / 1000
+                            if (format.equals("HTML", ignoreCase = true)) {
+                                runCatching { bookmarkExportHtmlLauncher.launch("browson-bookmarks-$stamp.html") }.onFailure {
                                     AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
-                            },
-                            onImportBackup = {
-                                runCatching { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                            } else {
+                                runCatching { bookmarkExportJsonLauncher.launch("browson-bookmarks-$stamp.json") }.onFailure {
                                     AppNotificationBus.show("File picker unavailable", isError = true)
                                 }
-                            },
-                            onClearSiteDataForDomain = { viewModel.clearSiteDataForDomain(it) },
-                            onUpdateSiteRule = { domain, transform -> viewModel.updateSiteRule(domain, transform) },
-                            onResetSiteRule = { viewModel.resetSiteRule(it) },
-                            onClearAllSiteData = { viewModel.clearAllSiteData() },
-                            onTogglePageMediaSniffing = { viewModel.setPageMediaSniffingEnabled(it) },
-                            onToggleDetectHlsStreams = { viewModel.setDetectHlsStreamsEnabled(it) },
-                            onToggleDetectAudioMedia = { viewModel.setDetectAudioMediaEnabled(it) },
-                            onToggleBackgroundMediaPlayback = { viewModel.setBackgroundMediaPlaybackEnabled(it) },
-                            onAddMediaGrabberWishlistSite = { viewModel.addMediaGrabberWishlistSite(it) },
-                            onRemoveMediaGrabberWishlistSite = { viewModel.removeMediaGrabberWishlistSite(it) },
-                            onClearMediaGrabberWishlist = { viewModel.clearMediaGrabberWishlist() },
-                            onAddMediaGrabberBlacklistSite = { viewModel.addMediaGrabberBlacklistSite(it) },
-                            onRemoveMediaGrabberBlacklistSite = { viewModel.removeMediaGrabberBlacklistSite(it) },
-                            onClearMediaGrabberBlacklist = { viewModel.clearMediaGrabberBlacklist() },
-                            onExternalAppLinkModeChange = { viewModel.setExternalAppLinkMode(it) },
-                            onTogglePullToRefresh = { viewModel.setPullToRefreshEnabled(it) },
-                            onToggleSwipeToolbarTabs = { viewModel.setSwipeToolbarToSwitchTabsEnabled(it) },
-                            onToggleSmartTabControl = { viewModel.setSmartTabControlEnabled(it) },
-                            onToggleRunningTabLimit = { viewModel.setRunningTabLimitEnabled(it) },
-                            onRunningTabLimitCountChange = { viewModel.setRunningTabLimitCount(it) },
-                            onToggleTabGrouping = { viewModel.setTabGroupingEnabled(it) },
-                            onToggleTabFreeze = { viewModel.setTabFreezeEnabled(it) },
-                            onTabFreezeTimeoutMinutesChange = { viewModel.setTabFreezeTimeoutMinutes(it) },
-                            onToggleTabAnimation = { viewModel.setTabAnimationEnabled(it) },
-                            onTabAnimationScaleChange = { viewModel.setTabAnimationScale(it) },
-                            onExportEncryptedLoginsWithPassphrase = { passphrase ->
-                                pendingEncryptedLoginExportPassphrase = passphrase
-                                val fileName = "browson-logins-${System.currentTimeMillis() / 1000}.enc.json"
-                                runCatching { encryptedLoginsExportLauncher.launch(fileName) }.onFailure {
-                                    pendingEncryptedLoginExportPassphrase = null
-                                    AppNotificationBus.show("File picker unavailable", isError = true)
-                                }
-                            },
-                            onImportEncryptedLoginsWithPassphrase = { passphrase ->
-                                pendingEncryptedLoginImportPassphrase = passphrase
-                                runCatching { encryptedLoginsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
-                                    pendingEncryptedLoginImportPassphrase = null
-                                    AppNotificationBus.show("File picker unavailable", isError = true)
-                                }
-                            },
-                            onSelectDownloadPresetLocation = { preset ->
-                                viewModel.selectDownloadPresetLocation(preset)
-                                AppNotificationBus.show("Download folder: ${preset.label}", sizeScale = 1.3f)
-                            },
-                            onChooseCustomDownloadFolder = {
-                                runCatching { customFolderLauncher.launch(null) }.onFailure {
-                                    AppNotificationBus.show("Folder picker unavailable", isError = true, sizeScale = 1.3f)
-                                }
-                            },
-                            onResetDefaultDownloadFolder = {
-                                viewModel.selectDownloadPresetLocation(DownloadFolderPreset.DOWNLOADS)
-                                AppNotificationBus.show(
-                                    "Reset download folder to ${DownloadFolderPreset.DOWNLOADS.label}",
-                                    sizeScale = 1.3f
-                                )
-                            },
-                            onToggleSmartCache = { viewModel.setSmartCacheEnabled(it) },
-                            onToggleClearUnnecessaryCacheOnExit = { viewModel.setClearUnnecessaryCacheOnExit(it) },
-                            onCleanUnnecessaryCacheNow = { viewModel.cleanUnnecessaryCacheNow() },
-                            onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() }
-                        )
-
-                        uiState.showPrivacyDashboardScreen -> {
-                            val dashboardBlockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
-                            PrivacyDashboardScreen(
-                            uiState = uiState,
-                            blockerState = dashboardBlockerState,
-                            onToggleAdBlocker = { enabled ->
-                                ContentBlockerEngine.setAdBlockerEnabled(enabled)
-                                viewModel.setAdBlockEnabled(enabled)
-                            },
-                            onSelectAdBlockerMode = { mode ->
-                                ContentBlockerEngine.setAdBlockerMode(mode)
-                            },
-                            onToggleTrackerBlocker = { ContentBlockerEngine.setTrackerBlockerEnabled(it) },
-                            onToggleMalwareBlocker = { ContentBlockerEngine.setMalwareBlockerEnabled(it) },
-                            onTogglePopupBlocker = { ContentBlockerEngine.setPopupBlockerEnabled(it) },
-                            onSyncFiltersNow = { ContentBlockerEngine.syncFilterLists(forceRefresh = true) },
-                            onResetStats = { viewModel.resetPrivacyStats() },
-                            onOpenAdBlockerSettings = { viewModel.openSettingsScreen(SettingsMenuPage.ADS_BLOCKER) },
-                            onOpenDnsSettings = { viewModel.openSettingsScreen(SettingsMenuPage.DNS) },
-                            onClose = { viewModel.closePrivacyDashboardScreen() }
-                        )
+                            }
+                        },
+                        onImportBookmarks = { fId, fName ->
+                            pendingBookmarkImportTarget = fId to fName
+                            runCatching {
+                                bookmarkImportFileLauncher.launch(arrayOf("text/html", "application/json", "text/plain", "*/*"))
+                            }.onFailure {
+                                AppNotificationBus.show("File picker unavailable", isError = true)
+                            }
                         }
-
-                        uiState.showHistoryScreen -> HistoryScreen(
-                            historyItems = uiState.historyItems,
-                            onNavigateToUrl = { url, title -> viewModel.navigateToUrl(url, title) },
-                            onDeleteHistory = { viewModel.deleteHistory(it) },
-                            onClose = { viewModel.closeHistoryScreen() },
-                            onAddToBookmarks = { title, url -> viewModel.addBookmark(title, url) },
-                            onAddToSpeedDial = { title, url ->
-                                viewModel.addBookmarkToSpeedDial(BookmarkItem(UUID.randomUUID().toString(), title, url))
-                            }
-                        )
-
-                        uiState.showDownloadScreen -> DownloadScreen(
-                            downloadItems = uiState.downloadItems,
-                            onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
-                            onStartNow = { viewModel.startDownloadNow(it) },
-                            onRetryDownload = { viewModel.retryDownload(it) },
-                            onDeleteDownload = { viewModel.deleteDownload(it) },
-                            onDeleteDownloads = { viewModel.deleteDownloads(it) },
-                            onRemoveDownloads = { viewModel.removeDownloadsFromList(it) },
-                            onPauseAll = { viewModel.pauseAllDownloads() },
-                            onResumeAll = { viewModel.resumeAllDownloads() },
-                            onClearCompleted = { viewModel.clearCompletedDownloads() },
-                            onClearAllDownloads = { viewModel.clearAllDownloads() },
-                            onOpenSettings = {
-                                viewModel.closeDownloadScreen()
-                                viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
-                            },
-                            onClose = { viewModel.closeDownloadScreen() }
-                        )
-
-                        uiState.showBookmarkScreen -> BookmarkScreen(
-                            bookmarks = uiState.bookmarks,
-                            folders = uiState.bookmarkFolders,
-                            selectedFolderId = uiState.selectedBookmarkFolderId,
-                            onSelectFolder = { viewModel.selectBookmarkFolder(it) },
-                            onCreateFolder = { name, color -> viewModel.createBookmarkFolder(name, color) },
-                            onDeleteFolder = { viewModel.deleteBookmarkFolder(it) },
-                            onNavigateToUrl = { url, title -> viewModel.navigateToUrl(url, title) },
-                            onDeleteBookmarks = { viewModel.deleteBookmarks(it) },
-                            onAddToSpeedDial = { viewModel.addBookmarkToSpeedDial(it) },
-                            onAddBookmark = { title, url, fId, fName -> viewModel.addBookmark(title, url, fId, fName) },
-                            onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
-                            onMoveBookmark = { bmId, fId, fName -> viewModel.moveBookmarkToFolder(bmId, fId, fName) },
-                            onImportBookmarks = { data, fId, fName -> viewModel.importBookmarks(data, fId, fName) },
-                            onExportJson = { viewModel.exportBookmarksAsJson() },
-                            onExportHtml = { viewModel.exportBookmarksAsHtml() },
-                            onClose = { viewModel.closeBookmarkScreen() },
-                            onExportToFile = { format ->
-                                val stamp = System.currentTimeMillis() / 1000
-                                if (format.equals("HTML", ignoreCase = true)) {
-                                    runCatching { bookmarkExportHtmlLauncher.launch("browson-bookmarks-$stamp.html") }.onFailure {
-                                        AppNotificationBus.show("File picker unavailable", isError = true)
-                                    }
-                                } else {
-                                    runCatching { bookmarkExportJsonLauncher.launch("browson-bookmarks-$stamp.json") }.onFailure {
-                                        AppNotificationBus.show("File picker unavailable", isError = true)
-                                    }
-                                }
-                            },
-                            onImportFromFile = { fId, fName ->
-                                pendingBookmarkImportTarget = fId to fName
-                                runCatching {
-                                    bookmarkImportFileLauncher.launch(arrayOf("text/html", "application/json", "text/plain", "*/*"))
-                                }.onFailure {
-                                    AppNotificationBus.show("File picker unavailable", isError = true)
-                                }
-                            }
-                        )
-                    }
+                    )
 
                     uiState.pendingDownloadRequest?.let { pendingReq ->
                         AskForDownloadSheet(
@@ -1845,6 +1729,72 @@ class MainActivity : FragmentActivity() {
                             dismissButton = {
                                 TextButton(onClick = { viewModel.confirmRestoreSession(false) }) {
                                     Text("Start Clean")
+                                }
+                            }
+                        )
+                    }
+
+                    pendingEncryptedBackupRawPayload?.let { encryptedRaw ->
+                        AlertDialog(
+                            onDismissRequest = {
+                                pendingEncryptedBackupRawPayload = null
+                                mainBackupImportPassphraseInput = ""
+                            },
+                            modifier = Modifier.testTag("main_encrypted_backup_passphrase_dialog"),
+                            title = { Text("Unlock Encrypted Backup") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "This backup file is encrypted. Enter the passphrase used during export to restore it.",
+                                        fontSize = 13.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = mainBackupImportPassphraseInput,
+                                        onValueChange = { mainBackupImportPassphraseInput = it },
+                                        label = { Text("Passphrase") },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        modifier = Modifier.fillMaxWidth().testTag("main_encrypted_backup_passphrase_input")
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = mainBackupImportPassphraseInput.trim().length >= 4,
+                                    modifier = Modifier.testTag("main_encrypted_backup_confirm_btn"),
+                                    onClick = {
+                                        val passphrase = mainBackupImportPassphraseInput
+                                        pendingEncryptedBackupRawPayload = null
+                                        mainBackupImportPassphraseInput = ""
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            val result = viewModel.importEncryptedFullBackupJson(encryptedRaw, passphrase)
+                                            withContext(Dispatchers.Main) {
+                                                result.onSuccess { summary ->
+                                                    AppNotificationBus.show(
+                                                        "Restored ${summary.bookmarksCount} bookmarks, ${summary.speedDialsCount} speed dials"
+                                                    )
+                                                }.onFailure { err ->
+                                                    AppNotificationBus.show(
+                                                        err.message ?: "Encrypted backup restore failed",
+                                                        isError = true
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("Restore")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        pendingEncryptedBackupRawPayload = null
+                                        mainBackupImportPassphraseInput = ""
+                                    }
+                                ) {
+                                    Text("Cancel")
                                 }
                             }
                         )
@@ -2051,16 +2001,10 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         viewModel.setAppInForeground(true)
         val state = viewModel.uiState.value
-        val isSecondaryScreenOpen = state.showSettingsScreen ||
-            state.showPrivacyDashboardScreen ||
-            state.showHistoryScreen ||
-            state.showDownloadScreen ||
-            state.showBookmarkScreen ||
-            state.showOfflineReadingScreen
         tabWebViewPool.resumeActiveFromBackground(
             activeTabId = state.activeTabId,
             isViewingWeb = state.isViewingWeb,
-            isSecondaryScreenOpen = isSecondaryScreenOpen
+            isSecondaryScreenOpen = state.isAnySecondaryScreenOpen
         )
     }
 

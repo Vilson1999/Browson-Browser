@@ -163,8 +163,7 @@ object BlockerFilterCatalog {
         adBlockerMode: AdBlockerMode,
         trackerEnabled: Boolean,
         malwareEnabled: Boolean,
-        popupEnabled: Boolean,
-        @Suppress("UNUSED_PARAMETER") useAllFilterLists: Boolean = false
+        popupEnabled: Boolean
     ): List<FilterListSource> {
         val result = mutableListOf<FilterListSource>()
         if (adBlockerEnabled) result += sourcesForCategoryAndMode(BlockerCategory.ADS, adBlockerMode)
@@ -221,7 +220,6 @@ data class BlockerSettingsState(
     val popupBlockerEnabled: Boolean = true,
     val adultBlockerEnabled: Boolean = true,
     val autoUpdateFilters: Boolean = true,
-    val useAllFilterLists: Boolean = false,
     val isSyncing: Boolean = false,
     val totalRulesLoaded: Int = 0,
     val adsRulesCount: Int = 0,

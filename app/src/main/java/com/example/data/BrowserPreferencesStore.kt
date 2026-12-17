@@ -695,6 +695,7 @@ object BrowserPreferencesStore {
                         .put("url", tab.url)
                         .put("isHome", tab.isHome)
                         .put("isPinned", tab.isPinned)
+                        .put("scrollY", tab.scrollY.coerceAtLeast(0))
                         .apply {
                             if (!tab.groupName.isNullOrBlank()) put("groupName", tab.groupName)
                             if (tab.groupColorHex != null) put("groupColorHex", tab.groupColorHex)
@@ -798,7 +799,8 @@ object BrowserPreferencesStore {
                             isIncognito = false,
                             groupName = groupName,
                             groupColorHex = groupColorHex,
-                            isPinned = obj.optBoolean("isPinned", false)
+                            isPinned = obj.optBoolean("isPinned", false),
+                            scrollY = if (isHomeFlag) 0 else obj.optInt("scrollY", 0).coerceAtLeast(0)
                         )
                     )
                 }

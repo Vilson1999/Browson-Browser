@@ -46,74 +46,24 @@ import org.json.JSONObject
 import kotlin.math.abs
 
 object WebViewSessionBinder {
-    private val DEFAULT_VIDEO_POSTER_BITMAP: Bitmap by lazy {
-        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(android.graphics.Color.BLACK)
-        }
-    }
+    private val DEFAULT_VIDEO_POSTER_BITMAP: Bitmap
+        get() = WebViewBinderHelpers.DEFAULT_VIDEO_POSTER_BITMAP
 
-    internal const val VIDEO_PLAYBACK_OBSERVER_JS = """
-        (function() {
-            try {
-                if (window.__browsonVideoObserverAttached) return;
-                window.__browsonVideoObserverAttached = true;
-                var notify = function(playing) {
-                    try {
-                        if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChanged) {
-                            window.BrowsonVideoBridge.onVideoPlaybackChanged(!!playing);
-                        }
-                    } catch (e) {}
-                };
-                document.addEventListener('playing', function(e) {
-                    if (e && e.target && e.target.tagName === 'VIDEO') notify(true);
-                }, true);
-                document.addEventListener('pause', function(e) {
-                    if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
-                }, true);
-                document.addEventListener('ended', function(e) {
-                    if (e && e.target && e.target.tagName === 'VIDEO') notify(false);
-                }, true);
-            } catch (e) {}
-        })();
-    """
+    internal const val VIDEO_PLAYBACK_OBSERVER_JS = WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
 
     fun isBlankOrAboutBlank(raw: String?): Boolean {
         val trimmed = raw?.trim().orEmpty()
         return trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)
     }
 
-    private fun isInternalErrorUrl(url: String?): Boolean {
-        if (url == null) return false
-        return isBlankOrAboutBlank(url) ||
-            url.startsWith("chrome-error://", ignoreCase = true) ||
-            url.contains("chromewebdata", ignoreCase = true)
-    }
+    private fun isInternalErrorUrl(url: String?): Boolean =
+        WebViewBinderHelpers.isInternalErrorUrl(url)
 
-    private fun formatSslErrorDescription(error: SslError?): String {
-        val code = error?.primaryError ?: return "SSL certificate verification failed"
-        return when (code) {
-            SslError.SSL_EXPIRED -> "Certificate expired"
-            SslError.SSL_IDMISMATCH -> "Certificate hostname mismatch"
-            SslError.SSL_NOTYETVALID -> "Certificate not yet valid"
-            SslError.SSL_UNTRUSTED -> "Untrusted certificate authority"
-            SslError.SSL_DATE_INVALID -> "Certificate date invalid"
-            else -> "SSL certificate error ($code)"
-        }
-    }
+    private fun formatSslErrorDescription(error: SslError?): String =
+        WebViewBinderHelpers.formatSslErrorDescription(error)
 
-    private fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String {
-        val raw = urlOrHost?.trim().orEmpty()
-        val extracted = if (raw.contains("://")) {
-            runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
-        } else {
-            raw
-        }
-        return extracted
-            .trim()
-            .removePrefix("www.")
-            .ifBlank { fallbackHost?.trim()?.removePrefix("www.").orEmpty() }
-            .ifBlank { "popup" }
-    }
+    private fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String =
+        WebViewBinderHelpers.resolvePopupDisplayDomain(urlOrHost, fallbackHost)
 
     fun bindSession(
         session: TabWebViewSession,
@@ -480,6 +430,7 @@ object WebViewSessionBinder {
 
             var accumulatedScrollDy = 0
             var lastBarToggleTimeMs = 0L
+            var lastScrollPersistTimeMs = 0L
             var lastLayoutResizeTimeMs = 0L
             var lastTouchCssX = 0f
             var lastTouchCssY = 0f
@@ -648,6 +599,18 @@ object WebViewSessionBinder {
 
             setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
                 if (session.isDestroyed) return@setOnScrollChangeListener
+                val nowScrollMs = SystemClock.uptimeMillis()
+                val clampedScrollY = scrollY.coerceAtLeast(0)
+                if (session.hasPageCommitted &&
+                    session.pageError == null &&
+                    (abs(clampedScrollY - session.lastReportedScrollY) >= 48 ||
+                        (clampedScrollY == 0 && session.lastReportedScrollY > 0)) &&
+                    nowScrollMs - lastScrollPersistTimeMs >= 300L
+                ) {
+                    session.lastReportedScrollY = clampedScrollY
+                    lastScrollPersistTimeMs = nowScrollMs
+                    persistent()?.onTabScrollYChanged(tabKey, clampedScrollY)
+                }
                 val liveCfg = cfg() ?: return@setOnScrollChangeListener
                 if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) ||
                     liveCfg.capturePreviewSignal ||
@@ -1752,16 +1715,18 @@ object WebViewSessionBinder {
                     } else {
                         WebSettings.LOAD_DEFAULT
                     }
-                    val restoreScrollY = if (session.pendingBackForwardNav) {
-                        session.pendingBackForwardScrollY
-                    } else {
-                        0
+                    val restoreScrollY = when {
+                        session.pendingBackForwardNav -> session.pendingBackForwardScrollY
+                        session.pendingRestoreScrollY > 0 -> session.pendingRestoreScrollY
+                        else -> 0
                     }
+                    session.pendingRestoreScrollY = 0
                     session.clearBackForwardPending()
                     if (restoreScrollY > 0 && view != null) {
                         val restoreJs = SmartCacheManager.buildRestoreScrollJs(restoreScrollY)
                         view.postDelayed({
                             if (!session.isDestroyed) {
+                                view.scrollTo(0, restoreScrollY)
                                 runCatching { view.evaluateJavascript(restoreJs, null) }
                             }
                         }, 120L)
@@ -1961,6 +1926,10 @@ object WebViewSessionBinder {
                     val liveUi = ui()
                     val isCurrent = isCurrentTab()
                     val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else true
+                    val lastScrollY = (view?.scrollY ?: session.lastReportedScrollY).coerceAtLeast(0)
+                    if (lastScrollY > 0) {
+                        persistent()?.onTabScrollYChanged(tabKey, lastScrollY)
+                    }
                     session.isLoading = false
                     session.hasPageCommitted = true
                     pool.destroySession(tabKey, session)
@@ -1968,9 +1937,9 @@ object WebViewSessionBinder {
                         return true
                     }
                     val msg = if (didCrash) {
-                        "Web page renderer stopped unexpectedly. Tap Retry to reload."
+                        "Web page renderer stopped unexpectedly. Tap Reload Tab to recover."
                     } else {
-                        "Web renderer ran low on memory. Tap Retry to reload."
+                        "Web renderer ran low on memory. Tap Reload Tab to recover."
                     }
                     session.pageError = msg
                     if (isCurrent) {

@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Base64
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
 import com.example.model.BookmarkFolder
@@ -13,7 +14,14 @@ import com.example.ui.BrowserUiState
 import com.example.ui.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 data class BackupPayload(
     val version: Int,
@@ -78,6 +86,77 @@ data class BackupRestoreSummary(
 
 object BackupRestoreManager {
     private const val BACKUP_VERSION = 1
+    const val ENCRYPTED_BACKUP_FORMAT_V1 = "browson-encrypted-backup-v1"
+    private const val BACKUP_PBKDF2_ITERATIONS = 120_000
+    private const val GCM_IV_BYTES = 12
+    private const val GCM_TAG_BITS = 128
+
+    fun isEncryptedBackupPayload(rawPayload: String): Boolean {
+        val trimmed = rawPayload.trim()
+        if (!trimmed.startsWith("{")) return false
+        return runCatching {
+            JSONObject(trimmed).optString("format") == ENCRYPTED_BACKUP_FORMAT_V1
+        }.getOrDefault(false)
+    }
+
+    fun exportEncryptedBackupJson(uiState: BrowserUiState, passphrase: String): Result<String> = runCatching {
+        require(passphrase.trim().length >= 4) { "Passphrase must be at least 4 characters" }
+        val plainJson = exportBackupJson(uiState)
+        val rng = SecureRandom()
+        val salt = ByteArray(16).also { rng.nextBytes(it) }
+        val iv = ByteArray(GCM_IV_BYTES).also { rng.nextBytes(it) }
+        val secretKey = deriveBackupAesKey(passphrase, salt, BACKUP_PBKDF2_ITERATIONS)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val encryptedBytes = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+
+        JSONObject()
+            .put("format", ENCRYPTED_BACKUP_FORMAT_V1)
+            .put("kdf", "PBKDF2WithHmacSHA256")
+            .put("iterations", BACKUP_PBKDF2_ITERATIONS)
+            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(encryptedBytes, Base64.NO_WRAP))
+            .toString(2)
+    }
+
+    fun importEncryptedBackupJson(rawPayload: String, passphrase: String): Result<BackupPayload> = runCatching {
+        require(passphrase.isNotEmpty()) { "Passphrase is required" }
+        val trimmed = rawPayload.trim()
+        require(trimmed.isNotEmpty()) { "Backup file is empty" }
+        val obj = JSONObject(trimmed)
+        require(obj.optString("format") == ENCRYPTED_BACKUP_FORMAT_V1) {
+            "Unsupported encrypted backup format"
+        }
+        val iterations = obj.optInt("iterations", BACKUP_PBKDF2_ITERATIONS).coerceIn(10_000, 500_000)
+        val salt = Base64.decode(obj.getString("salt"), Base64.NO_WRAP)
+        val iv = Base64.decode(obj.getString("iv"), Base64.NO_WRAP)
+        val encryptedBytes = Base64.decode(obj.getString("data"), Base64.NO_WRAP)
+        require(salt.size >= 8 && iv.size >= GCM_IV_BYTES && encryptedBytes.isNotEmpty()) {
+            "Corrupted encrypted backup file"
+        }
+
+        val secretKey = deriveBackupAesKey(passphrase, salt, iterations)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val plainJson = try {
+            String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Incorrect passphrase or corrupted backup file")
+        }
+        parseBackupJson(plainJson).getOrThrow()
+    }
+
+    private fun deriveBackupAesKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKey {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
+        val keyBytes = try {
+            factory.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return SecretKeySpec(keyBytes, "AES")
+    }
 
     fun exportBackupJson(uiState: BrowserUiState): String {
         val root = JSONObject()
@@ -227,6 +306,9 @@ object BackupRestoreManager {
         val trimmed = rawJson.trim()
         require(trimmed.isNotEmpty()) { "Backup file is empty" }
         val root = JSONObject(trimmed)
+        if (root.optString("format") == ENCRYPTED_BACKUP_FORMAT_V1) {
+            throw IllegalArgumentException("This backup is encrypted. Use Import Encrypted and enter your passphrase.")
+        }
         val version = root.optInt("version", 1)
         require(version >= 1) { "Unsupported backup format" }
 

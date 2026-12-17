@@ -198,6 +198,8 @@ fun SettingsScreen(
     onRequireSavedLoginAuth: ((() -> Unit) -> Unit)? = null,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onExportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
+    onImportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
     onClearSiteDataForDomain: (String) -> Unit = {},
     onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit = {},
     onTogglePullToRefresh: (Boolean) -> Unit = {},
@@ -247,6 +249,8 @@ fun SettingsScreen(
     var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
     var showEncryptedLoginDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedLoginPassphrase by remember { mutableStateOf("") }
+    var showEncryptedBackupDialogMode by remember { mutableStateOf<String?>(null) }
+    var encryptedBackupPassphrase by remember { mutableStateOf("") }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
@@ -360,8 +364,6 @@ fun SettingsScreen(
                 onMultiThreadCountChange = onMultiThreadCountChange
             )
             SettingsMenuPage.ADS_BLOCKER -> settingsAdsBlockerSubPage(
-                context = context,
-                coroutineScope = coroutineScope,
                 blockerState = blockerState,
                 badgeBgColor = badgeBgColor,
                 accentTint = appTheme.primary,
@@ -403,7 +405,6 @@ fun SettingsScreen(
                 primaryTextColor = appTheme.onSurface,
                 secondaryTextColor = appTheme.onSurfaceVariant,
                 onToggleSaveLoginDetails = onToggleSaveLoginDetails,
-                onToggleKeepWebsitesLoggedIn = onToggleKeepWebsitesLoggedIn,
                 onDeleteSavedLogin = onDeleteSavedLogin,
                 onClearAllSavedLogins = onClearAllSavedLogins,
                 onClearNeverSaveDomains = onClearNeverSaveDomains,
@@ -519,6 +520,18 @@ fun SettingsScreen(
             SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
+                onExportEncryptedBackup = onExportEncryptedBackupWithPassphrase?.let {
+                    {
+                        encryptedBackupPassphrase = ""
+                        showEncryptedBackupDialogMode = "export"
+                    }
+                },
+                onImportEncryptedBackup = onImportEncryptedBackupWithPassphrase?.let {
+                    {
+                        encryptedBackupPassphrase = ""
+                        showEncryptedBackupDialogMode = "import"
+                    }
+                },
                 onResetAllSettings = onResetAllSettings
             )
         }
@@ -810,6 +823,68 @@ fun SettingsScreen(
                     onClick = {
                         showEncryptedLoginDialogMode = null
                         encryptedLoginPassphrase = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    showEncryptedBackupDialogMode?.let { mode ->
+        val isExport = mode == "export"
+        AlertDialog(
+            onDismissRequest = {
+                showEncryptedBackupDialogMode = null
+                encryptedBackupPassphrase = ""
+            },
+            modifier = Modifier.testTag("backup_passphrase_dialog"),
+            title = { Text(if (isExport) "Encrypt Full Backup" else "Decrypt Full Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isExport) {
+                            "Enter a passphrase (minimum 4 characters) to AES-256-GCM encrypt your full browser backup."
+                        } else {
+                            "Enter the passphrase used when exporting your encrypted backup file."
+                        },
+                        fontSize = 13.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = encryptedBackupPassphrase,
+                        onValueChange = { encryptedBackupPassphrase = it },
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("backup_passphrase_input")
+                    )
+                }
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    enabled = encryptedBackupPassphrase.trim().length >= 4,
+                    modifier = Modifier.testTag("backup_passphrase_confirm_btn"),
+                    onClick = {
+                        val passphrase = encryptedBackupPassphrase
+                        showEncryptedBackupDialogMode = null
+                        encryptedBackupPassphrase = ""
+                        if (isExport) {
+                            onExportEncryptedBackupWithPassphrase?.invoke(passphrase)
+                        } else {
+                            onImportEncryptedBackupWithPassphrase?.invoke(passphrase)
+                        }
+                    }
+                ) {
+                    Text(if (isExport) "Choose Save Location" else "Choose File")
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(
+                    onClick = {
+                        showEncryptedBackupDialogMode = null
+                        encryptedBackupPassphrase = ""
                     }
                 ) {
                     Text("Cancel")

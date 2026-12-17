@@ -433,7 +433,7 @@ class BrowserDownloadManager(
     ): DownloadItem {
         val trimmedUrl = url.trim()
         val resolvedMime = resolveMimeType(trimmedUrl, mimeType)
-        val sanitizedOverride = overrideFileName?.trim()?.takeIf { it.isNotBlank() }?.let(::sanitizeDownloadFileName)
+        val sanitizedOverride = overrideFileName?.trim()?.takeIf { it.isNotBlank() }?.let(DownloadMetadataUtils::sanitizeDownloadFileName)
         val rawFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
             ?: guessSafeFileName(trimmedUrl, contentDisposition, resolvedMime)
         val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
@@ -2647,397 +2647,55 @@ class BrowserDownloadManager(
             }
         }
 
-        val EXTRA_EXT_TO_MIME: Map<String, String> = mapOf(
-            // Images
-            "jpg" to "image/jpeg",
-            "jpeg" to "image/jpeg",
-            "png" to "image/png",
-            "gif" to "image/gif",
-            "webp" to "image/webp",
-            "svg" to "image/svg+xml",
-            "bmp" to "image/bmp",
-            "ico" to "image/x-icon",
-            "heic" to "image/heic",
-            "heif" to "image/heif",
-            "avif" to "image/avif",
-            "tiff" to "image/tiff",
-            "tif" to "image/tiff",
-            "psd" to "image/vnd.adobe.photoshop",
-            // Video
-            "mp4" to "video/mp4",
-            "m4v" to "video/x-m4v",
-            "mkv" to "video/x-matroska",
-            "webm" to "video/webm",
-            "avi" to "video/x-msvideo",
-            "mov" to "video/quicktime",
-            "flv" to "video/x-flv",
-            "wmv" to "video/x-ms-wmv",
-            "3gp" to "video/3gpp",
-            "ts" to "video/mp2t",
-            "m3u8" to "application/vnd.apple.mpegurl",
-            "mpg" to "video/mpeg",
-            "mpeg" to "video/mpeg",
-            "ogv" to "video/ogg",
-            // Audio
-            "mp3" to "audio/mpeg",
-            "wav" to "audio/wav",
-            "aac" to "audio/aac",
-            "ogg" to "audio/ogg",
-            "oga" to "audio/ogg",
-            "opus" to "audio/opus",
-            "flac" to "audio/flac",
-            "m4a" to "audio/mp4",
-            "wma" to "audio/x-ms-wma",
-            "mid" to "audio/midi",
-            "midi" to "audio/midi",
-            "amr" to "audio/amr",
-            // Documents & eBooks
-            "pdf" to "application/pdf",
-            "doc" to "application/msword",
-            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "xls" to "application/vnd.ms-excel",
-            "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "ppt" to "application/vnd.ms-powerpoint",
-            "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "odt" to "application/vnd.oasis.opendocument.text",
-            "ods" to "application/vnd.oasis.opendocument.spreadsheet",
-            "odp" to "application/vnd.oasis.opendocument.presentation",
-            "rtf" to "application/rtf",
-            "csv" to "text/csv",
-            "tsv" to "text/tab-separated-values",
-            "epub" to "application/epub+zip",
-            "mobi" to "application/x-mobipocket-ebook",
-            "azw3" to "application/vnd.amazon.ebook",
-            "djvu" to "image/vnd.djvu",
-            // Text, Subtitles & Code
-            "txt" to "text/plain",
-            "log" to "text/plain",
-            "md" to "text/markdown",
-            "markdown" to "text/markdown",
-            "srt" to "application/x-subrip",
-            "vtt" to "text/vtt",
-            "yaml" to "application/yaml",
-            "yml" to "application/yaml",
-            "toml" to "application/toml",
-            "ini" to "text/plain",
-            "cfg" to "text/plain",
-            "conf" to "text/plain",
-            "py" to "text/x-python",
-            "js" to "application/javascript",
-            "kt" to "text/x-kotlin",
-            "java" to "text/x-java-source",
-            "css" to "text/css",
-            "sql" to "application/sql",
-            "sh" to "application/x-sh",
-            // Structured Web & Data
-            "xml" to "application/xml",
-            "json" to "application/json",
-            "html" to "text/html",
-            "htm" to "text/html",
-            "xhtml" to "application/xhtml+xml",
-            "mht" to "multipart/related",
-            "mhtml" to "multipart/related",
-            "rss" to "application/rss+xml",
-            "atom" to "application/atom+xml",
-            // Android Packages
-            "apk" to "application/vnd.android.package-archive",
-            "xapk" to "application/vnd.android.package-archive",
-            "apks" to "application/vnd.android.package-archive",
-            "apkm" to "application/vnd.android.package-archive",
-            "aab" to "application/x-authorware-bin",
-            // Archives & Disk Images
-            "zip" to "application/zip",
-            "rar" to "application/vnd.rar",
-            "7z" to "application/x-7z-compressed",
-            "tar" to "application/x-tar",
-            "gz" to "application/gzip",
-            "tgz" to "application/gzip",
-            "tar.gz" to "application/gzip",
-            "bz2" to "application/x-bzip2",
-            "tar.bz2" to "application/x-bzip2",
-            "xz" to "application/x-xz",
-            "tar.xz" to "application/x-xz",
-            "zst" to "application/zstd",
-            "tar.zst" to "application/zstd",
-            "jar" to "application/java-archive",
-            "iso" to "application/x-iso9660-image",
-            "img" to "application/octet-stream",
-            // Executables & Programs
-            "exe" to "application/vnd.microsoft.portable-executable",
-            "msi" to "application/x-msdownload",
-            "dmg" to "application/x-apple-diskimage",
-            "deb" to "application/vnd.debian.binary-package",
-            "rpm" to "application/x-rpm",
-            "appimage" to "application/x-executable",
-            "wasm" to "application/wasm",
-            // Fonts
-            "ttf" to "font/ttf",
-            "otf" to "font/otf",
-            "woff" to "font/woff",
-            "woff2" to "font/woff2",
-            "eot" to "application/vnd.ms-fontobject",
-            // Misc
-            "torrent" to "application/x-bittorrent",
-            "ics" to "text/calendar",
-            "vcf" to "text/vcard",
-            "bin" to "application/octet-stream"
-        )
+        val EXTRA_EXT_TO_MIME: Map<String, String>
+            get() = DownloadMetadataUtils.EXTRA_EXT_TO_MIME
 
-        val EXTRA_MIME_TO_EXT: Map<String, String> = mapOf(
-            "image/jpeg" to "jpg",
-            "image/png" to "png",
-            "image/gif" to "gif",
-            "image/webp" to "webp",
-            "image/svg+xml" to "svg",
-            "image/bmp" to "bmp",
-            "image/x-icon" to "ico",
-            "image/heic" to "heic",
-            "image/heif" to "heif",
-            "image/avif" to "avif",
-            "image/tiff" to "tiff",
-            "video/mp4" to "mp4",
-            "video/x-m4v" to "m4v",
-            "video/x-matroska" to "mkv",
-            "video/webm" to "webm",
-            "video/x-msvideo" to "avi",
-            "video/quicktime" to "mov",
-            "video/3gpp" to "3gp",
-            "video/mp2t" to "ts",
-            "application/vnd.apple.mpegurl" to "m3u8",
-            "audio/mpeg" to "mp3",
-            "audio/wav" to "wav",
-            "audio/aac" to "aac",
-            "audio/ogg" to "ogg",
-            "audio/opus" to "opus",
-            "audio/flac" to "flac",
-            "audio/mp4" to "m4a",
-            "application/pdf" to "pdf",
-            "application/msword" to "doc",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" to "docx",
-            "application/vnd.ms-excel" to "xls",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to "xlsx",
-            "application/vnd.ms-powerpoint" to "ppt",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation" to "pptx",
-            "application/epub+zip" to "epub",
-            "application/rtf" to "rtf",
-            "text/csv" to "csv",
-            "text/plain" to "txt",
-            "text/markdown" to "md",
-            "text/vtt" to "vtt",
-            "application/x-subrip" to "srt",
-            "application/xml" to "xml",
-            "text/xml" to "xml",
-            "application/json" to "json",
-            "text/html" to "html",
-            "multipart/related" to "mht",
-            "application/vnd.android.package-archive" to "apk",
-            "application/zip" to "zip",
-            "application/x-zip-compressed" to "zip",
-            "application/vnd.rar" to "rar",
-            "application/x-rar-compressed" to "rar",
-            "application/x-7z-compressed" to "7z",
-            "application/x-tar" to "tar",
-            "application/gzip" to "gz",
-            "application/x-bzip2" to "bz2",
-            "application/x-xz" to "xz",
-            "application/zstd" to "zst",
-            "application/x-iso9660-image" to "iso",
-            "application/vnd.microsoft.portable-executable" to "exe",
-            "application/x-apple-diskimage" to "dmg",
-            "application/vnd.debian.binary-package" to "deb",
-            "application/x-rpm" to "rpm",
-            "font/ttf" to "ttf",
-            "font/otf" to "otf",
-            "font/woff" to "woff",
-            "font/woff2" to "woff2",
-            "application/x-bittorrent" to "torrent",
-            "text/calendar" to "ics",
-            "text/vcard" to "vcf"
-        )
+        val EXTRA_MIME_TO_EXT: Map<String, String>
+            get() = DownloadMetadataUtils.EXTRA_MIME_TO_EXT
 
-        fun extractDownloadExtension(fileName: String): String {
-            val lower = fileName.trim().lowercase(Locale.US)
-            return when {
-                lower.endsWith(".tar.gz") -> "tar.gz"
-                lower.endsWith(".tar.bz2") -> "tar.bz2"
-                lower.endsWith(".tar.xz") -> "tar.xz"
-                lower.endsWith(".tar.zst") -> "tar.zst"
-                else -> lower.substringAfterLast('.', "")
-            }
-        }
+        fun extractDownloadExtension(fileName: String): String =
+            DownloadMetadataUtils.extractDownloadExtension(fileName)
 
-        fun parseContentDispositionFileName(contentDisposition: String?): String? {
-            if (contentDisposition.isNullOrBlank()) return null
-            val rfc5987 = Regex("""filename\*\s*=\s*(?:[A-Za-z0-9_-]+''|"?)([^";\r\n]+)""", RegexOption.IGNORE_CASE)
-                .find(contentDisposition)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.trim()
-                ?.trim('"', '\'')
-            if (!rfc5987.isNullOrBlank()) {
-                val decoded = runCatching { URLDecoder.decode(rfc5987, "UTF-8") }.getOrDefault(rfc5987)
-                val sanitized = sanitizeDownloadFileName(decoded)
-                if (sanitized.isNotBlank()) return sanitized
-            }
-            val plain = Regex("""filename\s*=\s*(?:"([^"\r\n]+)"|([^;\r\n]+))""", RegexOption.IGNORE_CASE)
-                .find(contentDisposition)
-                ?.let { match -> match.groupValues[1].ifBlank { match.groupValues[2] } }
-                ?.trim()
-                ?.trim('"', '\'')
-            if (!plain.isNullOrBlank()) {
-                val decoded = runCatching { URLDecoder.decode(plain, "UTF-8") }.getOrDefault(plain)
-                val sanitized = sanitizeDownloadFileName(decoded)
-                if (sanitized.isNotBlank()) return sanitized
-            }
-            return null
-        }
+        fun parseContentDispositionFileName(contentDisposition: String?): String? =
+            DownloadMetadataUtils.parseContentDispositionFileName(contentDisposition)
 
-        fun parseMimeFromDataUri(url: String): String? {
-            val trimmed = url.trim()
-            if (!trimmed.startsWith("data:", ignoreCase = true)) return null
-            val commaIdx = trimmed.indexOf(',')
-            val header = (if (commaIdx > 5) trimmed.substring(5, commaIdx) else trimmed.substring(5))
-                .substringBefore(';')
-                .trim()
-                .lowercase(Locale.US)
-            return header.takeIf { it.contains('/') }
-        }
+        fun parseMimeFromDataUri(url: String): String? =
+            DownloadMetadataUtils.parseMimeFromDataUri(url)
 
-        fun extensionForMimeType(mimeType: String?): String? {
-            val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
-                ?: return null
-            return EXTRA_MIME_TO_EXT[normalized]
-                ?: runCatching { MimeTypeMap.getSingleton().getExtensionFromMimeType(normalized) }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-        }
-
-        private fun sanitizeDownloadFileName(raw: String): String {
-            return raw.substringAfterLast('/').substringAfterLast('\\')
-                .trim()
-                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                .trim('.')
-        }
+        fun extensionForMimeType(mimeType: String?): String? =
+            DownloadMetadataUtils.extensionForMimeType(mimeType)
 
         fun guessSafeFileName(
             url: String,
             contentDisposition: String?,
             mimeType: String?
-        ): String {
-            val effectiveMime = mimeType?.substringBefore(';')?.trim()
-                ?: parseMimeFromDataUri(url)
+        ): String = DownloadMetadataUtils.guessSafeFileName(url, contentDisposition, mimeType)
 
-            parseContentDispositionFileName(contentDisposition)?.let { dispName ->
-                if (dispName.contains('.')) return dispName
-                val ext = extensionForMimeType(effectiveMime)
-                return if (!ext.isNullOrBlank()) "$dispName.$ext" else dispName
-            }
-
-            val guessed = runCatching {
-                URLUtil.guessFileName(url, contentDisposition, effectiveMime)
-            }.getOrNull().orEmpty()
-            val cleaned = guessed.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            if (cleaned.isNotBlank() && cleaned != ".bin" && !cleaned.endsWith(".bin", ignoreCase = true)) {
-                return cleaned
-            }
-
-            if (!url.startsWith("data:", ignoreCase = true) && !url.startsWith("blob:", ignoreCase = true)) {
-                val pathSegment = url.substringBefore('?').substringBefore('#')
-                    .substringAfterLast('/')
-                    .let { raw -> runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw) }
-                    .let(::sanitizeDownloadFileName)
-                if (pathSegment.isNotBlank()) {
-                    if (pathSegment.contains('.')) return pathSegment
-                    val ext = extensionForMimeType(effectiveMime)
-                    return if (!ext.isNullOrBlank()) "$pathSegment.$ext" else "$pathSegment.bin"
-                }
-            }
-
-            val ext = extensionForMimeType(effectiveMime)?.let { ".$it" } ?: ".bin"
-            return "download_${System.currentTimeMillis()}$ext"
-        }
-
-        fun resolveMimeType(urlOrName: String, rawMime: String?): String {
-            val trimmed = rawMime?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
-            if (trimmed != null && trimmed != "application/octet-stream" && trimmed != "*/*") {
-                return trimmed
-            }
-            parseMimeFromDataUri(urlOrName)?.let { return it }
-            val ext = extractDownloadExtension(urlOrName.substringBefore('?').substringBefore('#'))
-            val fromExtra = if (ext.isNotBlank()) EXTRA_EXT_TO_MIME[ext] else null
-            if (fromExtra != null) return fromExtra
-            val singleExt = urlOrName.substringBefore('?').substringBefore('#')
-                .substringAfterLast('.', "")
-                .lowercase(Locale.US)
-            val fromMap = if (singleExt.isNotBlank()) {
-                runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(singleExt) }.getOrNull()
-            } else {
-                null
-            }
-            return fromMap ?: trimmed ?: "*/*"
-        }
+        fun resolveMimeType(urlOrName: String, rawMime: String?): String =
+            DownloadMetadataUtils.resolveMimeType(urlOrName, rawMime)
 
         fun deduplicateFileName(
             context: Context,
             baseName: String,
             dir: File = getDownloadsDirectory(context),
             reservedFileNames: Set<String> = emptySet()
-        ): String {
-            var candidate = baseName
-            fun isTaken(name: String): Boolean =
-                File(dir, name).exists() || partFileFor(dir, name).exists() || name in reservedFileNames
-            if (!isTaken(candidate)) return candidate
-            val dotIdx = baseName.lastIndexOf('.')
-            val stem = if (dotIdx > 0) baseName.substring(0, dotIdx) else baseName
-            val suffix = if (dotIdx > 0) baseName.substring(dotIdx) else ""
-            var index = 1
-            while (isTaken(candidate) && index < 1000) {
-                candidate = "$stem ($index)$suffix"
-                index++
-            }
-            return candidate
-        }
+        ): String = DownloadMetadataUtils.deduplicateFileName(
+            baseName = baseName,
+            dir = dir,
+            partFileProvider = ::partFileFor,
+            reservedFileNames = reservedFileNames
+        )
 
-        fun mapDownloadErrorReason(reason: Int): String = when (reason) {
-            DownloadManager.ERROR_CANNOT_RESUME -> "Cannot resume download"
-            DownloadManager.ERROR_DEVICE_NOT_FOUND -> "Storage unavailable"
-            DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File already exists"
-            DownloadManager.ERROR_FILE_ERROR -> "File write error"
-            DownloadManager.ERROR_HTTP_DATA_ERROR -> "Network data error"
-            DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Insufficient storage"
-            DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Too many redirects"
-            DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "Server rejected download"
-            else -> if (reason in 400..599) "HTTP $reason" else "Download interrupted"
-        }
+        fun mapDownloadErrorReason(reason: Int): String =
+            DownloadMetadataUtils.mapDownloadErrorReason(reason)
 
-        fun mapPausedReason(reason: Int): String = when (reason) {
-            DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "Waiting for Wi-Fi"
-            DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "Waiting for network"
-            DownloadManager.PAUSED_WAITING_TO_RETRY -> "Retrying..."
-            else -> "Paused"
-        }
+        fun mapPausedReason(reason: Int): String =
+            DownloadMetadataUtils.mapPausedReason(reason)
 
-        fun formatBytes(bytes: Long): String {
-            if (bytes <= 0L) return "0 B"
-            val kb = bytes / 1024.0
-            val mb = kb / 1024.0
-            val gb = mb / 1024.0
-            return when {
-                gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
-                mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-                kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
-                else -> "$bytes B"
-            }
-        }
+        fun formatBytes(bytes: Long): String =
+            DownloadMetadataUtils.formatBytes(bytes)
 
-        fun formatSpeed(bytesPerSec: Long): String {
-            if (bytesPerSec <= 0L) return "0 KB/s"
-            val kb = bytesPerSec / 1024.0
-            val mb = kb / 1024.0
-            return if (mb >= 1.0) {
-                String.format(Locale.US, "%.1f MB/s", mb)
-            } else {
-                String.format(Locale.US, "%.0f KB/s", kb)
-            }
-        }
+        fun formatSpeed(bytesPerSec: Long): String =
+            DownloadMetadataUtils.formatSpeed(bytesPerSec)
     }
 }

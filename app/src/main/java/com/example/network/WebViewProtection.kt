@@ -25,6 +25,8 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class DnsProvider(
     val id: String,
@@ -53,6 +55,15 @@ data class ActiveDnsConfig(
     val usesCustomOrDoh: Boolean
         get() = effectiveProvider != DnsProvider.SYSTEM || effectiveCustomDns != null
 }
+
+data class DnsCacheStats(
+    val cachedEntries: Int = 0,
+    val cacheHits: Long = 0L,
+    val cacheMisses: Long = 0L,
+    val dohFallbacks: Long = 0L,
+    val lastTtlSeconds: Long = 0L,
+    val lastUsedFallback: Boolean = false
+)
 
 data class DnsLookupResult(
     val host: String,
@@ -347,6 +358,11 @@ object WebViewDnsResolver {
     private val endpointBackoffUntil = ConcurrentHashMap<String, Long>()
     private val inFlightResolves = ConcurrentHashMap<String, CompletableFuture<DnsLookupResult>>()
     private val bootstrapHostCache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+    private val cacheHits = AtomicLong(0L)
+    private val cacheMisses = AtomicLong(0L)
+    private val dohFallbacks = AtomicLong(0L)
+    private val lastTtlSeconds = AtomicLong(0L)
+    private val lastUsedFallback = AtomicBoolean(false)
 
     private val prefetchExecutor = ThreadPoolExecutor(
         2,
@@ -412,7 +428,21 @@ object WebViewDnsResolver {
         cache.clear()
         endpointBackoffUntil.clear()
         bootstrapHostCache.clear()
+        cacheHits.set(0L)
+        cacheMisses.set(0L)
+        dohFallbacks.set(0L)
+        lastTtlSeconds.set(0L)
+        lastUsedFallback.set(false)
     }
+
+    fun getCacheStats(): DnsCacheStats = DnsCacheStats(
+        cachedEntries = cache.size,
+        cacheHits = cacheHits.get(),
+        cacheMisses = cacheMisses.get(),
+        dohFallbacks = dohFallbacks.get(),
+        lastTtlSeconds = lastTtlSeconds.get(),
+        lastUsedFallback = lastUsedFallback.get()
+    )
 
     fun trimMemory(aggressive: Boolean = false) {
         if (aggressive) {
@@ -498,6 +528,20 @@ object WebViewDnsResolver {
         return if (System.currentTimeMillis() - entry.timestampMs < ttl) entry else null
     }
 
+    private fun lookupCacheRecordingStats(
+        cleanHost: String,
+        provider: DnsProvider,
+        customDns: CustomDnsServer?
+    ): DnsLookupResult? {
+        val hit = getCachedResult(cleanHost, provider, customDns)
+        if (hit != null) {
+            cacheHits.incrementAndGet()
+            lastTtlSeconds.set(hit.ttlSeconds)
+            return hit
+        }
+        return null
+    }
+
     fun prefetchHostAsync(
         host: String,
         provider: DnsProvider,
@@ -546,11 +590,12 @@ object WebViewDnsResolver {
         onResolved: ((DnsLookupResult) -> Unit)? = null
     ): DnsLookupResult? {
         val cleanHost = host.lowercase(Locale.US).trim()
-        getCachedResult(cleanHost, provider, customDns)?.let { return it }
+        lookupCacheRecordingStats(cleanHost, provider, customDns)?.let { return it }
         if (customDns == null && provider == DnsProvider.SYSTEM) {
             prefetchHostAsync(cleanHost, provider, customDns, onResolved)
             return null
         }
+        cacheMisses.incrementAndGet()
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
         val existingFuture = inFlightResolves[cacheKey]
         if (existingFuture != null) {
@@ -605,7 +650,8 @@ object WebViewDnsResolver {
             )
         }
 
-        getCachedResult(cleanHost, provider, customDns)?.let { return it }
+        lookupCacheRecordingStats(cleanHost, provider, customDns)?.let { return it }
+        cacheMisses.incrementAndGet()
 
         val cacheKey = buildCacheKey(cleanHost, provider, customDns)
         inFlightResolves[cacheKey]?.let { existing ->
@@ -628,7 +674,13 @@ object WebViewDnsResolver {
             res
         } catch (t: Throwable) {
             ownFuture.completeExceptionally(t)
-            querySystemDns(cleanHost, provider, System.currentTimeMillis(), customDnsName = customDns?.name, ttlSeconds = 15L)
+            if (customDns != null || provider != DnsProvider.SYSTEM) {
+                dohFallbacks.incrementAndGet()
+                lastUsedFallback.set(true)
+            }
+            val fallback = querySystemDns(cleanHost, provider, System.currentTimeMillis(), customDnsName = customDns?.name, ttlSeconds = 15L)
+            lastTtlSeconds.set(fallback.ttlSeconds)
+            fallback
         } finally {
             inFlightResolves.remove(cacheKey, ownFuture)
         }
@@ -646,24 +698,55 @@ object WebViewDnsResolver {
         cacheKey: String
     ): DnsLookupResult {
         val start = System.currentTimeMillis()
+        var usedFallback = false
         val result = if (customDns != null) {
-            resolveWithCustomDns(cleanHost, provider, customDns, start)
+            val resolved = if (customDns.isDoh) {
+                queryCustomDoh(cleanHost, customDns, provider, start)
+            } else {
+                queryUdpDns(cleanHost, customDns, provider, start)
+            }
+            if (resolved == null) {
+                usedFallback = true
+                querySystemDns(
+                    host = cleanHost,
+                    provider = provider,
+                    startMs = start,
+                    customDnsName = customDns.name,
+                    ttlSeconds = 15L
+                )
+            } else {
+                resolved
+            }
         } else {
             when (provider) {
                 DnsProvider.SYSTEM -> querySystemDns(cleanHost, provider, start)
                 DnsProvider.QUAD9 -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start)
                     ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    ?: run {
+                        usedFallback = true
+                        querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    }
                 DnsProvider.CLOUDFLARE -> queryDohWirePost(cleanHost, provider.dohEndpoint, provider, start)
                     ?: queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
                     ?: queryDohWireGet(cleanHost, provider.dohEndpoint, provider, start)
-                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    ?: run {
+                        usedFallback = true
+                        querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    }
                 DnsProvider.GOOGLE -> queryDohJson(cleanHost, provider.dohEndpoint, provider, start)
                     ?: queryDohWirePost(cleanHost, "https://dns.google/dns-query", provider, start)
                     ?: queryDohWireGet(cleanHost, "https://dns.google/dns-query", provider, start)
-                    ?: querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    ?: run {
+                        usedFallback = true
+                        querySystemDns(cleanHost, provider, start, ttlSeconds = 15L)
+                    }
             }
         }
+        if (usedFallback) {
+            dohFallbacks.incrementAndGet()
+        }
+        lastUsedFallback.set(usedFallback)
+        lastTtlSeconds.set(result.ttlSeconds)
         cache[cacheKey] = result
         pruneDnsCacheIfNeeded(result.timestampMs)
         return result

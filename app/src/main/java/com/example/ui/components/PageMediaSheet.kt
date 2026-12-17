@@ -35,7 +35,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -366,7 +366,7 @@ fun PageMediaSheet(
                                                 .testTag("page_media_open_$idx")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.OpenInNew,
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                                 contentDescription = "Open media in new tab",
                                                 modifier = Modifier.size(15.dp)
                                             )

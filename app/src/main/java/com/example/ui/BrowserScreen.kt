@@ -270,7 +270,9 @@ fun BrowserScreen(
     isInPipMode: Boolean = false,
     onExitFullscreen: () -> Unit = {},
     showStatusBarSpacer: Boolean = true,
-    onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null
+    onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
+    savedScrollY: Int = 0,
+    onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -339,6 +341,8 @@ fun BrowserScreen(
     var lastAttemptedNavId by remember(effectiveTabKey) { mutableLongStateOf(initialSession?.lastAttemptedNavId ?: -1L) }
     var rendererCrashRecoveryCount by remember(effectiveTabKey) { mutableIntStateOf(0) }
     var lastRendererCrashRecoveryMs by remember(effectiveTabKey) { mutableLongStateOf(0L) }
+    var rendererCrashMessage by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
+    var rendererCrashRestoreScrollY by remember(effectiveTabKey) { mutableIntStateOf(0) }
     var pageTitle by remember(effectiveTabKey) { mutableStateOf(initialTitle) }
     var progress by remember(effectiveTabKey) { mutableFloatStateOf(initialSession?.progress ?: 0f) }
     var isLoading by remember(effectiveTabKey) { mutableStateOf(initialSession?.isLoading ?: true) }
@@ -385,6 +389,8 @@ fun BrowserScreen(
     val latestOnSiteThemeColorChange by rememberUpdatedState(onSiteThemeColorChange)
     val latestExternalAppLinkMode by rememberUpdatedState(externalAppLinkMode)
     val latestPullToRefreshEnabled by rememberUpdatedState(pullToRefreshEnabled)
+    val latestSavedScrollY by rememberUpdatedState(savedScrollY)
+    val latestOnTabScrollYChanged by rememberUpdatedState(onTabScrollYChanged)
     val currentCommittedTabId = remember(effectiveTabKey) {
         java.util.concurrent.atomic.AtomicReference<String?>(initialSession?.let { effectiveTabKey })
     }
@@ -847,6 +853,10 @@ fun BrowserScreen(
             override fun onBarsVisibilityChange(visible: Boolean) {
                 latestOnBarsVisibilityChange(visible)
             }
+
+            override fun onTabScrollYChanged(tabId: String, scrollY: Int) {
+                latestOnTabScrollYChanged(tabId, scrollY)
+            }
         }
     }
 
@@ -1093,6 +1103,8 @@ fun BrowserScreen(
                 if (!canAutoRecover) return false
                 rendererCrashRecoveryCount = if (withinRecoveryCooldown) rendererCrashRecoveryCount + 1 else 1
                 lastRendererCrashRecoveryMs = nowMs
+                rendererCrashRestoreScrollY = (view?.scrollY ?: 0).coerceAtLeast(latestSavedScrollY)
+                rendererCrashMessage = null
                 session.pageError = null
                 session.blockedSecurityTarget = null
                 if (webViewInstance === view) webViewInstance = null
@@ -1107,11 +1119,14 @@ fun BrowserScreen(
             }
 
             override fun onRenderProcessFatalUi(view: WebView?, session: TabWebViewSession, msg: String) {
+                val lastScroll = (view?.scrollY ?: session.lastReportedScrollY).coerceAtLeast(latestSavedScrollY)
+                rendererCrashRestoreScrollY = lastScroll
                 if (webViewInstance === view) webViewInstance = null
                 if (activeSession === session) activeSession = null
                 isLoading = false
                 hasPageCommitted = true
-                pageError = msg
+                pageError = null
+                rendererCrashMessage = msg
             }
 
             override fun onNotifyDownloadFallback(message: String) {
@@ -1248,6 +1263,13 @@ fun BrowserScreen(
 
     DisposableEffect(effectiveTabKey) {
         onDispose {
+            val wv = webViewInstance
+            if (wv != null && activeSession?.isDestroyed != true) {
+                val finalScrollY = wv.scrollY.coerceAtLeast(0)
+                if (finalScrollY > 0) {
+                    latestOnTabScrollYChanged(effectiveTabKey, finalScrollY)
+                }
+            }
             pendingFilePathCallback?.onReceiveValue(null)
             pendingFilePathCallback = null
             customFullscreenView?.let {
@@ -1256,8 +1278,8 @@ fun BrowserScreen(
             customFullscreenView = null
             customViewCallback = null
             activeSession?.hostBridge?.ui = null
-            webViewInstance?.let { wv ->
-                (wv.parent as? ViewGroup)?.removeView(wv)
+            wv?.let { view ->
+                (view.parent as? ViewGroup)?.removeView(view)
             }
         }
     }
@@ -1306,6 +1328,7 @@ fun BrowserScreen(
             blockedSecurityTarget = null
             blockedPopupNotice = null
             pageError = null
+            rendererCrashMessage = null
             progress = 0f
             isLoading = true
             hasPageCommitted = false
@@ -2086,6 +2109,11 @@ fun BrowserScreen(
                             session.lastAttemptedNavId = tabNavId
                             lastAttemptedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
+                            val targetRestoreScrollY = if (rendererCrashRestoreScrollY > 0) {
+                                rendererCrashRestoreScrollY
+                            } else {
+                                latestSavedScrollY
+                            }
                             if (restoredState) {
                                 val restoredUrl = this.url?.takeUnless { isBlankOrAboutBlank(it) } ?: startUrl
                                 val restoredTitle = this.title?.takeUnless { isBlankOrAboutBlank(it) }
@@ -2112,12 +2140,24 @@ fun BrowserScreen(
                                 blockedSecurityTarget = null
                                 visibility = View.VISIBLE
                                 currentCommittedTabId.set(tabKeyForClient)
+                                if (targetRestoreScrollY > 0) {
+                                    rendererCrashRestoreScrollY = 0
+                                    post {
+                                        if (!session.isDestroyed) {
+                                            scrollTo(0, targetRestoreScrollY)
+                                        }
+                                    }
+                                }
                                 post {
                                     if (!session.isDestroyed) {
                                         dispatchNavigationUpdate(tabKeyForClient, restoredUrl, restoredTitle, canGoBack(), canGoForward(), false)
                                     }
                                 }
                             } else if (!isBlankOrAboutBlank(startUrl)) {
+                                if (targetRestoreScrollY > 0 && session.pendingRestoreScrollY == 0) {
+                                    session.pendingRestoreScrollY = targetRestoreScrollY
+                                    rendererCrashRestoreScrollY = 0
+                                }
                                 navigateWebViewSafely(startUrl, this, session)
                             }
                         }
@@ -2126,7 +2166,7 @@ fun BrowserScreen(
                     }
                 },
                 update = { webView ->
-                    val shouldHideWebView = pageError != null || blockedSecurityTarget != null
+                    val shouldHideWebView = pageError != null || blockedSecurityTarget != null || rendererCrashMessage != null
                     val desiredVisibility = if (shouldHideWebView) View.INVISIBLE else View.VISIBLE
                     if (webView.visibility != desiredVisibility) {
                         webView.visibility = desiredVisibility
@@ -2224,6 +2264,30 @@ fun BrowserScreen(
                             webViewRecreateKey++
                         }
                     }
+                )
+            }
+
+            rendererCrashMessage?.let { crashMsg ->
+                BrowserRendererCrashBanner(
+                    message = crashMsg,
+                    url = currentDisplayUrl,
+                    onReloadTab = {
+                        rendererCrashMessage = null
+                        pageError = null
+                        hasPageCommitted = false
+                        isLoading = true
+                        progress = 0.05f
+                        pool.remove(effectiveTabKey)
+                        webViewInstance = null
+                        activeSession = null
+                        webViewRecreateKey++
+                    },
+                    onDismiss = {
+                        rendererCrashMessage = null
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(11f)
                 )
             }
 
@@ -2808,54 +2872,5 @@ fun BrowserScreen(
             },
             onDismiss = { pendingExternalAppPrompt = null }
         )
-    }
-}
-
-@Composable
-private fun BrowserLoadingProgressBar(
-    progressProvider: () -> Float,
-    topOffsetPxProvider: () -> Int,
-    modifier: Modifier = Modifier
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
-    val shimmerShift by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "google_glowbar_shift"
-    )
-    val glowColors = remember {
-        listOf(
-            Color(0xFF4285F4), // Google Blue
-            Color(0xFFEA4335), // Google Red
-            Color(0xFFFBBC05), // Google Yellow
-            Color(0xFF34A853), // Google Green
-            Color(0xFF4285F4)  // Loop back to Blue
-        )
-    }
-    Canvas(
-        modifier = modifier
-            .offset { IntOffset(0, topOffsetPxProvider()) }
-            .testTag("browser_loading_progress_bar")
-    ) {
-        val currentProgress = progressProvider()
-        if (currentProgress < 1f) {
-            val filledWidth = size.width * currentProgress.coerceIn(0.04f, 1f)
-            val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
-            val startX = (shimmerShift * spanWidth) - spanWidth
-            val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                colors = glowColors,
-                startX = startX,
-                endX = startX + spanWidth,
-                tileMode = androidx.compose.ui.graphics.TileMode.Repeated
-            )
-            drawRect(
-                brush = brush,
-                size = androidx.compose.ui.geometry.Size(filledWidth, size.height)
-            )
-        }
     }
 }
