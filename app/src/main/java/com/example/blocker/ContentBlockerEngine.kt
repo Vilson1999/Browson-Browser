@@ -1210,19 +1210,6 @@ object ContentBlockerEngine {
                 }
                 return BlockDecision(BlockerCategory.MALWARE, threat.ruleId, threat.host)
             }
-            if (current.adultBlockerEnabled) {
-                AdultContentBlocker.matchUrl(targetUrl, reqHost, isMainFrame = true)?.let { adultRule ->
-                    val fullRule = "adult:$adultRule"
-                    val event = buildEvent(reqHost, pageHost, "Adult", BlockerCategory.MALWARE, fullRule)
-                    _state.update {
-                        it.copy(
-                            blockedAdultCount = it.blockedAdultCount + 1,
-                            recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
-                        )
-                    }
-                    return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost)
-                }
-            }
         }
 
         // 1. Malware & Security main-frame protection
@@ -1264,6 +1251,21 @@ object ContentBlockerEngine {
                     )
                 }
                 return BlockDecision(BlockerCategory.POPUPS, rule, reqHost)
+            }
+        }
+
+        // 3. Adult Content Blocker main-frame / redirect protection
+        if (current.adultBlockerEnabled && !isUnsafeHostAllowedForSession(reqHost)) {
+            AdultContentBlocker.matchUrl(targetUrl, reqHost, isMainFrame = true)?.let { adultRule ->
+                val fullRule = "adult:$adultRule"
+                val event = buildEvent(reqHost, pageHost, "Adult", BlockerCategory.MALWARE, fullRule)
+                _state.update {
+                    it.copy(
+                        blockedAdultCount = it.blockedAdultCount + 1,
+                        recentBlockedEvents = prependRecentEvent(it.recentBlockedEvents, event)
+                    )
+                }
+                return BlockDecision(BlockerCategory.MALWARE, fullRule, reqHost)
             }
         }
 
