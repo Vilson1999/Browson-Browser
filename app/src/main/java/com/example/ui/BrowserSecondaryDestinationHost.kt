@@ -65,6 +65,10 @@ fun BrowserSecondaryDestinationHost(
     uiState: BrowserUiState,
     viewModel: BrowserViewModel,
     authenticateOrRun: (requireAuth: Boolean, reason: String, onAuthenticated: () -> Unit) -> Unit,
+    onExportMasterBackupWithOptions: ((Set<com.example.data.MasterBackupSection>, String?) -> Unit)? = null,
+    onImportMasterBackup: (() -> Unit)? = null,
+    onExportHomeBackup: () -> Unit = {},
+    onImportHomeBackup: () -> Unit = {},
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onExportEncryptedBackup: ((String) -> Unit)? = null,
@@ -173,6 +177,10 @@ fun BrowserSecondaryDestinationHost(
             onRequireSavedLoginAuth = { proceed ->
                 authenticateOrRun(uiState.lockSavedLogins, "Authenticate to view or copy saved password", proceed)
             },
+            onExportMasterBackupWithOptions = onExportMasterBackupWithOptions,
+            onImportMasterBackup = onImportMasterBackup,
+            onExportHomeBackup = onExportHomeBackup,
+            onImportHomeBackup = onImportHomeBackup,
             onExportBackup = onExportBackup,
             onImportBackup = onImportBackup,
             onExportEncryptedBackupWithPassphrase = onExportEncryptedBackup,

@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.BackupRestoreManager
+import com.example.data.MasterBackupManager
+import com.example.data.MasterBackupPayload
+import com.example.data.MasterBackupSection
 import com.example.downloads.BrowserDownloadManager
 import com.example.ui.components.AppNotificationBus
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +45,10 @@ import kotlinx.coroutines.withContext
 class BrowserActivityLaunchers(
     val launchVoiceSearch: () -> Unit,
     val launchCustomFolderPicker: () -> Unit,
+    val launchMasterBackupExport: (Set<MasterBackupSection>, String?) -> Unit,
+    val launchMasterBackupImport: () -> Unit,
+    val launchHomeBackupExport: () -> Unit,
+    val launchHomeBackupImport: () -> Unit,
     val launchBackupExport: () -> Unit,
     val launchBackupImport: () -> Unit,
     val launchEncryptedBackupExport: (String) -> Unit,
@@ -52,7 +59,11 @@ class BrowserActivityLaunchers(
     val launchBookmarkImport: (folderId: String, folderName: String) -> Unit,
     val confirmDownloadWithNotificationPermission: (String) -> Unit,
     internal val pendingEncryptedBackupRawPayload: () -> String?,
-    internal val clearPendingEncryptedBackupRawPayload: () -> Unit
+    internal val clearPendingEncryptedBackupRawPayload: () -> Unit,
+    internal val pendingMasterBackupEncryptedRawPayload: () -> String?,
+    internal val clearPendingMasterBackupEncryptedRawPayload: () -> Unit,
+    internal val pendingMasterBackupPayload: () -> MasterBackupPayload?,
+    internal val setPendingMasterBackupPayload: (MasterBackupPayload?) -> Unit
 )
 
 @Composable
@@ -84,6 +95,128 @@ fun rememberBrowserActivityLaunchers(
                 ?.trim()
             if (!spoken.isNullOrBlank()) {
                 viewModel.submitSearch(spoken)
+            }
+        }
+    }
+
+    var pendingMasterBackupExportRequest by remember {
+        mutableStateOf<Pair<Set<MasterBackupSection>, String?>?>(null)
+    }
+    var pendingMasterBackupEncryptedRawPayload by remember { mutableStateOf<String?>(null) }
+    var pendingMasterBackupPayload by remember { mutableStateOf<MasterBackupPayload?>(null) }
+
+    val masterBackupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val req = pendingMasterBackupExportRequest
+        pendingMasterBackupExportRequest = null
+        if (uri != null && req != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                val (sections, passphrase) = req
+                val exportResult = viewModel.exportMasterBackup(sections, passphrase)
+                exportResult.onFailure { err ->
+                    withContext(Dispatchers.Main) {
+                        AppNotificationBus.show(err.message ?: "Master backup export failed", isError = true)
+                    }
+                }.onSuccess { (payloadText, isEncrypted) ->
+                    val writeResult = runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(payloadText.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        writeResult.onSuccess {
+                            val label = if (isEncrypted) {
+                                "Encrypted Master Backup saved (${sections.size} categories)"
+                            } else {
+                                "Master Backup saved (${sections.size} categories)"
+                            }
+                            AppNotificationBus.show(label)
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Failed to write Master Backup", isError = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val masterBackupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                val raw = runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (raw.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        AppNotificationBus.show("Could not read Master Backup file", isError = true)
+                    }
+                } else if (MasterBackupManager.isEncryptedMasterBackupPayload(raw)) {
+                    withContext(Dispatchers.Main) {
+                        pendingMasterBackupEncryptedRawPayload = raw
+                    }
+                } else {
+                    val parsed = viewModel.parseMasterBackup(raw)
+                    withContext(Dispatchers.Main) {
+                        parsed.onSuccess { payload ->
+                            pendingMasterBackupPayload = payload
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Invalid Master Backup file", isError = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val homeBackupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    val payload = viewModel.exportHomeBackupJson().toByteArray(Charsets.UTF_8)
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    result.onSuccess {
+                        AppNotificationBus.show("Home backup exported successfully")
+                    }.onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Home backup export failed", isError = true)
+                    }
+                }
+            }
+        }
+    }
+
+    val homeBackupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                val raw = runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (raw.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        AppNotificationBus.show("Could not read home backup file", isError = true)
+                    }
+                } else {
+                    val result = viewModel.importHomeBackupJson(raw)
+                    withContext(Dispatchers.Main) {
+                        result.onSuccess { summary ->
+                            AppNotificationBus.show(
+                                "Restored ${summary.speedDialsCount} speed dials, ${summary.bookmarksCount} bookmarks"
+                            )
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Invalid home backup JSON", isError = true)
+                        }
+                    }
+                }
             }
         }
     }
@@ -371,6 +504,36 @@ fun rememberBrowserActivityLaunchers(
                     AppNotificationBus.show("Folder picker unavailable", isError = true, sizeScale = 1.3f)
                 }
             },
+            launchMasterBackupExport = { sections, passphrase ->
+                pendingMasterBackupExportRequest = sections to passphrase
+                val isEnc = MasterBackupSection.PASSWORDS in sections || !passphrase.isNullOrBlank()
+                val stamp = System.currentTimeMillis() / 1000
+                val fileName = if (isEnc) {
+                    "browson-master-backup-$stamp.enc.json"
+                } else {
+                    "browson-master-backup-$stamp.json"
+                }
+                runCatching { masterBackupExportLauncher.launch(fileName) }.onFailure {
+                    pendingMasterBackupExportRequest = null
+                    AppNotificationBus.show("File picker unavailable", isError = true)
+                }
+            },
+            launchMasterBackupImport = {
+                runCatching { masterBackupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                    AppNotificationBus.show("File picker unavailable", isError = true)
+                }
+            },
+            launchHomeBackupExport = {
+                val fileName = "browson-home-backup-${System.currentTimeMillis() / 1000}.json"
+                runCatching { homeBackupExportLauncher.launch(fileName) }.onFailure {
+                    AppNotificationBus.show("File picker unavailable", isError = true)
+                }
+            },
+            launchHomeBackupImport = {
+                runCatching { homeBackupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }.onFailure {
+                    AppNotificationBus.show("File picker unavailable", isError = true)
+                }
+            },
             launchBackupExport = {
                 val fileName = "browson-backup-${System.currentTimeMillis() / 1000}.json"
                 runCatching { backupExportLauncher.launch(fileName) }.onFailure {
@@ -446,7 +609,11 @@ fun rememberBrowserActivityLaunchers(
                 }
             },
             pendingEncryptedBackupRawPayload = { pendingEncryptedBackupRawPayload },
-            clearPendingEncryptedBackupRawPayload = { pendingEncryptedBackupRawPayload = null }
+            clearPendingEncryptedBackupRawPayload = { pendingEncryptedBackupRawPayload = null },
+            pendingMasterBackupEncryptedRawPayload = { pendingMasterBackupEncryptedRawPayload },
+            clearPendingMasterBackupEncryptedRawPayload = { pendingMasterBackupEncryptedRawPayload = null },
+            pendingMasterBackupPayload = { pendingMasterBackupPayload },
+            setPendingMasterBackupPayload = { pendingMasterBackupPayload = it }
         )
     }
 }

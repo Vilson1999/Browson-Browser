@@ -546,13 +546,32 @@ class MainActivity : FragmentActivity() {
                         uiState.showMenuSheet ||
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
+                    val isScrollHideTarget = uiState.isViewingWeb &&
+                        !uiState.isFullscreen &&
+                        !activeVideoFullscreen &&
+                        !isInPipMode &&
+                        ((uiState.hideAddressBarOnScroll && !uiState.areWebBarsVisible) ||
+                            (uiState.hideToolbarOnScroll && !showBottomToolbar))
+                    var hasCommittedScrollHideFrame by remember { mutableStateOf(!isScrollHideTarget) }
+                    LaunchedEffect(isScrollHideTarget) {
+                        if (!isScrollHideTarget) {
+                            hasCommittedScrollHideFrame = false
+                        }
+                    }
+                    val scrollHideCommitPending = isScrollHideTarget && !hasCommittedScrollHideFrame
+                    val isBottomHideTarget = useOverlayBottomToolbar &&
+                        !showBottomToolbar &&
+                        !uiState.isFullscreen &&
+                        !activeVideoFullscreen &&
+                        !isInPipMode
+                    val visualBottomToolbarVisible = showBottomToolbar || (isBottomHideTarget && scrollHideCommitPending)
                     val rawBottomToolbarVisibility by animateFloatAsState(
-                        targetValue = if (showBottomToolbar) 1f else 0f,
-                        animationSpec = if (!appTheme.isAnimationEnabled) {
+                        targetValue = if (visualBottomToolbarVisible) 1f else 0f,
+                        animationSpec = if (!appTheme.isAnimationEnabled || (isBottomHideTarget && scrollHideCommitPending)) {
                             snap()
                         } else {
                             tween(
-                                durationMillis = appTheme.scaledDuration(180),
+                                durationMillis = appTheme.scaledDuration(160),
                                 easing = FastOutSlowInEasing
                             )
                         },
@@ -572,16 +591,24 @@ class MainActivity : FragmentActivity() {
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
                     val overlayToolbarVisiblePx = if (
                         useOverlayBottomToolbar &&
-                        (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)
+                        (visualBottomToolbarVisible || effectiveBottomToolbarVisibility > 0.01f)
                     ) {
                         (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
                     } else {
                         0
                     }
-                    val bottomOverlayHeightPx = if (hasScaffoldBottomBar) {
+                    val targetBottomOverlayHeightPx = if (hasScaffoldBottomBar) {
                         0
                     } else {
-                        navBarBottomPx + overlayToolbarVisiblePx
+                        navBarBottomPx + (if (showBottomToolbar) overlayToolbarContentHeightPx else 0)
+                    }
+                    val bottomOverlayHeightPx = when {
+                        hasScaffoldBottomBar -> 0
+                        useOverlayBottomToolbar && isBottomHideTarget && scrollHideCommitPending ->
+                            navBarBottomPx + overlayToolbarContentHeightPx
+                        useOverlayBottomToolbar && isBottomHideTarget ->
+                            navBarBottomPx
+                        else -> navBarBottomPx + overlayToolbarVisiblePx
                     }
 
                     var zoomPillDismissNonce by remember { mutableIntStateOf(0) }
@@ -808,6 +835,9 @@ class MainActivity : FragmentActivity() {
                                         onRecordRecentSearch = { viewModel.recordRecentSearch(it) },
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
+                                        targetBottomOverlayHeightPx = targetBottomOverlayHeightPx,
+                                        externalHideCommitPending = scrollHideCommitPending,
+                                        onHideFrameCommitted = { hasCommittedScrollHideFrame = true },
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
                                         onVideoFullscreenChange = { isVideoFullscreen = it },
                                         saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
@@ -1118,7 +1148,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            if (useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)) {
+                            if (useOverlayBottomToolbar && (visualBottomToolbarVisible || effectiveBottomToolbarVisibility > 0.01f)) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1163,13 +1193,11 @@ class MainActivity : FragmentActivity() {
                                             }
                                             .graphicsLayer {
                                                 val fallbackPx = defaultToolbarContentPx.toFloat()
-                                                val h = if (overlayToolbarContentHeightPx > 0) {
-                                                    overlayToolbarContentHeightPx.toFloat()
+                                                translationY = if (overlayToolbarContentHeightPx > 0) {
+                                                    (overlayToolbarContentHeightPx - overlayToolbarVisiblePx).toFloat()
                                                 } else {
-                                                    fallbackPx
+                                                    fallbackPx * (1f - effectiveBottomToolbarVisibility)
                                                 }
-                                                translationY = h * (1f - effectiveBottomToolbarVisibility)
-                                                alpha = effectiveBottomToolbarVisibility.coerceIn(0f, 1f)
                                             }
                                     )
                                 }
@@ -1297,6 +1325,10 @@ class MainActivity : FragmentActivity() {
                         uiState = uiState,
                         viewModel = viewModel,
                         authenticateOrRun = authenticateOrRun,
+                        onExportMasterBackupWithOptions = launchers.launchMasterBackupExport,
+                        onImportMasterBackup = launchers.launchMasterBackupImport,
+                        onExportHomeBackup = launchers.launchHomeBackupExport,
+                        onImportHomeBackup = launchers.launchHomeBackupImport,
                         onExportBackup = launchers.launchBackupExport,
                         onImportBackup = launchers.launchBackupImport,
                         onExportEncryptedBackup = launchers.launchEncryptedBackupExport,
@@ -1379,6 +1411,31 @@ class MainActivity : FragmentActivity() {
                             viewModel = viewModel,
                             coroutineScope = lifecycleScope,
                             onDismiss = launchers.clearPendingEncryptedBackupRawPayload
+                        )
+                    }
+
+                    launchers.pendingMasterBackupEncryptedRawPayload()?.let { encryptedRaw ->
+                        com.example.ui.components.MasterBackupUnlockDialog(
+                            onDecrypt = { passphrase -> viewModel.parseMasterBackup(encryptedRaw, passphrase) },
+                            onUnlocked = { decodedPayload ->
+                                launchers.clearPendingMasterBackupEncryptedRawPayload()
+                                launchers.setPendingMasterBackupPayload(decodedPayload)
+                            },
+                            onDismiss = launchers.clearPendingMasterBackupEncryptedRawPayload
+                        )
+                    }
+
+                    launchers.pendingMasterBackupPayload()?.let { masterPayload ->
+                        com.example.ui.components.MasterBackupRestoreDialog(
+                            payload = masterPayload,
+                            onConfirmRestore = { selectedSections ->
+                                launchers.setPendingMasterBackupPayload(null)
+                                val summary = viewModel.applyMasterBackup(masterPayload, selectedSections)
+                                AppNotificationBus.show(
+                                    "Master backup restored (${summary.restoredSections.size} ${if (summary.restoredSections.size == 1) "category" else "categories"})"
+                                )
+                            },
+                            onDismiss = { launchers.setPendingMasterBackupPayload(null) }
                         )
                     }
 

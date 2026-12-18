@@ -273,7 +273,7 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `address bar show animation translates webview without mid-animation height resize`() {
+    fun `address bar show animation tracks webview cleanly without pushing bottom content behind toolbar`() {
         var barsVisible by mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -281,6 +281,8 @@ class HomeAndBrowserBarsTest {
                     BrowserScreen(
                         url = "https://developer.android.com",
                         hideAddressBarOnScroll = true,
+                        hideToolbarOnScroll = true,
+                        bottomOverlayHeightPx = 150,
                         areBarsVisible = barsVisible,
                         onNavigationUpdate = { _, _, _, _, _ -> },
                         onClose = {}
@@ -291,8 +293,8 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
 
         val hiddenBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        val hiddenHeight = hiddenBounds.bottom.value - hiddenBounds.top.value
         assertTrue("Expected hidden WebView top <= 1f", hiddenBounds.top.value <= 1f)
+        assertTrue("Expected hidden WebView bottom (${hiddenBounds.bottom.value}) above bottom overlay", hiddenBounds.bottom.value <= 640.5f)
 
         composeRule.mainClock.autoAdvance = false
         barsVisible = true
@@ -301,14 +303,18 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
 
         val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        val midHeight = midBounds.bottom.value - midBounds.top.value
+        val barBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         assertTrue(
             "Expected WebView to glide downward mid-animation (top=${midBounds.top.value})",
             midBounds.top.value > 2f && midBounds.top.value < 50f
         )
         assertTrue(
-            "Expected WebView layout height to remain stable mid-animation ($hiddenHeight vs $midHeight)",
-            abs(midHeight - hiddenHeight) < 1f
+            "Expected zero blank gap between address bar bottom (${barBounds.bottom.value}) and WebView top (${midBounds.top.value})",
+            abs(barBounds.bottom.value - midBounds.top.value) <= 1.5f
+        )
+        assertTrue(
+            "Expected WebView bottom (${midBounds.bottom.value}) never pushed past bottom toolbar bounds mid-animation",
+            midBounds.bottom.value <= 640.5f
         )
 
         composeRule.mainClock.autoAdvance = true
@@ -317,6 +323,63 @@ class HomeAndBrowserBarsTest {
         val settledBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         assertTrue("Expected settled WebView top >= 45f", settledBounds.top.value >= 45f)
         assertTrue("Expected settled WebView bottom <= 640.5f", settledBounds.bottom.value <= 640.5f)
+    }
+
+    @Test
+    fun `fast scroll address bar hide expands webview in single resize without mid-animation gap above toolbar`() {
+        var barsVisible by mutableStateOf(true)
+        var hideCommitPending by mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    BrowserScreen(
+                        url = "https://www.amazon.in",
+                        hideAddressBarOnScroll = true,
+                        hideToolbarOnScroll = false,
+                        areBarsVisible = barsVisible,
+                        externalHideCommitPending = hideCommitPending,
+                        onNavigationUpdate = { _, _, _, _, _ -> },
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val initialHeight = initialBounds.bottom.value - initialBounds.top.value
+        val expectedFullHeight = initialBounds.bottom.value
+        assertTrue("Expected initial WebView top >= 45f (${initialBounds.top.value})", initialBounds.top.value >= 45f)
+
+        composeRule.mainClock.autoAdvance = false
+        hideCommitPending = true
+        barsVisible = false
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(16L)
+        composeRule.waitForIdle()
+
+        // While Chromium is committing the full-height frame, WebView already measures full height once
+        // and keeps its address bar visible so no unpainted bottom gap is exposed above the toolbar.
+        val pendingBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val pendingHeight = pendingBounds.bottom.value - pendingBounds.top.value
+        assertTrue(
+            "Expected WebView to resize to full height immediately in one step ($initialHeight -> $pendingHeight, expected ~$expectedFullHeight)",
+            pendingHeight > initialHeight && abs(pendingHeight - expectedFullHeight) <= 1.5f
+        )
+        composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
+
+        // Once Chromium commits the frame, clip opens cleanly to top=0 and height remains unchanged.
+        hideCommitPending = false
+        composeRule.mainClock.autoAdvance = true
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        val hiddenBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val hiddenHeight = hiddenBounds.bottom.value - hiddenBounds.top.value
+        assertTrue("Expected hidden WebView top <= 1f", hiddenBounds.top.value <= 1f)
+        assertTrue("Expected hidden WebView bottom flush at viewport bottom (${hiddenBounds.bottom.value} vs $expectedFullHeight)", abs(hiddenBounds.bottom.value - expectedFullHeight) <= 1.5f)
+        assertTrue("Expected zero height change after commit ($pendingHeight vs $hiddenHeight)", abs(pendingHeight - hiddenHeight) <= 1f)
+        composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
     }
 
     @Test

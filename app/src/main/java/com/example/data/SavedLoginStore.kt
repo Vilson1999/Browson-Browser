@@ -331,6 +331,30 @@ object SavedLoginStore {
         count
     }
 
+    @Synchronized
+    fun mergeImportedLoginsAndNeverDomains(
+        entries: List<SavedLoginEntry>,
+        neverDomains: Set<String> = emptySet(),
+        sync: Boolean = true
+    ): Int {
+        var count = 0
+        entries.reversed().forEach { entry ->
+            if (saveLogin(entry.originUrl, entry.username, entry.password, sync = false) != null) {
+                count++
+            }
+        }
+        if (neverDomains.isNotEmpty()) {
+            val cleaned = neverDomains.mapNotNull { raw ->
+                normalizeLoginDomain(raw).takeIf { it.isNotEmpty() }
+            }.toSet()
+            if (cleaned.isNotEmpty()) {
+                saveNeverSaveDomains(getNeverSaveDomains() + cleaned, sync = false)
+            }
+        }
+        flush(sync = sync)
+        return count
+    }
+
     private fun deriveExportAesKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKey {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)

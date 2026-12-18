@@ -4794,6 +4794,22 @@ class BrowserViewModel(
         }
     }
 
+    fun exportHomeBackupJson(): String = BrowserBackupDelegate.exportHomeBackupJson(_uiState.value)
+
+    fun importHomeBackupJson(rawJson: String): Result<com.example.data.HomeBackupRestoreSummary> {
+        val payload = BackupRestoreManager.parseHomeBackupJson(rawJson).getOrElse {
+            return Result.failure(it)
+        }
+        return Result.success(
+            BrowserBackupDelegate.applyHomeBackupPayload(
+                payload = payload,
+                uiState = _uiState,
+                bookmarkRepository = bookmarkRepository,
+                scope = viewModelScope
+            )
+        )
+    }
+
     fun exportFullBackupJson(): String = BrowserBackupDelegate.exportFullBackupJson(_uiState.value)
 
     fun exportEncryptedFullBackupJson(passphrase: String): Result<String> =
@@ -4819,6 +4835,41 @@ class BrowserViewModel(
             uiState = _uiState,
             downloadManager = downloadManager,
             bookmarkRepository = bookmarkRepository,
+            scope = viewModelScope,
+            recomputeTabPolicy = { state, bumpedTabId ->
+                recomputeTabPolicy(state, bumpedTabId = bumpedTabId)
+            },
+            syncTabFreezeTicker = ::syncTabFreezeTicker,
+            syncActiveDnsResolverConfig = ::syncActiveDnsResolverConfig
+        )
+
+    fun exportMasterBackup(
+        sections: Set<com.example.data.MasterBackupSection>,
+        passphrase: String? = null
+    ): Result<Pair<String, Boolean>> =
+        BrowserBackupDelegate.exportMasterBackup(_uiState.value, sections, passphrase)
+
+    fun parseMasterBackup(
+        rawPayload: String,
+        passphrase: String? = null
+    ): Result<com.example.data.MasterBackupPayload> =
+        if (!passphrase.isNullOrBlank()) {
+            com.example.data.MasterBackupManager.importEncryptedMasterBackupJson(rawPayload, passphrase)
+        } else {
+            com.example.data.MasterBackupManager.parseMasterBackupJson(rawPayload)
+        }
+
+    fun applyMasterBackup(
+        payload: com.example.data.MasterBackupPayload,
+        selectedSections: Set<com.example.data.MasterBackupSection>
+    ): com.example.data.MasterBackupRestoreSummary =
+        BrowserBackupDelegate.applyMasterBackupPayload(
+            payload = payload,
+            selectedSections = selectedSections,
+            uiState = _uiState,
+            downloadManager = downloadManager,
+            bookmarkRepository = bookmarkRepository,
+            historyRepository = historyRepository,
             scope = viewModelScope,
             recomputeTabPolicy = { state, bumpedTabId ->
                 recomputeTabPolicy(state, bumpedTabId = bumpedTabId)

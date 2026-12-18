@@ -197,6 +197,10 @@ fun SettingsScreen(
     onToggleLockIncognito: (Boolean) -> Unit = {},
     onToggleLockSavedLogins: (Boolean) -> Unit = {},
     onRequireSavedLoginAuth: ((() -> Unit) -> Unit)? = null,
+    onExportMasterBackupWithOptions: ((Set<com.example.data.MasterBackupSection>, String?) -> Unit)? = null,
+    onImportMasterBackup: (() -> Unit)? = null,
+    onExportHomeBackup: () -> Unit = {},
+    onImportHomeBackup: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onExportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
@@ -252,6 +256,7 @@ fun SettingsScreen(
     var encryptedLoginPassphrase by remember { mutableStateOf("") }
     var showEncryptedBackupDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedBackupPassphrase by remember { mutableStateOf("") }
+    var showMasterBackupExportDialog by remember { mutableStateOf(false) }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
@@ -507,12 +512,19 @@ fun SettingsScreen(
                 }
             )
             SettingsMenuPage.BACKUP_RESTORE -> settingsBackupRestoreSubPage(
+                speedDialsCount = uiState.speedDials.size,
+                bookmarksCount = uiState.bookmarks.size,
                 savedLoginsCount = uiState.savedLogins.size,
+                historyCount = uiState.historyItems.size,
                 accentTint = appTheme.primary,
                 cardBgColor = appTheme.cardBg,
                 cardBorderColor = appTheme.cardBorder,
                 primaryTextColor = appTheme.onSurface,
                 secondaryTextColor = appTheme.onSurfaceVariant,
+                onOpenMasterBackupExport = { showMasterBackupExportDialog = true },
+                onImportMasterBackup = { onImportMasterBackup?.invoke() },
+                onExportHomeBackup = onExportHomeBackup,
+                onImportHomeBackup = onImportHomeBackup,
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
                 onExportEncryptedBackup = onExportEncryptedBackupWithPassphrase?.let {
@@ -900,6 +912,27 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showMasterBackupExportDialog) {
+        com.example.ui.components.MasterBackupExportDialog(
+            uiState = uiState,
+            onConfirmExport = { selectedSections, passphrase ->
+                showMasterBackupExportDialog = false
+                val triggerExport = {
+                    onExportMasterBackupWithOptions?.invoke(selectedSections, passphrase)
+                }
+                if (com.example.data.MasterBackupSection.PASSWORDS in selectedSections &&
+                    uiState.savedLogins.isNotEmpty() &&
+                    onRequireSavedLoginAuth != null
+                ) {
+                    onRequireSavedLoginAuth { triggerExport() }
+                } else {
+                    triggerExport()
+                }
+            },
+            onDismiss = { showMasterBackupExportDialog = false }
         )
     }
 

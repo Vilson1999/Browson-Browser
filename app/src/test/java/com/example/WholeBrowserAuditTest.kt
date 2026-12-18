@@ -17,7 +17,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.ContentBlockerEngine
+import com.example.data.BackupRestoreManager
 import com.example.data.BrowserPreferencesStore
+import com.example.data.MasterBackupManager
+import com.example.data.MasterBackupPayload
+import com.example.data.MasterBackupSection
+import com.example.data.SavedLoginStore
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
@@ -25,15 +30,22 @@ import com.example.data.SuggestionsPrivacyMode
 import com.example.data.history.BrowsonDatabase
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.AnimationType
+import com.example.model.BookmarkFolder
+import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
 import com.example.model.ExternalAppLinkMode
+import com.example.model.HistoryItem
+import com.example.model.HomeFolderSection
+import com.example.model.HomeIconFolder
 import com.example.model.SavedLoginEntry
+import com.example.model.SpeedDialItem
 import com.example.network.DnsProvider
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import com.example.ui.components.MasterBackupRestoreDialog
 import com.example.ui.components.PerSiteShieldSheet
 import com.example.ui.theme.BrowsonTheme
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +124,10 @@ class WholeBrowserAuditTest {
         onWebZoomChange: (Int) -> Unit = {},
         onTogglePinchToZoom: (Boolean) -> Unit = {},
         onTextZoomChange: (Int) -> Unit = {},
+        onExportMasterBackupWithOptions: ((Set<MasterBackupSection>, String?) -> Unit)? = null,
+        onImportMasterBackup: (() -> Unit)? = null,
+        onExportHomeBackup: () -> Unit = {},
+        onImportHomeBackup: () -> Unit = {},
         onExportBackup: () -> Unit = {},
         onImportBackup: () -> Unit = {},
         onExportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
@@ -174,6 +190,10 @@ class WholeBrowserAuditTest {
                     onTogglePullToRefresh = onTogglePullToRefresh,
                     onToggleSwipeToolbarTabs = onToggleSwipeToolbarTabs,
                     onExternalAppLinkModeChange = onExternalAppLinkModeChange,
+                    onExportMasterBackupWithOptions = onExportMasterBackupWithOptions,
+                    onImportMasterBackup = onImportMasterBackup,
+                    onExportHomeBackup = onExportHomeBackup,
+                    onImportHomeBackup = onImportHomeBackup,
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
                     onExportEncryptedBackupWithPassphrase = onExportEncryptedBackupWithPassphrase,
@@ -488,6 +508,11 @@ class WholeBrowserAuditTest {
 
     @Test
     fun `backup and restore settings folder houses all browser and encrypted password backups`() {
+        var exportedMasterSections: Set<MasterBackupSection>? = null
+        var exportedMasterPassphrase: String? = null
+        var importedMaster = false
+        var exportedHome = false
+        var importedHome = false
         var exported = false
         var imported = false
         var exportedEncPassphrase: String? = null
@@ -502,6 +527,13 @@ class WholeBrowserAuditTest {
                     SavedLoginEntry("1", "example.com", "https://example.com", "user", "secret")
                 )
             ),
+            onExportMasterBackupWithOptions = { sections, passphrase ->
+                exportedMasterSections = sections
+                exportedMasterPassphrase = passphrase
+            },
+            onImportMasterBackup = { importedMaster = true },
+            onExportHomeBackup = { exportedHome = true },
+            onImportHomeBackup = { importedHome = true },
             onExportBackup = { exported = true },
             onImportBackup = { imported = true },
             onExportEncryptedBackupWithPassphrase = { exportedEncPassphrase = it },
@@ -509,6 +541,25 @@ class WholeBrowserAuditTest {
             onExportEncryptedLoginsWithPassphrase = { exportedLoginPassphrase = it },
             onImportEncryptedLoginsWithPassphrase = { importedLoginPassphrase = it }
         )
+
+        // Master Backup & Restore sits at the very top of Backup & Restore settings
+        composeRule.onNodeWithTag("master_backup_restore_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_import_master_backup_btn").performClick()
+        composeRule.onNodeWithTag("settings_export_master_backup_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("master_backup_export_dialog").assertIsDisplayed()
+        // Untick History so only {Browser, Speed Dials, Bookmarks, Passwords} remain ticked
+        composeRule.onNodeWithTag("master_backup_option_history").performScrollTo().performClick()
+        composeRule.onNodeWithTag("master_backup_passphrase_input").performScrollTo().performTextReplacement("master123")
+        composeRule.onNodeWithTag("master_backup_export_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        scrollSubpageToTag("home_backup_restore_card")
+        composeRule.onNodeWithTag("home_backup_restore_card").assertIsDisplayed()
+        scrollSubpageToTag("settings_export_home_backup_btn")
+        composeRule.onNodeWithTag("settings_export_home_backup_btn").performClick()
+        scrollSubpageToTag("settings_import_home_backup_btn")
+        composeRule.onNodeWithTag("settings_import_home_backup_btn").performClick()
 
         scrollSubpageToTag("settings_export_backup_btn")
         composeRule.onNodeWithTag("settings_export_backup_btn").performClick()
@@ -538,12 +589,293 @@ class WholeBrowserAuditTest {
         composeRule.onNodeWithTag("encrypted_logins_confirm_btn").performClick()
         composeRule.waitForIdle()
 
+        assertTrue(importedMaster)
+        assertEquals(
+            setOf(
+                MasterBackupSection.BROWSER,
+                MasterBackupSection.SPEED_DIALS,
+                MasterBackupSection.BOOKMARKS,
+                MasterBackupSection.PASSWORDS
+            ),
+            exportedMasterSections
+        )
+        assertEquals("master123", exportedMasterPassphrase)
+        assertTrue(exportedHome)
+        assertTrue(importedHome)
         assertTrue(exported)
         assertTrue(imported)
         assertEquals("pass1234", exportedEncPassphrase)
         assertEquals("pass5678", importedEncPassphrase)
         assertEquals("pwpass12", exportedLoginPassphrase)
         assertEquals("pwpass34", importedLoginPassphrase)
+    }
+
+    @Test
+    fun `master backup exports and selectively restores only ticked categories`() {
+        SavedLoginStore.init(context)
+        SavedLoginStore.clearAllLogins(sync = true)
+        SavedLoginStore.saveLogin(
+            originUrl = "https://accounts.example.com/login",
+            username = "alice",
+            password = "alice-secret-password",
+            sync = true
+        )
+
+        val customDial = SpeedDialItem(
+            id = "dial_master_1",
+            title = "GitHub",
+            url = "https://github.com",
+            initial = "G",
+            colorHex = 0xFF1F2937
+        )
+        val customBookmark = BookmarkItem(
+            id = "bm_master_1",
+            title = "Master Bookmark",
+            url = "https://developer.android.com/jetpack/compose",
+            initial = "M",
+            colorHex = 0xFF10B981,
+            showOnHomeScreen = true
+        )
+        val customHistory = HistoryItem(
+            id = "hist_master_1",
+            title = "Kotlin Reference",
+            url = "https://kotlinlang.org/docs/home.html",
+            timestamp = 1700000000000L
+        )
+        val sourceState = BrowserUiState(
+            themeMode = ThemeMode.DARK,
+            defaultSearchEngine = "DuckDuckGo",
+            adBlockEnabled = false,
+            dnsProvider = DnsProvider.QUAD9,
+            speedDials = listOf(customDial),
+            bookmarks = listOf(customBookmark),
+            historyItems = listOf(customHistory),
+            recentSearches = listOf("jetpack compose master backup"),
+            savedLogins = SavedLoginStore.getAllLogins()
+        )
+
+        // 1. Plain export works cleanly when PASSWORDS is NOT included
+        val plainSections = setOf(
+            MasterBackupSection.BROWSER,
+            MasterBackupSection.BOOKMARKS,
+            MasterBackupSection.HISTORY
+        )
+        val (plainJson, plainEncryptedFlag) = MasterBackupManager.exportMasterBackupJson(
+            uiState = sourceState,
+            sections = plainSections,
+            passphrase = null
+        ).getOrThrow()
+        assertFalse(plainEncryptedFlag)
+        assertTrue(MasterBackupManager.isMasterBackupPayload(plainJson))
+        assertFalse(plainJson.contains("\"speedDials\""))
+        assertFalse(plainJson.contains("\"passwords\""))
+        assertTrue(BackupRestoreManager.parseBackupJson(plainJson).isFailure)
+        assertTrue(BackupRestoreManager.parseHomeBackupJson(plainJson).isFailure)
+
+        // 2. Selecting PASSWORDS requires passphrase & produces encrypted Master Backup
+        assertTrue(
+            MasterBackupManager.exportMasterBackupJson(
+                uiState = sourceState,
+                sections = MasterBackupSection.entries.toSet(),
+                passphrase = null
+            ).isFailure
+        )
+        val (encJson, encFlag) = MasterBackupManager.exportMasterBackupJson(
+            uiState = sourceState,
+            sections = MasterBackupSection.entries.toSet(),
+            passphrase = "MasterSecret99"
+        ).getOrThrow()
+        assertTrue(encFlag)
+        assertTrue(MasterBackupManager.isEncryptedMasterBackupPayload(encJson))
+        assertTrue(MasterBackupManager.importEncryptedMasterBackupJson(encJson, "WrongPass").isFailure)
+
+        val decodedPayload = MasterBackupManager.importEncryptedMasterBackupJson(encJson, "MasterSecret99").getOrThrow()
+        assertEquals(MasterBackupSection.entries.toSet(), decodedPayload.includedSections)
+
+        // 3. Clear logins & set distinct target ViewModel state, then restore ONLY Bookmarks + Passwords
+        SavedLoginStore.clearAllLogins(sync = true)
+        val targetVm = BrowserViewModel()
+        targetVm.attachPersistence(context)
+        targetVm.setThemeMode(ThemeMode.LIGHT)
+        targetVm.setDefaultSearchEngine("Bing")
+        val keptDial = SpeedDialItem(
+            id = "dial_target_keep",
+            title = "KeepMe",
+            url = "https://keep.example.org",
+            initial = "K",
+            colorHex = 0xFF2563EB
+        )
+        targetVm.importHomeBackupJson(
+            BackupRestoreManager.exportHomeBackupJson(
+                targetVm.uiState.value.copy(speedDials = listOf(keptDial), bookmarks = emptyList())
+            )
+        ).getOrThrow()
+
+        val summary = targetVm.applyMasterBackup(
+            payload = decodedPayload,
+            selectedSections = setOf(MasterBackupSection.BOOKMARKS, MasterBackupSection.PASSWORDS)
+        )
+        assertEquals(
+            setOf(MasterBackupSection.BOOKMARKS, MasterBackupSection.PASSWORDS),
+            summary.restoredSections
+        )
+        assertFalse(summary.browserRestored)
+        assertEquals(1, summary.bookmarksCount)
+        assertEquals(1, summary.passwordsCount)
+        // Bookmarks and Passwords restored
+        assertEquals(listOf(customBookmark.id), targetVm.uiState.value.bookmarks.map { it.id })
+        assertEquals(listOf("alice"), SavedLoginStore.getAllLogins().map { it.username })
+        // Browser settings & Speed Dials untouched!
+        assertEquals(ThemeMode.LIGHT, targetVm.uiState.value.themeMode)
+        assertEquals("Bing", targetVm.uiState.value.defaultSearchEngine)
+        assertEquals(listOf(keptDial.id), targetVm.uiState.value.speedDials.map { it.id })
+    }
+
+    @Test
+    fun `master backup restore dialog allows unticking categories before restoring`() {
+        val payload = MasterBackupPayload(
+            version = 1,
+            exportedAtMillis = 1700000000000L,
+            includedSections = setOf(
+                MasterBackupSection.BROWSER,
+                MasterBackupSection.SPEED_DIALS,
+                MasterBackupSection.BOOKMARKS
+            )
+        )
+        var restoredSections: Set<MasterBackupSection>? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                MasterBackupRestoreDialog(
+                    payload = payload,
+                    onConfirmRestore = { restoredSections = it },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("master_backup_restore_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("master_restore_option_browser").performClick()
+        composeRule.onNodeWithTag("master_backup_restore_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            setOf(MasterBackupSection.SPEED_DIALS, MasterBackupSection.BOOKMARKS),
+            restoredSections
+        )
+    }
+
+    @Test
+    fun `separate home backup exports and restores speed dials and bookmarks without overwriting browser settings`() {
+        val sourceVm = BrowserViewModel()
+        sourceVm.attachPersistence(context)
+        sourceVm.setThemeMode(ThemeMode.LIGHT)
+        sourceVm.setDefaultSearchEngine("Bing")
+        sourceVm.setAdBlockEnabled(true)
+
+        val customDial = SpeedDialItem(
+            id = "dial_custom_home",
+            title = "ISRO",
+            url = "https://www.isro.gov.in",
+            initial = "I",
+            colorHex = 0xFFEA580C
+        )
+        val secondDial = SpeedDialItem(
+            id = "dial_custom_home_2",
+            title = "Wikipedia",
+            url = "https://www.wikipedia.org",
+            initial = "W",
+            colorHex = 0xFF334155
+        )
+        val dialFolder = HomeIconFolder(
+            id = "sdf_custom",
+            name = "Science",
+            section = HomeFolderSection.SPEED_DIAL,
+            itemIds = listOf(customDial.id, secondDial.id)
+        )
+        val customBookmarkFolder = BookmarkFolder(
+            id = "bf_research",
+            name = "Research",
+            colorHex = 0xFF0EA5E9,
+            isDefault = false
+        )
+        val customBookmark = BookmarkItem(
+            id = "bm_home_custom",
+            title = "Android Developers",
+            url = "https://developer.android.com",
+            initial = "A",
+            colorHex = 0xFF16A34A,
+            showOnHomeScreen = true,
+            folderId = customBookmarkFolder.id,
+            folderName = customBookmarkFolder.name
+        )
+        val secondBookmark = BookmarkItem(
+            id = "bm_home_custom_2",
+            title = "Kotlin Docs",
+            url = "https://kotlinlang.org",
+            initial = "K",
+            colorHex = 0xFF7C3AED,
+            showOnHomeScreen = true,
+            folderId = customBookmarkFolder.id,
+            folderName = customBookmarkFolder.name
+        )
+        val homeBookmarkFolder = HomeIconFolder(
+            id = "hbf_custom",
+            name = "Dev Docs",
+            section = HomeFolderSection.BOOKMARK,
+            itemIds = listOf(customBookmark.id, secondBookmark.id)
+        )
+
+        sourceVm.importFullBackupJson(
+            BackupRestoreManager.exportBackupJson(
+                sourceVm.uiState.value.copy(
+                    speedDials = listOf(customDial, secondDial),
+                    speedDialFolders = listOf(dialFolder),
+                    homeBookmarkFolders = listOf(homeBookmarkFolder),
+                    homeBookmarkOrder = listOf("folder:${homeBookmarkFolder.id}"),
+                    bookmarks = listOf(customBookmark, secondBookmark),
+                    bookmarkFolders = sourceVm.uiState.value.bookmarkFolders + customBookmarkFolder
+                )
+            )
+        ).getOrThrow()
+
+        val homeJson = sourceVm.exportHomeBackupJson()
+        assertTrue(BackupRestoreManager.isHomeBackupPayload(homeJson))
+        assertFalse(homeJson.contains("\"settings\""))
+        assertFalse(homeJson.contains("\"customDnsServers\""))
+        assertFalse(homeJson.contains("\"siteRules\""))
+
+        // Target ViewModel has distinct browser settings that MUST remain intact
+        val targetVm = BrowserViewModel()
+        targetVm.attachPersistence(context)
+        targetVm.setThemeMode(ThemeMode.DARK)
+        targetVm.setDefaultSearchEngine("DuckDuckGo")
+        targetVm.setAdBlockEnabled(false)
+        targetVm.setDnsProvider(DnsProvider.QUAD9)
+
+        val homeSummary = targetVm.importHomeBackupJson(homeJson).getOrThrow()
+        assertEquals(2, homeSummary.speedDialsCount)
+        assertEquals(2, homeSummary.bookmarksCount)
+        assertEquals(2, homeSummary.homeFoldersCount)
+
+        // Home content restored
+        assertEquals(listOf(customDial.id, secondDial.id), targetVm.uiState.value.speedDials.map { it.id })
+        assertEquals(listOf(dialFolder.id), targetVm.uiState.value.speedDialFolders.map { it.id })
+        assertEquals(listOf(homeBookmarkFolder.id), targetVm.uiState.value.homeBookmarkFolders.map { it.id })
+        assertEquals(listOf("folder:${homeBookmarkFolder.id}"), targetVm.uiState.value.homeBookmarkOrder)
+        assertEquals(listOf(customBookmark.id, secondBookmark.id), targetVm.uiState.value.bookmarks.map { it.id })
+        assertTrue(targetVm.uiState.value.bookmarkFolders.any { it.id == customBookmarkFolder.id })
+
+        // Other browser settings preserved
+        assertEquals(ThemeMode.DARK, targetVm.uiState.value.themeMode)
+        assertEquals("DuckDuckGo", targetVm.uiState.value.defaultSearchEngine)
+        assertFalse(targetVm.uiState.value.adBlockEnabled)
+        assertEquals(DnsProvider.QUAD9, targetVm.uiState.value.dnsProvider)
+
+        // Cross-format isolation guards
+        val fullJson = sourceVm.exportFullBackupJson()
+        assertTrue(BackupRestoreManager.parseHomeBackupJson(fullJson).isFailure)
+        assertTrue(BackupRestoreManager.parseBackupJson(homeJson).isFailure)
     }
 
     @Test

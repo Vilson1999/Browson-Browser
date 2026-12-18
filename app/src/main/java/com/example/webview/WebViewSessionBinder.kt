@@ -768,21 +768,20 @@ object WebViewSessionBinder {
                     return@setOnScrollChangeListener
                 }
                 val now = SystemClock.uptimeMillis()
+                if (scrollY <= topSnapThresholdPx && !session.isTouchInNestedScroller.get()) {
+                    accumulatedScrollDy = 0
+                    if (!liveCfg.areBarsVisible && (scrollY <= 2 || now - lastBarToggleTimeMs > 120L)) {
+                        lastBarToggleTimeMs = now
+                        persistent()?.onBarsVisibilityChange(true)
+                    }
+                    return@setOnScrollChangeListener
+                }
                 if (now - lastLayoutResizeTimeMs < 300L || session.isTouchInNestedScroller.get()) {
                     accumulatedScrollDy = 0
                     return@setOnScrollChangeListener
                 }
                 val dy = scrollY - oldScrollY
                 if (dy == 0) return@setOnScrollChangeListener
-
-                if (scrollY <= topSnapThresholdPx) {
-                    accumulatedScrollDy = 0
-                    if (!liveCfg.areBarsVisible && now - lastBarToggleTimeMs > 240L) {
-                        lastBarToggleTimeMs = now
-                        persistent()?.onBarsVisibilityChange(true)
-                    }
-                    return@setOnScrollChangeListener
-                }
 
                 if (now - lastBarToggleTimeMs < 420L) {
                     accumulatedScrollDy = 0

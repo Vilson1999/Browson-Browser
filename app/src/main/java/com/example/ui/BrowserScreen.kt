@@ -45,9 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -78,8 +76,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,7 +90,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -250,6 +252,9 @@ fun BrowserScreen(
     onRecordRecentSearch: (String) -> Unit = {},
     onOpenPrivacyDashboard: () -> Unit = {},
     bottomOverlayHeightPx: Int = 0,
+    targetBottomOverlayHeightPx: Int = bottomOverlayHeightPx,
+    externalHideCommitPending: Boolean? = null,
+    onHideFrameCommitted: (() -> Unit)? = null,
     onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
     onVideoFullscreenChange: (Boolean) -> Unit = {},
     saveLoginDetailsEnabled: Boolean = true,
@@ -1782,13 +1787,67 @@ fun BrowserScreen(
         appTheme.primary
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
+    val isHideTargetTopBar = hideAddressBarOnScroll && !effectiveFullscreen && !showTopAddressBar
+    val isHideTargetBottomOverlay = !isVideoFullscreenActive && targetBottomOverlayHeightPx < bottomOverlayHeightPx
+    val isHidingForScroll = isHideTargetTopBar || isHideTargetBottomOverlay
+    var internalHideCommitDone by remember { mutableStateOf(true) }
+    var wasHidingForScroll by remember { mutableStateOf(isHidingForScroll) }
+    val latestOnHideFrameCommitted by rememberUpdatedState(onHideFrameCommitted)
+    LaunchedEffect(isHidingForScroll, effectiveTabKey) {
+        val transitionedToHiding = !wasHidingForScroll && isHidingForScroll
+        wasHidingForScroll = isHidingForScroll
+        if (!isHidingForScroll) {
+            internalHideCommitDone = true
+            return@LaunchedEffect
+        }
+        if (!transitionedToHiding) {
+            internalHideCommitDone = true
+            latestOnHideFrameCommitted?.invoke()
+            return@LaunchedEffect
+        }
+        internalHideCommitDone = false
+        withFrameNanos { }
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
+        var callbackCompleted = wv == null || !wv.isAttachedToWindow
+        if (!callbackCompleted && wv != null) {
+            val requestId = SystemClock.uptimeMillis()
+            runCatching {
+                wv.postVisualStateCallback(
+                    requestId,
+                    object : WebView.VisualStateCallback() {
+                        override fun onComplete(completedRequestId: Long) {
+                            callbackCompleted = true
+                        }
+                    }
+                )
+            }.onFailure {
+                callbackCompleted = true
+            }
+        }
+        if (!callbackCompleted) {
+            val startNanos = withFrameNanos { it }
+            val deadlineNanos = startNanos + 80_000_000L
+            while (!callbackCompleted) {
+                val nowNanos = withFrameNanos { it }
+                if (nowNanos >= deadlineNanos) break
+            }
+        }
+        internalHideCommitDone = true
+        latestOnHideFrameCommitted?.invoke()
+    }
+    val isHideCommitPending = if (!isHidingForScroll) {
+        false
+    } else {
+        !internalHideCommitDone || (externalHideCommitPending == true)
+    }
+    val visualTopHeaderVisible = showTopAddressBar || (isHideTargetTopBar && isHideCommitPending)
     val rawTopBarVisibility by animateFloatAsState(
-        targetValue = if (showTopAddressBar) 1f else 0f,
-        animationSpec = if (!appTheme.isAnimationEnabled) {
+        targetValue = if (visualTopHeaderVisible) 1f else 0f,
+        animationSpec = if (!appTheme.isAnimationEnabled || (isHideTargetTopBar && isHideCommitPending)) {
             snap()
         } else {
             tween(
-                durationMillis = appTheme.scaledDuration(180),
+                durationMillis = appTheme.scaledDuration(160),
                 easing = FastOutSlowInEasing
             )
         },
@@ -1796,11 +1855,25 @@ fun BrowserScreen(
     )
     val topBarVisibility = rawTopBarVisibility.coerceIn(0f, 1f)
     val topHeaderHeightDp = with(density) { topHeaderHeightPx.toDp() }
-    val webViewTopOffsetPx = when {
+    val headerTopOffsetPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
         else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
     }
+    val webViewClipTopPx = when {
+        effectiveFullscreen -> 0
+        !hideAddressBarOnScroll -> topHeaderHeightPx
+        !showTopAddressBar && !isHideCommitPending -> 0
+        !showTopAddressBar && isHideCommitPending -> topHeaderHeightPx
+        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
+    }
+    val webViewTargetLayoutTopPx = when {
+        effectiveFullscreen -> 0
+        !hideAddressBarOnScroll -> topHeaderHeightPx
+        !showTopAddressBar -> 0
+        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
+    }
+    var webAreaContainerHeightPx by remember { mutableIntStateOf(0) }
 
     PredictiveBackSurface(
         enabled = isScreenActive && !hasOverlayBackTarget,
@@ -1854,9 +1927,10 @@ fun BrowserScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds()
+                .onSizeChanged { if (it.height > 0) webAreaContainerHeightPx = it.height }
                 .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
         ) {
-            if (showTopAddressBar || topBarVisibility > 0.01f) {
+            if (visualTopHeaderVisible || topBarVisibility > 0.01f) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1868,8 +1942,7 @@ fun BrowserScreen(
                             }
                         }
                         .graphicsLayer {
-                            translationY = -topHeaderHeightPx * (1f - topBarVisibility)
-                            alpha = topBarVisibility.coerceIn(0f, 1f)
+                            translationY = (headerTopOffsetPx - topHeaderHeightPx).toFloat()
                         }
                 ) {
                     BrowserHeaderBar(
@@ -2039,7 +2112,7 @@ fun BrowserScreen(
             if (!effectiveFullscreen && isLoading) {
                 BrowserLoadingProgressBar(
                     progressProvider = { progress },
-                    topOffsetPxProvider = { webViewTopOffsetPx },
+                    topOffsetPxProvider = { headerTopOffsetPx },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
@@ -2048,47 +2121,57 @@ fun BrowserScreen(
                 )
             }
 
-            val navBarBottomInsetDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-            val imeBottomInsetDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+            val imeBottomInsetPx = WindowInsets.ime.getBottom(density)
+            val imeBottomInsetDp = with(density) { imeBottomInsetPx.toDp() }
             val bottomOverlayDp = if (isVideoFullscreenActive) {
                 0.dp
             } else {
                 with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
             }
-            val baseWebViewBottomPaddingDp = when {
-                isVideoFullscreenActive -> 0.dp
-                !hideToolbarOnScroll -> bottomOverlayDp
-                else -> minOf(navBarBottomInsetDp, bottomOverlayDp)
+            val baseWebViewBottomPaddingDp = if (isVideoFullscreenActive) {
+                0.dp
+            } else {
+                bottomOverlayDp
             }
             val fixedWebViewBottomPaddingDp = if (isVideoFullscreenActive) {
                 baseWebViewBottomPaddingDp
             } else {
                 maxOf(baseWebViewBottomPaddingDp, imeBottomInsetDp)
             }
-            val isTopBarSettledVisible = !effectiveFullscreen &&
-                (!hideAddressBarOnScroll || (showTopAddressBar && topBarVisibility >= 0.999f))
-            val webViewTopPaddingDp = if (isTopBarSettledVisible) topHeaderHeightDp else 0.dp
-            val webViewTranslationYPx = when {
-                effectiveFullscreen || isTopBarSettledVisible -> 0f
-                else -> webViewTopOffsetPx.toFloat()
+            val targetBottomInsetPx = if (isVideoFullscreenActive) {
+                0
+            } else {
+                maxOf(targetBottomOverlayHeightPx.coerceAtLeast(0), imeBottomInsetPx)
             }
-            val overlayTopPaddingDp = when {
-                effectiveFullscreen -> 0.dp
-                !hideAddressBarOnScroll -> topHeaderHeightDp
-                else -> with(density) { webViewTopOffsetPx.coerceAtLeast(0).toDp() }
-            }
+            val overlayTopPaddingDp = with(density) { webViewClipTopPx.coerceAtLeast(0).toDp() }
+            val webViewTopPaddingDp = overlayTopPaddingDp
+            val targetLayoutHeightPx = (webAreaContainerHeightPx - webViewTargetLayoutTopPx - targetBottomInsetPx).coerceAtLeast(0)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = webViewTopPaddingDp, bottom = fixedWebViewBottomPaddingDp)
                     .clipToBounds()
-                    .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
+                    .background(if (isVideoFullscreenActive) Color.Black else Color(webViewBgArgb))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset { IntOffset(0, webViewTranslationYPx.roundToInt()) }
+                        .layout { measurable, constraints ->
+                            val desiredHeight = if (webAreaContainerHeightPx > 0 && constraints.hasBoundedHeight) {
+                                targetLayoutHeightPx.coerceAtLeast(constraints.maxHeight)
+                            } else {
+                                constraints.maxHeight
+                            }
+                            val childConstraints = constraints.copy(
+                                minHeight = desiredHeight,
+                                maxHeight = desiredHeight
+                            )
+                            val placeable = measurable.measure(childConstraints)
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
                 ) {
                     key(effectiveTabKey, webViewRecreateKey) {
                         AndroidView(

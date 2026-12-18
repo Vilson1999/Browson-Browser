@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.SettingsBackupRestore
@@ -38,12 +40,19 @@ import com.example.ui.components.SettingsOptionCard
 import com.example.ui.theme.LocalAppTheme
 
 internal fun LazyListScope.settingsBackupRestoreSubPage(
+    speedDialsCount: Int = 0,
+    bookmarksCount: Int = 0,
     savedLoginsCount: Int,
+    historyCount: Int = 0,
     accentTint: Color,
     cardBgColor: Color,
     cardBorderColor: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
+    onOpenMasterBackupExport: () -> Unit = {},
+    onImportMasterBackup: () -> Unit = {},
+    onExportHomeBackup: () -> Unit = {},
+    onImportHomeBackup: () -> Unit = {},
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onExportEncryptedBackup: (() -> Unit)? = null,
@@ -53,6 +62,166 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
     onImportEncryptedLogins: (() -> Unit)? = null
 ) {
     item {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("master_backup_restore_card"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            border = BorderStroke(1.25.dp, Color(0xFF4F46E5).copy(alpha = 0.35f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.DoneAll,
+                        tint = Color(0xFF4F46E5),
+                        size = 36.dp,
+                        iconSize = 19.dp,
+                        cornerRadius = 10.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Master Backup & Restore",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                        Text(
+                            text = "$speedDialsCount dials • $bookmarksCount bookmarks • $savedLoginsCount logins • $historyCount history",
+                            fontSize = 11.sp,
+                            color = secondaryTextColor
+                        )
+                    }
+                }
+                Text(
+                    text = "Pick exactly what to back up or restore with tick marks: Browser settings, Speed Dials, Bookmarks, Passwords, and History.",
+                    fontSize = 12.sp,
+                    color = secondaryTextColor
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BouncyButton(
+                        onClick = onOpenMasterBackupExport,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_export_master_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Master Backup", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    BouncyOutlinedButton(
+                        onClick = onImportMasterBackup,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_import_master_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Restore Master", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    item {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_backup_restore_card"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            border = BorderStroke(1.dp, cardBorderColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Home,
+                        tint = Color(0xFF059669),
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        cornerRadius = 10.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Home Backup & Restore",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                        Text(
+                            text = "$speedDialsCount speed ${if (speedDialsCount == 1) "dial" else "dials"} • $bookmarksCount ${if (bookmarksCount == 1) "bookmark" else "bookmarks"}",
+                            fontSize = 11.sp,
+                            color = secondaryTextColor
+                        )
+                    }
+                }
+                Text(
+                    text = "Back up and restore only your Home screen speed dials, bookmarks, and home folders separately without overwriting browser settings.",
+                    fontSize = 12.sp,
+                    color = secondaryTextColor
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BouncyButton(
+                        onClick = onExportHomeBackup,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_export_home_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Export Home", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    BouncyOutlinedButton(
+                        onClick = onImportHomeBackup,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_import_home_backup_btn")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Import Home", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    item {
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(
             title = "Browser Backup & Restore",
@@ -60,7 +229,7 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
             iconTint = Color(0xFF2563EB)
         ) {
             Text(
-                text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON or a passphrase-encrypted AES-GCM archive. Saved passwords stay excluded for security.",
+                text = "Export or import your full browser profile—custom DNS, search engines, site shields, settings, speed dials, and bookmarks—as JSON or encrypted AES-GCM. Saved passwords stay excluded.",
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant
             )

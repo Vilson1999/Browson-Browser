@@ -61,6 +61,13 @@ class HistoryRepository(
         historyDao.clearAll()
     }
 
+    suspend fun replaceAllHistory(items: List<HistoryItem>) {
+        historyDao.clearAll()
+        if (items.isNotEmpty()) {
+            historyDao.insertAll(items.map { it.toEntity() })
+        }
+    }
+
     suspend fun seedInitialHistoryIfNeeded(context: Context, defaults: List<HistoryItem>) {
         if (defaults.isEmpty()) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

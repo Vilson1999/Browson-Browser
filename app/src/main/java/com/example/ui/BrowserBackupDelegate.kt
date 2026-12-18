@@ -4,12 +4,22 @@ import com.example.data.BackupPayload
 import com.example.data.BackupRestoreManager
 import com.example.data.BackupRestoreSummary
 import com.example.data.BrowserPreferencesStore
+import com.example.data.HomeBackupPayload
+import com.example.data.HomeBackupRestoreSummary
+import com.example.data.MasterBackupManager
+import com.example.data.MasterBackupPayload
+import com.example.data.MasterBackupRestoreSummary
+import com.example.data.MasterBackupSection
+import com.example.data.SavedLoginStore
 import com.example.data.SiteSettingsStore
 import com.example.data.bookmarks.BookmarkRepository
+import com.example.data.history.HistoryRepository
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
+import com.example.model.BrowserToolCatalog
 import com.example.network.SearchSettingsStore
 import com.example.network.WebViewDnsResolver
+import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +28,54 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal object BrowserBackupDelegate {
+
+    fun exportHomeBackupJson(state: BrowserUiState): String =
+        BackupRestoreManager.exportHomeBackupJson(state)
+
+    fun applyHomeBackupPayload(
+        payload: HomeBackupPayload,
+        uiState: MutableStateFlow<BrowserUiState>,
+        bookmarkRepository: BookmarkRepository?,
+        scope: CoroutineScope
+    ): HomeBackupRestoreSummary {
+        uiState.update { state ->
+            state.copy(
+                speedDials = if (payload.speedDials.isNotEmpty()) payload.speedDials else state.speedDials,
+                speedDialFolders = payload.speedDialFolders,
+                homeBookmarkFolders = payload.homeBookmarkFolders,
+                homeBookmarkOrder = payload.homeBookmarkOrder,
+                bookmarks = payload.bookmarks,
+                bookmarkFolders = if (payload.bookmarkFolders.isNotEmpty()) payload.bookmarkFolders else DEFAULT_BOOKMARK_FOLDERS
+            )
+        }
+
+        val current = uiState.value
+        BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
+        BrowserPreferencesStore.saveHomeFolders(
+            speedDialFolders = current.speedDialFolders,
+            homeBookmarkFolders = current.homeBookmarkFolders,
+            homeRecentFolders = current.homeRecentFolders,
+            sync = true
+        )
+        BrowserPreferencesStore.saveHomeBookmarkOrder(current.homeBookmarkOrder, sync = true)
+
+        if (bookmarkRepository != null) {
+            scope.launch(Dispatchers.IO) {
+                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                payload.bookmarkFolders.forEach { bookmarkRepository.saveFolder(it) }
+                bookmarkRepository.clearAllBookmarks()
+                if (payload.bookmarks.isNotEmpty()) {
+                    bookmarkRepository.saveBookmarks(payload.bookmarks)
+                }
+            }
+        }
+
+        return HomeBackupRestoreSummary(
+            speedDialsCount = payload.speedDials.size,
+            bookmarksCount = payload.bookmarks.size,
+            homeFoldersCount = payload.speedDialFolders.size + payload.homeBookmarkFolders.size
+        )
+    }
 
     fun exportFullBackupJson(state: BrowserUiState): String =
         BackupRestoreManager.exportBackupJson(state)
@@ -136,6 +194,239 @@ internal object BrowserBackupDelegate {
             customDnsCount = payload.customDnsServers.size,
             searchEnginesCount = payload.customSearchEngines.size,
             siteRulesCount = payload.siteRules.size
+        )
+    }
+
+    fun exportMasterBackup(
+        state: BrowserUiState,
+        sections: Set<MasterBackupSection>,
+        passphrase: String? = null
+    ): Result<Pair<String, Boolean>> = MasterBackupManager.exportMasterBackupJson(
+        uiState = state,
+        sections = sections,
+        passphrase = passphrase
+    )
+
+    fun applyMasterBackupPayload(
+        payload: MasterBackupPayload,
+        selectedSections: Set<MasterBackupSection>,
+        uiState: MutableStateFlow<BrowserUiState>,
+        downloadManager: BrowserDownloadManager?,
+        bookmarkRepository: BookmarkRepository?,
+        historyRepository: HistoryRepository?,
+        scope: CoroutineScope,
+        recomputeTabPolicy: (BrowserUiState, String?) -> BrowserUiState,
+        syncTabFreezeTicker: () -> Unit,
+        syncActiveDnsResolverConfig: () -> Unit
+    ): MasterBackupRestoreSummary {
+        val effectiveSections = selectedSections.intersect(payload.includedSections)
+        val restoreBrowser = MasterBackupSection.BROWSER in effectiveSections && payload.browserPayload != null
+        val restoreSpeedDials = MasterBackupSection.SPEED_DIALS in effectiveSections
+        val restoreBookmarks = MasterBackupSection.BOOKMARKS in effectiveSections
+        val restorePasswords = MasterBackupSection.PASSWORDS in effectiveSections
+        val restoreHistory = MasterBackupSection.HISTORY in effectiveSections
+
+        if (restoreBrowser) {
+            val bp = payload.browserPayload!!
+            SiteSettingsStore.replaceCustomSearchEngines(bp.customSearchEngines)
+            SiteSettingsStore.replaceAllRules(bp.siteRules)
+            SiteSettingsStore.setSessionRestoreMode(bp.sessionRestoreMode)
+            SiteSettingsStore.setSuggestionsPrivacyMode(bp.suggestionsPrivacyMode)
+            CustomDnsStore.saveProvider(bp.dnsProvider)
+            CustomDnsStore.saveCustomServers(bp.customDnsServers)
+            SearchSettingsStore.setSuggestionsEnabled(bp.searchSuggestionsEnabled)
+            WebViewDnsResolver.clearCache()
+        }
+
+        val importedPasswordsCount = if (restorePasswords) {
+            SavedLoginStore.mergeImportedLoginsAndNeverDomains(
+                entries = payload.savedLogins.orEmpty(),
+                neverDomains = payload.neverSaveDomains.orEmpty(),
+                sync = true
+            )
+        } else {
+            0
+        }
+
+        uiState.update { state ->
+            var next = state
+            if (restoreBrowser) {
+                val bp = payload.browserPayload!!
+                val allowedMenuIds = BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS
+                val nextActiveMenu = payload.activeToolMenuIds
+                    ?.filter { it in allowedMenuIds }
+                    ?: next.activeToolMenuIds
+                val nextAvailableMenuBase = (payload.availableToolMenuIds ?: next.availableToolMenuIds)
+                    .filter { it in allowedMenuIds && it !in nextActiveMenu }
+                val knownMenu = (nextActiveMenu + nextAvailableMenuBase).toSet()
+                val nextAvailableMenu = nextAvailableMenuBase + BrowserToolCatalog.ALL_TOOLS
+                    .map { it.id }
+                    .filter { it in allowedMenuIds && it !in knownMenu }
+
+                val allowedToolbarIds = BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS
+                val rawToolbar = payload.activeToolbarToolIds?.filter { it in allowedToolbarIds }
+                val nextActiveToolbar = when {
+                    rawToolbar == null -> next.activeToolbarToolIds
+                    rawToolbar.size in 4..6 -> rawToolbar
+                    else -> (rawToolbar + BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS.filter { it !in rawToolbar }).take(5)
+                }
+                val nextAvailableToolbarBase = (payload.availableToolbarToolIds ?: next.availableToolbarToolIds)
+                    .filter { it in allowedToolbarIds && it !in nextActiveToolbar }
+                val knownToolbar = (nextActiveToolbar + nextAvailableToolbarBase).toSet()
+                val nextAvailableToolbar = nextAvailableToolbarBase +
+                    (BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS + BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
+                        .filter { it !in knownToolbar }
+
+                next = next.copy(
+                    customDnsServers = bp.customDnsServers,
+                    customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
+                    siteRulesVersion = next.siteRulesVersion + 1,
+                    themeMode = bp.themeMode,
+                    amoledMode = bp.amoledMode,
+                    materialDesignUi = bp.materialDesignUi,
+                    defaultSearchEngine = bp.defaultSearchEngine,
+                    searchSuggestionsEnabled = bp.searchSuggestionsEnabled,
+                    suggestionsPrivacyMode = bp.suggestionsPrivacyMode,
+                    sessionRestoreMode = bp.sessionRestoreMode,
+                    desktopMode = bp.desktopMode,
+                    javaScriptEnabled = bp.javaScriptEnabled,
+                    blockThirdPartyCookies = bp.blockThirdPartyCookies,
+                    adBlockEnabled = bp.adBlockEnabled,
+                    dnsProvider = bp.dnsProvider,
+                    safeBrowsingEnabled = bp.safeBrowsingEnabled,
+                    httpsOnlyMode = bp.httpsOnlyMode,
+                    forceDarkWeb = bp.forceDarkWeb,
+                    textZoomPercent = bp.textZoomPercent,
+                    webZoomPercent = bp.webZoomPercent,
+                    pinchToZoomEnabled = bp.pinchToZoomEnabled,
+                    hideAddressBarOnScroll = bp.hideAddressBarOnScroll,
+                    hideToolbarOnScroll = bp.hideToolbarOnScroll,
+                    siteThemeColorBarEnabled = bp.siteThemeColorBarEnabled,
+                    wifiOnlyDownloads = bp.wifiOnlyDownloads,
+                    maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(bp.maxConcurrentDownloads),
+                    multiThreadEnabled = bp.multiThreadEnabled,
+                    multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(bp.multiThreadCount),
+                    externalAppLinkMode = bp.externalAppLinkMode,
+                    pullToRefreshEnabled = bp.pullToRefreshEnabled,
+                    swipeToolbarToSwitchTabsEnabled = bp.swipeToolbarToSwitchTabsEnabled,
+                    smartTabControlEnabled = bp.smartTabControlEnabled,
+                    runningTabLimitEnabled = bp.runningTabLimitEnabled,
+                    runningTabLimitCount = bp.runningTabLimitCount.coerceIn(1, 20),
+                    tabFreezeEnabled = bp.tabFreezeEnabled,
+                    tabFreezeTimeoutMinutes = bp.tabFreezeTimeoutMinutes.coerceIn(
+                        TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                        TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+                    ),
+                    smartCacheEnabled = bp.smartCacheEnabled,
+                    clearUnnecessaryCacheOnExit = bp.clearUnnecessaryCacheOnExit,
+                    mediaGrabberWishlist = bp.mediaGrabberWishlist,
+                    mediaGrabberBlacklist = bp.mediaGrabberBlacklist,
+                    activeToolMenuIds = nextActiveMenu,
+                    availableToolMenuIds = nextAvailableMenu,
+                    activeToolbarToolIds = nextActiveToolbar,
+                    availableToolbarToolIds = nextAvailableToolbar,
+                    customPrimaryHex = payload.customPrimaryHex ?: next.customPrimaryHex,
+                    reduceAnimations = payload.reduceAnimations ?: next.reduceAnimations,
+                    animationScale = (payload.animationScale ?: next.animationScale).coerceIn(0f, 1f),
+                    showSpeedDialsOnHome = payload.showSpeedDialsOnHome ?: next.showSpeedDialsOnHome,
+                    showBookmarksOnHome = payload.showBookmarksOnHome ?: next.showBookmarksOnHome,
+                    showRecentOnHome = payload.showRecentOnHome ?: next.showRecentOnHome
+                ).let { imported ->
+                    recomputeTabPolicy(imported, imported.activeTabId)
+                }
+            }
+
+            if (restoreSpeedDials) {
+                next = next.copy(
+                    speedDials = if (!payload.speedDials.isNullOrEmpty()) payload.speedDials else next.speedDials,
+                    speedDialFolders = payload.speedDialFolders ?: next.speedDialFolders,
+                    homeRecentFolders = payload.homeRecentFolders ?: next.homeRecentFolders,
+                    homeBookmarkOrder = payload.homeBookmarkOrder ?: next.homeBookmarkOrder,
+                    homeRecentOrder = payload.homeRecentOrder ?: next.homeRecentOrder,
+                    showSpeedDialsOnHome = payload.showSpeedDialsOnHome ?: next.showSpeedDialsOnHome
+                )
+            }
+
+            if (restoreBookmarks) {
+                val restoredFolders = payload.bookmarkFolders
+                next = next.copy(
+                    bookmarks = payload.bookmarks ?: next.bookmarks,
+                    bookmarkFolders = if (!restoredFolders.isNullOrEmpty()) restoredFolders else DEFAULT_BOOKMARK_FOLDERS,
+                    homeBookmarkFolders = payload.homeBookmarkFolders ?: next.homeBookmarkFolders,
+                    homeBookmarkOrder = payload.homeBookmarkOrder ?: next.homeBookmarkOrder,
+                    showBookmarksOnHome = payload.showBookmarksOnHome ?: next.showBookmarksOnHome
+                )
+            }
+
+            if (restorePasswords) {
+                next = next.copy(
+                    savedLogins = SavedLoginStore.getAllLogins(),
+                    neverSaveDomains = SavedLoginStore.getNeverSaveDomains()
+                )
+            }
+
+            if (restoreHistory) {
+                val restoredRecentSearches = (payload.recentSearches ?: next.recentSearches)
+                    .filterNot { SystemWebViewEngine.isValidWebsite(it) }
+                next = next.copy(
+                    historyItems = payload.historyItems ?: next.historyItems,
+                    recentSearches = restoredRecentSearches
+                )
+            }
+
+            next
+        }
+
+        val current = uiState.value
+        if (restoreBrowser) {
+            syncTabFreezeTicker()
+            syncActiveDnsResolverConfig()
+            downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
+            downloadManager?.multiThreadEnabled = current.multiThreadEnabled
+            downloadManager?.setMultiThreadCount(current.multiThreadCount)
+        }
+        if (restoreBrowser || restoreSpeedDials || restoreBookmarks || restoreHistory) {
+            BrowserPreferencesStore.saveSettings(current, sync = true)
+        }
+        if (restoreSpeedDials) {
+            BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
+            BrowserPreferencesStore.saveHomeRecentOrder(current.homeRecentOrder, sync = true)
+        }
+        if (restoreSpeedDials || restoreBookmarks) {
+            BrowserPreferencesStore.saveHomeFolders(
+                speedDialFolders = current.speedDialFolders,
+                homeBookmarkFolders = current.homeBookmarkFolders,
+                homeRecentFolders = current.homeRecentFolders,
+                sync = true
+            )
+            BrowserPreferencesStore.saveHomeBookmarkOrder(current.homeBookmarkOrder, sync = true)
+        }
+        if (restoreBookmarks && bookmarkRepository != null) {
+            val restoredBookmarks = payload.bookmarks.orEmpty()
+            val restoredFolders = payload.bookmarkFolders.orEmpty()
+            scope.launch(Dispatchers.IO) {
+                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                restoredFolders.forEach { bookmarkRepository.saveFolder(it) }
+                bookmarkRepository.clearAllBookmarks()
+                if (restoredBookmarks.isNotEmpty()) {
+                    bookmarkRepository.saveBookmarks(restoredBookmarks)
+                }
+            }
+        }
+        if (restoreHistory && payload.historyItems != null && historyRepository != null) {
+            val restoredHistory = payload.historyItems
+            scope.launch(Dispatchers.IO) {
+                historyRepository.replaceAllHistory(restoredHistory)
+            }
+        }
+
+        return MasterBackupRestoreSummary(
+            restoredSections = effectiveSections,
+            browserRestored = restoreBrowser,
+            speedDialsCount = if (restoreSpeedDials) current.speedDials.size else 0,
+            bookmarksCount = if (restoreBookmarks) current.bookmarks.size else 0,
+            passwordsCount = importedPasswordsCount,
+            historyCount = if (restoreHistory) (payload.historyItems?.size ?: 0) else 0
         )
     }
 }

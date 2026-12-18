@@ -84,12 +84,38 @@ data class BackupRestoreSummary(
     val siteRulesCount: Int
 )
 
+data class HomeBackupPayload(
+    val version: Int,
+    val exportedAtMillis: Long,
+    val speedDials: List<SpeedDialItem>,
+    val speedDialFolders: List<HomeIconFolder>,
+    val homeBookmarkFolders: List<HomeIconFolder>,
+    val homeBookmarkOrder: List<String>,
+    val bookmarks: List<BookmarkItem>,
+    val bookmarkFolders: List<BookmarkFolder>
+)
+
+data class HomeBackupRestoreSummary(
+    val speedDialsCount: Int,
+    val bookmarksCount: Int,
+    val homeFoldersCount: Int
+)
+
 object BackupRestoreManager {
     private const val BACKUP_VERSION = 1
+    const val HOME_BACKUP_FORMAT_V1 = "browson-home-backup-v1"
     const val ENCRYPTED_BACKUP_FORMAT_V1 = "browson-encrypted-backup-v1"
     private const val BACKUP_PBKDF2_ITERATIONS = 120_000
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
+
+    fun isHomeBackupPayload(rawPayload: String): Boolean {
+        val trimmed = rawPayload.trim()
+        if (!trimmed.startsWith("{")) return false
+        return runCatching {
+            JSONObject(trimmed).optString("format") == HOME_BACKUP_FORMAT_V1
+        }.getOrDefault(false)
+    }
 
     fun isEncryptedBackupPayload(rawPayload: String): Boolean {
         val trimmed = rawPayload.trim()
@@ -99,9 +125,8 @@ object BackupRestoreManager {
         }.getOrDefault(false)
     }
 
-    fun exportEncryptedBackupJson(uiState: BrowserUiState, passphrase: String): Result<String> = runCatching {
+    internal fun encryptJsonWithPassphrase(plainJson: String, formatId: String, passphrase: String): Result<String> = runCatching {
         require(passphrase.trim().length >= 4) { "Passphrase must be at least 4 characters" }
-        val plainJson = exportBackupJson(uiState)
         val rng = SecureRandom()
         val salt = ByteArray(16).also { rng.nextBytes(it) }
         val iv = ByteArray(GCM_IV_BYTES).also { rng.nextBytes(it) }
@@ -111,7 +136,7 @@ object BackupRestoreManager {
         val encryptedBytes = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
 
         JSONObject()
-            .put("format", ENCRYPTED_BACKUP_FORMAT_V1)
+            .put("format", formatId)
             .put("kdf", "PBKDF2WithHmacSHA256")
             .put("iterations", BACKUP_PBKDF2_ITERATIONS)
             .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
@@ -120,12 +145,12 @@ object BackupRestoreManager {
             .toString(2)
     }
 
-    fun importEncryptedBackupJson(rawPayload: String, passphrase: String): Result<BackupPayload> = runCatching {
+    internal fun decryptJsonWithPassphrase(rawPayload: String, expectedFormatId: String, passphrase: String): Result<String> = runCatching {
         require(passphrase.isNotEmpty()) { "Passphrase is required" }
         val trimmed = rawPayload.trim()
         require(trimmed.isNotEmpty()) { "Backup file is empty" }
         val obj = JSONObject(trimmed)
-        require(obj.optString("format") == ENCRYPTED_BACKUP_FORMAT_V1) {
+        require(obj.optString("format") == expectedFormatId) {
             "Unsupported encrypted backup format"
         }
         val iterations = obj.optInt("iterations", BACKUP_PBKDF2_ITERATIONS).coerceIn(10_000, 500_000)
@@ -139,11 +164,21 @@ object BackupRestoreManager {
         val secretKey = deriveBackupAesKey(passphrase, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-        val plainJson = try {
+        try {
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
         } catch (_: Exception) {
             throw IllegalArgumentException("Incorrect passphrase or corrupted backup file")
         }
+    }
+
+    fun exportEncryptedBackupJson(uiState: BrowserUiState, passphrase: String): Result<String> = runCatching {
+        require(passphrase.trim().length >= 4) { "Passphrase must be at least 4 characters" }
+        val plainJson = exportBackupJson(uiState)
+        encryptJsonWithPassphrase(plainJson, ENCRYPTED_BACKUP_FORMAT_V1, passphrase).getOrThrow()
+    }
+
+    fun importEncryptedBackupJson(rawPayload: String, passphrase: String): Result<BackupPayload> = runCatching {
+        val plainJson = decryptJsonWithPassphrase(rawPayload, ENCRYPTED_BACKUP_FORMAT_V1, passphrase).getOrThrow()
         parseBackupJson(plainJson).getOrThrow()
     }
 
@@ -156,6 +191,65 @@ object BackupRestoreManager {
             spec.clearPassword()
         }
         return SecretKeySpec(keyBytes, "AES")
+    }
+
+    fun exportHomeBackupJson(uiState: BrowserUiState): String {
+        val root = JSONObject()
+        root.put("format", HOME_BACKUP_FORMAT_V1)
+        root.put("version", BACKUP_VERSION)
+        root.put("exportedAtMillis", System.currentTimeMillis())
+
+        root.put("speedDials", encodeSpeedDials(uiState.speedDials))
+        root.put("speedDialFolders", encodeHomeFolders(uiState.speedDialFolders))
+        root.put("homeBookmarkFolders", encodeHomeFolders(uiState.homeBookmarkFolders))
+        root.put("homeBookmarkOrder", JSONArray(uiState.homeBookmarkOrder))
+        root.put("bookmarkFolders", encodeBookmarkFolders(uiState.bookmarkFolders))
+        root.put("bookmarks", encodeBookmarks(uiState.bookmarks))
+
+        return root.toString(2)
+    }
+
+    fun parseHomeBackupJson(rawJson: String): Result<HomeBackupPayload> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.isNotEmpty()) { "Home backup file is empty" }
+        val root = JSONObject(trimmed)
+        val format = root.optString("format")
+        if (format == ENCRYPTED_BACKUP_FORMAT_V1) {
+            throw IllegalArgumentException("This is an encrypted full backup. Use Browser Backup & Restore -> Import Encrypted.")
+        }
+        if (format == MasterBackupManager.MASTER_BACKUP_FORMAT_V1 || format == MasterBackupManager.ENCRYPTED_MASTER_BACKUP_FORMAT_V1) {
+            throw IllegalArgumentException("This is a Master Backup file. Use Master Backup & Restore -> Restore Master.")
+        }
+        val looksLikeFullBackup = format != HOME_BACKUP_FORMAT_V1 && (
+            root.has("settings") ||
+                root.has("customDnsServers") ||
+                root.has("customSearchEngines") ||
+                root.has("siteRules")
+            )
+        if (looksLikeFullBackup) {
+            throw IllegalArgumentException("This is a full browser backup. Use Browser Backup & Restore -> Import JSON, or select a Home backup file.")
+        }
+        val version = root.optInt("version", 1)
+        require(version >= 1) { "Unsupported home backup format" }
+
+        val hasHomeKeys = format == HOME_BACKUP_FORMAT_V1 ||
+            root.has("speedDials") ||
+            root.has("bookmarks") ||
+            root.has("bookmarkFolders") ||
+            root.has("speedDialFolders") ||
+            root.has("homeBookmarkFolders")
+        require(hasHomeKeys) { "No home speed dials or bookmarks found in this file" }
+
+        HomeBackupPayload(
+            version = version,
+            exportedAtMillis = root.optLong("exportedAtMillis", System.currentTimeMillis()),
+            speedDials = decodeSpeedDials(root.optJSONArray("speedDials")),
+            speedDialFolders = decodeHomeFolders(root.optJSONArray("speedDialFolders"), HomeFolderSection.SPEED_DIAL),
+            homeBookmarkFolders = decodeHomeFolders(root.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK),
+            homeBookmarkOrder = decodeStringList(root.optJSONArray("homeBookmarkOrder")),
+            bookmarks = decodeBookmarks(root.optJSONArray("bookmarks")),
+            bookmarkFolders = decodeBookmarkFolders(root.optJSONArray("bookmarkFolders"))
+        )
     }
 
     fun exportBackupJson(uiState: BrowserUiState): String {
@@ -308,6 +402,14 @@ object BackupRestoreManager {
         val root = JSONObject(trimmed)
         if (root.optString("format") == ENCRYPTED_BACKUP_FORMAT_V1) {
             throw IllegalArgumentException("This backup is encrypted. Use Import Encrypted and enter your passphrase.")
+        }
+        if (root.optString("format") == MasterBackupManager.MASTER_BACKUP_FORMAT_V1 ||
+            root.optString("format") == MasterBackupManager.ENCRYPTED_MASTER_BACKUP_FORMAT_V1
+        ) {
+            throw IllegalArgumentException("This is a Master Backup file. Use Master Backup & Restore -> Restore Master.")
+        }
+        if (root.optString("format") == HOME_BACKUP_FORMAT_V1) {
+            throw IllegalArgumentException("This is a Home backup (Speed Dials & Bookmarks). Use Home Backup & Restore -> Import Home.")
         }
         val version = root.optInt("version", 1)
         require(version >= 1) { "Unsupported backup format" }
@@ -521,7 +623,7 @@ object BackupRestoreManager {
         }
     }
 
-    private fun encodeHomeFolders(folders: List<HomeIconFolder>): JSONArray = JSONArray().apply {
+    internal fun encodeHomeFolders(folders: List<HomeIconFolder>): JSONArray = JSONArray().apply {
         folders.forEach { folder ->
             put(
                 JSONObject()
@@ -532,7 +634,7 @@ object BackupRestoreManager {
         }
     }
 
-    private fun decodeHomeFolders(arr: JSONArray?, section: HomeFolderSection): List<HomeIconFolder> {
+    internal fun decodeHomeFolders(arr: JSONArray?, section: HomeFolderSection): List<HomeIconFolder> {
         if (arr == null) return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -553,7 +655,114 @@ object BackupRestoreManager {
         }
     }
 
-    private fun decodeStringList(arr: JSONArray?): List<String> {
+    internal fun encodeSpeedDials(speedDials: List<SpeedDialItem>): JSONArray = JSONArray().apply {
+        speedDials.forEach { d ->
+            put(
+                JSONObject()
+                    .put("id", d.id)
+                    .put("title", d.title)
+                    .put("url", d.url)
+                    .put("initial", d.initial)
+                    .put("colorHex", d.colorHex)
+            )
+        }
+    }
+
+    internal fun decodeSpeedDials(arr: JSONArray?): List<SpeedDialItem> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                if (url.isBlank()) continue
+                val title = o.optString("title").trim().ifBlank { url }
+                add(
+                    SpeedDialItem(
+                        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        title = title,
+                        url = url,
+                        initial = o.optString("initial").ifBlank { title.take(2).uppercase() },
+                        colorHex = o.optLong("colorHex", 0xFF4285F4)
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun encodeBookmarkFolders(folders: List<BookmarkFolder>): JSONArray = JSONArray().apply {
+        folders.forEach { f ->
+            put(
+                JSONObject()
+                    .put("id", f.id)
+                    .put("name", f.name)
+                    .put("colorHex", f.colorHex)
+                    .put("isDefault", f.isDefault)
+            )
+        }
+    }
+
+    internal fun decodeBookmarkFolders(arr: JSONArray?): List<BookmarkFolder> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                if (id.isNotBlank() && name.isNotBlank()) {
+                    add(
+                        BookmarkFolder(
+                            id = id,
+                            name = name,
+                            colorHex = o.optLong("colorHex", 0xFF10B981),
+                            isDefault = o.optBoolean("isDefault", false)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun encodeBookmarks(bookmarks: List<BookmarkItem>): JSONArray = JSONArray().apply {
+        bookmarks.forEach { b ->
+            put(
+                JSONObject()
+                    .put("id", b.id)
+                    .put("title", b.title)
+                    .put("url", b.url)
+                    .put("initial", b.initial)
+                    .put("colorHex", b.colorHex)
+                    .put("showOnHomeScreen", b.showOnHomeScreen)
+                    .put("folderId", b.folderId)
+                    .put("folderName", b.folderName)
+            )
+        }
+    }
+
+    internal fun decodeBookmarks(arr: JSONArray?): List<BookmarkItem> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                if (url.isBlank()) continue
+                val title = o.optString("title").trim().ifBlank { url }
+                add(
+                    BookmarkItem(
+                        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        title = title,
+                        url = url,
+                        initial = o.optString("initial").ifBlank { title.take(2).uppercase() },
+                        colorHex = o.optLong("colorHex", 0xFF10B981),
+                        showOnHomeScreen = o.optBoolean("showOnHomeScreen", true),
+                        folderId = o.optString("folderId").ifBlank { "folder-mobile" },
+                        folderName = o.optString("folderName").ifBlank { "Mobile Bookmarks" }
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun decodeStringList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
