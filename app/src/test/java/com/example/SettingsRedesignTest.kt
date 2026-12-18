@@ -95,12 +95,22 @@ class SettingsRedesignTest {
             "settings_menu_saved_logins",
             "settings_menu_download_manager",
             "settings_menu_bookmarks",
+            "settings_menu_backup_restore",
             "settings_menu_about"
         )
         allMenuTags.forEach { tag ->
             composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
             composeRule.onNodeWithTag(tag).assertIsDisplayed()
         }
+
+        // Direct navigation to Backup & Restore folder and back to Settings root
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_backup_restore"))
+        composeRule.onNodeWithTag("settings_menu_backup_restore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_backup_restore").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
         // Direct navigation to Search subpage and back to Settings root
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_search"))

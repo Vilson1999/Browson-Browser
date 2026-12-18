@@ -110,6 +110,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     MEDIA_VIDEOS(R.string.settings_media_videos),
     MEDIA_GRABBER_WISHLIST(R.string.settings_media_wishlist),
     MEDIA_GRABBER_BLACKLIST(R.string.settings_media_blacklist),
+    BACKUP_RESTORE(R.string.settings_backup_restore),
     DEVELOPER_ABOUT(R.string.settings_about)
 }
 
@@ -408,19 +409,7 @@ fun SettingsScreen(
                 onDeleteSavedLogin = onDeleteSavedLogin,
                 onClearAllSavedLogins = onClearAllSavedLogins,
                 onClearNeverSaveDomains = onClearNeverSaveDomains,
-                onRequireSavedLoginAuth = onRequireSavedLoginAuth,
-                onOpenExportDialog = onExportEncryptedLoginsWithPassphrase?.let {
-                    {
-                        encryptedLoginPassphrase = ""
-                        showEncryptedLoginDialogMode = "export"
-                    }
-                },
-                onOpenImportDialog = onImportEncryptedLoginsWithPassphrase?.let {
-                    {
-                        encryptedLoginPassphrase = ""
-                        showEncryptedLoginDialogMode = "import"
-                    }
-                }
+                onRequireSavedLoginAuth = onRequireSavedLoginAuth
             )
             SettingsMenuPage.PRIVACY_SECURITY -> settingsPrivacySecuritySubPage(
                 uiState = uiState,
@@ -517,7 +506,13 @@ fun SettingsScreen(
                     AppNotificationBus.show("Cleared Blocklist folder")
                 }
             )
-            SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
+            SettingsMenuPage.BACKUP_RESTORE -> settingsBackupRestoreSubPage(
+                savedLoginsCount = uiState.savedLogins.size,
+                accentTint = appTheme.primary,
+                cardBgColor = appTheme.cardBg,
+                cardBorderColor = appTheme.cardBorder,
+                primaryTextColor = appTheme.onSurface,
+                secondaryTextColor = appTheme.onSurfaceVariant,
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
                 onExportEncryptedBackup = onExportEncryptedBackupWithPassphrase?.let {
@@ -532,6 +527,21 @@ fun SettingsScreen(
                         showEncryptedBackupDialogMode = "import"
                     }
                 },
+                onRequireSavedLoginAuth = onRequireSavedLoginAuth,
+                onExportEncryptedLogins = onExportEncryptedLoginsWithPassphrase?.let {
+                    {
+                        encryptedLoginPassphrase = ""
+                        showEncryptedLoginDialogMode = "export"
+                    }
+                },
+                onImportEncryptedLogins = onImportEncryptedLoginsWithPassphrase?.let {
+                    {
+                        encryptedLoginPassphrase = ""
+                        showEncryptedLoginDialogMode = "import"
+                    }
+                }
+            )
+            SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onResetAllSettings = onResetAllSettings
             )
         }

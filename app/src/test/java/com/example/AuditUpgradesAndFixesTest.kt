@@ -23,17 +23,25 @@ import com.example.blocker.ContentBlockerEngine
 import com.example.data.BackupRestoreManager
 import com.example.data.BrowserPreferencesStore
 import com.example.model.BrowserTab
+import com.example.model.BrowserToolCatalog
+import com.example.webview.OfflinePageItem
 import com.example.model.SpeedDialItem
 import com.example.network.DnsProvider
+import com.example.network.WebViewAdBlocker
 import com.example.network.WebViewDnsResolver
 import com.example.ui.BrowserDestination
+import com.example.ui.BrowserPageErrorOverlay
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
+import com.example.ui.OfflineReadingScreen
 import com.example.ui.ThemeMode
+import com.example.ui.components.SslCertificateSummary
 import com.example.ui.components.dnsSettingsItems
+import com.example.ui.components.extractSslCertificateSummary
 import com.example.ui.theme.BrowsonTheme
 import com.example.webview.TabWebViewPool
+import com.example.webview.WebLoginScripts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -317,5 +325,84 @@ class AuditUpgradesAndFixesTest {
         assertNotNull(recreatedSession)
         assertNotSame(crashedSession, recreatedSession)
         assertFalse(recreatedSession!!.isDestroyed)
+    }
+
+    @Test
+    fun `offline page tool menu label opens offline saved pages list window`() {
+        val tool = BrowserToolCatalog.getTool("save_offline")
+        assertNotNull(tool)
+        assertEquals("Offline page", tool!!.label)
+
+        val vm = BrowserViewModel()
+        vm.openOfflineReadingScreen()
+        assertEquals(BrowserDestination.OFFLINE_READING, vm.uiState.value.resolvedDestination)
+        assertTrue(vm.uiState.value.showOfflineReadingScreen)
+
+        val savedPage = OfflinePageItem(
+            id = "offline-1",
+            title = "Example Offline Article",
+            url = "https://example.com/article",
+            filePath = "/tmp/example.mhtml",
+            sizeBytes = 2048L,
+            savedAt = System.currentTimeMillis()
+        )
+        var openedPage: OfflinePageItem? = null
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                OfflineReadingScreen(
+                    pages = listOf(savedPage),
+                    canSaveCurrentPage = true,
+                    onSaveCurrentPage = {},
+                    onOpenPage = { openedPage = it },
+                    onDeletePage = {},
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Offline Saved Pages").assertIsDisplayed()
+        composeRule.onNodeWithText("Example Offline Article").assertIsDisplayed().performClick()
+        assertEquals(savedPage.id, openedPage?.id)
+    }
+
+    @Test
+    fun `ssl error overlay displays certificate inspector dialog`() {
+        val summary = extractSslCertificateSummary(null, "Certificate expired")
+        assertNotNull(summary)
+        assertEquals("Certificate expired", summary?.lastTlsError)
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BrowserPageErrorOverlay(
+                    errMsg = "Secure connection failed (Certificate expired)",
+                    certificateSummary = summary ?: SslCertificateSummary(
+                        issuedToCn = "example.com",
+                        issuedToOrg = "Example Org",
+                        issuedByCn = "Test CA",
+                        issuedByOrg = "Test CA Org",
+                        validFrom = "Jan 1, 2025",
+                        validUntil = "Jan 1, 2026",
+                        lastTlsError = "Certificate expired"
+                    ),
+                    onRetry = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("page_error_inspect_cert_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ssl_cert_inspector_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("ssl_cert_inspector_close_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ssl_cert_inspector_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `cosmetic filter batches dom writes and login script supports secure bridge`() {
+        assertTrue(WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))
+        assertTrue(WebViewAdBlocker.COSMETIC_FILTER_JS.contains("var toCollapse = [];"))
+        val loginJs = WebLoginScripts.buildLoginCaptureJs()
+        assertTrue(loginJs.contains("BrowsonSecureBridge"))
+        assertTrue(loginJs.contains("BrowsonLoginBridge"))
     }
 }

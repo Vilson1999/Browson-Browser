@@ -345,6 +345,9 @@ class BrowserViewModel(
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private val _tabPreviews = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val tabPreviews: StateFlow<Map<String, Bitmap>> = _tabPreviews.asStateFlow()
+
     fun attachPersistence(context: Context) {
         if (persistenceAttached) return
         persistenceAttached = true
@@ -2631,7 +2634,7 @@ class BrowserViewModel(
             val closedIds = updatedClosedHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
-            val prunedPreviews = state.tabPreviews.filterKeys { it in keepIds }
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
 
             val updated = if (state.isIncognitoMode) {
                 val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
@@ -2654,8 +2657,7 @@ class BrowserViewModel(
                         navigationTriggerId = state.navigationTriggerId + 1,
                         lastClosedTab = closed,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null,
-                        tabPreviews = prunedPreviews
+                        showClosedTabPopup = closed != null
                     )
                 } else {
                     val rawNextActive = if (state.activeTabId == tabId) {
@@ -2678,8 +2680,7 @@ class BrowserViewModel(
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
                         lastClosedTab = closed,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null,
-                        tabPreviews = prunedPreviews
+                        showClosedTabPopup = closed != null
                     )
                 }
             } else {
@@ -2697,8 +2698,7 @@ class BrowserViewModel(
                         areWebBarsVisible = true,
                         lastClosedTab = closed,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null,
-                        tabPreviews = prunedPreviews
+                        showClosedTabPopup = closed != null
                     )
                 } else {
                     val rawActiveTab = if (state.activeTabId == tabId) {
@@ -2720,8 +2720,7 @@ class BrowserViewModel(
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
                         lastClosedTab = closed,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null,
-                        tabPreviews = prunedPreviews
+                        showClosedTabPopup = closed != null
                     )
                 }
             }
@@ -2781,11 +2780,11 @@ class BrowserViewModel(
         _uiState.update { state ->
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
             previewBitmapCache.retainTabs(openIds)
+            _tabPreviews.update { previews -> previews.filterKeys { it in openIds } }
             state.copy(
                 closedTabsHistory = emptyList(),
                 lastClosedTab = null,
-                showClosedTabPopup = false,
-                tabPreviews = state.tabPreviews.filterKeys { it in openIds }
+                showClosedTabPopup = false
             )
         }
     }
@@ -2803,9 +2802,7 @@ class BrowserViewModel(
 
     fun restoreTabPreviewIfCached(tabId: String, pageUrl: String?): Boolean {
         val cached = getCachedTabPreview(tabId, pageUrl) ?: return false
-        _uiState.update { state ->
-            state.copy(tabPreviews = state.tabPreviews + (tabId to cached))
-        }
+        _tabPreviews.update { previews -> previews + (tabId to cached) }
         return true
     }
 
@@ -2815,9 +2812,7 @@ class BrowserViewModel(
         if (key.isNotBlank()) {
             previewBitmapCache.put(tabId, key, preview)
         }
-        _uiState.update { state ->
-            state.copy(tabPreviews = state.tabPreviews + (tabId to preview))
-        }
+        _tabPreviews.update { previews -> previews + (tabId to preview) }
     }
 
     @Suppress("DEPRECATION")
@@ -2835,12 +2830,10 @@ class BrowserViewModel(
                     aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
                         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 )
-                _uiState.update { state ->
-                    val activeId = state.activeTabId
-                    val activePreview = state.tabPreviews[activeId]
-                    state.copy(
-                        tabPreviews = if (activePreview != null) mapOf(activeId to activePreview) else emptyMap()
-                    )
+                val activeId = _uiState.value.activeTabId
+                _tabPreviews.update { previews ->
+                    val activePreview = previews[activeId]
+                    if (activePreview != null) mapOf(activeId to activePreview) else emptyMap()
                 }
             }
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
@@ -3604,6 +3597,7 @@ class BrowserViewModel(
         SiteSettingsStore.clearVisitedDomains()
         com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
         previewBitmapCache.clear()
+        _tabPreviews.value = emptyMap()
         _uiState.update {
             it.copy(
                 historyItems = emptyList(),
@@ -3611,7 +3605,6 @@ class BrowserViewModel(
                 visitedDomains = SiteSettingsStore.getVisitedDomains(),
                 adsBlockedCount = 0,
                 dnsBlockedCount = 0,
-                tabPreviews = emptyMap(),
                 clearCacheTrigger = it.clearCacheTrigger + 1
             )
         }
@@ -4402,8 +4395,9 @@ class BrowserViewModel(
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
             recomputeTabPolicy(
-                updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
+                updated,
                 bumpedTabId = updated.activeTabId
             )
         }
@@ -4480,8 +4474,9 @@ class BrowserViewModel(
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
             recomputeTabPolicy(
-                updated.copy(tabPreviews = updated.tabPreviews.filterKeys { it in keepIds }),
+                updated,
                 bumpedTabId = updated.activeTabId
             )
         }

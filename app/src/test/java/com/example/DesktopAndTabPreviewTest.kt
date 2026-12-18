@@ -510,25 +510,25 @@ class DesktopAndTabPreviewTest {
 
         // Visit Page A and store its top preview
         viewModel.updateTabPreview(tabId, bmpA, "https://site-a.com/home#top")
-        assertEquals(bmpA, viewModel.uiState.value.tabPreviews[tabId])
+        assertEquals(bmpA, viewModel.tabPreviews.value[tabId])
 
         // Visit Page B and store its top preview
         viewModel.updateTabPreview(tabId, bmpB, "https://site-b.com/article")
-        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+        assertEquals(bmpB, viewModel.tabPreviews.value[tabId])
 
         // Navigate back to Page A (with different #hash fragment): cached top preview must restore
         val restoredA = viewModel.restoreTabPreviewIfCached(tabId, "https://site-a.com/home#footer")
         assertTrue(restoredA)
-        assertEquals(bmpA, viewModel.uiState.value.tabPreviews[tabId])
+        assertEquals(bmpA, viewModel.tabPreviews.value[tabId])
 
         // Navigate forward to Page B: cached top preview must restore
         val restoredB = viewModel.restoreTabPreviewIfCached(tabId, "https://site-b.com/article")
         assertTrue(restoredB)
-        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+        assertEquals(bmpB, viewModel.tabPreviews.value[tabId])
 
         // Uncached page returns false and preserves existing preview
         assertFalse(viewModel.restoreTabPreviewIfCached(tabId, "https://site-c.com"))
-        assertEquals(bmpB, viewModel.uiState.value.tabPreviews[tabId])
+        assertEquals(bmpB, viewModel.tabPreviews.value[tabId])
     }
 
     @Test

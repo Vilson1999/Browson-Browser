@@ -662,6 +662,50 @@ fun LazyListScope.dnsSettingsItems(
             }
         }
     }
+
+    // 4. How Browson DNS works note
+    item {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dns_info_note_card"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBgColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(1.dp, cardBorderColor)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = "DNS privacy note",
+                    tint = accentTint,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(18.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "How DoH & Custom DNS Work in Android WebView",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryTextColor
+                    )
+                    Text(
+                        text = "Browson resolves requests through your selected DoH or custom DNS for sinkhole ad/malware blocking and diagnostics. For ISP-level DNS encryption on all Chromium sockets, also enable Private DNS in Android Settings.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = secondaryTextColor
+                    )
+                }
+            }
+        }
+    }
 }
 
 @androidx.compose.runtime.Composable

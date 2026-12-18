@@ -273,6 +273,53 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
+    fun `address bar show animation translates webview without mid-animation height resize`() {
+        var barsVisible by mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    BrowserScreen(
+                        url = "https://developer.android.com",
+                        hideAddressBarOnScroll = true,
+                        areBarsVisible = barsVisible,
+                        onNavigationUpdate = { _, _, _, _, _ -> },
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val hiddenBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val hiddenHeight = hiddenBounds.bottom.value - hiddenBounds.top.value
+        assertTrue("Expected hidden WebView top <= 1f", hiddenBounds.top.value <= 1f)
+
+        composeRule.mainClock.autoAdvance = false
+        barsVisible = true
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(96L)
+        composeRule.waitForIdle()
+
+        val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val midHeight = midBounds.bottom.value - midBounds.top.value
+        assertTrue(
+            "Expected WebView to glide downward mid-animation (top=${midBounds.top.value})",
+            midBounds.top.value > 2f && midBounds.top.value < 50f
+        )
+        assertTrue(
+            "Expected WebView layout height to remain stable mid-animation ($hiddenHeight vs $midHeight)",
+            abs(midHeight - hiddenHeight) < 1f
+        )
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        val settledBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        assertTrue("Expected settled WebView top >= 45f", settledBounds.top.value >= 45f)
+        assertTrue("Expected settled WebView bottom <= 640.5f", settledBounds.bottom.value <= 640.5f)
+    }
+
+    @Test
     fun `settings screen shows separate Ads Blocker and DNS folders and hides them from privacy`() {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {

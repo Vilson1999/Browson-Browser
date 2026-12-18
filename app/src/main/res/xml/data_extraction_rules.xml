@@ -6,6 +6,9 @@
         <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
         <exclude domain="sharedpref" path="browson_saved_logins.xml" />
         <exclude domain="sharedpref" path="browson_site_settings_prefs.xml" />
+        <exclude domain="database" path="browson_browser.db" />
+        <exclude domain="database" path="browson_browser.db-wal" />
+        <exclude domain="database" path="browson_browser.db-shm" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />

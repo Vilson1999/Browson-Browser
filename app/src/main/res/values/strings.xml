@@ -25,7 +25,7 @@
     <string name="edit_bookmark">Edit Bookmark</string>
     <string name="tool_menu_title">Tools</string>
     <string name="tool_history">History</string>
-    <string name="tool_offline">Offline pages</string>
+    <string name="tool_offline">Offline page</string>
     <string name="tool_downloads">Downloads</string>
     <string name="tool_bookmarks">Bookmarks</string>
     <string name="tool_desktop">Desktop site</string>
@@ -73,8 +73,10 @@
     <string name="settings_search_engine">Search Engine</string>
     <string name="settings_search_engine_desc">Provider &amp; suggestions</string>
     <string name="settings_accessibility">Accessibility</string>
+    <string name="settings_backup_restore">Backup &amp; Restore</string>
+    <string name="settings_backup_restore_desc">Browser data, encrypted &amp; password backups</string>
     <string name="settings_about">About Browson</string>
-    <string name="settings_about_desc">Version &amp; backup</string>
+    <string name="settings_about_desc">Version &amp; reset defaults</string>
     <string name="history_title">History</string>
     <string name="history_clear_all">Clear all history</string>
     <string name="history_clear_confirm">Delete all browsing history?</string>

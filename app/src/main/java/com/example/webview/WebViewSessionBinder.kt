@@ -24,6 +24,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.blocker.AdultContentBlocker
 import com.example.blocker.BlockDecision
 import com.example.blocker.BlockerCategory
@@ -372,15 +374,88 @@ object WebViewSessionBinder {
             }
         }
 
+        fun isTrustedBridgeOrigin(candidateUrl: String?): Boolean {
+            val raw = candidateUrl?.trim().orEmpty()
+            if (raw.isEmpty()) return false
+            val lower = raw.lowercase()
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+            val originHost = FilterListParser.extractHost(raw)
+            if (originHost.isEmpty()) return false
+            val pageHost = session.pageHostRef.get()?.lowercase()?.trim().orEmpty()
+            return pageHost.isEmpty() ||
+                originHost == pageHost ||
+                originHost.endsWith(".$pageHost") ||
+                pageHost.endsWith(".$originHost")
+        }
+
         session.webView.apply {
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    runCatching { WebViewCompat.removeWebMessageListener(this, "BrowsonSecureBridge") }
+                    WebViewCompat.addWebMessageListener(
+                        this,
+                        "BrowsonSecureBridge",
+                        setOf("*")
+                    ) { _, message, sourceOrigin, isMainFrame, _ ->
+                        if (session.isDestroyed) return@addWebMessageListener
+                        val rawPayload = message.data ?: return@addWebMessageListener
+                        if (rawPayload.length > 65_536) return@addWebMessageListener
+                        val originStr = sourceOrigin.toString()
+                        val json = runCatching { JSONObject(rawPayload) }.getOrNull() ?: return@addWebMessageListener
+                        when (json.optString("type")) {
+                            "login_credentials" -> {
+                                val config = cfg() ?: return@addWebMessageListener
+                                if (config.isIncognitoMode || !config.saveLoginDetailsEnabled) return@addWebMessageListener
+                                val claimedOrigin = json.optString("originUrl").trim()
+                                val effectiveOrigin = when {
+                                    isTrustedBridgeOrigin(originStr) -> originStr
+                                    isTrustedBridgeOrigin(claimedOrigin) -> claimedOrigin
+                                    else -> session.pageUrlRef.get().orEmpty()
+                                }
+                                if (!isTrustedBridgeOrigin(effectiveOrigin)) return@addWebMessageListener
+                                val u = json.optString("username").trim()
+                                val p = json.optString("password")
+                                if (u.isEmpty() || p.isEmpty() || u.length > 256 || p.length > 512) {
+                                    return@addWebMessageListener
+                                }
+                                post {
+                                    if (!session.isDestroyed) {
+                                        persistent()?.onLoginCredentialsSubmitted(effectiveOrigin, u, p)
+                                    }
+                                }
+                            }
+                            "fullscreen_changed" -> {
+                                if (!isMainFrame) return@addWebMessageListener
+                                val inFs = json.optBoolean("inFullscreen", false)
+                                post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.onDomVideoFullscreenUi(inFs)
+                                    }
+                                }
+                            }
+                            "video_playback_changed" -> {
+                                if (!isMainFrame) return@addWebMessageListener
+                                val playing = json.optBoolean("playing", false)
+                                post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        persistent()?.onVideoPlaybackChanged(playing)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             runCatching { removeJavascriptInterface("BrowsonBlobBridge") }
             addJavascriptInterface(
                 object {
                     @JavascriptInterface
                     fun onBlobData(dataUrl: String?, fileName: String?, mimeType: String?) {
+                        if (session.isDestroyed || !isCurrentTab()) return
                         val cleanData = dataUrl?.trim().orEmpty()
-                        if (!cleanData.startsWith("data:", ignoreCase = true)) return
-                        val safeName = fileName?.trim()?.takeIf { it.isNotBlank() }
+                        if (!cleanData.startsWith("data:", ignoreCase = true) || cleanData.length > 32 * 1024 * 1024) return
+                        val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
                         val cd = safeName?.let { "attachment; filename=\"$it\"" }
                         post {
                             if (session.isDestroyed) return@post
@@ -399,7 +474,8 @@ object WebViewSessionBinder {
 
                     @JavascriptInterface
                     fun onBlobError(message: String?) {
-                        val cleanMsg = message?.trim()?.takeIf { it.isNotBlank() }
+                        if (session.isDestroyed || !isCurrentTab()) return
+                        val cleanMsg = message?.trim()?.take(240)?.takeIf { it.isNotBlank() }
                             ?: "Streamed blob URLs cannot be downloaded directly — use the .m3u8/.mpd stream link instead."
                         post {
                             if (!session.isDestroyed) {
@@ -417,12 +493,13 @@ object WebViewSessionBinder {
                     @JavascriptInterface
                     fun onCredentialsSubmitted(originUrl: String?, username: String?, password: String?) {
                         val config = cfg() ?: return
-                        if (config.isIncognitoMode || !config.saveLoginDetailsEnabled) return
+                        if (session.isDestroyed || config.isIncognitoMode || !config.saveLoginDetailsEnabled) return
                         val u = username?.trim().orEmpty()
                         val p = password.orEmpty()
                         val resolvedPageUrl = originUrl?.trim()?.takeIf { it.isNotBlank() }
                             ?: session.pageUrlRef.get().orEmpty()
-                        if (u.isEmpty() || p.isEmpty() || resolvedPageUrl.isBlank()) return
+                        if (u.isEmpty() || p.isEmpty() || u.length > 256 || p.length > 512) return
+                        if (!isTrustedBridgeOrigin(resolvedPageUrl)) return
                         post {
                             if (!session.isDestroyed) {
                                 persistent()?.onLoginCredentialsSubmitted(resolvedPageUrl, u, p)
@@ -1238,6 +1315,7 @@ object WebViewSessionBinder {
                     session.isLoading = true
                     session.pageError = null
                     session.lastTlsError = null
+                    session.lastTlsCertificate = null
                     if (isCurrentTabNow && session.blockedSecurityTarget == null) {
                         view?.visibility = View.VISIBLE
                     }
@@ -1940,6 +2018,7 @@ object WebViewSessionBinder {
                     }
                     val tlsDetail = formatSslErrorDescription(error)
                     session.lastTlsError = tlsDetail
+                    session.lastTlsCertificate = error?.certificate
                     val msg = "Secure connection failed ($tlsDetail)"
                     session.isLoading = false
                     session.hasPageCommitted = true

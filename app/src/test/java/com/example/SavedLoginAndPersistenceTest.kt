@@ -278,6 +278,7 @@ class SavedLoginAndPersistenceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("toggle_keep_websites_logged_in").assertDoesNotExist()
         composeRule.onNodeWithText("Stay Signed In Across Restarts", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("encrypted_logins_backup_card").assertDoesNotExist()
         composeRule.onNodeWithText("Sessions & Credential Saving").assertIsDisplayed()
         composeRule.onNodeWithTag("toggle_save_login_details").assertIsDisplayed()
         composeRule.onNodeWithText("Offer to Save Login Details").assertIsDisplayed()

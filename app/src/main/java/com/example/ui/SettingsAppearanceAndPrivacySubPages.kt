@@ -467,9 +467,7 @@ internal fun LazyListScope.settingsSavedLoginsSubPage(
     onDeleteSavedLogin: (String) -> Unit,
     onClearAllSavedLogins: () -> Unit,
     onClearNeverSaveDomains: () -> Unit,
-    onRequireSavedLoginAuth: ((() -> Unit) -> Unit)?,
-    onOpenExportDialog: (() -> Unit)?,
-    onOpenImportDialog: (() -> Unit)?
+    onRequireSavedLoginAuth: ((() -> Unit) -> Unit)?
 ) {
     savedLoginsSettingsItems(
         saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
@@ -485,9 +483,7 @@ internal fun LazyListScope.settingsSavedLoginsSubPage(
         accentTint = accentTint,
         primaryTextColor = primaryTextColor,
         secondaryTextColor = secondaryTextColor,
-        onRequireAuth = onRequireSavedLoginAuth,
-        onExportEncryptedLogins = onOpenExportDialog,
-        onImportEncryptedLogins = onOpenImportDialog
+        onRequireAuth = onRequireSavedLoginAuth
     )
 }
 

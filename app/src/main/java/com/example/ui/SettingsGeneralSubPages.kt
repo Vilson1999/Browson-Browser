@@ -1427,10 +1427,6 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
 }
 
 internal fun LazyListScope.settingsDeveloperAboutSubPage(
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
-    onExportEncryptedBackup: (() -> Unit)? = null,
-    onImportEncryptedBackup: (() -> Unit)? = null,
     onResetAllSettings: () -> Unit
 ) {
     item {
@@ -1463,73 +1459,6 @@ internal fun LazyListScope.settingsDeveloperAboutSubPage(
         }
     }
     item {
-        val appTheme = LocalAppTheme.current
-        SettingsOptionCard(
-            title = "Backup & Restore",
-            icon = Icons.Filled.Upload,
-            iconTint = Color(0xFF2563EB)
-        ) {
-            Text(
-                text = "Export or import your bookmarks, speed dials, custom DNS, custom search engines, site shields, and settings as JSON or a passphrase-encrypted AES-GCM archive. Saved passwords stay excluded for security.",
-                fontSize = 12.sp,
-                color = appTheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BouncyButton(
-                    onClick = onExportBackup,
-                    colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).testTag("settings_export_backup_btn")
-                ) {
-                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Export JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                BouncyOutlinedButton(
-                    onClick = onImportBackup,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).testTag("settings_import_backup_btn")
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Import JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (onExportEncryptedBackup != null || onImportEncryptedBackup != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BouncyOutlinedButton(
-                        onClick = { onExportEncryptedBackup?.invoke() },
-                        enabled = onExportEncryptedBackup != null,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).testTag("settings_export_encrypted_backup_btn")
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Export Encrypted", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    BouncyOutlinedButton(
-                        onClick = { onImportEncryptedBackup?.invoke() },
-                        enabled = onImportEncryptedBackup != null,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).testTag("settings_import_encrypted_backup_btn")
-                    ) {
-                        Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Import Encrypted", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-    item {
         SettingsOptionCard(
             title = "Maintenance",
             icon = Icons.Filled.RestartAlt,
@@ -1542,7 +1471,7 @@ internal fun LazyListScope.settingsDeveloperAboutSubPage(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935).copy(alpha = 0.12f), contentColor = Color(0xFFE53935)),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(42.dp)
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))

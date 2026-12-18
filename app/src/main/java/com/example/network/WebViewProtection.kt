@@ -140,10 +140,16 @@ object WebViewAdBlocker {
                 try {
                     var ads = document.querySelectorAll(AD_SEL);
                     if (!ads || ads.length === 0) return;
+                    var toCollapse = [];
+                    var seen = typeof Set === 'function' ? new Set() : null;
                     for (var i = 0; i < ads.length; i++) {
                         var parent = ads[i].parentElement;
                         for (var depth = 0; depth < 2 && parent; depth++) {
                             if (parent.dataset && parent.dataset.browsonAdCollapsed === '1') break;
+                            if (seen && seen.has(parent)) {
+                                parent = parent.parentElement;
+                                continue;
+                            }
                             var tag = parent.tagName;
                             if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'ARTICLE' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') break;
                             var idCls = ((parent.id || '') + ' ' + (parent.className || '')).toLowerCase();
@@ -158,17 +164,22 @@ object WebViewAdBlocker {
                             var hasMedia = !!parent.querySelector('img:not([width="1"]):not([height="1"]), video, canvas, svg, input, textarea, select, button');
                             var onlyAdText = text.length === 0 || text === 'ad' || text === 'ads' || text === 'advertisement' || text === 'sponsored';
                             if (!hasMedia && onlyAdText && (looksLikeAdWrapper || parent.children.length <= 2)) {
-                                if (parent.dataset) parent.dataset.browsonAdCollapsed = '1';
-                                parent.style.setProperty('display', 'none', 'important');
-                                parent.style.setProperty('height', '0px', 'important');
-                                parent.style.setProperty('min-height', '0px', 'important');
-                                parent.style.setProperty('margin', '0px', 'important');
-                                parent.style.setProperty('padding', '0px', 'important');
+                                if (seen) seen.add(parent);
+                                toCollapse.push(parent);
                                 parent = parent.parentElement;
                             } else {
                                 break;
                             }
                         }
+                    }
+                    for (var j = 0; j < toCollapse.length; j++) {
+                        var target = toCollapse[j];
+                        if (target.dataset) target.dataset.browsonAdCollapsed = '1';
+                        target.style.setProperty('display', 'none', 'important');
+                        target.style.setProperty('height', '0px', 'important');
+                        target.style.setProperty('min-height', '0px', 'important');
+                        target.style.setProperty('margin', '0px', 'important');
+                        target.style.setProperty('padding', '0px', 'important');
                     }
                 } catch (e) {}
             }

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Environment
 import com.example.model.AnimationType
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
@@ -152,6 +153,21 @@ object BrowserPreferencesStore {
     }
 
     fun isInitialized(): Boolean = prefs != null
+
+    fun isWifiOnlyDownloadsEnabled(context: Context): Boolean {
+        val p = prefs ?: (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, false)
+    }
+
+    fun loadDownloadDestination(context: Context): Pair<String, String?> {
+        val p = prefs ?: (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val dirType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, Environment.DIRECTORY_DOWNLOADS)
+            ?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
+        val treeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, null)?.takeIf { it.isNotBlank() }
+        return dirType to treeUri
+    }
 
     fun applyToState(current: BrowserUiState): BrowserUiState {
         val p = prefs ?: return current

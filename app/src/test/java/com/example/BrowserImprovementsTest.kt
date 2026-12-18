@@ -181,12 +181,12 @@ class BrowserImprovementsTest {
         viewModel.updateTabPreview(activeTabId, activeBmp, "https://active.example")
         viewModel.updateTabPreview(otherTabId, otherBmp, "https://other.example")
 
-        assertTrue(viewModel.uiState.value.tabPreviews.containsKey(otherTabId))
+        assertTrue(viewModel.tabPreviews.value.containsKey(otherTabId))
 
         viewModel.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
 
-        assertTrue(viewModel.uiState.value.tabPreviews.containsKey(activeTabId))
-        assertFalse(viewModel.uiState.value.tabPreviews.containsKey(otherTabId))
+        assertTrue(viewModel.tabPreviews.value.containsKey(activeTabId))
+        assertFalse(viewModel.tabPreviews.value.containsKey(otherTabId))
         assertFalse(viewModel.restoreTabPreviewIfCached(otherTabId, "https://other.example"))
     }
 

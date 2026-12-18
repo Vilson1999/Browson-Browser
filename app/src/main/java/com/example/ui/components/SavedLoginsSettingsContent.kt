@@ -81,9 +81,7 @@ fun LazyListScope.savedLoginsSettingsItems(
     accentTint: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
-    onRequireAuth: ((() -> Unit) -> Unit)? = null,
-    onExportEncryptedLogins: (() -> Unit)? = null,
-    onImportEncryptedLogins: (() -> Unit)? = null
+    onRequireAuth: ((() -> Unit) -> Unit)? = null
 ) {
     item {
         Card(
@@ -256,89 +254,6 @@ fun LazyListScope.savedLoginsSettingsItems(
                         Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Allow Prompts Again", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-
-    if (onExportEncryptedLogins != null || onImportEncryptedLogins != null) {
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("encrypted_logins_backup_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBgColor),
-                border = BorderStroke(1.dp, cardBorderColor),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SettingsIconBadge(
-                            icon = Icons.Filled.Lock,
-                            tint = Color(0xFF7C3AED),
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            cornerRadius = 10.dp
-                        )
-                        Text(
-                            text = "Encrypted Passwords Backup",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
-                        )
-                    }
-                    Text(
-                        text = "Export or import saved logins protected with AES-GCM encryption and a passphrase you choose.",
-                        fontSize = 12.sp,
-                        color = secondaryTextColor
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (onExportEncryptedLogins != null) {
-                            BouncyButton(
-                                onClick = {
-                                    if (onRequireAuth != null) onRequireAuth(onExportEncryptedLogins)
-                                    else onExportEncryptedLogins()
-                                },
-                                enabled = savedLogins.isNotEmpty(),
-                                colors = ButtonDefaults.buttonColors(containerColor = accentTint, contentColor = Color.White),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_encrypted_logins_btn")
-                            ) {
-                                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        if (onImportEncryptedLogins != null) {
-                            BouncyOutlinedButton(
-                                onClick = onImportEncryptedLogins,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("import_encrypted_logins_btn")
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Import", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
                     }
                 }
             }

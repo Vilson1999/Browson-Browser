@@ -20,7 +20,7 @@ import com.example.data.downloads.DownloadEntity
         DownloadEntity::class
     ],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class BrowsonDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao

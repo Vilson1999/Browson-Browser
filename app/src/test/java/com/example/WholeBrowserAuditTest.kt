@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.BrowserPreferencesStore
@@ -26,6 +27,7 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.AnimationType
 import com.example.model.BrowserToolCatalog
 import com.example.model.ExternalAppLinkMode
+import com.example.model.SavedLoginEntry
 import com.example.network.DnsProvider
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
@@ -112,6 +114,10 @@ class WholeBrowserAuditTest {
         onTextZoomChange: (Int) -> Unit = {},
         onExportBackup: () -> Unit = {},
         onImportBackup: () -> Unit = {},
+        onExportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
+        onImportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
+        onExportEncryptedLoginsWithPassphrase: ((String) -> Unit)? = null,
+        onImportEncryptedLoginsWithPassphrase: ((String) -> Unit)? = null,
         onResetAllSettings: () -> Unit = {}
     ) {
         composeRule.setContent {
@@ -169,7 +175,11 @@ class WholeBrowserAuditTest {
                     onToggleSwipeToolbarTabs = onToggleSwipeToolbarTabs,
                     onExternalAppLinkModeChange = onExternalAppLinkModeChange,
                     onExportBackup = onExportBackup,
-                    onImportBackup = onImportBackup
+                    onImportBackup = onImportBackup,
+                    onExportEncryptedBackupWithPassphrase = onExportEncryptedBackupWithPassphrase,
+                    onImportEncryptedBackupWithPassphrase = onImportEncryptedBackupWithPassphrase,
+                    onExportEncryptedLoginsWithPassphrase = onExportEncryptedLoginsWithPassphrase,
+                    onImportEncryptedLoginsWithPassphrase = onImportEncryptedLoginsWithPassphrase
                 )
             }
         }
@@ -461,25 +471,79 @@ class WholeBrowserAuditTest {
     }
 
     @Test
-    fun `developer about settings subpage triggers backup export import and reset`() {
-        var exported = false
-        var imported = false
+    fun `developer about settings subpage triggers reset without backup controls`() {
         var resetAll = false
         renderSettingsSubpage(
             page = SettingsMenuPage.DEVELOPER_ABOUT,
-            onExportBackup = { exported = true },
-            onImportBackup = { imported = true },
             onResetAllSettings = { resetAll = true }
         )
+        composeRule.onNodeWithTag("settings_export_backup_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_import_backup_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_export_encrypted_backup_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_import_encrypted_backup_btn").assertDoesNotExist()
+        scrollSubpageToText("Reset All Settings to Defaults")
+        composeRule.onNodeWithText("Reset All Settings to Defaults").performClick()
+        assertTrue(resetAll)
+    }
+
+    @Test
+    fun `backup and restore settings folder houses all browser and encrypted password backups`() {
+        var exported = false
+        var imported = false
+        var exportedEncPassphrase: String? = null
+        var importedEncPassphrase: String? = null
+        var exportedLoginPassphrase: String? = null
+        var importedLoginPassphrase: String? = null
+
+        renderSettingsSubpage(
+            page = SettingsMenuPage.BACKUP_RESTORE,
+            uiState = BrowserUiState(
+                savedLogins = listOf(
+                    SavedLoginEntry("1", "example.com", "https://example.com", "user", "secret")
+                )
+            ),
+            onExportBackup = { exported = true },
+            onImportBackup = { imported = true },
+            onExportEncryptedBackupWithPassphrase = { exportedEncPassphrase = it },
+            onImportEncryptedBackupWithPassphrase = { importedEncPassphrase = it },
+            onExportEncryptedLoginsWithPassphrase = { exportedLoginPassphrase = it },
+            onImportEncryptedLoginsWithPassphrase = { importedLoginPassphrase = it }
+        )
+
         scrollSubpageToTag("settings_export_backup_btn")
         composeRule.onNodeWithTag("settings_export_backup_btn").performClick()
         scrollSubpageToTag("settings_import_backup_btn")
         composeRule.onNodeWithTag("settings_import_backup_btn").performClick()
-        scrollSubpageToText("Reset All Settings to Defaults")
-        composeRule.onNodeWithText("Reset All Settings to Defaults").performClick()
+        scrollSubpageToTag("settings_export_encrypted_backup_btn")
+        composeRule.onNodeWithTag("settings_export_encrypted_backup_btn").performClick()
+        composeRule.onNodeWithTag("backup_passphrase_input").performTextReplacement("pass1234")
+        composeRule.onNodeWithTag("backup_passphrase_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        scrollSubpageToTag("settings_import_encrypted_backup_btn")
+        composeRule.onNodeWithTag("settings_import_encrypted_backup_btn").performClick()
+        composeRule.onNodeWithTag("backup_passphrase_input").performTextReplacement("pass5678")
+        composeRule.onNodeWithTag("backup_passphrase_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        scrollSubpageToTag("encrypted_logins_backup_card")
+        composeRule.onNodeWithTag("export_encrypted_logins_btn").performClick()
+        composeRule.onNodeWithTag("encrypted_logins_passphrase_input").performTextReplacement("pwpass12")
+        composeRule.onNodeWithTag("encrypted_logins_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
+        scrollSubpageToTag("import_encrypted_logins_btn")
+        composeRule.onNodeWithTag("import_encrypted_logins_btn").performClick()
+        composeRule.onNodeWithTag("encrypted_logins_passphrase_input").performTextReplacement("pwpass34")
+        composeRule.onNodeWithTag("encrypted_logins_confirm_btn").performClick()
+        composeRule.waitForIdle()
+
         assertTrue(exported)
         assertTrue(imported)
-        assertTrue(resetAll)
+        assertEquals("pass1234", exportedEncPassphrase)
+        assertEquals("pass5678", importedEncPassphrase)
+        assertEquals("pwpass12", exportedLoginPassphrase)
+        assertEquals("pwpass34", importedLoginPassphrase)
     }
 
     @Test

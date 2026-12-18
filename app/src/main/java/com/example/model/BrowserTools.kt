@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.NoAdultContent
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -44,7 +45,7 @@ object BrowserToolCatalog {
         BrowserTool("downloads", Icons.Filled.Download, "Downloads"),
         BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks"),
         BrowserTool("desktop", Icons.Filled.DesktopWindows, "PC Mode"),
-        BrowserTool("save_offline", Icons.Filled.CloudDownload, "Save offline"),
+        BrowserTool("save_offline", Icons.Filled.OfflinePin, "Offline page"),
         BrowserTool("find", Icons.Filled.Search, "Find in page"),
         BrowserTool("share", Icons.Filled.Share, "Share"),
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),

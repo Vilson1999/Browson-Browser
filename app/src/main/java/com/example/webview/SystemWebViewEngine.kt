@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.net.Uri
+import android.net.http.SslCertificate
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -334,6 +335,7 @@ class TabWebViewSession(
     @Volatile var lastAutoMediaScanUrl: String? = null,
     @Volatile var hasInjectedThemeCss: Boolean = false,
     @Volatile var lastTlsError: String? = null,
+    @Volatile var lastTlsCertificate: SslCertificate? = null,
     @Volatile var lastAttemptedNavId: Long = -1L,
     @Volatile var isClientBound: Boolean = false,
     var layoutChangeListener: View.OnLayoutChangeListener? = null,
@@ -510,7 +512,7 @@ class TabWebViewPool(
         session.lastTouchedAtMs = System.currentTimeMillis()
         session.lastAppliedPowerState = POWER_STATE_ACTIVE_FOREGROUND
         runCatching {
-            session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
+            session.webView.settings.offscreenPreRaster = true
             session.webView.onResume()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -586,7 +588,7 @@ class TabWebViewPool(
             if (id == activeTabId) {
                 session.isFrozen = false
                 runCatching {
-                    session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
+                    session.webView.settings.offscreenPreRaster = true
                     session.webView.onResume()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -643,7 +645,7 @@ class TabWebViewPool(
                 if (needsResume || needsReload) {
                     runCatching {
                         if (needsResume) {
-                            session.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
+                            session.webView.settings.offscreenPreRaster = true
                             session.webView.onResume()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -805,7 +807,7 @@ class TabWebViewPool(
         val activeSession = activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed && !it.isFrozen }
         if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
             runCatching {
-                activeSession.webView.settings.offscreenPreRaster = detectedDeviceRamGib > 2.35f
+                activeSession.webView.settings.offscreenPreRaster = true
                 activeSession.webView.onResume()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -1450,7 +1452,7 @@ object SystemWebViewEngine {
         settings.loadsImagesAutomatically = true
         settings.blockNetworkImage = false
         runCatching {
-            settings.offscreenPreRaster = TabWebViewPool.detectedDeviceRamGib > 2.35f
+            settings.offscreenPreRaster = true
         }
 
         val desiredUa = if (config.isDesktopSite) {
@@ -1529,6 +1531,9 @@ object SystemWebViewEngine {
         runCatching {
             settings.saveFormData = !privateBrowsingEnabled
             settings.setGeolocationEnabled(!privateBrowsingEnabled)
+            if (privateBrowsingEnabled) {
+                WebViewDatabase.getInstance(webView.context).clearFormData()
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = if (privateBrowsingEnabled) {

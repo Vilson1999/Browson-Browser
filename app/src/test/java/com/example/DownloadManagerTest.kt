@@ -523,6 +523,95 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun `running download writes directly to destination with localUri set and no part or seg cache files`() = runBlocking {
+        val part1 = ByteArray(16 * 1024) { 0x33 }
+        val part2 = ByteArray(16 * 1024) { 0x55 }
+        val firstChunkSent = java.util.concurrent.CountDownLatch(1)
+        val allowFinish = java.util.concurrent.atomic.AtomicBoolean(false)
+        val serverSocket = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+
+        val serverThread = thread(start = true) {
+            while (!serverSocket.isClosed) {
+                val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true) {
+                    runCatching {
+                        sock.use { client ->
+                            val reader = client.getInputStream().bufferedReader()
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                            }
+                            val out = client.getOutputStream()
+                            val header = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/octet-stream\r\n" +
+                                    "Content-Length: ${part1.size + part2.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.US_ASCII)
+                            out.write(header)
+                            out.write(part1)
+                            out.flush()
+                            firstChunkSent.countDown()
+                            while (!allowFinish.get() && !serverSocket.isClosed) {
+                                Thread.sleep(20L)
+                            }
+                            if (allowFinish.get()) {
+                                out.write(part2)
+                                out.flush()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+        val fileName = "direct_visible.bin"
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/$fileName",
+                contentDisposition = "attachment; filename=\"$fileName\"",
+                mimeType = "application/octet-stream",
+                contentLength = (part1.size + part2.size).toLong(),
+                overrideFileName = fileName
+            )
+
+            assertTrue(firstChunkSent.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val running = withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    val item = list.firstOrNull { it.id == queued.id }
+                    item?.status == DownloadStatus.RUNNING && !item.localUri.isNullOrBlank()
+                }.first { it.id == queued.id }
+            }
+
+            assertNotNull(running.localUri)
+            assertFalse(File(dir, "$fileName.part").exists())
+            assertTrue(dir.listFiles { f -> f.name.startsWith("$fileName.part.seg") }.isNullOrEmpty())
+
+            allowFinish.set(true)
+            val completed = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.COMPLETED
+                }.first { it.id == queued.id }
+            }
+
+            val saved = readDownloadedBytes(completed)
+            assertNotNull(saved)
+            assertTrue((part1 + part2).contentEquals(saved))
+            assertFalse(File(dir, "$fileName.part").exists())
+            cleanupDownloadedItem(completed)
+        } finally {
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            File(dir, fileName).delete()
+            File(dir, "$fileName.part").delete()
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

@@ -297,6 +297,12 @@ fun BrowserSecondaryDestinationHost(
 
         BrowserDestination.OFFLINE_READING -> OfflineReadingScreen(
             pages = uiState.offlinePages,
+            canSaveCurrentPage = uiState.isViewingWeb &&
+                uiState.currentUrl.isNotBlank() &&
+                !uiState.currentUrl.startsWith("file://", ignoreCase = true),
+            onSaveCurrentPage = {
+                viewModel.requestSaveOfflinePage()
+            },
             onOpenPage = { viewModel.openSavedOfflinePage(it) },
             onDeletePage = { viewModel.deleteOfflinePage(it.id) },
             onClose = { viewModel.closeOfflineReadingScreen() }
@@ -310,7 +316,9 @@ fun OfflineReadingScreen(
     pages: List<OfflinePageItem>,
     onOpenPage: (OfflinePageItem) -> Unit,
     onDeletePage: (OfflinePageItem) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    canSaveCurrentPage: Boolean = false,
+    onSaveCurrentPage: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     val formatter = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
@@ -344,11 +352,35 @@ fun OfflineReadingScreen(
                         }
                     },
                     title = {
-                        Text(
-                            text = "Offline Saved Pages",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column {
+                            Text(
+                                text = "Offline Saved Pages",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (pages.isNotEmpty()) {
+                                Text(
+                                    text = "${pages.size} saved ${if (pages.size == 1) "page" else "pages"}",
+                                    fontSize = 12.sp,
+                                    color = appTheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (canSaveCurrentPage && onSaveCurrentPage != null) {
+                            com.example.ui.components.BouncyTextButton(
+                                onClick = onSaveCurrentPage,
+                                modifier = Modifier.testTag("offline_save_current_btn")
+                            ) {
+                                Text(
+                                    text = "Save current",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.primary
+                                )
+                            }
+                        }
                     }
                 )
             }
@@ -385,10 +417,21 @@ fun OfflineReadingScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Save any web page for offline reading from the browser menu.",
+                            text = "Use \"Save Page Offline\" in the browser menu while viewing any webpage, then tap Offline page to read them here.",
                             fontSize = 13.sp,
-                            color = appTheme.onSurfaceVariant
+                            color = appTheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
+                        if (canSaveCurrentPage && onSaveCurrentPage != null) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            com.example.ui.components.BouncyButton(
+                                onClick = onSaveCurrentPage,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("offline_empty_save_btn")
+                            ) {
+                                Text("Save Current Page", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             } else {

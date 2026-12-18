@@ -325,6 +325,7 @@ fun BrowserScreen(
     val latestOnBarsVisibilityChange by rememberUpdatedState(onBarsVisibilityChange)
     val latestOnVideoPlaybackChanged by rememberUpdatedState(onVideoPlaybackChanged)
     val latestOnOfflinePageSaved by rememberUpdatedState(onOfflinePageSaved)
+    val latestOnOpenOfflinePages by rememberUpdatedState(onOpenOfflinePages)
     val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
     val latestSmartCacheEnabled by rememberUpdatedState(smartCacheEnabled)
     val latestSiteThemeColorBarEnabled by rememberUpdatedState(siteThemeColorBarEnabled)
@@ -1365,6 +1366,7 @@ fun BrowserScreen(
                 hasPageCommitted = true
                 pageError = null
                 lastTlsError = null
+                lastTlsCertificate = null
                 progress = 0f
                 blockedSecurityTarget = targetUrl to securityDecision
                 pageUrlRef.set(targetUrl)
@@ -1392,6 +1394,7 @@ fun BrowserScreen(
                 hasPageCommitted = false
                 pageError = null
                 lastTlsError = null
+                lastTlsCertificate = null
                 progress = 0f
                 blockedSecurityTarget = null
                 siteThemeColorArgb = null
@@ -1550,7 +1553,12 @@ fun BrowserScreen(
                     ) { saved ->
                         if (saved != null) {
                             latestOnOfflinePageSaved(saved)
-                            AppNotificationBus.show("Saved for offline reading")
+                            AppNotificationBus.show(
+                                message = "Saved for offline reading",
+                                durationMs = 3200L,
+                                actionLabel = "View",
+                                onAction = { latestOnOpenOfflinePages() }
+                            )
                         } else {
                             AppNotificationBus.show("Unable to save page offline", isError = true)
                         }
@@ -1947,7 +1955,12 @@ fun BrowserScreen(
                                 ) { saved ->
                                     if (saved != null) {
                                         latestOnOfflinePageSaved(saved)
-                                        AppNotificationBus.show("Saved for offline reading")
+                                        AppNotificationBus.show(
+                                            message = "Saved for offline reading",
+                                            durationMs = 3200L,
+                                            actionLabel = "View",
+                                            onAction = { latestOnOpenOfflinePages() }
+                                        )
                                     } else {
                                         AppNotificationBus.show("Unable to save page offline", isError = true)
                                     }
@@ -2052,6 +2065,13 @@ fun BrowserScreen(
             } else {
                 maxOf(baseWebViewBottomPaddingDp, imeBottomInsetDp)
             }
+            val isTopBarSettledVisible = !effectiveFullscreen &&
+                (!hideAddressBarOnScroll || (showTopAddressBar && topBarVisibility >= 0.999f))
+            val webViewTopPaddingDp = if (isTopBarSettledVisible) topHeaderHeightDp else 0.dp
+            val webViewTranslationYPx = when {
+                effectiveFullscreen || isTopBarSettledVisible -> 0f
+                else -> webViewTopOffsetPx.toFloat()
+            }
             val overlayTopPaddingDp = when {
                 effectiveFullscreen -> 0.dp
                 !hideAddressBarOnScroll -> topHeaderHeightDp
@@ -2061,12 +2081,14 @@ fun BrowserScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = overlayTopPaddingDp, bottom = fixedWebViewBottomPaddingDp)
+                    .padding(top = webViewTopPaddingDp, bottom = fixedWebViewBottomPaddingDp)
                     .clipToBounds()
                     .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
             ) {
                 Box(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset { IntOffset(0, webViewTranslationYPx.roundToInt()) }
                 ) {
                     key(effectiveTabKey, webViewRecreateKey) {
                         AndroidView(
@@ -2177,6 +2199,7 @@ fun BrowserScreen(
                                 session.hasPageCommitted = true
                                 session.pageError = null
                                 session.lastTlsError = null
+                                session.lastTlsCertificate = null
                                 session.blockedSecurityTarget = null
                                 session.pageUrlRef.set(restoredUrl)
                                 session.pageHostRef.set(runCatching { Uri.parse(restoredUrl).host }.getOrNull())
@@ -2282,9 +2305,15 @@ fun BrowserScreen(
             pageError?.let { errMsg ->
                 BrowserPageErrorOverlay(
                     errMsg = errMsg,
+                    certificateSummary = extractSslCertificateSummary(
+                        certificate = activeSession?.lastTlsCertificate ?: webViewInstance?.certificate,
+                        lastTlsError = activeSession?.lastTlsError
+                    ),
                     onRetry = {
                         pageError = null
                         activeSession?.pageError = null
+                        activeSession?.lastTlsError = null
+                        activeSession?.lastTlsCertificate = null
                         hasPageCommitted = false
                         isLoading = true
                         progress = 0f
@@ -2634,7 +2663,7 @@ fun BrowserScreen(
             },
             onDismiss = { showProtectionDialog = false },
             certificateSummary = extractSslCertificateSummary(
-                certificate = webViewInstance?.certificate,
+                certificate = activeSession?.lastTlsCertificate ?: webViewInstance?.certificate,
                 lastTlsError = activeSession?.lastTlsError
             ),
             onOpenElementZapper = {

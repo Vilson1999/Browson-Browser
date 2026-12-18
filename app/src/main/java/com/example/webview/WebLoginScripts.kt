@@ -134,7 +134,14 @@ object WebLoginScripts {
                     if (sig === lastSentSig && (now - lastSentTime) < 2500) return;
                     lastSentSig = sig;
                     lastSentTime = now;
-                    if (window.BrowsonLoginBridge && typeof window.BrowsonLoginBridge.onCredentialsSubmitted === 'function') {
+                    if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                        window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                            type: 'login_credentials',
+                            originUrl: location.href,
+                            username: user,
+                            password: pwMatch.val
+                        }));
+                    } else if (window.BrowsonLoginBridge && typeof window.BrowsonLoginBridge.onCredentialsSubmitted === 'function') {
                         window.BrowsonLoginBridge.onCredentialsSubmitted(location.href, user, pwMatch.val);
                     }
                 }

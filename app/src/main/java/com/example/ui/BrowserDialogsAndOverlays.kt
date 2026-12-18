@@ -34,16 +34,23 @@ import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.SslCertificateSummary
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -284,9 +291,11 @@ internal fun BrowserSecurityBlockedOverlay(
 @Composable
 internal fun BrowserPageErrorOverlay(
     errMsg: String,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    certificateSummary: SslCertificateSummary? = null
 ) {
     val appTheme = LocalAppTheme.current
+    var showCertDialog by remember(errMsg, certificateSummary) { mutableStateOf(false) }
     val isOfflineOrUnreachable = errMsg.contains("internet", ignoreCase = true) ||
         errMsg.contains("reach", ignoreCase = true) ||
         errMsg.contains("connection", ignoreCase = true)
@@ -321,7 +330,11 @@ internal fun BrowserPageErrorOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isOfflineOrUnreachable) Icons.Filled.WifiOff else Icons.Filled.Shield,
+                        imageVector = if (isOfflineOrUnreachable && certificateSummary == null) {
+                            Icons.Filled.WifiOff
+                        } else {
+                            Icons.Filled.Shield
+                        },
                         contentDescription = "Page could not be loaded",
                         tint = appTheme.primary,
                         modifier = Modifier.size(30.dp)
@@ -344,17 +357,118 @@ internal fun BrowserPageErrorOverlay(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(18.dp))
-                BouncyButton(
-                    onClick = onRetry,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("page_error_retry_btn")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                    if (certificateSummary != null) {
+                        BouncyOutlinedButton(
+                            onClick = { showCertDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("page_error_inspect_cert_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = "Inspect Certificate",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Certificate", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    BouncyButton(
+                        onClick = onRetry,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("page_error_retry_btn")
+                    ) {
+                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
+    }
+
+    if (showCertDialog && certificateSummary != null) {
+        val issuedToDisplay = if (certificateSummary.issuedToOrg != "Not specified") {
+            "${certificateSummary.issuedToCn} (${certificateSummary.issuedToOrg})"
+        } else {
+            certificateSummary.issuedToCn
+        }
+        val issuedByDisplay = if (certificateSummary.issuedByOrg != "Not specified") {
+            "${certificateSummary.issuedByCn} (${certificateSummary.issuedByOrg})"
+        } else {
+            certificateSummary.issuedByCn
+        }
+        AlertDialog(
+            onDismissRequest = { showCertDialog = false },
+            title = {
+                Text(
+                    text = "SSL / TLS Certificate Inspector",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .testTag("ssl_cert_inspector_dialog"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    certificateSummary.lastTlsError?.let { tlsErr ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFDC2626).copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = tlsErr,
+                                color = Color(0xFFDC2626),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = appTheme.cardBorder)
+                    CertInspectorLine("Issued To", issuedToDisplay)
+                    CertInspectorLine("Issued By", issuedByDisplay)
+                    CertInspectorLine("Valid From", certificateSummary.validFrom)
+                    CertInspectorLine("Valid Until", certificateSummary.validUntil)
+                }
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    onClick = { showCertDialog = false },
+                    modifier = Modifier.testTag("ssl_cert_inspector_close_btn")
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CertInspectorLine(label: String, value: String) {
+    val appTheme = LocalAppTheme.current
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = appTheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            color = appTheme.onSurface
+        )
     }
 }
 

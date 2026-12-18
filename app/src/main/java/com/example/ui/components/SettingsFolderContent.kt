@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -266,7 +267,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_saved_logins),
-            subtitle = "Passwords, autofill & backup",
+            subtitle = "Passwords & autofill",
             icon = Icons.Filled.Key,
             iconTint = Color(0xFFD97706),
             trailingValue = "${uiState.savedLogins.size}",
@@ -278,7 +279,7 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, bookmarks & about") }
+    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, backups & about") }
 
     item {
         SettingsMenuCard(
@@ -306,8 +307,19 @@ fun LazyListScope.settingsRootItems(
 
     item {
         SettingsMenuCard(
+            title = stringResource(R.string.settings_backup_restore),
+            subtitle = "Browser data, encrypted & password backups",
+            icon = Icons.Filled.SettingsBackupRestore,
+            iconTint = Color(0xFF2563EB),
+            onClick = { onOpenSubPage(SettingsMenuPage.BACKUP_RESTORE) },
+            testTag = "settings_menu_backup_restore"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
             title = stringResource(R.string.settings_about),
-            subtitle = "Developer, backup & reset",
+            subtitle = "Developer info & reset defaults",
             icon = Icons.Filled.Info,
             iconTint = Color(0xFF4F46E5),
             trailingValue = "v${BuildConfig.VERSION_NAME}",
