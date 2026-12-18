@@ -180,6 +180,7 @@ fun BrowserScreen(
     customDnsServers: List<CustomDnsServer> = emptyList(),
     activeCustomDns: CustomDnsServer? = null,
     safeBrowsingEnabled: Boolean = true,
+    antiTrackingStrictEnabled: Boolean = false,
     httpsOnlyMode: Boolean = false,
     isIncognitoMode: Boolean = false,
     forceDarkWeb: Boolean = false,
@@ -323,6 +324,7 @@ fun BrowserScreen(
     val effectiveJavaScriptEnabled = activeSiteRule?.javaScriptEnabled ?: javaScriptEnabled
     val effectiveWebZoomPercent = activeSiteRule?.zoomPercent ?: webZoomPercent
     val effectiveAdBlockEnabled = activeSiteRule?.adBlockEnabled ?: adBlockEnabled
+    val effectiveWebpageThemeOverride = activeSiteRule?.webpageThemeOverride ?: webpageThemeOverride
 
     val latestAdBlock by rememberUpdatedState(effectiveAdBlockEnabled)
     val latestJavaScriptEnabled by rememberUpdatedState(effectiveJavaScriptEnabled)
@@ -332,7 +334,7 @@ fun BrowserScreen(
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestSafeBrowsingEnabled by rememberUpdatedState(safeBrowsingEnabled)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
-    val latestThemeOverride by rememberUpdatedState(webpageThemeOverride)
+    val latestThemeOverride by rememberUpdatedState(effectiveWebpageThemeOverride)
     val latestOnWebpageNativeThemeDetected by rememberUpdatedState(onWebpageNativeThemeDetected)
     val latestDesktopMode by rememberUpdatedState(effectiveDesktopMode)
     val latestWebZoomPercent by rememberUpdatedState(effectiveWebZoomPercent)
@@ -493,6 +495,10 @@ fun BrowserScreen(
     var pendingPermissionPrompt by remember(effectiveTabKey) { mutableStateOf<PendingWebPermissionPrompt?>(null) }
     var pendingRuntimePermissionPrompt by remember(effectiveTabKey) { mutableStateOf<PendingWebPermissionPrompt?>(null) }
     var deniedRuntimePermissionKind by remember(effectiveTabKey) { mutableStateOf<WebPermissionKind?>(null) }
+    var pendingJsDialog by remember(effectiveTabKey) { mutableStateOf<com.example.webview.WebJsDialogRequest?>(null) }
+    var pendingHttpAuth by remember(effectiveTabKey) { mutableStateOf<com.example.webview.WebHttpAuthRequest?>(null) }
+    var findActiveMatchOrdinal by remember(effectiveTabKey) { mutableIntStateOf(0) }
+    var findTotalMatches by remember(effectiveTabKey) { mutableIntStateOf(0) }
     var isZapperActive by remember(effectiveTabKey) { mutableStateOf(false) }
     var zapperSelectedSelector by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
     var zapperSelectedLabel by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
@@ -643,24 +649,36 @@ fun BrowserScreen(
             val escapedMime = org.json.JSONObject.quote(effectiveMime.orEmpty())
             val blobScript = """
                 (function() {
+                    function sendBlobError(msg) {
+                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                            window.BrowsonSecureBridge.postMessage(JSON.stringify({ type: 'blob_error', message: msg }));
+                        } else if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
+                            window.BrowsonBlobBridge.onBlobError(msg);
+                        }
+                    }
                     try {
                         fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
                             var reader = new FileReader();
                             reader.onloadend = function() {
-                                if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
-                                    window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                if (typeof reader.result !== 'string') return;
+                                var resolvedMime = $escapedMime || blob.type || '';
+                                if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                                    window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                        type: 'blob_data',
+                                        dataUrl: reader.result,
+                                        fileName: $escapedName,
+                                        mimeType: resolvedMime
+                                    }));
+                                } else if (window.BrowsonBlobBridge) {
+                                    window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, resolvedMime);
                                 }
                             };
                             reader.readAsDataURL(blob);
                         }).catch(function() {
-                            if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
-                                window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                            }
+                            sendBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
                         });
                     } catch (e) {
-                        if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
-                            window.BrowsonBlobBridge.onBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                        }
+                        sendBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
                     }
                 })();
             """.trimIndent()
@@ -765,7 +783,7 @@ fun BrowserScreen(
         }
     }
 
-    val webViewBgArgb = when (webpageThemeOverride) {
+    val webViewBgArgb = when (effectiveWebpageThemeOverride) {
         WebpageThemeOverride.FORCE_DARK -> android.graphics.Color.parseColor("#141414")
         WebpageThemeOverride.FORCE_LIGHT -> android.graphics.Color.WHITE
         WebpageThemeOverride.AUTO -> {
@@ -817,8 +835,9 @@ fun BrowserScreen(
         customDns = activeCustomDns,
         httpsOnlyMode = httpsOnlyMode,
         safeBrowsingEnabled = safeBrowsingEnabled,
+        antiTrackingStrictEnabled = antiTrackingStrictEnabled,
         forceDarkWeb = forceDarkWeb,
-        webpageThemeOverride = webpageThemeOverride,
+        webpageThemeOverride = effectiveWebpageThemeOverride,
         webZoomPercent = effectiveWebZoomPercent,
         pinchToZoomEnabled = pinchToZoomEnabled,
         hideAddressBarOnScroll = hideAddressBarOnScroll,
@@ -980,6 +999,8 @@ fun BrowserScreen(
                 blockedSecurityTarget = activeSession?.blockedSecurityTarget
                 isLoading = true
                 pageError = null
+                pendingJsDialog = null
+                pendingHttpAuth = null
                 autofillSuggestions = emptyList()
                 autofillBarDismissed = false
                 domVideoFullscreen = false
@@ -989,6 +1010,8 @@ fun BrowserScreen(
                 if (pageChangedFromCommitted) {
                     hasPageCommitted = false
                     progress = 0f
+                    findActiveMatchOrdinal = 0
+                    findTotalMatches = 0
                     isZapperActive = false
                     zapperSelectedSelector = null
                     zapperSelectedLabel = null
@@ -1226,6 +1249,32 @@ fun BrowserScreen(
             override fun onNotifyDownloadFallback(message: String) {
                 AppNotificationBus.show(message, sizeScale = 1.3f)
             }
+
+            override fun onJsDialogRequestUi(request: com.example.webview.WebJsDialogRequest) {
+                pendingJsDialog = request
+            }
+
+            override fun onHttpAuthRequestUi(request: com.example.webview.WebHttpAuthRequest) {
+                pendingHttpAuth = request
+            }
+
+            override fun onPermissionRequestCanceledUi(request: PermissionRequest?) {
+                if (request != null && pendingPermissionPrompt?.permissionRequest === request) {
+                    pendingPermissionPrompt = null
+                }
+                if (request != null && pendingRuntimePermissionPrompt?.permissionRequest === request) {
+                    pendingRuntimePermissionPrompt = null
+                }
+            }
+
+            override fun onFindMatchesUpdatedUi(
+                activeMatchOrdinal: Int,
+                numberOfMatches: Int,
+                isDoneCounting: Boolean
+            ) {
+                findActiveMatchOrdinal = activeMatchOrdinal.coerceAtLeast(0)
+                findTotalMatches = numberOfMatches.coerceAtLeast(0)
+            }
         }
     }
 
@@ -1378,6 +1427,12 @@ fun BrowserScreen(
             }
             pendingFilePathCallback?.onReceiveValue(null)
             pendingFilePathCallback = null
+            pendingJsDialog?.result?.let { runCatching { it.cancel() } }
+            pendingJsDialog = null
+            activeSession?.pendingJsResult = null
+            pendingHttpAuth?.handler?.let { runCatching { it.cancel() } }
+            pendingHttpAuth = null
+            activeSession?.pendingHttpAuthHandler = null
             customFullscreenView?.let {
                 customViewCallback?.onCustomViewHidden()
             }
@@ -1444,6 +1499,7 @@ fun BrowserScreen(
             extractedDomSiteColorArgb = null
             session?.apply {
                 clearBackForwardPending()
+                clearPendingSslErrorHandler(cancel = true)
                 loadedUrl = targetUrl
                 currentDisplayUrl = targetUrl
                 isLoading = true
@@ -1484,6 +1540,7 @@ fun BrowserScreen(
     fun reloadOrLoadCurrent(wv: WebView?, session: TabWebViewSession?) {
         if (wv == null || session?.isDestroyed == true) return
         session?.clearBackForwardPending()
+        session?.clearPendingSslErrorHandler(cancel = true)
         wv.settings.cacheMode = if (isIncognitoMode) {
             WebSettings.LOAD_NO_CACHE
         } else {
@@ -1709,9 +1766,9 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(forceDarkWeb, webpageThemeOverride, webViewInstance, activeTabId) {
+    LaunchedEffect(forceDarkWeb, effectiveWebpageThemeOverride, webViewInstance, activeTabId) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
-        val (cssMode, skipIfDark) = when (webpageThemeOverride) {
+        val (cssMode, skipIfDark) = when (effectiveWebpageThemeOverride) {
             WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
             WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
             WebpageThemeOverride.AUTO -> {
@@ -1732,6 +1789,20 @@ fun BrowserScreen(
             }
             wv.evaluateJavascript(
                 SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                null
+            )
+        }
+    }
+
+    LaunchedEffect(antiTrackingStrictEnabled, saveLoginDetailsEnabled, isIncognitoMode, webViewInstance) {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        val loginCaptureEnabled = saveLoginDetailsEnabled && !isIncognitoMode
+        runCatching {
+            wv.evaluateJavascript(
+                SystemWebViewEngine.buildRuntimeFlagsSyncJs(
+                    antiTrackingStrict = antiTrackingStrictEnabled,
+                    loginCaptureEnabled = loginCaptureEnabled
+                ),
                 null
             )
         }
@@ -1788,6 +1859,8 @@ fun BrowserScreen(
             }
             showFindInPage -> {
                 showFindInPage = false
+                findActiveMatchOrdinal = 0
+                findTotalMatches = 0
                 webViewInstance?.clearMatches()
             }
         }
@@ -1995,6 +2068,8 @@ fun BrowserScreen(
                         showMenu = showMenu,
                         showFindInPage = showFindInPage,
                         findQuery = findQuery,
+                        findActiveMatch = findActiveMatchOrdinal,
+                        findTotalMatches = findTotalMatches,
                         clipboardPasteUrl = clipboardPasteUrl,
                         adBlockEnabled = adBlockEnabled,
                         dnsBlocksAds = dnsProvider.blocksAds,
@@ -2107,12 +2182,20 @@ fun BrowserScreen(
                         },
                         onFindQueryChange = {
                             findQuery = it
-                            if (it.isNotEmpty()) webViewInstance?.findAllAsync(it) else webViewInstance?.clearMatches()
+                            if (it.isNotEmpty()) {
+                                webViewInstance?.findAllAsync(it)
+                            } else {
+                                findActiveMatchOrdinal = 0
+                                findTotalMatches = 0
+                                webViewInstance?.clearMatches()
+                            }
                         },
                         onFindNext = { forward -> webViewInstance?.findNext(forward) },
                         onCloseFind = {
                             showFindInPage = false
                             findQuery = ""
+                            findActiveMatchOrdinal = 0
+                            findTotalMatches = 0
                             webViewInstance?.clearMatches()
                         },
                         isDesktopMode = effectiveDesktopMode,
@@ -2219,7 +2302,7 @@ fun BrowserScreen(
                         AndroidView(
                             modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
-                    val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx) {
+                    val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx, isIncognito = isIncognitoMode) {
                         WebView(MutableContextWrapper(ctx))
                     }
                     val tabKeyForClient = effectiveTabKey
@@ -2234,11 +2317,12 @@ fun BrowserScreen(
                         setBackgroundColor(webViewBgArgb)
                         SystemWebViewEngine.applySettings(this, runtimeConfig)
                         SystemWebViewEngine.installServiceWorkerBlocker()
+                        SystemWebViewEngine.installCoreDocumentStartScripts(this)
                         SystemWebViewEngine.installYouTubeDocumentStartScript(this)
                         SystemWebViewEngine.installMediaSnifferHooks(this)
-                        settings.setSupportMultipleWindows(shouldBlockPopups)
+                        settings.setSupportMultipleWindows(true)
                         settings.javaScriptCanOpenWindowsAutomatically = true
-                        session.lastAppliedConfig = runtimeConfig to shouldBlockPopups
+                        session.lastAppliedConfig = runtimeConfig to true
                         session.lastAppliedBgArgb = webViewBgArgb
                         if (session.lastDesktopMode == null) {
                             session.lastDesktopMode = desktopMode
@@ -2375,11 +2459,11 @@ fun BrowserScreen(
                             session.lastAppliedBgArgb = webViewBgArgb
                             webView.setBackgroundColor(webViewBgArgb)
                         }
-                        val desiredConfigKey = runtimeConfig to shouldBlockPopups
+                        val desiredConfigKey = runtimeConfig to true
                         if (session.lastAppliedConfig != desiredConfigKey) {
                             session.lastAppliedConfig = desiredConfigKey
                             SystemWebViewEngine.applySettings(webView, runtimeConfig)
-                            webView.settings.setSupportMultipleWindows(shouldBlockPopups)
+                            webView.settings.setSupportMultipleWindows(true)
                             webView.settings.javaScriptCanOpenWindowsAutomatically = true
                         }
                     }
@@ -2428,13 +2512,39 @@ fun BrowserScreen(
             }
 
             pageError?.let { errMsg ->
+                val sslHost = activeSession?.pendingSslErrorHost
                 BrowserPageErrorOverlay(
                     errMsg = errMsg,
                     certificateSummary = extractSslCertificateSummary(
                         certificate = activeSession?.lastTlsCertificate ?: webViewInstance?.certificate,
                         lastTlsError = activeSession?.lastTlsError
                     ),
+                    canProceedUnsafeSsl = activeSession?.pendingSslErrorHandler != null && !sslHost.isNullOrBlank(),
+                    onProceedUnsafeSsl = {
+                        val handler = activeSession?.pendingSslErrorHandler
+                        val hostToAllow = activeSession?.pendingSslErrorHost
+                        if (!hostToAllow.isNullOrBlank()) {
+                            ContentBlockerEngine.allowSslHostForSession(hostToAllow)
+                        }
+                        activeSession?.clearPendingSslErrorHandler(cancel = false)
+                        pageError = null
+                        activeSession?.pageError = null
+                        activeSession?.lastTlsError = null
+                        activeSession?.lastTlsCertificate = null
+                        webViewInstance?.visibility = View.VISIBLE
+                        if (handler != null) {
+                            isLoading = true
+                            hasPageCommitted = false
+                            progress = 0.1f
+                            runCatching { handler.proceed() }.onFailure {
+                                reloadOrLoadCurrent(webViewInstance, activeSession)
+                            }
+                        } else {
+                            reloadOrLoadCurrent(webViewInstance, activeSession)
+                        }
+                    },
                     onRetry = {
+                        activeSession?.clearPendingSslErrorHandler(cancel = true)
                         pageError = null
                         activeSession?.pageError = null
                         activeSession?.lastTlsError = null
@@ -3060,8 +3170,17 @@ fun BrowserScreen(
                                 fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
                                     var reader = new FileReader();
                                     reader.onloadend = function() {
-                                        if (window.BrowsonBlobBridge && typeof reader.result === 'string') {
-                                            window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, $escapedMime || blob.type || '');
+                                        if (typeof reader.result !== 'string') return;
+                                        var resolvedMime = $escapedMime || blob.type || '';
+                                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                                            window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                                type: 'blob_data',
+                                                dataUrl: reader.result,
+                                                fileName: $escapedName,
+                                                mimeType: resolvedMime
+                                            }));
+                                        } else if (window.BrowsonBlobBridge) {
+                                            window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, resolvedMime);
                                         }
                                     };
                                     reader.readAsDataURL(blob);
@@ -3098,6 +3217,46 @@ fun BrowserScreen(
                 }
             },
             onDismiss = { pendingExternalAppPrompt = null }
+        )
+    }
+
+    pendingJsDialog?.let { jsReq ->
+        WebJsDialogOverlay(
+            request = jsReq,
+            onConfirmPrompt = { promptInput ->
+                val activeReq = pendingJsDialog
+                pendingJsDialog = null
+                activeSession?.pendingJsResult = null
+                if (activeReq is com.example.webview.WebJsDialogRequest.Prompt) {
+                    runCatching { activeReq.promptResult?.confirm(promptInput ?: "") }
+                } else {
+                    runCatching { activeReq?.result?.confirm() }
+                }
+            },
+            onDismiss = {
+                val activeReq = pendingJsDialog
+                pendingJsDialog = null
+                activeSession?.pendingJsResult = null
+                runCatching { activeReq?.result?.cancel() }
+            }
+        )
+    }
+
+    pendingHttpAuth?.let { authReq ->
+        WebHttpAuthDialog(
+            request = authReq,
+            onProceed = { user, pass ->
+                val handler = authReq.handler
+                pendingHttpAuth = null
+                activeSession?.pendingHttpAuthHandler = null
+                runCatching { handler?.proceed(user, pass) }
+            },
+            onCancel = {
+                val handler = authReq.handler
+                pendingHttpAuth = null
+                activeSession?.pendingHttpAuthHandler = null
+                runCatching { handler?.cancel() }
+            }
         )
     }
 }

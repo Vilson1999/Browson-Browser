@@ -19,7 +19,7 @@ import com.example.data.downloads.DownloadEntity
         BookmarkFolderEntity::class,
         DownloadEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class BrowsonDatabase : RoomDatabase() {
@@ -98,6 +98,17 @@ abstract class BrowsonDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `userAgent` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `referer` TEXT")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `directoryType` TEXT")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `treeUri` TEXT")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `etag` TEXT")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `lastModified` TEXT")
+            }
+        }
+
         fun getInstance(context: Context): BrowsonDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -105,7 +116,7 @@ abstract class BrowsonDatabase : RoomDatabase() {
                     BrowsonDatabase::class.java,
                     "browson_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

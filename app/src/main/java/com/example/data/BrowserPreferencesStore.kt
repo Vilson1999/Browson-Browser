@@ -45,6 +45,7 @@ object BrowserPreferencesStore {
     private const val KEY_AD_BLOCK_ENABLED = "ad_block_enabled"
     private const val KEY_SAFE_BROWSING_ENABLED = "safe_browsing_enabled"
     private const val KEY_HTTPS_ONLY_MODE = "https_only_mode"
+    private const val KEY_ANTI_TRACKING_STRICT = "anti_tracking_strict_enabled"
     private const val KEY_FORCE_DARK_WEB = "force_dark_web"
     private const val KEY_TEXT_ZOOM_PERCENT = "text_zoom_percent"
     private const val KEY_WEB_ZOOM_PERCENT = "web_zoom_percent"
@@ -281,6 +282,7 @@ object BrowserPreferencesStore {
             adBlockEnabled = safeBoolean(p, KEY_AD_BLOCK_ENABLED, current.adBlockEnabled),
             safeBrowsingEnabled = safeBoolean(p, KEY_SAFE_BROWSING_ENABLED, current.safeBrowsingEnabled),
             httpsOnlyMode = safeBoolean(p, KEY_HTTPS_ONLY_MODE, current.httpsOnlyMode),
+            antiTrackingStrictEnabled = safeBoolean(p, KEY_ANTI_TRACKING_STRICT, current.antiTrackingStrictEnabled),
             forceDarkWeb = safeBoolean(p, KEY_FORCE_DARK_WEB, current.forceDarkWeb),
             textZoomPercent = safeInt(p, KEY_TEXT_ZOOM_PERCENT, current.textZoomPercent).coerceIn(70, 150),
             webZoomPercent = safeInt(p, KEY_WEB_ZOOM_PERCENT, current.webZoomPercent).coerceIn(70, 150),
@@ -495,6 +497,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_AD_BLOCK_ENABLED, state.adBlockEnabled)
             putBoolean(KEY_SAFE_BROWSING_ENABLED, state.safeBrowsingEnabled)
             putBoolean(KEY_HTTPS_ONLY_MODE, state.httpsOnlyMode)
+            putBoolean(KEY_ANTI_TRACKING_STRICT, state.antiTrackingStrictEnabled)
             putBoolean(KEY_FORCE_DARK_WEB, state.forceDarkWeb)
             putInt(KEY_TEXT_ZOOM_PERCENT, state.textZoomPercent.coerceIn(70, 150))
             putInt(KEY_WEB_ZOOM_PERCENT, state.webZoomPercent.coerceIn(70, 150))

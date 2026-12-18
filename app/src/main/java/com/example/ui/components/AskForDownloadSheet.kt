@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +95,7 @@ fun AskForDownloadSheet(
     modifier: Modifier = Modifier,
     appSecurityEnabled: Boolean = true
 ) {
+    val context = LocalContext.current
     val appTheme = LocalAppTheme.current
     var editedFileName by remember(request.id) { mutableStateOf(request.fileName) }
     var lastAutoName by remember(request.id) { mutableStateOf(request.fileName) }
@@ -109,7 +111,8 @@ fun AskForDownloadSheet(
 
     BackHandler { onCancel() }
 
-    val displayFileName = editedFileName.trim().ifBlank { request.fileName }
+    val sanitizedInputName = editedFileName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    val displayFileName = sanitizedInputName.ifBlank { request.fileName }
     val resolvedExt = BrowserDownloadManager.extractDownloadExtension(displayFileName)
         .ifBlank {
             BrowserDownloadManager.extensionForMimeType(request.mimeType).orEmpty()
@@ -123,6 +126,14 @@ fun AskForDownloadSheet(
         isStreamConversion -> "Stream → MP4"
         else -> "Unknown size"
     }
+    val availableBytes = remember(selectedDirectoryType, isCustomTreeSelected) {
+        val dir = BrowserDownloadManager.getDownloadsDirectoryForType(context, selectedDirectoryType)
+        BrowserDownloadManager.availableStorageBytes(dir)
+    }
+    val isLowStorage = !isStreamConversion &&
+        request.contentLength > 0L &&
+        availableBytes > 0L &&
+        request.contentLength > availableBytes
     val securityVerdict = remember(request.id, request.url, displayFileName, request.mimeType, appSecurityEnabled) {
         AppSecurityGuard.inspectDownload(
             url = request.url,
@@ -382,6 +393,14 @@ fun AskForDownloadSheet(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("ask_download_location_text")
                             )
+                            if (availableBytes > 0L) {
+                                Text(
+                                    text = "Free: ${BrowserDownloadManager.formatBytes(availableBytes)}",
+                                    fontSize = 11.sp,
+                                    color = if (isLowStorage) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("ask_download_free_space_text")
+                                )
+                            }
                         }
                         Box {
                             BouncyTextButton(
@@ -511,6 +530,52 @@ fun AskForDownloadSheet(
                                 )
                                 Text(
                                     text = securityVerdict.message,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = appTheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLowStorage) {
+                    val storageColor = Color(0xFFDC2626)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_download_low_storage_banner"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = storageColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, storageColor.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = "Low storage space",
+                                tint = storageColor,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Not enough storage space",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = storageColor
+                                )
+                                Text(
+                                    text = "Needs ${BrowserDownloadManager.formatBytes(request.contentLength)}, only ${BrowserDownloadManager.formatBytes(availableBytes)} free.",
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp,
                                     color = appTheme.onSurface

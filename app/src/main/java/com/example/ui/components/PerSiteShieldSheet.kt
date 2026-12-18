@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.SiteRule
 import com.example.dns.CustomDnsServer
+import com.example.model.WebpageThemeOverride
 import com.example.network.DnsProvider
 import com.example.ui.theme.LocalAppTheme
 import java.text.DateFormat
@@ -439,6 +440,43 @@ fun PerSiteShieldSheet(
                                         }
                                     ) {
                                         Icon(Icons.Filled.ZoomIn, contentDescription = "Increase site zoom")
+                                    }
+                                }
+                            }
+
+                            val siteTheme = siteRule?.webpageThemeOverride ?: WebpageThemeOverride.AUTO
+                            HorizontalDivider(color = appTheme.cardBorder)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Page Theme",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appTheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        WebpageThemeOverride.AUTO to "Auto" to "site_theme_auto",
+                                        WebpageThemeOverride.FORCE_DARK to "Dark" to "site_theme_dark",
+                                        WebpageThemeOverride.FORCE_LIGHT to "Light" to "site_theme_light"
+                                    ).forEach { (modeAndLabel, tag) ->
+                                        val (mode, label) = modeAndLabel
+                                        FilterChip(
+                                            selected = siteTheme == mode,
+                                            onClick = {
+                                                onUpdateSiteRule { rule ->
+                                                    rule.copy(
+                                                        webpageThemeOverride = mode.takeUnless { it == WebpageThemeOverride.AUTO }
+                                                    )
+                                                }
+                                            },
+                                            label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag(tag)
+                                        )
                                     }
                                 }
                             }

@@ -220,4 +220,24 @@
     <string name="tab_direct_play">Play</string>
     <string name="tab_direct_pause">Pause</string>
     <string name="media_notif_youtube_logo">YouTube</string>
+    <string name="close_app_download_warning_title">Download in progress</string>
+    <string name="close_app_download_stay">Stay</string>
+    <string name="close_app_download_exit">Exit</string>
+    <string name="download_search_hint">Search downloads...</string>
+    <string name="download_sort_title">Sort downloads</string>
+    <string name="download_refresh_link">Refresh link</string>
+    <string name="download_verify_sha256">Verify SHA-256</string>
+    <string name="settings_anti_tracking_strict">Strict Anti-Tracking &amp; Fingerprint Guard</string>
+    <string name="ssl_proceed_unsafe">Proceed Anyway (Unsafe)</string>
+    <string name="site_theme_label">Page Theme</string>
+    <string name="js_dialog_title_alert">Page says</string>
+    <string name="js_dialog_title_confirm">Confirm action</string>
+    <string name="js_dialog_title_leave">Leave page?</string>
+    <string name="js_dialog_title_prompt">Page prompt</string>
+    <string name="http_auth_title">Sign in required</string>
+    <string name="http_auth_username">Username</string>
+    <string name="http_auth_password">Password</string>
+    <string name="http_auth_sign_in">Sign in</string>
+    <string name="find_prev_match">Previous match</string>
+    <string name="find_next_match">Next match</string>
 </resources>

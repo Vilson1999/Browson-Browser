@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -47,6 +48,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -126,7 +128,9 @@ class BrowserDownloadManager(
         val totalBytes: Long,
         val segments: List<DownloadSegment>,
         val targetLocalUri: String? = null,
-        val progress: List<Long> = List(segments.size) { 0L }
+        val progress: List<Long> = List(segments.size) { 0L },
+        val etag: String? = null,
+        val lastModified: String? = null
     )
     private class FallbackToSingleThreadException : Exception()
     private class PauseForWifiException : Exception()
@@ -278,7 +282,7 @@ class BrowserDownloadManager(
         }
         runCatching {
             runBlocking(Dispatchers.IO) {
-                withTimeoutOrNull(800L) {
+                withTimeoutOrNull(1500L) {
                     pauseAll()
                 }
             }
@@ -427,11 +431,14 @@ class BrowserDownloadManager(
                         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                         runCatching { dm?.remove(item.systemDownloadId) }
                     }
+                    if (!item.directoryType.isNullOrBlank() || !item.treeUri.isNullOrBlank()) {
+                        destinationsById[item.id] = DownloadDestination(item.directoryType, item.treeUri)
+                    }
                     enqueueOrStartHttpDownload(
                         item = item.copy(systemDownloadId = -1L, status = DownloadStatus.QUEUED, isDownloading = true),
-                        userAgent = "",
+                        userAgent = item.userAgent,
                         contentDisposition = null,
-                        referer = null,
+                        referer = item.referer,
                         onlyIfNotUserTouched = true
                     )
                 } else {
@@ -468,18 +475,44 @@ class BrowserDownloadManager(
             return@withContext -1L to null
         }
         runCatching {
-            val builder = Request.Builder()
+            val cookies = runCatching { CookieManager.getInstance().getCookie(trimmed) }.getOrNull()
+            val headBuilder = Request.Builder()
                 .url(trimmed)
                 .head()
                 .header("User-Agent", userAgent.ifBlank { DEFAULT_MOBILE_UA })
                 .header("Accept", "*/*")
-            if (!referer.isNullOrBlank()) builder.header("Referer", referer)
-            val cookies = runCatching { CookieManager.getInstance().getCookie(trimmed) }.getOrNull()
-            if (!cookies.isNullOrBlank()) builder.header("Cookie", cookies)
-            httpClient.newCall(builder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@use -1L to null
-                val len = resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
-                val cd = resp.header("Content-Disposition")
+            if (!referer.isNullOrBlank()) headBuilder.header("Referer", referer)
+            if (!cookies.isNullOrBlank()) headBuilder.header("Cookie", cookies)
+            val headResult = runCatching {
+                httpClient.newCall(headBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) -1L to null
+                    else {
+                        val len = resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                        val cd = resp.header("Content-Disposition")
+                        len to cd
+                    }
+                }
+            }.getOrDefault(-1L to null)
+            if (headResult.first > 0L) return@withContext headResult
+
+            val rangeBuilder = Request.Builder()
+                .url(trimmed)
+                .get()
+                .header("User-Agent", userAgent.ifBlank { DEFAULT_MOBILE_UA })
+                .header("Accept", "*/*")
+                .header("Range", "bytes=0-0")
+                .header("Accept-Encoding", "identity")
+            if (!referer.isNullOrBlank()) rangeBuilder.header("Referer", referer)
+            if (!cookies.isNullOrBlank()) rangeBuilder.header("Cookie", cookies)
+            httpClient.newCall(rangeBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) return@use headResult
+                val totalFromRange = parseContentRangeTotal(resp.header("Content-Range"))
+                val len = if (totalFromRange > 0L) {
+                    totalFromRange
+                } else {
+                    resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                }
+                val cd = resp.header("Content-Disposition") ?: headResult.second
                 len to cd
             }
         }.getOrDefault(-1L to null)
@@ -554,7 +587,11 @@ class BrowserDownloadManager(
             localUri = null,
             mimeType = resolvedMime,
             status = DownloadStatus.QUEUED,
-            errorReason = null
+            errorReason = null,
+            userAgent = userAgent,
+            referer = referer,
+            directoryType = targetDirectoryType,
+            treeUri = targetTreeUri
         )
 
         if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
@@ -665,8 +702,11 @@ class BrowserDownloadManager(
         startPreparedJobs(jobsToStart)
     }
 
-    private fun resolveDestination(id: String): DownloadDestination {
+    private fun resolveDestination(id: String, item: DownloadItem? = null): DownloadDestination {
         destinationsById[id]?.let { return it }
+        if (item != null && (!item.directoryType.isNullOrBlank() || !item.treeUri.isNullOrBlank())) {
+            return DownloadDestination(directoryType = item.directoryType, treeUri = item.treeUri)
+        }
         val (dirType, treeUri) = BrowserPreferencesStore.loadDownloadDestination(appContext)
         return DownloadDestination(directoryType = dirType, treeUri = treeUri)
     }
@@ -793,7 +833,7 @@ class BrowserDownloadManager(
         referer: String?
     ) {
         var currentItem = initialItem
-        val destination = resolveDestination(currentItem.id)
+        val destination = resolveDestination(currentItem.id, currentItem)
         val downloadsDir = getDownloadsDirectoryForType(appContext, destination.directoryType)
 
         while (true) {
@@ -944,6 +984,11 @@ class BrowserDownloadManager(
                 resolvedFileName = directDest.resolvedName
                 resolvedExt = resolvedFileName.substringAfterLast('.', resolvedExt).lowercase(Locale.US)
                 val resumedBytes = existingMeta.progress.sum().coerceAtMost(resolvedTotalBytes)
+                val remainingNeeded = (resolvedTotalBytes - resumedBytes).coerceAtLeast(0L)
+                if (remainingNeeded > 0L && !hasEnoughStorageSpace(downloadsDir, remainingNeeded)) {
+                    markFailedIfActive(handle, currentItem, resumedBytes, "Insufficient storage space")
+                    return
+                }
                 currentItem = currentItem.copy(
                     fileName = resolvedFileName,
                     extension = resolvedExt,
@@ -952,7 +997,9 @@ class BrowserDownloadManager(
                     localUri = directDest.localUriString,
                     isDownloading = true,
                     status = DownloadStatus.RUNNING,
-                    errorReason = null
+                    errorReason = null,
+                    etag = existingMeta.etag ?: currentItem.etag,
+                    lastModified = existingMeta.lastModified ?: currentItem.lastModified
                 )
                 if (!runIfHandleActive(handle) {
                         repository.upsert(currentItem)
@@ -1073,9 +1120,18 @@ class BrowserDownloadManager(
                         !contentEncoding.equals("gzip", ignoreCase = true)
 
                     val respDisposition = probeResp.header("Content-Disposition") ?: contentDisposition
+                    val probeEtag = probeResp.header("ETag")?.trim()?.takeIf { it.isNotBlank() }
+                    val probeLastMod = probeResp.header("Last-Modified")?.trim()?.takeIf { it.isNotBlank() }
                     finalMime = resolveMimeType(currentItem.fileName, probeMimeHeader ?: currentItem.mimeType)
 
                     if (supportsMulti) {
+                        if (!hasEnoughStorageSpace(downloadsDir, totalFromRange)) {
+                            probeResp.close()
+                            handle.unregisterResponse(probeResp)
+                            response = null
+                            markFailedIfActive(handle, currentItem, 0L, "Insufficient storage space")
+                            return
+                        }
                         val effectiveUrl = probeEffectiveUrl
                         val probeFirstByte: ByteArray? = runCatching {
                             if (rangeWindowEnd == 0L) {
@@ -1121,7 +1177,14 @@ class BrowserDownloadManager(
                             }
                             writeMultiThreadMetadata(
                                 multiThreadStateFileFor(appContext, currentItem.id),
-                                MultiThreadMeta(totalFromRange, segments, directDest.localUriString, initProgress.toList())
+                                MultiThreadMeta(
+                                    totalBytes = totalFromRange,
+                                    segments = segments,
+                                    targetLocalUri = directDest.localUriString,
+                                    progress = initProgress.toList(),
+                                    etag = probeEtag,
+                                    lastModified = probeLastMod
+                                )
                             )
 
                             resolvedTotalBytes = totalFromRange
@@ -1135,7 +1198,9 @@ class BrowserDownloadManager(
                                 localUri = directDest.localUriString,
                                 isDownloading = true,
                                 status = DownloadStatus.RUNNING,
-                                errorReason = null
+                                errorReason = null,
+                                etag = probeEtag ?: currentItem.etag,
+                                lastModified = probeLastMod ?: currentItem.lastModified
                             )
                             if (!runIfHandleActive(handle) {
                                     repository.upsert(currentItem)
@@ -1206,7 +1271,17 @@ class BrowserDownloadManager(
 
             if (response == null) {
                 debugStage = "openHttpCall"
-                response = openHttpCall(handle, currentItem.url, userAgent, referer, existingBytes)
+                val resumeValidator = if (existingBytes > 0L) {
+                    currentItem.etag ?: currentItem.lastModified
+                } else null
+                response = openHttpCall(
+                    handle = handle,
+                    url = currentItem.url,
+                    userAgent = userAgent,
+                    referer = referer,
+                    rangeStart = existingBytes,
+                    ifRange = resumeValidator
+                )
                 handle.registerResponse(response)
             }
             if (!isHandleStillValid(handle)) return
@@ -1394,11 +1469,18 @@ class BrowserDownloadManager(
 
                 val contentLength = body.contentLength()
                 val totalFromRange = parseContentRangeTotal(activeResp.header("Content-Range"))
+                val respEtag = activeResp.header("ETag")?.trim()?.takeIf { it.isNotBlank() }
+                val respLastMod = activeResp.header("Last-Modified")?.trim()?.takeIf { it.isNotBlank() }
                 resolvedTotalBytes = when {
                     totalFromRange > 0L -> totalFromRange
                     contentLength > 0L -> existingBytes + contentLength
                     currentItem.totalBytes > 0L -> currentItem.totalBytes
                     else -> 0L
+                }
+                val remainingNeeded = (resolvedTotalBytes - existingBytes).coerceAtLeast(0L)
+                if (remainingNeeded > 0L && !hasEnoughStorageSpace(downloadsDir, remainingNeeded)) {
+                    markFailedIfActive(handle, currentItem, existingBytes, "Insufficient storage space")
+                    return
                 }
 
                 val directDest = prepareDirectDestination(
@@ -1419,7 +1501,9 @@ class BrowserDownloadManager(
                     localUri = directDest.localUriString,
                     isDownloading = true,
                     status = DownloadStatus.RUNNING,
-                    errorReason = null
+                    errorReason = null,
+                    etag = respEtag ?: currentItem.etag,
+                    lastModified = respLastMod ?: currentItem.lastModified
                 )
                 debugStage = "upsertRunning"
                 if (!runIfHandleActive(handle) {
@@ -1952,6 +2036,7 @@ class BrowserDownloadManager(
         val totalDownloaded = AtomicLong(initialSum)
         val lastReportTimeMs = AtomicLong(System.currentTimeMillis())
         val lastReportedBytes = AtomicLong(initialSum)
+        val lastMetaPersistTimeMs = AtomicLong(System.currentTimeMillis())
         speedTracker[item.id] = SpeedSample(initialSum, lastReportTimeMs.get(), 0L)
 
         var completedAll = false
@@ -1973,7 +2058,8 @@ class BrowserDownloadManager(
                             progressArray = progressArray,
                             totalDownloaded = totalDownloaded,
                             lastReportTimeMs = lastReportTimeMs,
-                            lastReportedBytes = lastReportedBytes
+                            lastReportedBytes = lastReportedBytes,
+                            lastMetaPersistTimeMs = lastMetaPersistTimeMs
                         )
                     }
                 }.awaitAll()
@@ -1989,7 +2075,14 @@ class BrowserDownloadManager(
                 runCatching {
                     writeMultiThreadMetadata(
                         multiThreadStateFileFor(appContext, item.id),
-                        MultiThreadMeta(totalBytes, segments, directDest.localUriString, snapshotProgress())
+                        MultiThreadMeta(
+                            totalBytes = totalBytes,
+                            segments = segments,
+                            targetLocalUri = directDest.localUriString,
+                            progress = snapshotProgress(),
+                            etag = item.etag,
+                            lastModified = item.lastModified
+                        )
                     )
                 }
             }
@@ -2010,107 +2103,133 @@ class BrowserDownloadManager(
         progressArray: AtomicLongArray,
         totalDownloaded: AtomicLong,
         lastReportTimeMs: AtomicLong,
-        lastReportedBytes: AtomicLong
+        lastReportedBytes: AtomicLong,
+        lastMetaPersistTimeMs: AtomicLong
     ) {
         val expectedLen = segment.expectedLength
-        val existingSegLen = progressArray.get(segment.index).coerceIn(0L, expectedLen)
-        if (existingSegLen >= expectedLen) return
+        val segmentValidator = item.etag ?: item.lastModified
+        val maxAttempts = 3
+        for (attempt in 0 until maxAttempts) {
+            val existingSegLen = progressArray.get(segment.index).coerceIn(0L, expectedLen)
+            if (existingSegLen >= expectedLen) return
 
-        val reqStart = segment.start + existingSegLen
-        val reqEnd = segment.end
-        var segResp: Response? = null
-        try {
-            segResp = openHttpCall(
-                handle = handle,
-                url = url,
-                userAgent = userAgent,
-                referer = referer,
-                rangeStart = reqStart,
-                rangeEnd = reqEnd
-            )
-            handle.registerResponse(segResp)
-            if (!isHandleStillValid(handle)) {
-                throw CancellationException("Download paused or cancelled")
-            }
-            if (segResp.code != 206) {
-                throw FallbackToSingleThreadException()
-            }
-            val body = segResp.body ?: throw IOException("Empty segment response")
-            var writtenInSeg = existingSegLen
-            body.byteStream().use { input ->
-                val buffer = ByteArray(16 * 1024)
-                while (writtenInSeg < expectedLen) {
-                    currentCoroutineContext().ensureActive()
-                    if (!isHandleStillValid(handle)) {
-                        throw CancellationException("Download paused or cancelled")
-                    }
-                    val remaining = (expectedLen - writtenInSeg).coerceAtMost(buffer.size.toLong()).toInt()
-                    val read = input.read(buffer, 0, remaining)
-                    if (read == -1) break
-                    if (!isHandleStillValid(handle)) {
-                        throw CancellationException("Download paused or cancelled")
-                    }
-                    if (read > 0) {
-                        writeBufferAtOffset(channel, buffer, read, segment.start + writtenInSeg)
-                        writtenInSeg += read
-                        progressArray.set(segment.index, writtenInSeg)
-                        val combined = totalDownloaded.addAndGet(read.toLong())
-                        val now = System.currentTimeMillis()
-                        val prevTime = lastReportTimeMs.get()
-                        val prevBytes = lastReportedBytes.get()
-                        if (now - prevTime >= 250L || combined - prevBytes >= 128 * 1024L) {
-                            if (lastReportTimeMs.compareAndSet(prevTime, now)) {
-                                lastReportedBytes.set(combined)
-                                runCatching {
-                                    writeMultiThreadMetadata(
-                                        multiThreadStateFileFor(appContext, item.id),
-                                        MultiThreadMeta(
-                                            totalBytes = totalBytes,
-                                            segments = segments,
-                                            targetLocalUri = directDest.localUriString,
-                                            progress = List(segments.size) { i -> progressArray.get(i) }
-                                        )
-                                    )
-                                }
-                                val wrote = runIfHandleActive(handle) {
-                                    val speed = computeSpeed(item.id, combined, now)
-                                    repository.updateProgress(
-                                        id = item.id,
-                                        downloadedBytes = combined,
-                                        totalBytes = totalBytes,
-                                        speedBytesPerSec = speed,
-                                        isDownloading = true,
-                                        status = DownloadStatus.RUNNING,
-                                        localUri = directDest.localUriString,
-                                        errorReason = null
-                                    )
-                                    postProgressNotification(
-                                        item.copy(
+            val reqStart = segment.start + existingSegLen
+            val reqEnd = segment.end
+            var segResp: Response? = null
+            try {
+                segResp = openHttpCall(
+                    handle = handle,
+                    url = url,
+                    userAgent = userAgent,
+                    referer = referer,
+                    rangeStart = reqStart,
+                    rangeEnd = reqEnd,
+                    ifRange = if (reqStart > segment.start || segment.index > 0) segmentValidator else null
+                )
+                handle.registerResponse(segResp)
+                if (!isHandleStillValid(handle)) {
+                    throw CancellationException("Download paused or cancelled")
+                }
+                if (segResp.code != 206) {
+                    throw FallbackToSingleThreadException()
+                }
+                val body = segResp.body ?: throw IOException("Empty segment response")
+                var writtenInSeg = existingSegLen
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (writtenInSeg < expectedLen) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isHandleStillValid(handle)) {
+                            throw CancellationException("Download paused or cancelled")
+                        }
+                        val remaining = (expectedLen - writtenInSeg).coerceAtMost(buffer.size.toLong()).toInt()
+                        val read = input.read(buffer, 0, remaining)
+                        if (read == -1) break
+                        if (!isHandleStillValid(handle)) {
+                            throw CancellationException("Download paused or cancelled")
+                        }
+                        if (read > 0) {
+                            writeBufferAtOffset(channel, buffer, read, segment.start + writtenInSeg)
+                            writtenInSeg += read
+                            progressArray.set(segment.index, writtenInSeg)
+                            val combined = totalDownloaded.addAndGet(read.toLong())
+                            val now = System.currentTimeMillis()
+                            val prevTime = lastReportTimeMs.get()
+                            val prevBytes = lastReportedBytes.get()
+                            if (now - prevTime >= 250L || combined - prevBytes >= 128 * 1024L) {
+                                if (lastReportTimeMs.compareAndSet(prevTime, now)) {
+                                    lastReportedBytes.set(combined)
+                                    val prevMetaTime = lastMetaPersistTimeMs.get()
+                                    if (now - prevMetaTime >= 1500L && lastMetaPersistTimeMs.compareAndSet(prevMetaTime, now)) {
+                                        runCatching {
+                                            writeMultiThreadMetadata(
+                                                multiThreadStateFileFor(appContext, item.id),
+                                                MultiThreadMeta(
+                                                    totalBytes = totalBytes,
+                                                    segments = segments,
+                                                    targetLocalUri = directDest.localUriString,
+                                                    progress = List(segments.size) { i -> progressArray.get(i) },
+                                                    etag = item.etag,
+                                                    lastModified = item.lastModified
+                                                )
+                                            )
+                                        }
+                                    }
+                                    val wrote = runIfHandleActive(handle) {
+                                        val speed = computeSpeed(item.id, combined, now)
+                                        repository.updateProgress(
+                                            id = item.id,
                                             downloadedBytes = combined,
                                             totalBytes = totalBytes,
                                             speedBytesPerSec = speed,
-                                            localUri = directDest.localUriString,
                                             isDownloading = true,
-                                            status = DownloadStatus.RUNNING
+                                            status = DownloadStatus.RUNNING,
+                                            localUri = directDest.localUriString,
+                                            errorReason = null
                                         )
-                                    )
-                                }
-                                if (!wrote) throw CancellationException("Download paused or cancelled")
-                                if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
-                                    throw PauseForWifiException()
+                                        postProgressNotification(
+                                            item.copy(
+                                                downloadedBytes = combined,
+                                                totalBytes = totalBytes,
+                                                speedBytesPerSec = speed,
+                                                localUri = directDest.localUriString,
+                                                isDownloading = true,
+                                                status = DownloadStatus.RUNNING
+                                            )
+                                        )
+                                    }
+                                    if (!wrote) throw CancellationException("Download paused or cancelled")
+                                    if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                                        throw PauseForWifiException()
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            if (writtenInSeg < expectedLen) {
-                throw IOException("Segment ${segment.index} ended early ($writtenInSeg/$expectedLen)")
-            }
-        } finally {
-            segResp?.let {
-                handle.unregisterResponse(it)
-                runCatching { it.close() }
+                if (writtenInSeg < expectedLen) {
+                    throw IOException("Segment ${segment.index} ended early ($writtenInSeg/$expectedLen)")
+                }
+                return
+            } catch (e: FallbackToSingleThreadException) {
+                throw e
+            } catch (e: PauseForWifiException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (ioe: IOException) {
+                if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
+                    throw CancellationException("Download paused or cancelled")
+                }
+                if (attempt >= maxAttempts - 1) {
+                    throw ioe
+                }
+                delay(400L * (1 shl attempt))
+            } finally {
+                segResp?.let {
+                    handle.unregisterResponse(it)
+                    runCatching { it.close() }
+                }
             }
         }
     }
@@ -2164,7 +2283,8 @@ class BrowserDownloadManager(
         userAgent: String,
         referer: String?,
         rangeStart: Long,
-        rangeEnd: Long? = null
+        rangeEnd: Long? = null,
+        ifRange: String? = null
     ): Response {
         val builder = Request.Builder()
             .url(url)
@@ -2183,9 +2303,15 @@ class BrowserDownloadManager(
         if (rangeEnd != null && rangeEnd >= rangeStart) {
             builder.header("Range", "bytes=$rangeStart-$rangeEnd")
             builder.header("Accept-Encoding", "identity")
+            if (!ifRange.isNullOrBlank() && rangeStart > 0L) {
+                builder.header("If-Range", ifRange)
+            }
         } else if (rangeStart > 0L) {
             builder.header("Range", "bytes=$rangeStart-")
             builder.header("Accept-Encoding", "identity")
+            if (!ifRange.isNullOrBlank()) {
+                builder.header("If-Range", ifRange)
+            }
         }
         val call = httpClient.newCall(builder.build())
         handle.registerCall(call)
@@ -2503,9 +2629,9 @@ class BrowserDownloadManager(
 
             val reqToRun = QueuedDownloadRequest(
                 item = updatedItem,
-                userAgent = queuedReq?.userAgent ?: "",
+                userAgent = queuedReq?.userAgent ?: updatedItem.userAgent,
                 contentDisposition = queuedReq?.contentDisposition,
-                referer = queuedReq?.referer,
+                referer = queuedReq?.referer ?: updatedItem.referer,
                 onlyIfNotUserTouched = false
             )
             var handleToAbort: ActiveDownloadHandle? = null
@@ -2535,6 +2661,27 @@ class BrowserDownloadManager(
         }
     }
 
+    suspend fun updateUrlAndRetry(downloadId: String, newUrl: String) {
+        val trimmed = newUrl.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            notifyUser("Please enter a valid http or https link")
+            return
+        }
+        userTouchedIds.add(downloadId)
+        controlMutexFor(downloadId).withLock {
+            val current = repository.getById(downloadId) ?: return
+            if (current.isCompleted) return
+            val updated = current.copy(
+                url = trimmed,
+                errorReason = null
+            )
+            repository.upsert(updated)
+            resumeLocked(updated)
+        }
+    }
+
     private suspend fun resumeLocked(item: DownloadItem) {
         if (item.isCompleted) return
         userTouchedIds.add(item.id)
@@ -2552,7 +2699,11 @@ class BrowserDownloadManager(
             return
         }
 
-        val dir = getDownloadsDirectoryForType(appContext, destinationsById[item.id]?.directoryType)
+        if (!item.directoryType.isNullOrBlank() || !item.treeUri.isNullOrBlank()) {
+            destinationsById[item.id] = DownloadDestination(item.directoryType, item.treeUri)
+        }
+        val dest = resolveDestination(item.id, item)
+        val dir = getDownloadsDirectoryForType(appContext, dest.directoryType)
         val partLen = downloadedBytesOnTarget(appContext, item, dir)
         val resumedBytes = maxOf(item.downloadedBytes, partLen)
         val queued = item.copy(
@@ -2567,7 +2718,7 @@ class BrowserDownloadManager(
             repository.upsert(queued)
             postProgressNotification(queued)
         }
-        enqueueOrStartHttpDownload(queued, "", null, null)
+        enqueueOrStartHttpDownload(queued, item.userAgent, null, item.referer)
     }
 
     suspend fun pauseAll() {
@@ -2587,7 +2738,13 @@ class BrowserDownloadManager(
                 waitingQueue.clear()
             }
         }
-        activeIds.forEach { pauseByIdInternal(it, dispatchNext = false) }
+        if (activeIds.isNotEmpty()) {
+            coroutineScope {
+                activeIds.map { id ->
+                    async { pauseByIdInternal(id, dispatchNext = false) }
+                }.awaitAll()
+            }
+        }
     }
 
     suspend fun resumeAll() {
@@ -2777,6 +2934,7 @@ class BrowserDownloadManager(
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setGroup(GROUP_KEY_DOWNLOADS)
             .setCustomContentView(remoteViews)
             .setCustomBigContentView(remoteViews)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -2872,6 +3030,7 @@ class BrowserDownloadManager(
 
         const val CHANNEL_PROGRESS_ID = "browson_downloads_progress"
         const val CHANNEL_COMPLETE_ID = "browson_downloads_complete"
+        const val GROUP_KEY_DOWNLOADS = "com.example.downloads.GROUP_DOWNLOADS"
         const val EXTRA_OPEN_DOWNLOADS = "com.example.EXTRA_OPEN_DOWNLOADS"
         const val EXTRA_DOWNLOAD_ID = "com.example.EXTRA_DOWNLOAD_ID"
         const val ACTION_NOTIFICATION_PAUSE = "com.example.DOWNLOAD_ACTION_PAUSE"
@@ -2882,14 +3041,29 @@ class BrowserDownloadManager(
 
         internal fun activeInstance(): BrowserDownloadManager? = activeManagerRef?.get()
 
-        fun dispatchNotificationAction(action: String, downloadId: String) {
-            val mgr = activeManagerRef?.get() ?: return
+        fun dispatchNotificationAction(action: String, downloadId: String): Boolean {
+            val mgr = activeManagerRef?.get() ?: return false
             mgr.scope.launch {
                 when (action) {
                     ACTION_NOTIFICATION_PAUSE -> mgr.pauseById(downloadId)
                     ACTION_NOTIFICATION_CANCEL -> mgr.cancelDownloadById(downloadId)
                 }
             }
+            return true
+        }
+
+        fun availableStorageBytes(dir: File): Long {
+            return runCatching {
+                val target = if (dir.exists()) dir else (dir.parentFile ?: dir)
+                StatFs(target.absolutePath).availableBytes
+            }.getOrDefault(-1L)
+        }
+
+        fun hasEnoughStorageSpace(dir: File, requiredBytes: Long): Boolean {
+            if (requiredBytes <= 0L) return true
+            val available = availableStorageBytes(dir)
+            if (available <= 0L) return true
+            return requiredBytes <= available
         }
 
         private fun buildNotificationActionPendingIntent(
@@ -3048,6 +3222,8 @@ class BrowserDownloadManager(
                 .put("segments", arr)
                 .put("progress", progressArr)
             meta.targetLocalUri?.let { root.put("targetLocalUri", it) }
+            meta.etag?.let { root.put("etag", it) }
+            meta.lastModified?.let { root.put("lastModified", it) }
             file.writeText(root.toString())
         }
 
@@ -3077,8 +3253,10 @@ class BrowserDownloadManager(
                     List(segs.size) { 0L }
                 }
                 val targetUri = root.optString("targetLocalUri", "").takeIf { it.isNotBlank() }
+                val etag = root.optString("etag", "").takeIf { it.isNotBlank() }
+                val lastMod = root.optString("lastModified", "").takeIf { it.isNotBlank() }
                 if (total > 0L && segs.isNotEmpty()) {
-                    MultiThreadMeta(total, segs, targetUri, progress)
+                    MultiThreadMeta(total, segs, targetUri, progress, etag, lastMod)
                 } else {
                     null
                 }
@@ -3359,6 +3537,7 @@ class BrowserDownloadManager(
                     put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                     put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 context.contentResolver.insert(collectionUri, values)
             }.getOrNull()
@@ -3421,6 +3600,7 @@ class BrowserDownloadManager(
                 runCatching {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.SIZE, finalSize)
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
                     }
                     context.contentResolver.update(dest.uri, values, null, null)
                 }
@@ -3451,6 +3631,7 @@ class BrowserDownloadManager(
                 runCatching {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.SIZE, bytes.size.toLong())
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
                     }
                     context.contentResolver.update(itemUri, values, null, null)
                 }

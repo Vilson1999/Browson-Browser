@@ -73,7 +73,8 @@ data class BackupPayload(
     val homeBookmarkOrder: List<String> = emptyList(),
     val homeRecentOrder: List<String> = emptyList(),
     val mediaGrabberWishlist: List<String> = emptyList(),
-    val mediaGrabberBlacklist: List<String> = emptyList()
+    val mediaGrabberBlacklist: List<String> = emptyList(),
+    val antiTrackingStrictEnabled: Boolean = false
 )
 
 data class BackupRestoreSummary(
@@ -342,6 +343,7 @@ object BackupRestoreManager {
                         if (rule.hiddenSelectors.isNotEmpty()) {
                             put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
                         }
+                        rule.webpageThemeOverride?.let { put("webpageThemeOverride", it.name) }
                     }
                 )
             }
@@ -362,6 +364,7 @@ object BackupRestoreManager {
             put("dnsProvider", uiState.dnsProvider.name)
             put("safeBrowsingEnabled", uiState.safeBrowsingEnabled)
             put("httpsOnlyMode", uiState.httpsOnlyMode)
+            put("antiTrackingStrictEnabled", uiState.antiTrackingStrictEnabled)
             put("forceDarkWeb", uiState.forceDarkWeb)
             put("textZoomPercent", uiState.textZoomPercent)
             put("webZoomPercent", uiState.webZoomPercent)
@@ -529,6 +532,9 @@ object BackupRestoreManager {
                             if (s.isNotBlank() && s !in this && size < 64) add(s)
                         }
                     }
+                },
+                webpageThemeOverride = o.optString("webpageThemeOverride", "").takeIf { it.isNotBlank() }?.let { rawOverride ->
+                    runCatching { com.example.model.WebpageThemeOverride.valueOf(rawOverride) }.getOrNull()
                 }
             )
             if (rule.hasAnyOverride()) siteRules.add(rule)
@@ -565,6 +571,7 @@ object BackupRestoreManager {
                 .getOrDefault(DnsProvider.CLOUDFLARE),
             safeBrowsingEnabled = s.optBoolean("safeBrowsingEnabled", true),
             httpsOnlyMode = s.optBoolean("httpsOnlyMode", false),
+            antiTrackingStrictEnabled = s.optBoolean("antiTrackingStrictEnabled", false),
             forceDarkWeb = s.optBoolean("forceDarkWeb", false),
             textZoomPercent = s.optInt("textZoomPercent", 100).coerceIn(70, 150),
             webZoomPercent = s.optInt("webZoomPercent", 100).coerceIn(70, 150),

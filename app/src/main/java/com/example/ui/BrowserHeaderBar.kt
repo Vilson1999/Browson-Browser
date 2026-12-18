@@ -78,6 +78,8 @@ internal fun BrowserHeaderBar(
     showMenu: Boolean,
     showFindInPage: Boolean,
     findQuery: String,
+    findActiveMatch: Int = 0,
+    findTotalMatches: Int = 0,
     clipboardPasteUrl: String?,
     adBlockEnabled: Boolean,
     dnsBlocksAds: Boolean,
@@ -542,7 +544,9 @@ internal fun BrowserHeaderBar(
                     BasicTextField(
                         value = findQuery,
                         onValueChange = onFindQueryChange,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("find_query_input"),
                         singleLine = true,
                         textStyle = TextStyle(color = barPrimaryContentColor, fontSize = 13.sp),
                         cursorBrush = SolidColor(barAccentColor),
@@ -553,13 +557,44 @@ internal fun BrowserHeaderBar(
                             innerTextField()
                         }
                     )
-                    BouncyIconButton(onClick = { onFindNext(false) }, modifier = Modifier.size(36.dp)) {
+                    if (findQuery.isNotEmpty()) {
+                        val activeOrdinalDisplay = if (findTotalMatches > 0) {
+                            (findActiveMatch + 1).coerceIn(1, findTotalMatches)
+                        } else {
+                            0
+                        }
+                        Text(
+                            text = "$activeOrdinalDisplay/$findTotalMatches",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = barSecondaryContentColor,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("find_match_counter")
+                        )
+                    }
+                    BouncyIconButton(
+                        onClick = { onFindNext(false) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("find_prev_btn")
+                    ) {
                         Text("▲", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
-                    BouncyIconButton(onClick = { onFindNext(true) }, modifier = Modifier.size(36.dp)) {
+                    BouncyIconButton(
+                        onClick = { onFindNext(true) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("find_next_btn")
+                    ) {
                         Text("▼", fontSize = 12.sp, color = barPrimaryContentColor)
                     }
-                    BouncyIconButton(onClick = onCloseFind, modifier = Modifier.size(36.dp)) {
+                    BouncyIconButton(
+                        onClick = onCloseFind,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("find_close_btn")
+                    ) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = "Close Find",

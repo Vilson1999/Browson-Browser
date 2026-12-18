@@ -56,7 +56,12 @@ internal object WebViewScriptBuilders {
                     return false;
                 }
                 function notifyNested(active) {
-                    if (window.BrowsonTouchBridge && typeof window.BrowsonTouchBridge.setNestedScrollActive === 'function') {
+                    if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                        window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                            type: 'nested_scroll',
+                            active: !!active
+                        }));
+                    } else if (window.BrowsonTouchBridge && typeof window.BrowsonTouchBridge.setNestedScrollActive === 'function') {
                         window.BrowsonTouchBridge.setNestedScrollActive(!!active);
                     }
                 }
@@ -91,7 +96,12 @@ internal object WebViewScriptBuilders {
                         document.querySelector('[faux-fullscreen]:not([faux-fullscreen="false"])'));
                     if (window.__browsonLastDomFs !== inFs) {
                         window.__browsonLastDomFs = inFs;
-                        if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
+                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                            window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                type: 'fullscreen_changed',
+                                fullscreen: !!inFs
+                            }));
+                        } else if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
                             window.BrowsonFsBridge.onFullscreenChanged(!!inFs);
                         }
                     }
@@ -133,8 +143,107 @@ internal object WebViewScriptBuilders {
                 }
                 window.__browsonLastYtFs = false;
                 window.__browsonLastDomFs = false;
-                if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
+                if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                    window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                        type: 'fullscreen_changed',
+                        fullscreen: false
+                    }));
+                } else if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
                     window.BrowsonFsBridge.onFullscreenChanged(false);
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildRuntimeFlagsSyncJs(
+        antiTrackingStrict: Boolean,
+        loginCaptureEnabled: Boolean
+    ): String = """
+        (function() {
+            try {
+                window.__browsonAntiTrackingStrict = ${if (antiTrackingStrict) "true" else "false"};
+                window.__browsonLoginCaptureEnabled = ${if (loginCaptureEnabled) "true" else "false"};
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildAntiTrackingFingerprintGuardJs(): String = """
+        (function() {
+            try {
+                if (window.__browsonFingerprintGuardInstalled) return;
+                window.__browsonFingerprintGuardInstalled = true;
+                var isStrict = function() { return window.__browsonAntiTrackingStrict === true; };
+
+                var defineSafeGetter = function(obj, prop, getterFn) {
+                    if (!obj) return;
+                    try {
+                        var desc = Object.getOwnPropertyDescriptor(obj, prop);
+                        if (desc && desc.configurable === false) return;
+                        Object.defineProperty(obj, prop, {
+                            configurable: true,
+                            enumerable: desc ? desc.enumerable : true,
+                            get: getterFn
+                        });
+                    } catch (e) {}
+                };
+
+                var origDnt = navigator ? navigator.doNotTrack : null;
+                var origHw = navigator ? navigator.hardwareConcurrency : 4;
+                var origMem = navigator ? navigator.deviceMemory : 4;
+                if (navigator) {
+                    defineSafeGetter(Navigator.prototype, 'doNotTrack', function() {
+                        return isStrict() ? '1' : origDnt;
+                    });
+                    defineSafeGetter(Navigator.prototype, 'hardwareConcurrency', function() {
+                        return isStrict() ? 4 : origHw;
+                    });
+                    if ('deviceMemory' in navigator) {
+                        defineSafeGetter(Navigator.prototype, 'deviceMemory', function() {
+                            return isStrict() ? 4 : origMem;
+                        });
+                    }
+                }
+
+                // Subtle canvas readback perturbation only when strict anti-tracking is enabled
+                var seedOffset = ((Math.random() * 7) | 0) + 1;
+                if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype.getImageData) {
+                    var origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+                    CanvasRenderingContext2D.prototype.getImageData = function(sx, sy, sw, sh) {
+                        var img = origGetImageData.apply(this, arguments);
+                        if (isStrict() && img && img.data && img.data.length >= 4 && sw <= 256 && sh <= 256) {
+                            img.data[0] = img.data[0] ^ (seedOffset & 1);
+                        }
+                        return img;
+                    };
+                }
+                if (typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype.toDataURL) {
+                    var origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+                    HTMLCanvasElement.prototype.toDataURL = function() {
+                        if (isStrict() && this.width > 0 && this.height > 0 && this.width <= 300 && this.height <= 300) {
+                            try {
+                                var ctx = this.getContext && this.getContext('2d');
+                                if (ctx) {
+                                    var px = CanvasRenderingContext2D.prototype.getImageData.call(ctx, 0, 0, 1, 1);
+                                    px.data[3] = px.data[3] === 255 ? 254 : px.data[3];
+                                    ctx.putImageData(px, 0, 0);
+                                }
+                            } catch (e) {}
+                        }
+                        return origToDataURL.apply(this, arguments);
+                    };
+                }
+                if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype.getChannelData) {
+                    var origGetChannelData = AudioBuffer.prototype.getChannelData;
+                    AudioBuffer.prototype.getChannelData = function(ch) {
+                        var data = origGetChannelData.apply(this, arguments);
+                        if (isStrict() && data && data.length > 0 && !data.__browsonNoised) {
+                            try {
+                                data.__browsonNoised = true;
+                                data[0] = data[0] + (seedOffset * 1e-7);
+                            } catch (e) {}
+                        }
+                        return data;
+                    };
                 }
             } catch (e) {}
         })();

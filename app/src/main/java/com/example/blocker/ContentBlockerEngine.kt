@@ -93,6 +93,7 @@ object ContentBlockerEngine {
     private val parsedAssetBucketCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val parsedAssetRuleCounts = ConcurrentHashMap<String, Int>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
+    private val sessionAllowedSslHosts = ConcurrentHashMap.newKeySet<String>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
     private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
     private val allowedPopupUrlsOnce = ConcurrentHashMap<String, Long>()
@@ -478,6 +479,22 @@ object ContentBlockerEngine {
 
     fun clearSessionUnsafeHosts() {
         sessionAllowedUnsafeHosts.clear()
+    }
+
+    fun allowSslHostForSession(hostOrUrl: String) {
+        val host = if (hostOrUrl.contains("://")) FilterListParser.extractHost(hostOrUrl) else hostOrUrl.lowercase(Locale.US).removePrefix("www.")
+        if (host.isNotBlank()) {
+            sessionAllowedSslHosts.add(host)
+        }
+    }
+
+    fun isSslHostAllowedForSession(host: String): Boolean {
+        val normalized = host.lowercase(Locale.US).removePrefix("www.")
+        return normalized in sessionAllowedSslHosts
+    }
+
+    fun clearSessionSslHosts() {
+        sessionAllowedSslHosts.clear()
     }
 
     fun allowPopupNavigationOnce(url: String) {

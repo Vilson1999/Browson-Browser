@@ -138,7 +138,18 @@ internal object WebViewBinderHelpers {
                     try {
                         if (targetEl) activeMediaEl = targetEl;
                         var meta = collectMetadata(targetEl || activeMediaEl);
-                        if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChangedWithMetadata) {
+                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                            window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                type: 'video_playback_changed',
+                                playing: !!playing,
+                                pageUrl: meta.url || '',
+                                mediaTitle: meta.mediaTitle || String(document.title || ''),
+                                artist: meta.artist || '',
+                                posterUrl: meta.posterUrl || '',
+                                siteIconUrl: meta.siteIconUrl || '',
+                                isShorts: !!meta.isShorts
+                            }));
+                        } else if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChangedWithMetadata) {
                             window.BrowsonVideoBridge.onVideoPlaybackChangedWithMetadata(
                                 !!playing,
                                 meta.url,

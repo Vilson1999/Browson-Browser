@@ -124,6 +124,7 @@ object WebLoginScripts {
                 }
 
                 function tryCapture(scopeRoot) {
+                    if (window.__browsonLoginCaptureEnabled === false) return;
                     var pwMatch = findFilledPassword(scopeRoot);
                     if (!pwMatch) return;
                     var formRoot = pwMatch.el.form || scopeRoot || document;

@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,12 +37,14 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +65,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -75,6 +80,8 @@ import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.WebHttpAuthRequest
+import com.example.webview.WebJsDialogRequest
 
 @Composable
 internal fun BrowserPullRefreshIndicator(
@@ -288,11 +295,14 @@ internal fun BrowserSecurityBlockedOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BrowserPageErrorOverlay(
     errMsg: String,
     onRetry: () -> Unit,
-    certificateSummary: SslCertificateSummary? = null
+    certificateSummary: SslCertificateSummary? = null,
+    canProceedUnsafeSsl: Boolean = false,
+    onProceedUnsafeSsl: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     var showCertDialog by remember(errMsg, certificateSummary) { mutableStateOf(false) }
@@ -357,9 +367,9 @@ internal fun BrowserPageErrorOverlay(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(18.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (certificateSummary != null) {
                         BouncyOutlinedButton(
@@ -386,6 +396,25 @@ internal fun BrowserPageErrorOverlay(
                             .testTag("page_error_retry_btn")
                     ) {
                         Text("Retry", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (canProceedUnsafeSsl && onProceedUnsafeSsl != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BouncyOutlinedButton(
+                        onClick = onProceedUnsafeSsl,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("page_error_proceed_unsafe_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ssl_proceed_unsafe),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -699,3 +728,301 @@ internal fun BrowserLoadingProgressBar(
         }
     }
 }
+
+@Composable
+internal fun CloseAppDownloadWarningDialog(
+    activeDownloadCount: Int,
+    onStay: () -> Unit,
+    onExit: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val warningAccent = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val exitAccent = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val message = if (activeDownloadCount <= 1) {
+        "A download is currently running. If you exit now, the download will be paused."
+    } else {
+        "$activeDownloadCount downloads are currently running. If you exit now, they will be paused."
+    }
+
+    AlertDialog(
+        onDismissRequest = onStay,
+        containerColor = appTheme.surface,
+        titleContentColor = appTheme.onSurface,
+        textContentColor = appTheme.onSurfaceVariant,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.testTag("close_app_download_warning_dialog"),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(warningAccent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.WarningAmber,
+                    contentDescription = stringResource(R.string.close_app_download_warning_title),
+                    tint = warningAccent,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.close_app_download_warning_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = appTheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        },
+        confirmButton = {
+            BouncyButton(
+                onClick = onExit,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = exitAccent,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("close_app_download_exit_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.close_app_download_exit),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        },
+        dismissButton = {
+            BouncyOutlinedButton(
+                onClick = onStay,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("close_app_download_stay_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.close_app_download_stay),
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+    )
+}
+
+@Composable
+internal fun WebJsDialogOverlay(
+    request: WebJsDialogRequest,
+    onConfirmPrompt: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val defaultPromptValue = (request as? WebJsDialogRequest.Prompt)?.defaultValue.orEmpty()
+    var promptValue by remember(request) { mutableStateOf(defaultPromptValue) }
+    val hostLabel = remember(request.pageUrl) {
+        extractDomain(request.pageUrl).ifBlank { request.pageUrl }
+    }
+    val titleRes = when (request) {
+        is WebJsDialogRequest.Alert -> R.string.js_dialog_title_alert
+        is WebJsDialogRequest.Confirm -> R.string.js_dialog_title_confirm
+        is WebJsDialogRequest.BeforeUnload -> R.string.js_dialog_title_leave
+        is WebJsDialogRequest.Prompt -> R.string.js_dialog_title_prompt
+    }
+    val isAlertOnly = request is WebJsDialogRequest.Alert
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = appTheme.surface,
+        modifier = Modifier.testTag("web_js_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(titleRes),
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface
+                )
+                if (hostLabel.isNotBlank()) {
+                    Text(
+                        text = hostLabel,
+                        fontSize = 12.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (request.message.isNotBlank()) {
+                    Text(
+                        text = request.message,
+                        fontSize = 14.sp,
+                        color = appTheme.onSurface,
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                }
+                if (request is WebJsDialogRequest.Prompt) {
+                    OutlinedTextField(
+                        value = promptValue,
+                        onValueChange = { promptValue = it },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("web_js_prompt_input")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            BouncyButton(
+                onClick = {
+                    val input = if (request is WebJsDialogRequest.Prompt) promptValue else null
+                    onConfirmPrompt(input)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("web_js_confirm_btn")
+            ) {
+                Text(
+                    text = if (request is WebJsDialogRequest.BeforeUnload) "Leave" else "OK",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        },
+        dismissButton = if (isAlertOnly) {
+            null
+        } else {
+            {
+                BouncyOutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, appTheme.cardBorder),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("web_js_cancel_btn")
+                ) {
+                    Text(
+                        text = if (request is WebJsDialogRequest.BeforeUnload) "Stay" else "Cancel",
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+internal fun WebHttpAuthDialog(
+    request: WebHttpAuthRequest,
+    onProceed: (username: String, password: String) -> Unit,
+    onCancel: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    var username by remember(request) { mutableStateOf("") }
+    var password by remember(request) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = appTheme.surface,
+        modifier = Modifier.testTag("http_auth_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.http_auth_title),
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface
+                )
+                val subtitle = buildString {
+                    if (request.host.isNotBlank()) append(request.host)
+                    if (request.realm.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append(request.realm)
+                    }
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(stringResource(R.string.http_auth_username)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("http_auth_username_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.http_auth_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("http_auth_password_input")
+                )
+            }
+        },
+        confirmButton = {
+            BouncyButton(
+                onClick = { onProceed(username, password) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("http_auth_submit_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.http_auth_sign_in),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        },
+        dismissButton = {
+            BouncyOutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, appTheme.cardBorder),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("http_auth_cancel_btn")
+            ) {
+                Text(
+                    text = "Cancel",
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+    )
+}
+

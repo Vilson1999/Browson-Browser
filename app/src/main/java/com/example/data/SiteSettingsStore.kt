@@ -35,7 +35,8 @@ data class SiteRule(
     val cameraAllowed: Boolean? = null,
     val micAllowed: Boolean? = null,
     val locationAllowed: Boolean? = null,
-    val hiddenSelectors: List<String> = emptyList()
+    val hiddenSelectors: List<String> = emptyList(),
+    val webpageThemeOverride: com.example.model.WebpageThemeOverride? = null
 ) {
     fun hasAnyOverride(): Boolean =
         adBlockEnabled != null ||
@@ -45,7 +46,8 @@ data class SiteRule(
             cameraAllowed != null ||
             micAllowed != null ||
             locationAllowed != null ||
-            hiddenSelectors.isNotEmpty()
+            hiddenSelectors.isNotEmpty() ||
+            webpageThemeOverride != null
 }
 
 object SiteSettingsStore {
@@ -101,7 +103,10 @@ object SiteSettingsStore {
                         cameraAllowed = obj.optNullableBoolean("cameraAllowed"),
                         micAllowed = obj.optNullableBoolean("micAllowed"),
                         locationAllowed = obj.optNullableBoolean("locationAllowed"),
-                        hiddenSelectors = decodeHiddenSelectors(obj.optJSONArray("hiddenSelectors"))
+                        hiddenSelectors = decodeHiddenSelectors(obj.optJSONArray("hiddenSelectors")),
+                        webpageThemeOverride = obj.optString("webpageThemeOverride", "").takeIf { it.isNotBlank() }?.let { rawOverride ->
+                            runCatching { com.example.model.WebpageThemeOverride.valueOf(rawOverride) }.getOrNull()
+                        }
                     )
                     if (rule.hasAnyOverride()) {
                         inMemoryRules[domain] = rule
@@ -326,6 +331,7 @@ object SiteSettingsStore {
                     if (rule.hiddenSelectors.isNotEmpty()) {
                         put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
                     }
+                    rule.webpageThemeOverride?.let { put("webpageThemeOverride", it.name) }
                 }
             )
         }

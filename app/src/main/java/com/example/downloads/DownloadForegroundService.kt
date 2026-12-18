@@ -156,6 +156,8 @@ class DownloadForegroundService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setGroup(BrowserDownloadManager.GROUP_KEY_DOWNLOADS)
+                .setGroupSummary(true)
                 .setContentIntent(
                     BrowserDownloadManager.buildOpenDownloadsPendingIntent(
                         context,

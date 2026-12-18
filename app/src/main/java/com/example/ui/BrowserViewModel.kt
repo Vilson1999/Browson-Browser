@@ -65,7 +65,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 enum class ThemeMode {
@@ -174,6 +176,7 @@ data class BrowserUiState(
     val activeCustomDnsId: String? = null,
     val safeBrowsingEnabled: Boolean = true,
     val httpsOnlyMode: Boolean = false,
+    val antiTrackingStrictEnabled: Boolean = false,
     val adsBlockedCount: Int = 0,
     val dnsBlockedCount: Int = 0,
     val lastResolvedHost: String? = null,
@@ -2003,6 +2006,32 @@ class BrowserViewModel(
         }
     }
 
+    fun updateDownloadUrlAndRetry(id: String, newUrl: String) {
+        val trimmed = newUrl.trim()
+        if (trimmed.isBlank()) return
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.updateUrlAndRetry(id, trimmed) }
+            return
+        }
+        var updatedItem: DownloadItem? = null
+        _uiState.update { state ->
+            state.copy(downloadItems = state.downloadItems.map {
+                if (it.id == id && !it.isCompleted) {
+                    it.copy(
+                        url = trimmed,
+                        isDownloading = true,
+                        status = DownloadStatus.RUNNING,
+                        errorReason = null
+                    ).also { next -> updatedItem = next }
+                } else it
+            })
+        }
+        updatedItem?.let { item ->
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
+        }
+    }
+
     fun startDownloadNow(id: String) {
         val target = _uiState.value.downloadItems.firstOrNull { it.id == id }
         val mgr = downloadManager
@@ -2027,6 +2056,16 @@ class BrowserViewModel(
         }
         updatedItem?.let { item ->
             viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
+        }
+    }
+
+    fun activeDownloadCount(items: List<DownloadItem> = _uiState.value.downloadItems): Int {
+        return items.count {
+            !it.isCompleted && (
+                it.isDownloading ||
+                    it.status == DownloadStatus.RUNNING ||
+                    it.status == DownloadStatus.QUEUED
+                )
         }
     }
 
@@ -3578,18 +3617,42 @@ class BrowserViewModel(
     }
 
     fun shutdownAppCompletely() {
-        _uiState.update {
-            it.copy(
+        val pausedFallback = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val updatedDownloads = state.downloadItems.map { item ->
+                if (!item.isCompleted && (item.isDownloading || item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED)) {
+                    item.copy(
+                        isDownloading = false,
+                        speedBytesPerSec = 0L,
+                        status = DownloadStatus.PAUSED
+                    ).also { pausedFallback.add(it) }
+                } else {
+                    item
+                }
+            }
+            state.copy(
                 showMenuSheet = false,
                 isPlayingWebVideo = false,
-                playingMediaByTab = emptyMap()
+                playingMediaByTab = emptyMap(),
+                downloadItems = updatedDownloads
             )
         }
         BackgroundYouTubeMediaHost.shutdownEverything(appContextRef)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
-        downloadManager?.shutdownForAppExit()
-        downloadManager = null
+        val mgr = downloadManager
+        if (mgr != null) {
+            mgr.shutdownForAppExit()
+            downloadManager = null
+        } else if (pausedFallback.isNotEmpty() && downloadRepository != null) {
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(800L) {
+                        pausedFallback.forEach { downloadRepository?.upsert(it) }
+                    }
+                }
+            }
+        }
         appContextRef?.let { ctx ->
             DownloadForegroundService.stop(ctx)
             MediaPlaybackForegroundService.stop(ctx, clearNotificationState = true)
@@ -3752,6 +3815,11 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setAntiTrackingStrictEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(antiTrackingStrictEnabled = enabled) }
+        persistSettings()
+    }
+
     fun incrementAdsBlocked() = _uiState.update { it.copy(adsBlockedCount = it.adsBlockedCount + 1) }
     fun incrementDnsBlocked() = _uiState.update { it.copy(dnsBlockedCount = it.dnsBlockedCount + 1) }
     fun recordResolvedDns(host: String, ip: String?, latencyMs: Long) = _uiState.update {
@@ -3887,6 +3955,7 @@ class BrowserViewModel(
                 activeCustomDnsId = null,
                 safeBrowsingEnabled = true,
                 httpsOnlyMode = false,
+                antiTrackingStrictEnabled = false,
                 forceDarkWeb = false,
                 textZoomPercent = 100,
                 webZoomPercent = 100,

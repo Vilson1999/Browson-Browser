@@ -45,9 +45,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -61,23 +63,28 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -136,7 +143,8 @@ fun DownloadScreen(
     onRetryDownload: (String) -> Unit = onPauseOrResume,
     onStartNow: (String) -> Unit = {},
     onDeleteDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
-    onRemoveDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) }
+    onRemoveDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
+    onUpdateDownloadUrl: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -144,6 +152,12 @@ fun DownloadScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingUndo by remember { mutableStateOf<PendingDownloadUndo?>(null) }
     var pendingUndoSeq by remember { mutableIntStateOf(0) }
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortOrder by remember { mutableStateOf(DownloadSortOrder.NEWEST) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var refreshLinkTarget by remember { mutableStateOf<DownloadItem?>(null) }
+    var checksumTarget by remember { mutableStateOf<DownloadItem?>(null) }
 
     val currentOnDeleteDownload by rememberUpdatedState(onDeleteDownload)
     val currentOnDeleteDownloads by rememberUpdatedState(onDeleteDownloads)
@@ -192,9 +206,35 @@ fun DownloadScreen(
     val existingCategories = remember(visibleDownloadItems) {
         DownloadCategory.values().filter { it != DownloadCategory.ALL && visibleDownloadItems.any { item -> matchesCategory(item, it) } }
     }
-    val filteredItems = remember(visibleDownloadItems, selectedCategory) {
-        val list = selectedCategory?.let { cat -> visibleDownloadItems.filter { matchesCategory(it, cat) } } ?: visibleDownloadItems
-        list.distinctBy { it.id }
+    val filteredItems = remember(visibleDownloadItems, selectedCategory, searchQuery, sortOrder) {
+        val byCategory = selectedCategory?.let { cat -> visibleDownloadItems.filter { matchesCategory(it, cat) } } ?: visibleDownloadItems
+        val normalizedQuery = searchQuery.trim().lowercase()
+        val bySearch = if (normalizedQuery.isEmpty()) {
+            byCategory
+        } else {
+            byCategory.filter {
+                it.fileName.lowercase().contains(normalizedQuery) ||
+                    it.url.lowercase().contains(normalizedQuery) ||
+                    (it.errorReason?.lowercase()?.contains(normalizedQuery) == true)
+            }
+        }
+        val distinct = bySearch.distinctBy { it.id }
+        when (sortOrder) {
+            DownloadSortOrder.NEWEST -> distinct
+            DownloadSortOrder.NAME -> distinct.sortedBy { it.fileName.lowercase() }
+            DownloadSortOrder.SIZE -> distinct.sortedByDescending { maxOf(it.totalBytes, it.downloadedBytes) }
+            DownloadSortOrder.ACTIVE_FIRST -> distinct.sortedWith(
+                compareBy<DownloadItem> {
+                    when (it.status) {
+                        DownloadStatus.RUNNING -> 0
+                        DownloadStatus.QUEUED -> 1
+                        DownloadStatus.PAUSED -> 2
+                        DownloadStatus.FAILED -> 3
+                        DownloadStatus.COMPLETED -> 4
+                    }
+                }.thenByDescending { it.timestamp }
+            )
+        }
     }
     val activeDownloads = remember(visibleDownloadItems) {
         visibleDownloadItems.filter {
@@ -298,6 +338,65 @@ fun DownloadScreen(
                     } else {
                         BouncyIconButton(
                             onClick = {
+                                if (isSearchExpanded) {
+                                    isSearchExpanded = false
+                                    searchQuery = ""
+                                } else {
+                                    isSearchExpanded = true
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("download_search_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = if (isSearchExpanded) "Close search" else stringResource(R.string.download_search_hint),
+                                tint = appTheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Box {
+                            BouncyIconButton(
+                                onClick = { showSortMenu = true },
+                                modifier = Modifier.size(48.dp).testTag("download_sort_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = stringResource(R.string.download_sort_title),
+                                    tint = if (sortOrder != DownloadSortOrder.NEWEST) MaterialTheme.colorScheme.primary else appTheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                DownloadSortOrder.values().forEach { order ->
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = order.label,
+                                                fontWeight = if (sortOrder == order) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (sortOrder == order) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            if (sortOrder == order) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("download_sort_option_${order.name.lowercase()}"),
+                                        onClick = {
+                                            sortOrder = order
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        BouncyIconButton(
+                            onClick = {
                                 val ids = visibleDownloadItems.map { it.id }.toSet()
                                 if (ids.isNotEmpty()) {
                                     scheduleUndo(PendingDownloadUndo.ClearAll(ids))
@@ -361,6 +460,30 @@ fun DownloadScreen(
             ) {
                 val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
                 Column(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize()) {
+                    AnimatedVisibility(visible = isSearchExpanded) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.download_search_hint), fontSize = 14.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    BouncyIconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(48.dp).testTag("download_search_clear_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_clear_input), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, top = 8.dp)
+                                .testTag("download_search_input")
+                        )
+                    }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -497,13 +620,15 @@ fun DownloadScreen(
                             Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                         }
                         Text(stringResource(R.string.download_empty), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("No files match the selected category.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val emptySubtext = when {
+                            searchQuery.isNotBlank() -> "No downloads match \"${searchQuery.trim()}\"."
+                            selectedCategory != null -> "No files match the selected category."
+                            else -> "Files you download will appear here."
+                        }
+                        Text(emptySubtext, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
                 }
             } else {
-                val activeOrPendingItems = filteredItems.filter { !it.isCompleted }
-                val completedItems = filteredItems.filter { it.isCompleted }
-                val showDownloadedHeader = activeOrPendingItems.isNotEmpty() && completedItems.isNotEmpty()
                 val renderItem: @Composable (DownloadItem) -> Unit = { item ->
                     val isSelected = item.id in activeSelectedIds
                     DownloadItemCard(
@@ -538,34 +663,46 @@ fun DownloadScreen(
                                 AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
                             }
                         },
+                        onRefreshLink = { refreshLinkTarget = item },
+                        onVerifyChecksum = { checksumTarget = item },
                         onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
                     )
                 }
 
+                val useSectionedList = sortOrder == DownloadSortOrder.NEWEST || sortOrder == DownloadSortOrder.ACTIVE_FIRST
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("download_items_list"),
                     contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp + navBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(activeOrPendingItems, key = { it.id }) { item ->
-                        renderItem(item)
-                    }
-                    if (showDownloadedHeader) {
-                        item(key = "header_downloaded") {
-                            Text(
-                                text = stringResource(R.string.download_section_completed),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 4.dp, top = 4.dp, bottom = 0.dp)
-                                    .testTag("downloads_completed_header")
-                            )
+                    if (useSectionedList) {
+                        val activeOrPendingItems = filteredItems.filter { !it.isCompleted }
+                        val completedItems = filteredItems.filter { it.isCompleted }
+                        val showDownloadedHeader = activeOrPendingItems.isNotEmpty() && completedItems.isNotEmpty()
+                        items(activeOrPendingItems, key = { it.id }) { item ->
+                            renderItem(item)
                         }
-                    }
-                    items(completedItems, key = { it.id }) { item ->
-                        renderItem(item)
+                        if (showDownloadedHeader) {
+                            item(key = "header_downloaded") {
+                                Text(
+                                    text = stringResource(R.string.download_section_completed),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, top = 4.dp, bottom = 0.dp)
+                                        .testTag("downloads_completed_header")
+                                )
+                            }
+                        }
+                        items(completedItems, key = { it.id }) { item ->
+                            renderItem(item)
+                        }
+                    } else {
+                        items(filteredItems, key = { it.id }) { item ->
+                            renderItem(item)
+                        }
                     }
                 }
             }
@@ -624,9 +761,33 @@ fun DownloadScreen(
                 }
             }
         }
+        refreshLinkTarget?.let { target ->
+            RefreshDownloadLinkDialog(
+                item = target,
+                onDismiss = { refreshLinkTarget = null },
+                onConfirm = { newUrl ->
+                    onUpdateDownloadUrl(target.id, newUrl)
+                    refreshLinkTarget = null
+                    AppNotificationBus.show("Download link updated", sizeScale = 1.25f)
+                }
+            )
+        }
+        checksumTarget?.let { target ->
+            DownloadChecksumDialog(
+                item = target,
+                onDismiss = { checksumTarget = null }
+            )
+        }
         }
     }
     }
+}
+
+private enum class DownloadSortOrder(val label: String) {
+    NEWEST("Newest first"),
+    NAME("Name (A–Z)"),
+    SIZE("Largest first"),
+    ACTIVE_FIRST("Active first")
 }
 
 private sealed class PendingDownloadUndo {
@@ -691,6 +852,8 @@ private fun DownloadItemCard(
     onOpenFile: () -> Unit,
     onCopyLink: () -> Unit,
     onShareLink: () -> Unit,
+    onRefreshLink: () -> Unit = {},
+    onVerifyChecksum: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
@@ -869,6 +1032,12 @@ private fun DownloadItemCard(
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                     onClick = { showItemMenu = false; onOpenFile() }
                                 )
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_verify_sha256)) },
+                                    leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
+                                    modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
+                                    onClick = { showItemMenu = false; onVerifyChecksum() }
+                                )
                             } else {
                                 val isQueued = item.status == DownloadStatus.QUEUED
                                 val isPaused = item.status == DownloadStatus.PAUSED
@@ -921,6 +1090,12 @@ private fun DownloadItemCard(
                                         showItemMenu = false
                                         if (isActive || isPaused) onTogglePause() else onRetry()
                                     }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_refresh_link)) },
+                                    leadingIcon = { Icon(Icons.Filled.Link, null, Modifier.size(18.dp)) },
+                                    modifier = Modifier.testTag("download_refresh_link_${item.id}"),
+                                    onClick = { showItemMenu = false; onRefreshLink() }
                                 )
                             }
                             BouncyDropdownMenuItem(
@@ -1009,3 +1184,183 @@ private fun formatTime(seconds: Long): String {
         else -> "${seconds}s"
     }
 }
+
+@Composable
+private fun RefreshDownloadLinkDialog(
+    item: DownloadItem,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var urlInput by remember(item.id) { mutableStateOf(item.url) }
+    val trimmed = urlInput.trim()
+    val isValid = trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.download_refresh_link),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Paste a fresh URL for ${item.fileName} to resume or retry the download.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text(stringResource(R.string.dialog_url)) },
+                    singleLine = true,
+                    isError = urlInput.isNotBlank() && !isValid,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("download_refresh_link_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(trimmed) },
+                enabled = isValid,
+                modifier = Modifier.testTag("download_refresh_link_confirm")
+            ) {
+                Text(stringResource(R.string.download_retry))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("download_refresh_link_cancel")
+            ) {
+                Text(stringResource(R.string.dialog_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun DownloadChecksumDialog(
+    item: DownloadItem,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    var isComputing by remember(item.id) { mutableStateOf(true) }
+    var sha256 by remember(item.id) { mutableStateOf<String?>(null) }
+    var expectedHash by remember(item.id) { mutableStateOf("") }
+
+    LaunchedEffect(item.id, item.localUri) {
+        isComputing = true
+        sha256 = BrowserDownloadManager.computeFileSha256(context, item)
+        isComputing = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.download_verify_sha256),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = item.fileName,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isComputing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Calculating SHA-256...", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    val computed = sha256
+                    if (computed == null) {
+                        Text(
+                            text = "Unable to read downloaded file for checksum verification.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = computed,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("download_checksum_value")
+                                )
+                                BouncyIconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(computed))
+                                        AppNotificationBus.show("SHA-256 copied", sizeScale = 1.25f)
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("download_checksum_copy_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy SHA-256",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = expectedHash,
+                            onValueChange = { expectedHash = it },
+                            label = { Text("Expected SHA-256 (optional)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("download_checksum_expected_input")
+                        )
+                        val normalizedExpected = expectedHash.trim().lowercase()
+                        if (normalizedExpected.isNotEmpty()) {
+                            val matches = normalizedExpected == computed.lowercase()
+                            Text(
+                                text = if (matches) "Matches expected SHA-256" else "Does not match expected SHA-256",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (matches) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("download_checksum_match_status")
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("download_checksum_close_btn")
+            ) {
+                Text(stringResource(R.string.privacy_warning_close))
+            }
+        }
+    )
+}
+

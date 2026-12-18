@@ -127,6 +127,7 @@ import com.example.security.BiometricAuthHelper
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserSecondaryDestinationHost
 import com.example.ui.BrowserViewModel
+import com.example.ui.CloseAppDownloadWarningDialog
 import com.example.ui.EncryptedBackupUnlockDialog
 import com.example.ui.HomeScreen
 import com.example.ui.SettingsMenuPage
@@ -199,20 +200,23 @@ class MainActivity : FragmentActivity() {
             viewModel.openDownloadScreen()
             return
         }
-        if (incoming.action == Intent.ACTION_VIEW) {
-            val targetUrl = incoming.dataString?.trim().orEmpty()
-            if (targetUrl.startsWith("http://", ignoreCase = true) ||
-                targetUrl.startsWith("https://", ignoreCase = true)
-            ) {
-                val state = viewModel.uiState.value
-                val singleEmptyHome = !state.isViewingWeb &&
-                    state.tabs.size == 1 &&
-                    state.tabs.firstOrNull()?.isHome == true
-                if (singleEmptyHome) {
-                    viewModel.navigateToUrl(targetUrl)
-                } else {
-                    viewModel.openUrlInNewTab(targetUrl, isIncognito = false)
-                }
+        val targetUrl = extractIncomingBrowseTarget(
+            action = incoming.action,
+            dataString = incoming.dataString,
+            sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT),
+            defaultSearchEngine = viewModel.uiState.value.defaultSearchEngine,
+            httpsOnlyMode = viewModel.uiState.value.httpsOnlyMode,
+            customSearchEngines = viewModel.uiState.value.customSearchEngines
+        )
+        if (!targetUrl.isNullOrBlank()) {
+            val state = viewModel.uiState.value
+            val singleEmptyHome = !state.isViewingWeb &&
+                state.tabs.size == 1 &&
+                state.tabs.firstOrNull()?.isHome == true
+            if (singleEmptyHome) {
+                viewModel.navigateToUrl(targetUrl)
+            } else {
+                viewModel.openUrlInNewTab(targetUrl, isIncognito = false)
             }
         }
     }
@@ -265,6 +269,19 @@ class MainActivity : FragmentActivity() {
                 coroutineScope = lifecycleScope
             )
             var showQrScanner by remember { mutableStateOf(false) }
+            var showCloseAppDownloadWarning by remember { mutableStateOf(false) }
+            fun performAppExit() {
+                showCloseAppDownloadWarning = false
+                explicitAppExitRequested = true
+                val state = viewModel.uiState.value
+                val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+                tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
+                viewModel.shutdownAppCompletely()
+                DownloadForegroundService.stop(applicationContext)
+                MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+                SystemWebViewEngine.flushCookies(force = true)
+                finishAndRemoveTask()
+            }
             val authenticateOrRun: (Boolean, String, () -> Unit) -> Unit = { requiresAuth, subtitle, action ->
                 if (!requiresAuth) {
                     action()
@@ -779,6 +796,7 @@ class MainActivity : FragmentActivity() {
                                         customDnsServers = uiState.customDnsServers,
                                         activeCustomDns = if (uiState.dnsEnabled) uiState.activeCustomDns else null,
                                         safeBrowsingEnabled = uiState.safeBrowsingEnabled,
+                                        antiTrackingStrictEnabled = uiState.antiTrackingStrictEnabled,
                                         httpsOnlyMode = uiState.httpsOnlyMode,
                                         isIncognitoMode = renderedWebIncognito,
                                         forceDarkWeb = uiState.forceDarkWeb,
@@ -1379,18 +1397,24 @@ class MainActivity : FragmentActivity() {
                             blockedPrivacyCount = menuBlockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                             onCloseApp = {
-                                explicitAppExitRequested = true
-                                val state = viewModel.uiState.value
-                                val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
-                                tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
-                                viewModel.shutdownAppCompletely()
-                                DownloadForegroundService.stop(applicationContext)
-                                MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
-                                SystemWebViewEngine.flushCookies(force = true)
-                                finishAndRemoveTask()
+                                val activeDownloads = viewModel.activeDownloadCount(uiState.downloadItems)
+                                if (activeDownloads > 0) {
+                                    viewModel.closeMenuSheet()
+                                    showCloseAppDownloadWarning = true
+                                } else {
+                                    performAppExit()
+                                }
                             },
                             onDismiss = { viewModel.closeMenuSheet() },
                             modifier = Modifier.zIndex(20f)
+                        )
+                    }
+
+                    if (showCloseAppDownloadWarning) {
+                        CloseAppDownloadWarningDialog(
+                            activeDownloadCount = viewModel.activeDownloadCount(uiState.downloadItems).coerceAtLeast(1),
+                            onStay = { showCloseAppDownloadWarning = false },
+                            onExit = { performAppExit() }
                         )
                     }
 
@@ -1809,6 +1833,43 @@ class MainActivity : FragmentActivity() {
                 Process.killProcess(Process.myPid())
             }
         }
+    }
+}
+
+private val INCOMING_URL_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
+internal fun extractIncomingBrowseTarget(
+    action: String?,
+    dataString: String?,
+    sharedText: String?,
+    defaultSearchEngine: String,
+    httpsOnlyMode: Boolean,
+    customSearchEngines: List<com.example.data.CustomSearchEngine>
+): String? {
+    return when (action) {
+        Intent.ACTION_VIEW -> {
+            val candidate = dataString?.trim().orEmpty()
+            if (candidate.startsWith("http://", ignoreCase = true) ||
+                candidate.startsWith("https://", ignoreCase = true)
+            ) {
+                candidate
+            } else {
+                null
+            }
+        }
+        Intent.ACTION_SEND -> {
+            val raw = sharedText?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val embeddedUrl = INCOMING_URL_REGEX.find(raw)?.value?.trimEnd('.', ',', ';', ')', ']')
+            val input = embeddedUrl ?: raw
+            SystemWebViewEngine.formatAddressOrSearch(
+                input = input,
+                engineName = defaultSearchEngine,
+                httpsOnly = httpsOnlyMode,
+                customEngines = customSearchEngines
+            ).takeIf { it.isNotBlank() }
+        }
+        else -> null
     }
 }
 

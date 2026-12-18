@@ -28,7 +28,13 @@ data class DownloadEntity(
     val localUri: String?,
     val mimeType: String,
     val status: String,
-    val errorReason: String?
+    val errorReason: String?,
+    val userAgent: String = "",
+    val referer: String? = null,
+    val directoryType: String? = null,
+    val treeUri: String? = null,
+    val etag: String? = null,
+    val lastModified: String? = null
 ) {
     fun toDownloadItem(): DownloadItem {
         val parsedStatus = runCatching { DownloadStatus.valueOf(status) }
@@ -47,7 +53,13 @@ data class DownloadEntity(
             localUri = localUri,
             mimeType = mimeType,
             status = parsedStatus,
-            errorReason = errorReason
+            errorReason = errorReason,
+            userAgent = userAgent,
+            referer = referer,
+            directoryType = directoryType,
+            treeUri = treeUri,
+            etag = etag,
+            lastModified = lastModified
         )
     }
 }
@@ -66,5 +78,11 @@ fun DownloadItem.toEntity(): DownloadEntity = DownloadEntity(
     localUri = localUri,
     mimeType = mimeType,
     status = status.name,
-    errorReason = errorReason
+    errorReason = errorReason,
+    userAgent = userAgent,
+    referer = referer,
+    directoryType = directoryType,
+    treeUri = treeUri,
+    etag = etag,
+    lastModified = lastModified
 )

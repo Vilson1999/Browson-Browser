@@ -26,6 +26,11 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -34,6 +39,7 @@ import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import androidx.core.content.FileProvider
 import kotlin.math.abs
+import androidx.webkit.ProfileStore
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebSettingsCompat
@@ -111,7 +117,8 @@ data class TabWebViewHostConfig(
     val hasLongPressTarget: Boolean = false,
     val hasBlockedSecurityTarget: Boolean = false,
     val activeBlockedPopupNoticeId: Long? = null,
-    val youtubeBackgroundPlayAllowed: Boolean = true
+    val youtubeBackgroundPlayAllowed: Boolean = true,
+    val antiTrackingStrictEnabled: Boolean = false
 )
 
 interface TabWebViewPersistentCallbacks {
@@ -208,6 +215,10 @@ interface TabWebViewUiCallbacks {
     fun onRenderProcessAutoRecoverUi(view: WebView?, session: TabWebViewSession, didCrash: Boolean): Boolean
     fun onRenderProcessFatalUi(view: WebView?, session: TabWebViewSession, msg: String)
     fun onNotifyDownloadFallback(message: String)
+    fun onJsDialogRequestUi(request: WebJsDialogRequest) {}
+    fun onHttpAuthRequestUi(request: WebHttpAuthRequest) {}
+    fun onPermissionRequestCanceledUi(request: PermissionRequest?) {}
+    fun onFindMatchesUpdatedUi(activeMatchOrdinal: Int, numberOfMatches: Int, isDoneCounting: Boolean) {}
 }
 
 class TabWebViewHostBridge(
@@ -265,6 +276,43 @@ enum class WebpageCssThemeMode {
     FORCE_DARK,
     FORCE_LIGHT
 }
+
+sealed class WebJsDialogRequest(
+    open val pageUrl: String,
+    open val message: String,
+    open val result: JsResult?
+) {
+    data class Alert(
+        override val pageUrl: String,
+        override val message: String,
+        override val result: JsResult?
+    ) : WebJsDialogRequest(pageUrl, message, result)
+
+    data class Confirm(
+        override val pageUrl: String,
+        override val message: String,
+        override val result: JsResult?
+    ) : WebJsDialogRequest(pageUrl, message, result)
+
+    data class BeforeUnload(
+        override val pageUrl: String,
+        override val message: String,
+        override val result: JsResult?
+    ) : WebJsDialogRequest(pageUrl, message, result)
+
+    data class Prompt(
+        override val pageUrl: String,
+        override val message: String,
+        val defaultValue: String,
+        val promptResult: JsPromptResult?
+    ) : WebJsDialogRequest(pageUrl, message, promptResult)
+}
+
+data class WebHttpAuthRequest(
+    val host: String,
+    val realm: String,
+    val handler: HttpAuthHandler?
+)
 
 data class OfflinePageItem(
     val id: String,
@@ -349,6 +397,11 @@ class TabWebViewSession(
     @Volatile var hasInjectedThemeCss: Boolean = false,
     @Volatile var lastTlsError: String? = null,
     @Volatile var lastTlsCertificate: SslCertificate? = null,
+    @Volatile var pendingSslErrorHandler: SslErrorHandler? = null,
+    @Volatile var pendingSslErrorUrl: String? = null,
+    @Volatile var pendingSslErrorHost: String? = null,
+    @Volatile var pendingJsResult: JsResult? = null,
+    @Volatile var pendingHttpAuthHandler: HttpAuthHandler? = null,
     @Volatile var lastAttemptedNavId: Long = -1L,
     @Volatile var isClientBound: Boolean = false,
     var layoutChangeListener: View.OnLayoutChangeListener? = null,
@@ -363,6 +416,24 @@ class TabWebViewSession(
     val isTouchInNestedScroller: AtomicBoolean = AtomicBoolean(false),
     val destroyedOnce: AtomicBoolean = AtomicBoolean(false)
 ) {
+    fun clearPendingSslErrorHandler(cancel: Boolean = true) {
+        val handler = pendingSslErrorHandler
+        pendingSslErrorHandler = null
+        pendingSslErrorUrl = null
+        pendingSslErrorHost = null
+        if (cancel && handler != null) {
+            runCatching { handler.cancel() }
+        }
+    }
+
+    fun clearPendingClientPrompts() {
+        clearPendingSslErrorHandler(cancel = true)
+        pendingJsResult?.let { runCatching { it.cancel() } }
+        pendingJsResult = null
+        pendingHttpAuthHandler?.let { runCatching { it.cancel() } }
+        pendingHttpAuthHandler = null
+    }
+
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
         savedScrollY: Int = 0
@@ -471,11 +542,12 @@ class TabWebViewPool(
     fun getOrCreate(
         tabId: String,
         activityContext: Context? = null,
+        isIncognito: Boolean = false,
         factory: () -> WebView
     ): TabWebViewSession {
         poolDestroyed = false
         val existing = sessions[tabId]
-        if (existing != null && !existing.isDestroyed) {
+        if (existing != null && !existing.isDestroyed && existing.isIncognito == isIncognito) {
             existing.lastTouchedAtMs = System.currentTimeMillis()
             if (activityContext != null) {
                 val wrapper = existing.contextWrapper ?: (existing.webView.context as? MutableContextWrapper)?.also {
@@ -491,9 +563,10 @@ class TabWebViewPool(
         }
         if (existing != null) {
             sessions.remove(tabId)
+            destroySessionSafely(existing)
         }
         evictOldestIfNeeded(excludingTabId = tabId)
-        val prewarmed = spareWebView
+        val prewarmed = if (!isIncognito) spareWebView else null
         val webView: WebView
         val boundWrapper: MutableContextWrapper?
         if (prewarmed != null) {
@@ -510,8 +583,10 @@ class TabWebViewPool(
             webView = factory()
             boundWrapper = webView.context as? MutableContextWrapper
         }
+        SystemWebViewEngine.configureWebViewProfile(webView, isIncognito)
         val created = TabWebViewSession(
             webView = webView,
+            isIncognito = isIncognito,
             contextWrapper = boundWrapper
         ).also { sessions[tabId] = it }
         (activityContext ?: runCatching { webView.context }.getOrNull())?.let { ctx ->
@@ -592,6 +667,9 @@ class TabWebViewPool(
         sniffedMediaByTab.remove(tabId)
         val session = sessions.remove(tabId) ?: return
         destroySessionSafely(session)
+        if (session.isIncognito) {
+            SystemWebViewEngine.clearIncognitoProfileIfUnused(sessions.values)
+        }
     }
 
     fun destroySession(tabId: String, session: TabWebViewSession) {
@@ -601,13 +679,23 @@ class TabWebViewPool(
             sessions.remove(tabId)
         }
         destroySessionSafely(session)
+        if (session.isIncognito) {
+            SystemWebViewEngine.clearIncognitoProfileIfUnused(sessions.values)
+        }
     }
 
     fun retainOnlyTabs(activeWebTabIds: Set<String>) {
         val toRemove = sessions.keys.filter { it !in activeWebTabIds }
+        var removedIncognito = false
         toRemove.forEach { id ->
             sniffedMediaByTab.remove(id)
-            sessions.remove(id)?.let { destroySessionSafely(it) }
+            sessions.remove(id)?.let {
+                if (it.isIncognito) removedIncognito = true
+                destroySessionSafely(it)
+            }
+        }
+        if (removedIncognito) {
+            SystemWebViewEngine.clearIncognitoProfileIfUnused(sessions.values)
         }
     }
 
@@ -1089,6 +1177,7 @@ class TabWebViewPool(
         if (!session.destroyedOnce.compareAndSet(false, true)) return
         session.isDestroyed = true
         session.hostBridge = null
+        session.clearPendingClientPrompts()
         runCatching {
             val wv = session.webView
             session.layoutChangeListener?.let { listener ->
@@ -1255,7 +1344,11 @@ object SystemWebViewEngine {
     private val webViewStartUpInProgress = AtomicBoolean(false)
     @Volatile
     private var pendingPersistentCookiesAccept: Boolean? = null
+    private const val INCOGNITO_PROFILE_NAME = "BrowsonIncognito"
     private val documentStartScriptWebViews = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
+    )
+    private val coreDocStartScriptWebViews = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     )
     private val mediaSnifferHookWebViews = Collections.synchronizedSet(
@@ -1378,6 +1471,71 @@ object SystemWebViewEngine {
             }
         }.onFailure {
             Log.d(TAG, "addDocumentStartJavaScript setup skipped: ${it.message}")
+        }
+    }
+
+    fun installCoreDocumentStartScripts(webView: WebView) {
+        if (!coreDocStartScriptWebViews.add(webView)) return
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                val combinedScript = buildString {
+                    append(WebViewScriptBuilders.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                    append(WebViewScriptBuilders.buildNestedScrollDetectorJs()).append('\n')
+                    append(WebViewScriptBuilders.buildFullscreenObserverJs()).append('\n')
+                    append(WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                    append(WebLoginScripts.buildLoginCaptureJs())
+                }
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    combinedScript,
+                    setOf("*")
+                )
+            }
+        }.onFailure {
+            Log.d(TAG, "installCoreDocumentStartScripts skipped: ${it.message}")
+        }
+    }
+
+    fun configureWebViewProfile(webView: WebView, isIncognito: Boolean) {
+        if (!isIncognito) return
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                WebViewCompat.setProfile(webView, INCOGNITO_PROFILE_NAME)
+            }
+        }.onFailure {
+            Log.d(TAG, "WebViewCompat.setProfile skipped: ${it.message}")
+        }
+    }
+
+    fun cookieManagerForProfile(isIncognito: Boolean): CookieManager {
+        if (isIncognito) {
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    val profile = ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE_NAME)
+                    return profile.cookieManager
+                }
+            }
+        }
+        return CookieManager.getInstance()
+    }
+
+    fun clearIncognitoProfileIfUnused(remainingSessions: Collection<TabWebViewSession>) {
+        val hasLiveIncognito = remainingSessions.any { !it.isDestroyed && it.isIncognito }
+        if (hasLiveIncognito) return
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val store = ProfileStore.getInstance()
+                val profile = store.getProfile(INCOGNITO_PROFILE_NAME)
+                if (profile != null) {
+                    runCatching { profile.webStorage.deleteAllData() }
+                    runCatching {
+                        profile.cookieManager.removeAllCookies {
+                            runCatching { profile.cookieManager.flush() }
+                        }
+                    }
+                    runCatching { store.deleteProfile(INCOGNITO_PROFILE_NAME) }
+                }
+            }
         }
     }
 
@@ -1548,6 +1706,11 @@ object SystemWebViewEngine {
             settings.loadsImagesAutomatically = true
             settings.blockNetworkImage = false
             runCatching { settings.offscreenPreRaster = false }
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+                    WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
+                }
+            }
             cachedDefaultMobileUserAgent?.let { ua ->
                 if (settings.userAgentString != ua) {
                     settings.userAgentString = ua
@@ -1648,7 +1811,13 @@ object SystemWebViewEngine {
         }
 
         runCatching {
-            val cookieManager = CookieManager.getInstance()
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+                WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
+            }
+        }
+
+        runCatching {
+            val cookieManager = cookieManagerForProfile(isPrivate)
             cookieManager.setAcceptCookie(config.acceptCookies)
             cookieManager.setAcceptThirdPartyCookies(
                 webView,
@@ -2393,7 +2562,6 @@ object SystemWebViewEngine {
             webView?.clearFormData()
             webView?.clearCache(true)
             webView?.clearSslPreferences()
-            WebStorage.getInstance().deleteAllData()
             @Suppress("DEPRECATION")
             val webDb = WebViewDatabase.getInstance(context.applicationContext)
             @Suppress("DEPRECATION")
@@ -2401,7 +2569,30 @@ object SystemWebViewEngine {
             @Suppress("DEPRECATION")
             webDb?.clearHttpAuthUsernamePassword()
         }
+        val handledByMultiProfile = runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val store = ProfileStore.getInstance()
+                val profile = store.getProfile(INCOGNITO_PROFILE_NAME)
+                if (profile != null) {
+                    runCatching { profile.webStorage.deleteAllData() }
+                    profile.cookieManager.removeAllCookies {
+                        runCatching { profile.cookieManager.flush() }
+                        runCatching { store.deleteProfile(INCOGNITO_PROFILE_NAME) }
+                        onComplete()
+                    }
+                    return
+                }
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (handledByMultiProfile) {
+            onComplete()
+            return
+        }
         runCatching {
+            WebStorage.getInstance().deleteAllData()
             val cookieManager = CookieManager.getInstance()
             cookieManager.removeSessionCookies {
                 cookieManager.flush()
@@ -3341,7 +3532,12 @@ object SystemWebViewEngine {
                         docEl.classList.toggle('browson-yt-fs', inFs);
                         if (window.__browsonLastYtFs !== inFs) {
                             window.__browsonLastYtFs = inFs;
-                            if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
+                            if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                                window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                    type: 'fullscreen_changed',
+                                    inFullscreen: !!inFs
+                                }));
+                            } else if (window.BrowsonFsBridge && typeof window.BrowsonFsBridge.onFullscreenChanged === 'function') {
                                 window.BrowsonFsBridge.onFullscreenChanged(!!inFs);
                             }
                         }
@@ -3800,6 +3996,15 @@ object SystemWebViewEngine {
 
     fun buildExitFullscreenJs(): String =
         WebViewScriptBuilders.buildExitFullscreenJs()
+
+    fun buildAntiTrackingFingerprintGuardJs(): String =
+        WebViewScriptBuilders.buildAntiTrackingFingerprintGuardJs()
+
+    fun buildRuntimeFlagsSyncJs(
+        antiTrackingStrict: Boolean,
+        loginCaptureEnabled: Boolean
+    ): String =
+        WebViewScriptBuilders.buildRuntimeFlagsSyncJs(antiTrackingStrict, loginCaptureEnabled)
 
     fun buildWebZoomJs(zoomPercent: Int, forceEnablePinchZoom: Boolean = true): String =
         WebViewScriptBuilders.buildWebZoomJs(zoomPercent, forceEnablePinchZoom)

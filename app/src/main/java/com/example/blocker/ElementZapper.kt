@@ -148,7 +148,14 @@ object ElementZapper {
                     var label = describeElement(el);
                     var parent = el.parentElement;
                     var canExpand = !!(parent && parent !== document.body && parent !== document.documentElement);
-                    if (window.BrowsonZapperBridge && typeof window.BrowsonZapperBridge.onElementSelected === 'function') {
+                    if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                        window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                            type: 'zapper_selected',
+                            selector: selector,
+                            label: label,
+                            canExpandParent: canExpand
+                        }));
+                    } else if (window.BrowsonZapperBridge && typeof window.BrowsonZapperBridge.onElementSelected === 'function') {
                         window.BrowsonZapperBridge.onElementSelected(selector, label, canExpand);
                     }
                 }

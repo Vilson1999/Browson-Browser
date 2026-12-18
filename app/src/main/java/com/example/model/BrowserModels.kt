@@ -291,7 +291,13 @@ data class DownloadItem(
     val localUri: String? = null,
     val mimeType: String = "application/octet-stream",
     val status: DownloadStatus = DownloadStatus.QUEUED,
-    val errorReason: String? = null
+    val errorReason: String? = null,
+    val userAgent: String = "",
+    val referer: String? = null,
+    val directoryType: String? = null,
+    val treeUri: String? = null,
+    val etag: String? = null,
+    val lastModified: String? = null
 ) {
     val isCompleted: Boolean
         get() = status == DownloadStatus.COMPLETED

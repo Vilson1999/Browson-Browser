@@ -493,6 +493,7 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
     onToggleLockIncognito: (Boolean) -> Unit,
     onToggleLockSavedLogins: (Boolean) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
+    onToggleAntiTrackingStrict: (Boolean) -> Unit = {},
     onToggleHttpsOnly: (Boolean) -> Unit,
     onToggleBlockThirdPartyCookies: (Boolean) -> Unit,
     onToggleJavaScript: (Boolean) -> Unit,
@@ -585,6 +586,15 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
                 onCheckedChange = onToggleSafeBrowsing,
                 icon = Icons.Filled.GppGood,
                 iconTint = Color(0xFF059669)
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Strict Anti-Tracking & Fingerprint Guard",
+                checked = uiState.antiTrackingStrictEnabled,
+                onCheckedChange = onToggleAntiTrackingStrict,
+                icon = Icons.Filled.Security,
+                iconTint = Color(0xFF7C3AED),
+                modifier = Modifier.testTag("toggle_anti_tracking_strict")
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
