@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tab
@@ -102,6 +104,7 @@ import com.example.model.MAX_TABS_PER_GROUP
 import com.example.model.TabMenuEntry
 import com.example.model.buildTabMenuEntries
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 import kotlinx.coroutines.launch
 
 internal enum class DragHoverZone {
@@ -170,7 +173,11 @@ fun TabsBottomSheet(
     tabGroupingEnabled: Boolean = true,
     onFreezeTab: (String) -> Unit = {},
     onUnfreezeTab: (String) -> Unit = {},
-    onFreezeTabsMenuAction: () -> Unit = {}
+    onFreezeTabsMenuAction: () -> Unit = {},
+    onToggleTabBackgroundPlay: (String) -> Unit = {},
+    playingMediaTabIds: Set<String> = emptySet(),
+    backgroundMediaPlaybackEnabled: Boolean = true,
+    onToggleTabPlayPause: (String) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -595,6 +602,11 @@ fun TabsBottomSheet(
                                     isSelected = tab.id == activeTabId,
                                     isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
                                     isInGroupFolder = true,
+                                    isMediaPlaying = tab.id in playingMediaTabIds,
+                                    showCenterPlayPause = !tab.isHome &&
+                                        SystemWebViewEngine.isYouTubeUrl(tab.url) &&
+                                        tab.youtubeBackgroundPlayEnabled &&
+                                        backgroundMediaPlaybackEnabled,
                                     cardWidth = cardWidth,
                                     cardHeight = cardHeight,
                                     previewBitmap = tabPreviews[tab.id],
@@ -613,6 +625,8 @@ fun TabsBottomSheet(
                                     onToggleFreeze = {
                                         if (tab.id in frozenTabIds) onUnfreezeTab(tab.id) else onFreezeTab(tab.id)
                                     },
+                                    onToggleBackgroundPlay = { onToggleTabBackgroundPlay(tab.id) },
+                                    onTogglePlayPause = { onToggleTabPlayPause(tab.id) },
                                     onDragStart = {
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                         draggedKey = itemKey
@@ -688,6 +702,11 @@ fun TabsBottomSheet(
                                             tab = tab,
                                             isSelected = tab.id == activeTabId,
                                             isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
+                                            isMediaPlaying = tab.id in playingMediaTabIds,
+                                            showCenterPlayPause = !tab.isHome &&
+                                                SystemWebViewEngine.isYouTubeUrl(tab.url) &&
+                                                tab.youtubeBackgroundPlayEnabled &&
+                                                backgroundMediaPlaybackEnabled,
                                             cardWidth = cardWidth,
                                             cardHeight = cardHeight,
                                             previewBitmap = tabPreviews[tab.id],
@@ -706,6 +725,8 @@ fun TabsBottomSheet(
                                             onToggleFreeze = {
                                                 if (tab.id in frozenTabIds) onUnfreezeTab(tab.id) else onFreezeTab(tab.id)
                                             },
+                                            onToggleBackgroundPlay = { onToggleTabBackgroundPlay(tab.id) },
+                                            onTogglePlayPause = { onToggleTabPlayPause(tab.id) },
                                             onDragStart = {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 draggedKey = itemKey
@@ -1675,6 +1696,8 @@ private fun TabPosterView(
     isSelected: Boolean,
     isFrozen: Boolean = false,
     isInGroupFolder: Boolean = false,
+    isMediaPlaying: Boolean = false,
+    showCenterPlayPause: Boolean = false,
     cardWidth: Dp,
     cardHeight: Dp,
     previewBitmap: Bitmap?,
@@ -1691,6 +1714,8 @@ private fun TabPosterView(
     onDuplicate: () -> Unit = {},
     onUngroup: () -> Unit = {},
     onToggleFreeze: () -> Unit = {},
+    onToggleBackgroundPlay: () -> Unit = {},
+    onTogglePlayPause: () -> Unit = {},
     onDragStart: () -> Unit = {},
     onDragDelta: (dx: Float, dy: Float) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
@@ -1894,6 +1919,52 @@ private fun TabPosterView(
                                     }
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
+                                val isYouTubeTab = !tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)
+                                if (isYouTubeTab) {
+                                    val bgPlayOn = tab.youtubeBackgroundPlayEnabled
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (bgPlayOn) {
+                                                    appTheme.primary.copy(alpha = 0.16f)
+                                                } else {
+                                                    appTheme.surface
+                                                }
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (bgPlayOn) {
+                                                    appTheme.primary.copy(alpha = 0.65f)
+                                                } else {
+                                                    appTheme.cardBorder
+                                                },
+                                                shape = CircleShape
+                                            )
+                                            .bouncyClickable(pressedScale = 0.84f) {
+                                                onToggleBackgroundPlay()
+                                            }
+                                            .testTag("tab_poster_bg_play_${tab.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = if (bgPlayOn) {
+                                                stringResource(R.string.tab_bg_play_on)
+                                            } else {
+                                                stringResource(R.string.tab_bg_play_off)
+                                            },
+                                            tint = if (bgPlayOn) {
+                                                appTheme.primary
+                                            } else {
+                                                appTheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                            },
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
                                 if (tab.isPinned) {
                                     Icon(
                                         imageVector = Icons.Filled.PushPin,
@@ -2056,6 +2127,54 @@ private fun TabPosterView(
                                 HomeScreenPreview()
                             } else {
                                 WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
+                            }
+                            if (showCenterPlayPause) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .bouncyClickable(pressedScale = 0.86f) {
+                                            onTogglePlayPause()
+                                        }
+                                        .testTag("tab_poster_center_play_pause_${tab.id}"),
+                                    shape = CircleShape,
+                                    color = if (isMediaPlaying) {
+                                        appTheme.primary.copy(alpha = 0.90f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.72f)
+                                    },
+                                    border = BorderStroke(
+                                        width = 1.5.dp,
+                                        color = if (isMediaPlaying) {
+                                            Color.White.copy(alpha = 0.85f)
+                                        } else {
+                                            appTheme.primary.copy(alpha = 0.85f)
+                                        }
+                                    ),
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 4.dp
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isMediaPlaying) {
+                                                Icons.Filled.Pause
+                                            } else {
+                                                Icons.Filled.PlayArrow
+                                            },
+                                            contentDescription = if (isMediaPlaying) {
+                                                stringResource(R.string.tab_direct_pause)
+                                            } else {
+                                                stringResource(R.string.tab_direct_play)
+                                            },
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

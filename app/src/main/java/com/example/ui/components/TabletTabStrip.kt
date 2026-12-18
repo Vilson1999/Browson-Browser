@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BrowserTab
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 
 @Composable
 fun TabletTabStrip(
@@ -56,7 +59,8 @@ fun TabletTabStrip(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onOpenTabsOverview: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleTabBackgroundPlay: (String) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val listState = rememberLazyListState()
@@ -179,6 +183,46 @@ fun TabletTabStrip(
                                         fallbackText = label.take(1),
                                         fallbackColor = appTheme.primary,
                                         iconSize = 15.dp
+                                    )
+                                }
+                                if (!tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)) {
+                                    val bgPlayOn = tab.youtubeBackgroundPlayEnabled
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (bgPlayOn) appTheme.primary.copy(alpha = 0.16f) else Color.Transparent
+                                            )
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = stringResource(R.string.tab_bg_play_toggle)
+                                            ) { onToggleTabBackgroundPlay(tab.id) }
+                                            .testTag("tablet_tab_bg_play_${tab.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = if (bgPlayOn) {
+                                                stringResource(R.string.tab_bg_play_on)
+                                            } else {
+                                                stringResource(R.string.tab_bg_play_off)
+                                            },
+                                            tint = if (bgPlayOn) {
+                                                appTheme.primary
+                                            } else {
+                                                appTheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                            },
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                if (tab.isPinned) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = "Pinned",
+                                        tint = appTheme.primary,
+                                        modifier = Modifier.size(11.dp)
                                     )
                                 }
                                 Text(

@@ -712,6 +712,7 @@ object BrowserPreferencesStore {
                         .put("isHome", tab.isHome)
                         .put("isPinned", tab.isPinned)
                         .put("scrollY", tab.scrollY.coerceAtLeast(0))
+                        .put("ytBgPlay", tab.youtubeBackgroundPlayEnabled)
                         .apply {
                             if (!tab.groupName.isNullOrBlank()) put("groupName", tab.groupName)
                             if (tab.groupColorHex != null) put("groupColorHex", tab.groupColorHex)
@@ -816,7 +817,8 @@ object BrowserPreferencesStore {
                             groupName = groupName,
                             groupColorHex = groupColorHex,
                             isPinned = obj.optBoolean("isPinned", false),
-                            scrollY = if (isHomeFlag) 0 else obj.optInt("scrollY", 0).coerceAtLeast(0)
+                            scrollY = if (isHomeFlag) 0 else obj.optInt("scrollY", 0).coerceAtLeast(0),
+                            youtubeBackgroundPlayEnabled = obj.optBoolean("ytBgPlay", true)
                         )
                     )
                 }

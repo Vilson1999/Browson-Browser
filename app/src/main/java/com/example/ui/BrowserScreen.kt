@@ -280,7 +280,20 @@ fun BrowserScreen(
     onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
     savedScrollY: Int = 0,
     onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> },
-    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?) -> Unit)? = null
+    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?) -> Unit)? = null,
+    backgroundMediaPlaybackEnabled: Boolean = true,
+    youtubeBackgroundPlayEnabled: Boolean = true,
+    onTabMediaPlaybackChanged: (
+        tabId: String,
+        playing: Boolean,
+        pageUrl: String,
+        pageTitle: String,
+        isShortsHint: Boolean,
+        mediaTitle: String,
+        artist: String,
+        artworkUrl: String,
+        siteIconUrl: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -329,6 +342,7 @@ fun BrowserScreen(
     val latestBarsVisible by rememberUpdatedState(areBarsVisible)
     val latestOnBarsVisibilityChange by rememberUpdatedState(onBarsVisibilityChange)
     val latestOnVideoPlaybackChanged by rememberUpdatedState(onVideoPlaybackChanged)
+    val latestOnTabMediaPlaybackChanged by rememberUpdatedState(onTabMediaPlaybackChanged)
     val latestOnOfflinePageSaved by rememberUpdatedState(onOfflinePageSaved)
     val latestOnOpenOfflinePages by rememberUpdatedState(onOpenOfflinePages)
     val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
@@ -831,7 +845,8 @@ fun BrowserScreen(
         showPageMediaSheet = showPageMediaSheet,
         hasLongPressTarget = longPressTarget != null,
         hasBlockedSecurityTarget = blockedSecurityTarget != null,
-        activeBlockedPopupNoticeId = blockedPopupNotice?.id
+        activeBlockedPopupNoticeId = blockedPopupNotice?.id,
+        youtubeBackgroundPlayAllowed = youtubeBackgroundPlayEnabled && backgroundMediaPlaybackEnabled
     )
 
     val persistentCallbacks = remember(pool) {
@@ -899,6 +914,30 @@ fun BrowserScreen(
 
             override fun onVideoPlaybackChanged(playing: Boolean) {
                 latestOnVideoPlaybackChanged(playing)
+            }
+
+            override fun onTabMediaPlaybackChanged(
+                tabId: String,
+                playing: Boolean,
+                pageUrl: String,
+                pageTitle: String,
+                isShortsHint: Boolean,
+                mediaTitle: String,
+                artist: String,
+                artworkUrl: String,
+                siteIconUrl: String
+            ) {
+                latestOnTabMediaPlaybackChanged(
+                    tabId,
+                    playing,
+                    pageUrl,
+                    pageTitle,
+                    isShortsHint,
+                    mediaTitle,
+                    artist,
+                    artworkUrl,
+                    siteIconUrl
+                )
             }
 
             override fun onCloseTab() {
@@ -1300,6 +1339,18 @@ fun BrowserScreen(
             )
     }
 
+    LaunchedEffect(hostConfig.youtubeBackgroundPlayAllowed, webViewInstance, currentDisplayUrl) {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        if (YouTubeAdBlocker.isYouTubePage(currentDisplayUrl)) {
+            runCatching {
+                wv.evaluateJavascript(
+                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
+                    null
+                )
+            }
+        }
+    }
+
     LaunchedEffect(mediaGrabberWishlist, mediaGrabberBlacklist, pageMediaSniffingEnabled, currentDisplayUrl, activeTabId) {
         if (!pageMediaSniffingEnabled || isMediaGrabberBlacklisted(currentDisplayUrl)) {
             pool.sniffedMediaByTab.remove(effectiveTabKey)
@@ -1591,22 +1642,13 @@ fun BrowserScreen(
                     onBarsVisibilityChange(true)
                 }
                 "media_toggle_play" -> {
-                    wv?.evaluateJavascript(
-                        "(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}})()",
-                        null
-                    )
+                    wv?.evaluateJavascript(SystemWebViewEngine.buildTogglePlayPauseMediaJs(), null)
                 }
                 "media_previous" -> {
-                    wv?.evaluateJavascript(
-                        "(function(){var btn=document.querySelector('.ytp-prev-button,button[aria-label*=\"Previous\" i],a[aria-label*=\"Previous\" i]');if(btn){btn.click();return;}var m=document.querySelector('video,audio');if(m){m.currentTime=Math.max(0,(m.currentTime||0)-10);}})()",
-                        null
-                    )
+                    wv?.evaluateJavascript(SystemWebViewEngine.buildPreviousMediaJs(), null)
                 }
                 "media_next" -> {
-                    wv?.evaluateJavascript(
-                        "(function(){var btn=document.querySelector('.ytp-next-button,button[aria-label*=\"Next\" i],a[aria-label*=\"Next\" i]');if(btn){btn.click();return;}var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){m.currentTime=Math.min(m.duration,(m.currentTime||0)+10);}else if(m){m.currentTime=(m.currentTime||0)+10;}})()",
-                        null
-                    )
+                    wv?.evaluateJavascript(SystemWebViewEngine.buildNextMediaJs(), null)
                 }
             }
         }

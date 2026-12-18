@@ -214,4 +214,10 @@
     <string name="adult_blocker_title">Adult Blocker</string>
     <string name="adult_blocker_desc">Blocks adult, porn &amp; explicit sites</string>
     <string name="tool_adult_block">Block Adult</string>
+    <string name="tab_bg_play_on">Background play on</string>
+    <string name="tab_bg_play_off">Background play off</string>
+    <string name="tab_bg_play_toggle">Toggle YouTube background play</string>
+    <string name="tab_direct_play">Play</string>
+    <string name="tab_direct_pause">Pause</string>
+    <string name="media_notif_youtube_logo">YouTube</string>
 </resources>

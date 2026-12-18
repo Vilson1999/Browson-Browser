@@ -20,7 +20,9 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadForegroundService
 import com.example.data.history.BrowsonDatabase
 import com.example.data.history.HistoryRepository
+import com.example.media.BackgroundYouTubeMediaHost
 import com.example.media.MediaPlaybackForegroundService
+import com.example.media.TabMediaPlaybackState
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsStore
 import com.example.dns.CustomDnsValidator
@@ -219,6 +221,7 @@ data class BrowserUiState(
     val detectAudioMediaEnabled: Boolean = true,
     val backgroundMediaPlaybackEnabled: Boolean = true,
     val isPlayingWebVideo: Boolean = false,
+    val playingMediaByTab: Map<String, TabMediaPlaybackState> = emptyMap(),
     val smartTabControlEnabled: Boolean = true,
     val runningTabLimitEnabled: Boolean = false,
     val runningTabLimitCount: Int = 3,
@@ -312,6 +315,35 @@ class BrowserViewModel(
     private val tabLastActiveAtMs = mutableMapOf<String, Long>()
     private var tabFreezeTickerJob: Job? = null
     private var isAppInForeground: Boolean = true
+    private val backgroundMediaHostListener = object : BackgroundYouTubeMediaHost.HostEventListener {
+        override fun onHostMediaPlaybackChanged(
+            tabId: String,
+            playing: Boolean,
+            pageUrl: String,
+            pageTitle: String,
+            isShorts: Boolean,
+            mediaTitle: String,
+            artist: String,
+            artworkUrl: String,
+            siteIconUrl: String
+        ) {
+            onTabMediaPlaybackChanged(
+                tabId = tabId,
+                playing = playing,
+                pageUrl = pageUrl,
+                pageTitle = pageTitle,
+                isShortsHint = isShorts,
+                mediaTitle = mediaTitle,
+                artist = artist,
+                artworkUrl = artworkUrl,
+                siteIconUrl = siteIconUrl
+            )
+        }
+
+        override fun onHostMediaDismissed() {
+            dismissAllMediaPlayback()
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -434,9 +466,39 @@ class BrowserViewModel(
                     applied
                 }
             }
-            recomputeTabPolicy(restoredState, bumpedTabId = restoredState.activeTabId)
+            val liveSessions = BackgroundYouTubeMediaHost.webViewPool.activeSessionsSnapshot()
+            val liveTabIds = liveSessions.keys
+            val syncedState = if (liveTabIds.isNotEmpty()) {
+                val hostPlaying = BackgroundYouTubeMediaHost.snapshotPlayingTabs()
+                val updatedTabs = restoredState.tabs.map { tab ->
+                    val liveSession = liveSessions[tab.id]
+                    if (liveSession != null && !tab.isHome && liveSession.loadedNavId > 0L) {
+                        val liveUrl = liveSession.currentDisplayUrl.takeIf { it.isNotBlank() } ?: tab.url
+                        val liveTitle = liveSession.pageTitle.takeIf { it.isNotBlank() } ?: tab.title
+                        tab.copy(url = liveUrl, title = liveTitle, navId = liveSession.loadedNavId)
+                    } else {
+                        tab
+                    }
+                }
+                val validIds = (updatedTabs + restoredState.incognitoTabs).map { it.id }.toSet()
+                val syncedPlaying = hostPlaying.filterKeys { it in validIds }
+                val activeLive = updatedTabs.firstOrNull { it.id == restoredState.activeTabId }
+                restoredState.copy(
+                    tabs = updatedTabs,
+                    currentUrl = if (activeLive != null && !activeLive.isHome) activeLive.url else restoredState.currentUrl,
+                    searchInput = if (activeLive != null && !activeLive.isHome) activeLive.url else restoredState.searchInput,
+                    webPageTitle = activeLive?.title ?: restoredState.webPageTitle,
+                    playingMediaByTab = syncedPlaying,
+                    isPlayingWebVideo = restoredState.activeTabId in syncedPlaying
+                )
+            } else {
+                restoredState
+            }
+            recomputeTabPolicy(syncedState, bumpedTabId = syncedState.activeTabId)
         }
         syncTabFreezeTicker()
+        BackgroundYouTubeMediaHost.setHostListener(backgroundMediaHostListener)
+        syncBackgroundMediaHost()
 
         val db = BrowsonDatabase.getInstance(appContext)
         val bmRepo = BookmarkRepository(db.bookmarkDao()).also { bookmarkRepository = it }
@@ -493,6 +555,7 @@ class BrowserViewModel(
     }
 
     override fun onCleared() {
+        BackgroundYouTubeMediaHost.clearListenerIfMatches(backgroundMediaHostListener)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
         downloadManager?.release()
@@ -551,9 +614,11 @@ class BrowserViewModel(
             state.recentTabOrder.filter { it in allTabIds }
         }
 
+        val keepAliveIds = computeKeepAliveBackgroundMediaTabIds(state)
         val autoUnfreezeIds = buildSet {
             if (unfreezeTabId != null) add(unfreezeTabId)
             if (!state.showTabsSheet) add(state.activeTabId)
+            addAll(keepAliveIds)
         }
         val prunedManual = (state.manualFrozenTabIds - autoUnfreezeIds).filter { it in webTabIdSet }.toSet()
         val prunedTimed = if (state.tabFreezeEnabled) {
@@ -576,7 +641,7 @@ class BrowserViewModel(
             recentTabOrder = nextOrder,
             manualFrozenTabIds = prunedManual,
             timedFrozenTabIds = prunedTimed,
-            frozenTabIds = plan.frozenTabIds
+            frozenTabIds = plan.frozenTabIds - keepAliveIds
         )
     }
 
@@ -724,10 +789,13 @@ class BrowserViewModel(
                 navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId,
                 webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - state.activeTabId else state.webpageThemeOverrides,
-                webpageNativeDarkByTab = state.webpageNativeDarkByTab - state.activeTabId
+                webpageNativeDarkByTab = state.webpageNativeDarkByTab - state.activeTabId,
+                playingMediaByTab = state.playingMediaByTab - state.activeTabId,
+                isPlayingWebVideo = false
             )
             recomputeTabPolicy(updated, bumpedTabId = state.activeTabId, unfreezeTabId = state.activeTabId)
         }
+        syncBackgroundMediaHost()
         persistNormalTabs()
         appContextRef?.let { ctx ->
             val currentState = _uiState.value
@@ -811,7 +879,27 @@ class BrowserViewModel(
                     tab
                 }
             }
-            state.copy(
+            val currentMedia = state.playingMediaByTab[targetTabId]
+            val navigatedIsShorts = SystemWebViewEngine.isYouTubeShortsUrl(cleanUrl)
+            val isBgTarget = targetTabId != state.activeTabId || !state.isViewingWeb
+            val shouldStopBgOnNav = currentMedia != null && isBgTarget && (
+                navigatedIsShorts ||
+                    !SystemWebViewEngine.isYouTubeUrl(cleanUrl) ||
+                    !(existingTarget?.youtubeBackgroundPlayEnabled ?: true) ||
+                    !state.backgroundMediaPlaybackEnabled
+                )
+            val nextMediaMap = when {
+                shouldStopBgOnNav -> state.playingMediaByTab - targetTabId
+                currentMedia != null -> state.playingMediaByTab + (
+                    targetTabId to currentMedia.copy(
+                        url = cleanUrl,
+                        title = resolvedTitle,
+                        isShorts = navigatedIsShorts
+                    )
+                    )
+                else -> state.playingMediaByTab
+            }
+            val nextState = state.copy(
                 currentUrl = if (isTargetActiveWeb) cleanUrl else state.currentUrl,
                 searchInput = if (isTargetActiveWeb) cleanUrl else state.searchInput,
                 webPageTitle = if (isTargetActiveWeb) resolvedTitle else state.webPageTitle,
@@ -821,10 +909,18 @@ class BrowserViewModel(
                 tabs = if (isTargetIncognito) state.tabs else state.tabs.map(updateTab),
                 incognitoTabs = if (isTargetIncognito) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
                 webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - targetTabId else state.webpageThemeOverrides,
-                webpageNativeDarkByTab = if (hostChanged) state.webpageNativeDarkByTab - targetTabId else state.webpageNativeDarkByTab
+                webpageNativeDarkByTab = if (hostChanged) state.webpageNativeDarkByTab - targetTabId else state.webpageNativeDarkByTab,
+                playingMediaByTab = nextMediaMap
             )
+            if (shouldStopBgOnNav) {
+                BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(targetTabId)
+                recomputeTabPolicy(nextState)
+            } else {
+                nextState
+            }
         }
         if (!didUpdateAnyState) return
+        syncBackgroundMediaHost()
         persistNormalTabs()
         if (shouldRecord) {
             SiteSettingsStore.recordVisitedDomain(cleanUrl)
@@ -872,6 +968,8 @@ class BrowserViewModel(
 
     fun goHome() {
         clearSearchSuggestions()
+        val tabLeavingWeb = _uiState.value.activeTabId
+        BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabLeavingWeb)
         _uiState.update { state ->
             val resetTab: (BrowserTab) -> BrowserTab = { tab ->
                 if (tab.id == state.activeTabId) {
@@ -888,6 +986,8 @@ class BrowserViewModel(
                 canGoBack = false,
                 canGoForward = false,
                 areWebBarsVisible = true,
+                isPlayingWebVideo = false,
+                playingMediaByTab = state.playingMediaByTab - state.activeTabId,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(resetTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(resetTab) else state.incognitoTabs,
                 tabPreviews = state.tabPreviews - state.activeTabId,
@@ -896,6 +996,7 @@ class BrowserViewModel(
             )
             recomputeTabPolicy(updated, unfreezeTabId = state.activeTabId)
         }
+        syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             val currentTabId = _uiState.value.activeTabId
             viewModelScope.launch(Dispatchers.IO) {
@@ -2013,7 +2114,38 @@ class BrowserViewModel(
     }
 
     fun setBackgroundMediaPlaybackEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(backgroundMediaPlaybackEnabled = enabled) }
+        val pausedBgIds = mutableListOf<String>()
+        _uiState.update { state ->
+            val filteredMedia = if (enabled) {
+                state.playingMediaByTab
+            } else {
+                state.playingMediaByTab.filterKeys { tabId ->
+                    val keepForegroundOnly = tabId == state.activeTabId && state.isViewingWeb
+                    if (!keepForegroundOnly) pausedBgIds.add(tabId)
+                    keepForegroundOnly
+                }
+            }
+            recomputeTabPolicy(
+                state.copy(
+                    backgroundMediaPlaybackEnabled = enabled,
+                    playingMediaByTab = filteredMedia
+                )
+            )
+        }
+        pausedBgIds.forEach { tabId ->
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        }
+        val currentState = _uiState.value
+        (currentState.tabs + currentState.incognitoTabs).forEach { tab ->
+            if (!tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)) {
+                val allowed = enabled && tab.youtubeBackgroundPlayEnabled && !SystemWebViewEngine.isYouTubeShortsUrl(tab.url)
+                BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
+                    tab.id,
+                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(allowed)
+                )
+            }
+        }
+        syncBackgroundMediaHost()
         persistSettings()
     }
 
@@ -2513,13 +2645,26 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
+            val nextMediaMap = if (prevActiveId != newId && prevActiveId !in computeKeepAliveBackgroundMediaTabIds(updated)) {
+                updated.playingMediaByTab - prevActiveId
+            } else {
+                updated.playingMediaByTab
+            }
             recomputeTabPolicy(
-                updated,
+                updated.copy(
+                    playingMediaByTab = nextMediaMap,
+                    isPlayingWebVideo = false
+                ),
                 bumpedTabId = newId,
                 unfreezeTabId = newId,
                 previousActiveTabId = prevActiveId
             )
         }
+        val prevIdAfter = _uiState.value.recentTabOrder.drop(1).firstOrNull()
+        if (prevIdAfter != null && prevIdAfter !in computeKeepAliveBackgroundMediaTabIds()) {
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(prevIdAfter)
+        }
+        syncBackgroundMediaHost()
         if (!isIncognito) persistNormalTabs()
     }
 
@@ -2584,12 +2729,21 @@ class BrowserViewModel(
             ?: state.incognitoTabs.firstOrNull { it.id == tabId }
             ?: return
         val tab = sanitizeTabForDisplay(rawTab)
+        var pausedPreviousTabId: String? = null
         _uiState.update {
             val prevActiveId = it.activeTabId
+            val nextIsViewingWeb = !tab.isHome && tab.url.isNotBlank()
+            val keepIds = computeKeepAliveBackgroundMediaTabIds(it)
+            val cleanedMedia = if (prevActiveId != tabId && prevActiveId !in keepIds && prevActiveId in it.playingMediaByTab) {
+                pausedPreviousTabId = prevActiveId
+                it.playingMediaByTab - prevActiveId
+            } else {
+                it.playingMediaByTab
+            }
             val updated = it.copy(
                 activeTabId = tabId,
                 isIncognitoMode = tab.isIncognito,
-                isViewingWeb = !tab.isHome && tab.url.isNotBlank(),
+                isViewingWeb = nextIsViewingWeb,
                 currentUrl = if (tab.isHome) "" else tab.url,
                 searchInput = if (tab.isHome) "" else tab.url,
                 webPageTitle = tab.title,
@@ -2601,7 +2755,9 @@ class BrowserViewModel(
                 } else it.incognitoTabs,
                 areWebBarsVisible = true,
                 navigationTriggerId = it.navigationTriggerId + 1,
-                showTabsSheet = false
+                showTabsSheet = false,
+                playingMediaByTab = cleanedMedia,
+                isPlayingWebVideo = nextIsViewingWeb && (tabId in cleanedMedia)
             )
             recomputeTabPolicy(
                 updated,
@@ -2610,6 +2766,8 @@ class BrowserViewModel(
                 previousActiveTabId = prevActiveId
             )
         }
+        pausedPreviousTabId?.let { BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(it) }
+        syncBackgroundMediaHost()
         if (!tab.isIncognito) persistNormalTabs()
     }
 
@@ -2726,14 +2884,20 @@ class BrowserViewModel(
             }
             val cleanedOverrides = updated.webpageThemeOverrides - tabId
             val cleanedNativeDark = updated.webpageNativeDarkByTab - tabId
+            val cleanedMedia = updated.playingMediaByTab - tabId
+            val activeWasPlaying = updated.activeTabId in cleanedMedia
             recomputeTabPolicy(
                 updated.copy(
                     webpageThemeOverrides = cleanedOverrides,
-                    webpageNativeDarkByTab = cleanedNativeDark
+                    webpageNativeDarkByTab = cleanedNativeDark,
+                    playingMediaByTab = cleanedMedia,
+                    isPlayingWebVideo = updated.isViewingWeb && activeWasPlaying
                 ),
                 bumpedTabId = updated.activeTabId
             )
         }
+        BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             viewModelScope.launch(Dispatchers.IO) {
                 com.example.webview.SmartCacheManager.removeTabCache(ctx, tabId)
@@ -3414,7 +3578,14 @@ class BrowserViewModel(
     }
 
     fun shutdownAppCompletely() {
-        _uiState.update { it.copy(showMenuSheet = false, isPlayingWebVideo = false) }
+        _uiState.update {
+            it.copy(
+                showMenuSheet = false,
+                isPlayingWebVideo = false,
+                playingMediaByTab = emptyMap()
+            )
+        }
+        BackgroundYouTubeMediaHost.shutdownEverything(appContextRef)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
         downloadManager?.shutdownForAppExit()
@@ -4188,6 +4359,123 @@ class BrowserViewModel(
         persistNormalTabs()
     }
 
+    fun toggleTabBackgroundPlay(tabId: String) {
+        var newAllowedForTab = false
+        var shouldPauseImmediately = false
+        var isTargetIncognito = false
+        _uiState.update { state ->
+            val target = (state.tabs + state.incognitoTabs).firstOrNull { it.id == tabId }
+                ?: return@update state
+            isTargetIncognito = target.isIncognito
+            val nextEnabled = !target.youtubeBackgroundPlayEnabled
+            newAllowedForTab = nextEnabled &&
+                state.backgroundMediaPlaybackEnabled &&
+                !SystemWebViewEngine.isYouTubeShortsUrl(target.url)
+            val isCurrentlyInBackground = tabId != state.activeTabId || !state.isViewingWeb
+            shouldPauseImmediately = !nextEnabled && isCurrentlyInBackground
+
+            fun updateList(list: List<BrowserTab>): List<BrowserTab> =
+                list.map { if (it.id == tabId) it.copy(youtubeBackgroundPlayEnabled = nextEnabled) else it }
+
+            val nextMediaMap = if (shouldPauseImmediately) {
+                state.playingMediaByTab - tabId
+            } else {
+                state.playingMediaByTab
+            }
+            val updated = state.copy(
+                tabs = if (target.isIncognito) state.tabs else updateList(state.tabs),
+                incognitoTabs = if (target.isIncognito) updateList(state.incognitoTabs) else state.incognitoTabs,
+                playingMediaByTab = nextMediaMap
+            )
+            recomputeTabPolicy(updated)
+        }
+        BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
+            tabId,
+            SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(newAllowedForTab)
+        )
+        if (shouldPauseImmediately) {
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        }
+        syncBackgroundMediaHost()
+        if (!isTargetIncognito) {
+            persistNormalTabs()
+        }
+    }
+
+    fun toggleTabDirectPlayPause(tabId: String) {
+        val state = _uiState.value
+        val target = (state.tabs + state.incognitoTabs).firstOrNull { it.id == tabId } ?: return
+        if (target.isHome || !SystemWebViewEngine.isYouTubeUrl(target.url)) return
+
+        val isPlaying = tabId in state.playingMediaByTab
+        if (isPlaying) {
+            _uiState.update { current ->
+                recomputeTabPolicy(
+                    current.copy(
+                        playingMediaByTab = current.playingMediaByTab - tabId,
+                        isPlayingWebVideo = if (tabId == current.activeTabId) false else current.isPlayingWebVideo
+                    )
+                )
+            }
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+            syncBackgroundMediaHost()
+            return
+        }
+
+        if (!target.youtubeBackgroundPlayEnabled || !state.backgroundMediaPlaybackEnabled) return
+        if (SystemWebViewEngine.isYouTubeShortsUrl(target.url)) return
+
+        val hasLiveSession = BackgroundYouTubeMediaHost.webViewPool.peek(tabId) != null
+        if (!hasLiveSession) {
+            selectTab(tabId)
+            return
+        }
+
+        BackgroundYouTubeMediaHost.webViewPool.resumeSessionForMedia(tabId)
+        _uiState.update { current ->
+            val currentTab = (current.tabs + current.incognitoTabs).firstOrNull { it.id == tabId } ?: target
+            val nextMediaMap = current.playingMediaByTab + (
+                tabId to TabMediaPlaybackState(
+                    tabId = tabId,
+                    url = currentTab.url,
+                    title = currentTab.title,
+                    isShorts = false
+                )
+                )
+            recomputeTabPolicy(
+                current.copy(
+                    playingMediaByTab = nextMediaMap,
+                    isPlayingWebVideo = if (tabId == current.activeTabId) true else current.isPlayingWebVideo,
+                    manualFrozenTabIds = current.manualFrozenTabIds - tabId,
+                    timedFrozenTabIds = current.timedFrozenTabIds - tabId
+                ),
+                unfreezeTabId = tabId
+            )
+        }
+        syncBackgroundMediaHost()
+        BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
+            tabId,
+            SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(true)
+        )
+        BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
+            tabId,
+            SystemWebViewEngine.buildPlayMediaJs()
+        ) { rawResult ->
+            val cleaned = rawResult?.trim()?.trim('"')
+            if (cleaned == "none" || cleaned == "err") {
+                _uiState.update { current ->
+                    recomputeTabPolicy(
+                        current.copy(
+                            playingMediaByTab = current.playingMediaByTab - tabId,
+                            isPlayingWebVideo = if (tabId == current.activeTabId) false else current.isPlayingWebVideo
+                        )
+                    )
+                }
+                syncBackgroundMediaHost()
+            }
+        }
+    }
+
     fun duplicateTab(tabId: String) {
         val state = _uiState.value
         val activeList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
@@ -4284,8 +4572,20 @@ class BrowserViewModel(
                     showClosedTabPopup = true
                 )
             }
-            recomputeTabPolicy(updated, bumpedTabId = target.id)
+            val closedIdSet = toClose.map { it.id }.toSet()
+            val cleanedUpdated = updated.copy(
+                playingMediaByTab = updated.playingMediaByTab - closedIdSet,
+                isPlayingWebVideo = updated.isViewingWeb && (updated.activeTabId in (updated.playingMediaByTab - closedIdSet))
+            )
+            recomputeTabPolicy(cleanedUpdated, bumpedTabId = target.id)
         }
+        val closedTabsNow = _uiState.value.closedTabsHistory.map { it.tab.id }
+        closedTabsNow.forEach { closedId ->
+            if (closedId != keepTabId) {
+                BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(closedId)
+            }
+        }
+        syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             val closedIds = _uiState.value.closedTabsHistory.map { it.tab.id }.toSet()
             viewModelScope.launch(Dispatchers.IO) {
@@ -4396,11 +4696,20 @@ class BrowserViewModel(
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
+            val closedGroupIds = toClose.map { it.id }.toSet()
+            val nextMediaMap = updated.playingMediaByTab - closedGroupIds
             recomputeTabPolicy(
-                updated,
+                updated.copy(
+                    playingMediaByTab = nextMediaMap,
+                    isPlayingWebVideo = updated.isViewingWeb && (updated.activeTabId in nextMediaMap)
+                ),
                 bumpedTabId = updated.activeTabId
             )
         }
+        closedIdsForCache.forEach { closedId ->
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(closedId)
+        }
+        syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             if (closedIdsForCache.isNotEmpty()) {
                 viewModelScope.launch(Dispatchers.IO) {
@@ -4475,11 +4784,20 @@ class BrowserViewModel(
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
+            val closedAllSet = toClose.map { it.id }.toSet()
+            val remainingMedia = updated.playingMediaByTab - closedAllSet
             recomputeTabPolicy(
-                updated,
+                updated.copy(
+                    playingMediaByTab = remainingMedia,
+                    isPlayingWebVideo = updated.isViewingWeb && (updated.activeTabId in remainingMedia)
+                ),
                 bumpedTabId = updated.activeTabId
             )
         }
+        closedIdsForCache.forEach { closedId ->
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(closedId)
+        }
+        syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             if (closedIdsForCache.isNotEmpty()) {
                 viewModelScope.launch(Dispatchers.IO) {
@@ -4608,6 +4926,9 @@ class BrowserViewModel(
             if (!state.showTabsSheet && tabId == state.activeTabId) {
                 return@update state
             }
+            if (tabId in computeKeepAliveBackgroundMediaTabIds(state)) {
+                return@update state
+            }
             didFreeze = true
             recomputeTabPolicy(
                 state = state.copy(manualFrozenTabIds = state.manualFrozenTabIds + tabId),
@@ -4671,10 +4992,11 @@ class BrowserViewModel(
                 TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
                 TabWebViewPool.MAX_TAB_FREEZE_MINUTES
             ) * 60_000L
+            val keepAliveIds = computeKeepAliveBackgroundMediaTabIds(state)
             val allTabs = state.tabs + state.incognitoTabs
             val expiredIds = allTabs
                 .asSequence()
-                .filter { !it.isHome && it.url.isNotBlank() && it.id != state.activeTabId }
+                .filter { !it.isHome && it.url.isNotBlank() && it.id != state.activeTabId && it.id !in keepAliveIds }
                 .filter { tab ->
                     val leftAt = tabLastActiveAtMs[tab.id] ?: nowMs.also { tabLastActiveAtMs[tab.id] = it }
                     (nowMs - leftAt) >= timeoutMs
@@ -4788,10 +5110,126 @@ class BrowserViewModel(
         navigateToUrl("file://${item.filePath}", item.title.ifBlank { "Offline Page" })
     }
 
+    fun computeKeepAliveBackgroundMediaTabIds(state: BrowserUiState = _uiState.value): Set<String> {
+        if (!state.backgroundMediaPlaybackEnabled) return emptySet()
+        val allTabs = state.tabs + state.incognitoTabs
+        return allTabs.asSequence()
+            .filter { tab ->
+                !tab.isHome &&
+                    tab.youtubeBackgroundPlayEnabled &&
+                    SystemWebViewEngine.isYouTubeUrl(tab.url) &&
+                    !SystemWebViewEngine.isYouTubeShortsUrl(tab.url) &&
+                    state.playingMediaByTab[tab.id]?.let { media ->
+                        !media.isShorts && !SystemWebViewEngine.isYouTubeShortsUrl(media.url)
+                    } == true
+            }
+            .map { it.id }
+            .toSet()
+    }
+
+    private fun syncBackgroundMediaHost() {
+        val state = _uiState.value
+        val keepAliveIds = computeKeepAliveBackgroundMediaTabIds(state)
+        BackgroundYouTubeMediaHost.syncFromViewModel(
+            appContext = appContextRef,
+            activeTabId = state.activeTabId,
+            isViewingWeb = state.isViewingWeb,
+            isPlayingWebVideo = state.isPlayingWebVideo,
+            currentUrl = state.currentUrl,
+            webPageTitle = state.webPageTitle,
+            backgroundMediaPlaybackEnabled = state.backgroundMediaPlaybackEnabled,
+            eligibleBackgroundTabIds = keepAliveIds,
+            playingMediaByTab = state.playingMediaByTab,
+            tabPreviews = _tabPreviews.value
+        )
+    }
+
     fun setPlayingWebVideo(playing: Boolean) {
         _uiState.update { state ->
             if (state.isPlayingWebVideo == playing) state else state.copy(isPlayingWebVideo = playing)
         }
+        syncBackgroundMediaHost()
+    }
+
+    fun onTabMediaPlaybackChanged(
+        tabId: String,
+        playing: Boolean,
+        pageUrl: String,
+        pageTitle: String,
+        isShortsHint: Boolean = false,
+        mediaTitle: String = "",
+        artist: String = "",
+        artworkUrl: String = "",
+        siteIconUrl: String = ""
+    ) {
+        if (tabId.isBlank()) return
+        var pauseBackgroundShorts = false
+        _uiState.update { state ->
+            val tab = (state.tabs + state.incognitoTabs).firstOrNull { it.id == tabId }
+            val resolvedUrl = pageUrl.ifBlank { tab?.url.orEmpty() }
+            val resolvedTitle = pageTitle.ifBlank { tab?.title.orEmpty() }
+            val resolvedIsShorts = isShortsHint || SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
+            val isBgTab = tabId != state.activeTabId || !state.isViewingWeb
+            val shouldRejectBg = playing && isBgTab && (
+                resolvedIsShorts ||
+                    !state.backgroundMediaPlaybackEnabled ||
+                    tab == null ||
+                    tab.isHome ||
+                    !tab.youtubeBackgroundPlayEnabled ||
+                    !SystemWebViewEngine.isYouTubeUrl(resolvedUrl)
+                )
+            if (shouldRejectBg) {
+                pauseBackgroundShorts = true
+            }
+            val prevMedia = state.playingMediaByTab[tabId]?.takeIf { it.url == resolvedUrl }
+            val nextMediaMap = if (playing && !shouldRejectBg) {
+                state.playingMediaByTab + (
+                    tabId to TabMediaPlaybackState(
+                        tabId = tabId,
+                        url = resolvedUrl,
+                        title = resolvedTitle,
+                        isShorts = resolvedIsShorts,
+                        mediaTitle = mediaTitle.ifBlank { prevMedia?.mediaTitle.orEmpty() },
+                        artist = artist.ifBlank { prevMedia?.artist.orEmpty() },
+                        artworkUrl = artworkUrl.ifBlank { prevMedia?.artworkUrl.orEmpty() },
+                        siteIconUrl = siteIconUrl.ifBlank { prevMedia?.siteIconUrl.orEmpty() }
+                    )
+                    )
+            } else {
+                state.playingMediaByTab - tabId
+            }
+            val nextActivePlaying = if (tabId == state.activeTabId) {
+                playing && !shouldRejectBg
+            } else {
+                state.isPlayingWebVideo
+            }
+            recomputeTabPolicy(
+                state.copy(
+                    playingMediaByTab = nextMediaMap,
+                    isPlayingWebVideo = nextActivePlaying
+                )
+            )
+        }
+        if (pauseBackgroundShorts) {
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        }
+        syncBackgroundMediaHost()
+    }
+
+    fun dismissAllMediaPlayback() {
+        val currentIds = _uiState.value.playingMediaByTab.keys + _uiState.value.activeTabId
+        currentIds.forEach { tabId ->
+            BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        }
+        _uiState.update { state ->
+            recomputeTabPolicy(
+                state.copy(
+                    isPlayingWebVideo = false,
+                    playingMediaByTab = emptyMap()
+                )
+            )
+        }
+        syncBackgroundMediaHost()
     }
 
     fun exportHomeBackupJson(): String = BrowserBackupDelegate.exportHomeBackupJson(_uiState.value)

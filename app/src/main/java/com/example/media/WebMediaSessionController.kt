@@ -13,6 +13,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -34,6 +35,8 @@ class WebMediaSessionController(
     private var lastTitle: String = ""
     private var lastSubtitle: String = ""
     private var lastPosterBitmap: Bitmap? = null
+    private var lastSiteIconBitmap: Bitmap? = null
+    private var lastIsYouTube: Boolean = false
     private var isPausedState: Boolean = false
     @Volatile
     private var isReleased: Boolean = false
@@ -46,7 +49,9 @@ class WebMediaSessionController(
         isPlayingWebVideo: Boolean,
         title: String,
         subtitle: String,
-        posterBitmap: Bitmap? = null
+        posterBitmap: Bitmap? = null,
+        siteIconBitmap: Bitmap? = null,
+        isYouTube: Boolean = false
     ) {
         if (isReleased) return
         if (!isPlayingWebVideo) {
@@ -54,12 +59,22 @@ class WebMediaSessionController(
             return
         }
         isPausedState = false
-        val cleanTitle = title.trim().ifBlank { "Web Video" }
-        val cleanSubtitle = subtitle.trim().ifBlank { "Playing in Browson" }
+        val cleanSubtitle = subtitle.trim().ifBlank { "Browson" }
+        val cleanTitle = title.trim().ifBlank { cleanSubtitle }
         lastPosterBitmap = posterBitmap?.takeIf { !it.isRecycled }
+        lastSiteIconBitmap = siteIconBitmap?.takeIf { !it.isRecycled }
+        lastIsYouTube = isYouTube
+        val resolvedArtwork = lastPosterBitmap ?: lastSiteIconBitmap
         ensureSession()
-        updateSessionMetadataAndState(cleanTitle, cleanSubtitle, isPlaying = true)
-        postNotification(cleanTitle, cleanSubtitle, isPlaying = true, posterBitmap = lastPosterBitmap)
+        updateSessionMetadataAndState(cleanTitle, cleanSubtitle, isPlaying = true, artworkBitmap = resolvedArtwork)
+        postNotification(
+            title = cleanTitle,
+            subtitle = cleanSubtitle,
+            isPlaying = true,
+            posterBitmap = lastPosterBitmap,
+            siteIconBitmap = lastSiteIconBitmap,
+            isYouTube = isYouTube
+        )
         lastTitle = cleanTitle
         lastSubtitle = cleanSubtitle
         isCurrentlyShowing = true
@@ -68,16 +83,23 @@ class WebMediaSessionController(
     fun setPausedDisplay() {
         if (isReleased || !isCurrentlyShowing) return
         isPausedState = true
+        val resolvedArtwork = lastPosterBitmap?.takeIf { !it.isRecycled }
+            ?: lastSiteIconBitmap?.takeIf { !it.isRecycled }
+        val resolvedSubtitle = lastSubtitle.ifBlank { "Paused in Browson" }
+        val resolvedTitle = lastTitle.ifBlank { resolvedSubtitle }
         updateSessionMetadataAndState(
-            lastTitle.ifBlank { "Web Video" },
-            lastSubtitle.ifBlank { "Paused in Browson" },
-            isPlaying = false
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
+            isPlaying = false,
+            artworkBitmap = resolvedArtwork
         )
         postNotification(
-            lastTitle.ifBlank { "Web Video" },
-            lastSubtitle.ifBlank { "Paused in Browson" },
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
             isPlaying = false,
-            posterBitmap = lastPosterBitmap?.takeIf { !it.isRecycled }
+            posterBitmap = lastPosterBitmap?.takeIf { !it.isRecycled },
+            siteIconBitmap = lastSiteIconBitmap?.takeIf { !it.isRecycled },
+            isYouTube = lastIsYouTube
         )
     }
 
@@ -133,15 +155,22 @@ class WebMediaSessionController(
         mediaSession = session
     }
 
-    private fun updateSessionMetadataAndState(title: String, subtitle: String, isPlaying: Boolean) {
+    private fun updateSessionMetadataAndState(
+        title: String,
+        subtitle: String,
+        isPlaying: Boolean,
+        artworkBitmap: Bitmap? = null
+    ) {
         val session = mediaSession ?: return
         runCatching {
-            session.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                    .build()
-            )
+            val metadataBuilder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+            if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+                metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap)
+                metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artworkBitmap)
+            }
+            session.setMetadata(metadataBuilder.build())
             val state = PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY or
@@ -166,7 +195,9 @@ class WebMediaSessionController(
         title: String,
         subtitle: String,
         isPlaying: Boolean,
-        posterBitmap: Bitmap? = null
+        posterBitmap: Bitmap? = null,
+        siteIconBitmap: Bitmap? = null,
+        isYouTube: Boolean = false
     ) {
         if (!canPostNotifications(appContext)) return
         ensureChannel(appContext)
@@ -185,18 +216,29 @@ class WebMediaSessionController(
         val nextIntent = buildActionPendingIntent(ACTION_NEXT, REQ_NEXT)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
 
+        val resolvedArtwork = posterBitmap?.takeIf { !it.isRecycled }
+            ?: siteIconBitmap?.takeIf { !it.isRecycled }
+
         val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_media_player).apply {
             setTextViewText(R.id.media_notif_title, title)
-            if (posterBitmap != null && !posterBitmap.isRecycled) {
-                setImageViewBitmap(R.id.media_notif_poster, posterBitmap)
+            setViewVisibility(
+                R.id.media_notif_youtube_logo,
+                if (isYouTube) View.VISIBLE else View.GONE
+            )
+            if (resolvedArtwork != null) {
+                setImageViewBitmap(R.id.media_notif_poster, resolvedArtwork)
             } else {
-                setImageViewResource(R.id.media_notif_poster, R.mipmap.ic_launcher)
+                setImageViewResource(
+                    R.id.media_notif_poster,
+                    if (isYouTube) R.drawable.ic_youtube_logo else R.drawable.ic_web_media_logo
+                )
             }
             setImageViewResource(
                 R.id.media_notif_play_pause,
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             )
             setOnClickPendingIntent(R.id.media_notif_poster, openIntent)
+            setOnClickPendingIntent(R.id.media_notif_youtube_logo, openIntent)
             setOnClickPendingIntent(R.id.media_notif_title, openIntent)
             setOnClickPendingIntent(R.id.media_notif_prev, prevIntent)
             setOnClickPendingIntent(R.id.media_notif_play_pause, toggleIntent)
@@ -204,8 +246,10 @@ class WebMediaSessionController(
             setOnClickPendingIntent(R.id.media_notif_close, dismissIntent)
         }
 
-        val builtNotification = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_MEDIA_ID)
+            .setSmallIcon(
+                if (isYouTube) R.drawable.ic_youtube_small_icon else android.R.drawable.ic_media_play
+            )
             .setContentTitle(title)
             .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -216,7 +260,10 @@ class WebMediaSessionController(
             .setCustomContentView(remoteViews)
             .setCustomBigContentView(remoteViews)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .build()
+        if (resolvedArtwork != null) {
+            builder.setLargeIcon(resolvedArtwork)
+        }
+        val builtNotification = builder.build()
 
         if (isPlaying) {
             MediaPlaybackForegroundService.startOrUpdate(
@@ -224,7 +271,8 @@ class WebMediaSessionController(
                 notification = builtNotification,
                 title = title,
                 subtitle = subtitle,
-                isPlaying = true
+                isPlaying = true,
+                isYouTube = isYouTube
             )
         } else {
             MediaPlaybackForegroundService.stop(appContext, clearNotificationState = false)
@@ -264,11 +312,14 @@ class WebMediaSessionController(
             context: Context,
             title: String,
             subtitle: String,
-            isPlaying: Boolean
+            isPlaying: Boolean,
+            isYouTube: Boolean = false
         ): android.app.Notification {
             ensureChannel(context)
             return NotificationCompat.Builder(context, CHANNEL_MEDIA_ID)
-                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setSmallIcon(
+                    if (isYouTube) R.drawable.ic_youtube_small_icon else android.R.drawable.ic_media_play
+                )
                 .setContentTitle(title)
                 .setContentText(subtitle)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

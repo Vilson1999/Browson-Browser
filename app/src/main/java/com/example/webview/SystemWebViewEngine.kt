@@ -110,7 +110,8 @@ data class TabWebViewHostConfig(
     val showPageMediaSheet: Boolean = false,
     val hasLongPressTarget: Boolean = false,
     val hasBlockedSecurityTarget: Boolean = false,
-    val activeBlockedPopupNoticeId: Long? = null
+    val activeBlockedPopupNoticeId: Long? = null,
+    val youtubeBackgroundPlayAllowed: Boolean = true
 )
 
 interface TabWebViewPersistentCallbacks {
@@ -134,6 +135,17 @@ interface TabWebViewPersistentCallbacks {
     fun onDownloadStarted(fileName: String, url: String, totalBytes: Long, ext: String)
     fun onOpenUrlInNewTab(url: String, isIncognito: Boolean)
     fun onVideoPlaybackChanged(playing: Boolean)
+    fun onTabMediaPlaybackChanged(
+        tabId: String,
+        playing: Boolean,
+        pageUrl: String,
+        pageTitle: String,
+        isShortsHint: Boolean = false,
+        mediaTitle: String = "",
+        artist: String = "",
+        artworkUrl: String = "",
+        siteIconUrl: String = ""
+    ) {}
     fun onCloseTab()
     fun onBarsVisibilityChange(visible: Boolean)
     fun onTabScrollYChanged(tabId: String, scrollY: Int) {}
@@ -320,6 +332,7 @@ class TabWebViewSession(
     @Volatile var wasStoppedBeforeCommit: Boolean = false,
     var lastTouchedAtMs: Long = System.currentTimeMillis(),
     var siteThemeColorArgb: Int? = null,
+    @Volatile var siteIconBitmap: Bitmap? = null,
     var blockedSecurityTarget: Pair<String, BlockDecision>? = null,
     @Volatile var pendingBackForwardNav: Boolean = false,
     @Volatile var pendingBackForwardTargetKey: String? = null,
@@ -460,6 +473,7 @@ class TabWebViewPool(
         activityContext: Context? = null,
         factory: () -> WebView
     ): TabWebViewSession {
+        poolDestroyed = false
         val existing = sessions[tabId]
         if (existing != null && !existing.isDestroyed) {
             existing.lastTouchedAtMs = System.currentTimeMillis()
@@ -520,12 +534,52 @@ class TabWebViewPool(
         }
     }
 
-    private fun evictOldestIfNeeded(excludingTabId: String) {
+    fun pauseSessionMedia(tabId: String) {
+        val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return
+        runCatching {
+            session.webView.evaluateJavascript(
+                SystemWebViewEngine.buildForcePauseMediaJs(),
+                null
+            )
+        }
+    }
+
+    fun resumeSessionForMedia(tabId: String): Boolean {
+        val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return false
+        session.isFrozen = false
+        return runCatching {
+            session.webView.keepScreenOn = false
+            session.webView.settings.offscreenPreRaster = false
+            session.webView.onResume()
+            session.webView.resumeTimers()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
+            session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
+            true
+        }.getOrDefault(false)
+    }
+
+    fun evaluateJavascriptOnTab(tabId: String, script: String, onResult: ((String?) -> Unit)? = null): Boolean {
+        val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return false
+        return runCatching {
+            session.webView.evaluateJavascript(script) { res -> onResult?.invoke(res) }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun activeSessionsSnapshot(): Map<String, TabWebViewSession> =
+        sessions.filterValues { !it.isDestroyed }.toMap()
+
+    private fun evictOldestIfNeeded(
+        excludingTabId: String,
+        protectedTabIds: Set<String> = emptySet()
+    ) {
         val cap = dynamicMaxPoolSize.coerceAtLeast(1)
         while (sessions.size >= cap) {
             val candidateKey = sessions.entries
-                .firstOrNull { (id, s) -> id != excludingTabId && s.isFrozen }?.key
-                ?: sessions.keys.firstOrNull { it != excludingTabId }
+                .firstOrNull { (id, s) -> id != excludingTabId && id !in protectedTabIds && s.isFrozen }?.key
+                ?: sessions.keys.firstOrNull { it != excludingTabId && it !in protectedTabIds }
                 ?: break
             sessions.remove(candidateKey)?.let { evicted ->
                 saveSessionStateIfEligible(candidateKey, evicted)
@@ -618,12 +672,14 @@ class TabWebViewPool(
         isSecondaryScreenOpen: Boolean,
         forcedFrozenTabIds: Set<String> = emptySet(),
         allowFreezeActiveTab: Boolean = false,
-        deferBackgroundPause: Boolean = false
+        deferBackgroundPause: Boolean = false,
+        keepAliveTabIds: Set<String> = emptySet()
     ): Set<String> {
         val gen = ++policyGeneration
         pendingBackgroundPolicyRunnable?.let { mainHandlerOrNull()?.removeCallbacks(it) }
         pendingBackgroundPolicyRunnable = null
 
+        val effectiveForcedFrozen = forcedFrozenTabIds - keepAliveTabIds
         val plan = computeTabControlPolicy(
             allWebTabIds = allWebTabIds,
             activeTabId = activeTabId,
@@ -631,13 +687,15 @@ class TabWebViewPool(
             smartTabControlEnabled = smartTabControlEnabled,
             runningTabLimitEnabled = runningTabLimitEnabled,
             runningTabLimitCount = runningTabLimitCount,
-            forcedFrozenTabIds = forcedFrozenTabIds,
+            forcedFrozenTabIds = effectiveForcedFrozen,
             allowFreezeActiveTab = allowFreezeActiveTab
         )
-        dynamicMaxPoolSize = plan.maxLivePoolSize.coerceAtLeast(1)
+        val effectiveFrozen = plan.frozenTabIds - keepAliveTabIds
+        val effectiveActive = plan.activeTabIds + keepAliveTabIds.filter { it in allWebTabIds }
+        dynamicMaxPoolSize = maxOf(plan.maxLivePoolSize, effectiveActive.size).coerceAtLeast(1)
 
         // Immediately resume the newly active foreground web tab so switching back feels instant.
-        if (!isSecondaryScreenOpen && isViewingWeb && activeTabId != null && activeTabId !in plan.frozenTabIds) {
+        if (!isSecondaryScreenOpen && isViewingWeb && activeTabId != null && activeTabId !in effectiveFrozen) {
             sessions[activeTabId]?.takeIf { !it.isDestroyed }?.let { session ->
                 session.isFrozen = false
                 val needsResume = session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
@@ -668,15 +726,32 @@ class TabWebViewPool(
         fun applyBackgroundAndEvictions() {
             sessions.forEach { (id, session) ->
                 if (session.isDestroyed) return@forEach
-                if (id in plan.frozenTabIds) {
+                val isKeepAliveBg = id in keepAliveTabIds
+                if (id in effectiveFrozen && !isKeepAliveBg) {
                     if (!session.isFrozen || session.lastAppliedPowerState != POWER_STATE_FROZEN) {
+                        pauseSessionMedia(id)
                         freezeSession(session)
                     }
                 } else {
                     session.isFrozen = false
                     if (!isSecondaryScreenOpen && isViewingWeb && id == activeTabId) {
                         // Already resumed above
-                    } else if (!isSecondaryScreenOpen && id in plan.activeTabIds && (runningTabLimitEnabled || smartTabControlEnabled)) {
+                    } else if (isKeepAliveBg) {
+                        if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND &&
+                            session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
+                        ) {
+                            runCatching {
+                                session.webView.keepScreenOn = false
+                                session.webView.settings.offscreenPreRaster = false
+                                session.webView.onResume()
+                                session.webView.resumeTimers()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                }
+                                session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
+                            }
+                        }
+                    } else if (!isSecondaryScreenOpen && id in effectiveActive && (runningTabLimitEnabled || smartTabControlEnabled)) {
                         if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND) {
                             runCatching {
                                 session.webView.keepScreenOn = false
@@ -690,6 +765,7 @@ class TabWebViewPool(
                         }
                     } else {
                         if (session.lastAppliedPowerState != POWER_STATE_PAUSED_BOUND) {
+                            pauseSessionMedia(id)
                             runCatching {
                                 session.webView.keepScreenOn = false
                                 session.webView.settings.offscreenPreRaster = false
@@ -706,9 +782,9 @@ class TabWebViewPool(
 
             val maxLive = dynamicMaxPoolSize
             while (sessions.size > maxLive) {
-                val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it in plan.frozenTabIds }
-                    ?: sessions.keys.firstOrNull { it != activeTabId && it !in plan.activeTabIds }
-                    ?: sessions.keys.firstOrNull { it != activeTabId }
+                val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it !in keepAliveTabIds && it in effectiveFrozen }
+                    ?: sessions.keys.firstOrNull { it != activeTabId && it !in keepAliveTabIds && it !in effectiveActive }
+                    ?: sessions.keys.firstOrNull { it != activeTabId && it !in keepAliveTabIds }
                     ?: break
                 sessions.remove(candidateKey)?.let { evicted ->
                     saveSessionStateIfEligible(candidateKey, evicted)
@@ -736,7 +812,7 @@ class TabWebViewPool(
             applyBackgroundAndEvictions()
         }
 
-        return plan.frozenTabIds
+        return effectiveFrozen
     }
 
     fun saveAllTabStates(
@@ -768,11 +844,29 @@ class TabWebViewPool(
         }
     }
 
-    fun pauseActiveOnBackground(activeTabId: String?, allowBackgroundMedia: Boolean) {
+    fun pauseActiveOnBackground(
+        activeTabId: String?,
+        allowBackgroundMedia: Boolean,
+        keepAliveTabIds: Set<String> = emptySet()
+    ) {
+        var anyMediaKeptAlive = false
         sessions.forEach { (id, session) ->
             if (session.isDestroyed) return@forEach
-            val keepMediaAlive = allowBackgroundMedia && id == activeTabId && !session.isFrozen
-            if (!keepMediaAlive) {
+            val keepMediaAlive = !session.isFrozen &&
+                (id in keepAliveTabIds || (allowBackgroundMedia && id == activeTabId && keepAliveTabIds.isEmpty()))
+            if (keepMediaAlive) {
+                anyMediaKeptAlive = true
+                runCatching {
+                    session.webView.keepScreenOn = false
+                    session.webView.onResume()
+                    session.webView.resumeTimers()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    }
+                    session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
+                }
+            } else {
+                pauseSessionMedia(id)
                 runCatching {
                     session.webView.keepScreenOn = false
                     session.webView.settings.offscreenPreRaster = false
@@ -789,7 +883,7 @@ class TabWebViewPool(
                 }
             }
         }
-        if (!allowBackgroundMedia) {
+        if (!anyMediaKeptAlive) {
             sessions.values.firstOrNull { !it.isDestroyed }?.let { session ->
                 runCatching { session.webView.pauseTimers() }
             }
@@ -822,7 +916,8 @@ class TabWebViewPool(
         level: Int,
         context: Context,
         activeTabId: String?,
-        incognitoTabIds: Set<String> = emptySet()
+        incognitoTabIds: Set<String> = emptySet(),
+        keepAliveTabIds: Set<String> = emptySet()
     ) {
         val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
@@ -852,6 +947,7 @@ class TabWebViewPool(
             .filter { (id, session) ->
                 !session.isDestroyed &&
                     id != activeTabId &&
+                    id !in keepAliveTabIds &&
                     (aggressive || session.isFrozen)
             }
             .map { it.key }
@@ -906,6 +1002,58 @@ class TabWebViewPool(
             session.webView.onPause()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+        }
+    }
+
+    fun detachActivityAndRetainBackgroundAudio(
+        appContext: Context,
+        keepAliveTabIds: Set<String>
+    ) {
+        val safeAppContext = appContext.applicationContext ?: appContext
+        if (keepAliveTabIds.isEmpty()) {
+            destroyAll()
+            return
+        }
+        policyGeneration++
+        mainHandlerOrNull()?.let { h ->
+            pendingBackgroundPolicyRunnable?.let { h.removeCallbacks(it) }
+            pendingPrewarmRunnable?.let { h.removeCallbacks(it) }
+        }
+        pendingBackgroundPolicyRunnable = null
+        pendingPrewarmRunnable = null
+        sparePrewarmScheduled = false
+        val unusedSpare = spareWebView
+        spareWebView = null
+        spareContextWrapper = null
+        if (unusedSpare != null) {
+            runCatching {
+                (unusedSpare.parent as? ViewGroup)?.removeView(unusedSpare)
+                unusedSpare.onPause()
+                unusedSpare.stopLoading()
+                unusedSpare.destroy()
+            }
+        }
+        val toDestroyIds = sessions.keys.filter { it !in keepAliveTabIds }
+        toDestroyIds.forEach { id ->
+            sniffedMediaByTab.remove(id)
+            sessions.remove(id)?.let { destroySessionSafely(it) }
+        }
+        sessions.forEach { (id, session) ->
+            if (session.isDestroyed) return@forEach
+            session.hostBridge?.ui = null
+            session.contextWrapper?.let { wrapper ->
+                runCatching { wrapper.baseContext = safeAppContext }
+            }
+            runCatching {
+                (session.webView.parent as? ViewGroup)?.removeView(session.webView)
+                session.webView.keepScreenOn = false
+                session.webView.onResume()
+                session.webView.resumeTimers()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+                session.lastAppliedPowerState = POWER_STATE_ACTIVE_BOUND
             }
         }
     }
@@ -1224,7 +1372,7 @@ object SystemWebViewEngine {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(
                     webView,
-                    YouTubeAdBlocker.buildDocumentStartScript(),
+                    YouTubeAdBlocker.buildDocumentStartScript() + "\n" + buildYouTubeBackgroundPlayHookJs(),
                     YouTubeAdBlocker.DOCUMENT_START_ORIGINS
                 )
             }
@@ -2294,6 +2442,253 @@ object SystemWebViewEngine {
             (host.endsWith(".youtube.com") && host != "studio.youtube.com" && host != "accounts.youtube.com")
     }
 
+    fun isYouTubeShortsUrl(url: String?): Boolean {
+        if (!isYouTubeUrl(url)) return false
+        val raw = url?.trim().orEmpty()
+        val path = runCatching { Uri.parse(raw).path.orEmpty() }.getOrElse {
+            raw.substringAfter("://", raw).substringAfter('/', "").substringBefore('?').substringBefore('#').let { "/$it" }
+        }.lowercase()
+        return path == "/shorts" || path.startsWith("/shorts/")
+    }
+
+    fun extractYouTubeVideoId(url: String?): String? {
+        if (!isYouTubeUrl(url)) return null
+        val raw = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val parsed = runCatching { Uri.parse(raw) }.getOrNull()
+        val host = extractHostLower(raw).orEmpty()
+        val path = (parsed?.path ?: raw.substringAfter("://", raw).substringAfter('/', "").substringBefore('?').substringBefore('#').let { "/$it" })
+        val idCandidate = when {
+            host == "youtu.be" -> path.trim('/').substringBefore('/')
+            path.startsWith("/watch", ignoreCase = true) -> parsed?.getQueryParameter("v")
+                ?: raw.substringAfter("v=", "").substringBefore('&').substringBefore('#')
+            path.startsWith("/shorts/", ignoreCase = true) -> path.removePrefix("/shorts/").substringBefore('/')
+            path.startsWith("/embed/", ignoreCase = true) -> path.removePrefix("/embed/").substringBefore('/')
+            path.startsWith("/live/", ignoreCase = true) -> path.removePrefix("/live/").substringBefore('/')
+            else -> null
+        }?.trim().orEmpty()
+        return idCandidate.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
+    }
+
+    fun extractYouTubeVideoThumbnailUrl(url: String?): String? {
+        val videoId = extractYouTubeVideoId(url) ?: return null
+        return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+    }
+
+    fun resolveMediaTitleOrDomain(
+        mediaTitle: String?,
+        pageTitle: String?,
+        pageUrl: String?
+    ): String {
+        val cleanDomain = extractCleanDomain(pageUrl.orEmpty()).trim()
+        fun cleanCandidate(raw: String?): String? {
+            var candidate = raw?.trim().orEmpty()
+            if (candidate.isBlank()) return null
+            if (isYouTubeUrl(pageUrl)) {
+                candidate = candidate
+                    .removeSuffix(" - YouTube")
+                    .removeSuffix(" - YouTube Music")
+                    .trim()
+            }
+            if (candidate.isBlank()) return null
+            if (candidate.equals("YouTube", ignoreCase = true)) return null
+            if (candidate.equals("Web Video", ignoreCase = true)) return null
+            if (candidate.startsWith("http://", ignoreCase = true) ||
+                candidate.startsWith("https://", ignoreCase = true) ||
+                candidate.startsWith("about:", ignoreCase = true)
+            ) {
+                return null
+            }
+            if (cleanDomain.isNotBlank() && candidate.equals(cleanDomain, ignoreCase = true)) {
+                return null
+            }
+            return candidate
+        }
+        return cleanCandidate(mediaTitle)
+            ?: cleanCandidate(pageTitle)
+            ?: cleanDomain.ifBlank { "Browson" }
+    }
+
+    fun buildForcePauseMediaJs(): String = """
+        (function(){
+            try {
+                window.__browsonAllowBgPause = true;
+                var list = document.querySelectorAll('video,audio');
+                for (var i = 0; i < list.length; i++) {
+                    try { list[i].pause(); } catch (e) {}
+                }
+            } finally {
+                window.__browsonAllowBgPause = false;
+            }
+        })();
+    """.trimIndent()
+
+    fun buildPlayMediaJs(): String = """
+        (function(){
+            try {
+                window.__browsonAllowBgPause = false;
+                var pickMedia = function() {
+                    var primary = document.querySelector('video.html5-main-video');
+                    if (primary) return primary;
+                    var list = document.querySelectorAll('video,audio');
+                    for (var i = 0; i < list.length; i++) {
+                        var el = list[i];
+                        if (el && (el.currentSrc || el.src || el.readyState > 0)) return el;
+                    }
+                    return list.length > 0 ? list[0] : null;
+                };
+                var m = pickMedia();
+                if (!m) return 'none';
+                var attemptPlay = function(el, canRetry) {
+                    try {
+                        var p = el.play();
+                        if (p && typeof p.catch === 'function') {
+                            p.catch(function() {
+                                if (canRetry) {
+                                    setTimeout(function() { attemptPlay(el, false); }, 140);
+                                }
+                            });
+                        }
+                    } catch (e) {}
+                };
+                attemptPlay(m, true);
+                return 'ok';
+            } catch (e) {
+                return 'err';
+            }
+        })();
+    """.trimIndent()
+
+    fun buildTogglePlayPauseMediaJs(): String = """
+        (function(){
+            try {
+                var m = document.querySelector('video.html5-main-video') || document.querySelector('video,audio');
+                if (!m) return;
+                if (m.paused) {
+                    window.__browsonAllowBgPause = false;
+                    m.play();
+                } else {
+                    window.__browsonAllowBgPause = true;
+                    try { m.pause(); } finally { window.__browsonAllowBgPause = false; }
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildPreviousMediaJs(): String = """
+        (function(){
+            try {
+                var btn = document.querySelector('.ytp-prev-button,button[aria-label*="Previous" i],a[aria-label*="Previous" i]');
+                if (btn) { btn.click(); return; }
+                var m = document.querySelector('video,audio');
+                if (m) { m.currentTime = Math.max(0, (m.currentTime || 0) - 10); }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildNextMediaJs(): String = """
+        (function(){
+            try {
+                var btn = document.querySelector('.ytp-next-button,button[aria-label*="Next" i],a[aria-label*="Next" i]');
+                if (btn) { btn.click(); return; }
+                var m = document.querySelector('video,audio');
+                if (m && isFinite(m.duration)) {
+                    m.currentTime = Math.min(m.duration, (m.currentTime || 0) + 10);
+                } else if (m) {
+                    m.currentTime = (m.currentTime || 0) + 10;
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildYouTubeBackgroundPlaySyncJs(allowed: Boolean): String =
+        "(function(){window.__browsonYtBgPlayAllowed=${if (allowed) "true" else "false"};})();"
+
+    fun buildYouTubeBackgroundPlayHookJs(): String = """
+        (function() {
+            try {
+                if (typeof window.__browsonYtBgPlayAllowed !== 'boolean') {
+                    window.__browsonYtBgPlayAllowed = true;
+                }
+                if (window.__browsonYtBgHookInstalled) return;
+                window.__browsonYtBgHookInstalled = true;
+
+                var isShortsRoute = function() {
+                    try {
+                        var path = (location && location.pathname) ? String(location.pathname).toLowerCase() : '';
+                        if (path === '/shorts' || path.indexOf('/shorts/') === 0) return true;
+                        if (document.body && document.body.classList && document.body.classList.contains('page-shorts')) return true;
+                    } catch (e) {}
+                    return false;
+                };
+                var canBgPlay = function() {
+                    return !!window.__browsonYtBgPlayAllowed && !isShortsRoute();
+                };
+
+                var proto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : null;
+                var origHiddenDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'hidden') : null;
+                var origVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'visibilityState') : null;
+                var origWebkitHiddenDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitHidden') : null;
+                var origWebkitVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitVisibilityState') : null;
+
+                var readNativeHidden = function() {
+                    try {
+                        if (origHiddenDesc && origHiddenDesc.get) return !!origHiddenDesc.get.call(document);
+                    } catch (e) {}
+                    return false;
+                };
+
+                var defineVisProp = function(target, name, spoofVal, origDesc) {
+                    if (!target) return;
+                    try {
+                        Object.defineProperty(target, name, {
+                            configurable: true,
+                            enumerable: origDesc ? origDesc.enumerable : true,
+                            get: function() {
+                                if (canBgPlay()) return spoofVal;
+                                if (origDesc && origDesc.get) return origDesc.get.call(this);
+                                return undefined;
+                            }
+                        });
+                    } catch (e) {}
+                };
+
+                if (document) {
+                    defineVisProp(document, 'hidden', false, origHiddenDesc);
+                    defineVisProp(document, 'visibilityState', 'visible', origVisDesc);
+                    defineVisProp(document, 'webkitHidden', false, origWebkitHiddenDesc);
+                    defineVisProp(document, 'webkitVisibilityState', 'visible', origWebkitVisDesc);
+                }
+
+                var blockEventIfAllowed = function(ev) {
+                    if (canBgPlay() && ev && typeof ev.stopImmediatePropagation === 'function') {
+                        ev.stopImmediatePropagation();
+                    }
+                };
+                ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evtName) {
+                    if (document && document.addEventListener) {
+                        document.addEventListener(evtName, blockEventIfAllowed, true);
+                    }
+                    if (window && window.addEventListener) {
+                        window.addEventListener(evtName, blockEventIfAllowed, true);
+                    }
+                });
+
+                if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause) {
+                    var origPause = HTMLMediaElement.prototype.pause;
+                    HTMLMediaElement.prototype.pause = function() {
+                        if (canBgPlay() &&
+                            !window.__browsonAllowBgPause &&
+                            !this.ended &&
+                            readNativeHidden()) {
+                            return;
+                        }
+                        return origPause.apply(this, arguments);
+                    };
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
     fun buildYouTubeFastSyncJs(url: String?): String? {
         if (!isYouTubeUrl(url)) return null
         return "(function(){if(window.__browsonYtLayoutHooked&&document.getElementById('browson-youtube-layout-css')){if(typeof window.__browsonYtSync==='function'){window.__browsonYtSync();}return '1';}return '0';})();"
@@ -2383,6 +2778,12 @@ object SystemWebViewEngine {
                         '/* Decrease posters below playing video by 25% (~185px -> 138px) across watch-page related video renderers */',
                         'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-large, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytm-media-item-thumbnail-container, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .YtmCompactMediaItemThumbnailContainer, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupViewModelContentImage, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model__content-image, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model-wiz__content-image, html.browson-yt-watch ytm-watch-next-secondary-results-renderer ytm-compact-video-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-single-column-watch-next-results-renderer ytm-video-with-context-renderer .video-thumbnail-container-large, html.browson-yt-watch ytm-single-column-watch-next-results-renderer ytm-video-with-context-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-single-column-watch-next-results-renderer ytm-video-with-context-renderer .media-item-thumbnail-container, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .ytLockupViewModelContentImage, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .yt-lockup-view-model__content-image, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .yt-lockup-view-model-wiz__content-image, html.browson-yt-watch .watch-below-the-player ytm-video-with-context-renderer .video-thumbnail-container-large, html.browson-yt-watch .watch-below-the-player ytm-video-with-context-renderer .media-item-thumbnail-container, html.browson-yt-watch .watch-below-the-player .ytLockupViewModelContentImage, html.browson-yt-watch .watch-below-the-player .yt-lockup-view-model__content-image, html.browson-yt-watch .watch-below-the-player .yt-lockup-view-model-wiz__content-image { width: 138px !important; min-width: 138px !important; max-width: 138px !important; flex: 0 0 138px !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 6px !important; overflow: hidden !important; }',
                         'html.browson-yt-watch ytm-single-column-watch-next-results-renderer .ytLockupViewModelContentImage .yt-thumbnail-view-model, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .yt-lockup-view-model__content-image .yt-thumbnail-view-model, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupViewModelContentImage .yt-thumbnail-view-model, html.browson-yt-watch .watch-below-the-player .yt-lockup-view-model__content-image .yt-thumbnail-view-model { width: 100% !important; max-width: 100% !important; aspect-ratio: 16 / 9 !important; }',
+                        '/* Decrease YouTube search video poster size by 35% (to 65% of original) */',
+                        'html.browson-yt-search ytm-search ytm-video-with-context-renderer .video-thumbnail-container-large, html.browson-yt-search ytm-search ytm-video-with-context-renderer .media-item-thumbnail-container, html.browson-yt-search ytm-search ytm-video-with-context-renderer ytm-thumbnail-cover, html.browson-yt-search ytm-search ytm-video-with-context-renderer .ytm-media-item-thumbnail-container, html.browson-yt-search ytm-search ytm-video-with-context-renderer .ytLockupViewModelContentImage, html.browson-yt-search ytm-search ytm-video-with-context-renderer .yt-lockup-view-model__content-image, html.browson-yt-search ytm-search ytm-video-with-context-renderer .yt-lockup-view-model-wiz__content-image, html.browson-yt-search ytm-search ytm-playlist-renderer .video-thumbnail-container-large, html.browson-yt-search ytm-search ytm-playlist-renderer .media-item-thumbnail-container, html.browson-yt-search ytm-search ytm-radio-renderer .video-thumbnail-container-large, html.browson-yt-search ytm-search ytm-radio-renderer .media-item-thumbnail-container, html.browson-yt-search ytm-search .yt-lockup-view-model .yt-lockup-view-model__content-image, html.browson-yt-search ytm-search .ytLockupViewModelHost .ytLockupViewModelContentImage, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .video-thumbnail-container-large, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .media-item-thumbnail-container, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .ytLockupViewModelContentImage, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .yt-lockup-view-model__content-image, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .yt-lockup-view-model-wiz__content-image { width: 65% !important; min-width: 0 !important; max-width: 65% !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 8px !important; overflow: hidden !important; }',
+                        'html.browson-yt-search ytm-search ytm-compact-video-renderer .video-thumbnail-container-compact, html.browson-yt-search ytm-search ytm-compact-video-renderer .YtmCompactMediaItemThumbnailContainer, html.browson-yt-search ytm-section-list-renderer ytm-compact-video-renderer .video-thumbnail-container-compact, html.browson-yt-search ytm-section-list-renderer ytm-compact-video-renderer .YtmCompactMediaItemThumbnailContainer { width: 109px !important; min-width: 109px !important; max-width: 109px !important; flex: 0 0 109px !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 6px !important; overflow: hidden !important; }',
+                        'html.browson-yt-search ytd-search ytd-video-renderer ytd-thumbnail, html.browson-yt-search ytd-search ytd-video-renderer #thumbnail.ytd-thumbnail, html.browson-yt-search ytd-search ytd-playlist-renderer ytd-thumbnail, html.browson-yt-search ytd-search ytd-radio-renderer ytd-thumbnail, html.browson-yt-search ytd-search .yt-lockup-view-model__content-image { width: 234px !important; min-width: 234px !important; max-width: 234px !important; flex: 0 0 234px !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 8px !important; overflow: hidden !important; }',
+                        'html.browson-yt-search ytm-search ytm-video-with-context-renderer .yt-thumbnail-view-model, html.browson-yt-search ytm-search ytm-video-with-context-renderer yt-thumbnail-view-model, html.browson-yt-search ytm-search .yt-lockup-view-model .yt-thumbnail-view-model, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .yt-thumbnail-view-model { width: 100% !important; max-width: 100% !important; aspect-ratio: 16 / 9 !important; height: auto !important; }',
+                        'html.browson-yt-search ytm-search ytm-video-with-context-renderer .video-thumbnail-container-large img, html.browson-yt-search ytm-search ytm-video-with-context-renderer .media-item-thumbnail-container img, html.browson-yt-search ytm-search ytm-video-with-context-renderer .ytLockupViewModelContentImage img, html.browson-yt-search ytm-search ytm-video-with-context-renderer .yt-lockup-view-model__content-image img, html.browson-yt-search ytm-search ytm-compact-video-renderer .video-thumbnail-container-compact img, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .video-thumbnail-container-large img, html.browson-yt-search ytm-section-list-renderer ytm-video-with-context-renderer .yt-lockup-view-model__content-image img, html.browson-yt-search ytd-search ytd-video-renderer ytd-thumbnail img { width: 100% !important; height: 100% !important; object-fit: cover !important; }',
                         '/* Increase playlist video poster size by 10% (112px -> 123px) */',
                         'html.browson-yt-watch ytm-playlist-panel-video-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-playlist-panel-video-renderer .ytm-media-item-thumbnail-container, html.browson-yt-watch ytm-playlist-panel-video-renderer .media-item-thumbnail-container, html.browson-yt-watch ytm-playlist-panel-video-renderer .YtmCompactMediaItemThumbnailContainer, html.browson-yt-watch ytm-playlist-panel-video-renderer .ytLockupViewModelContentImage, html.browson-yt-watch ytm-playlist-panel-video-renderer .yt-lockup-view-model__content-image, html.browson-yt-watch ytm-playlist-panel-video-renderer .compact-media-item-image, html.browson-yt-watch ytm-playlist-panel-renderer .video-thumbnail-container-compact, html.browson-yt-watch ytm-playlist-panel-renderer .media-item-thumbnail-container, html.browson-yt-watch ytm-playlist-panel-renderer .compact-media-item-image, html.browson-yt-watch .playlist-panel .video-thumbnail-container-compact, html.browson-yt-watch .playlist-panel .media-item-thumbnail-container, html.browson-yt-watch .playlist-panel .compact-media-item-image { width: 123px !important; min-width: 123px !important; max-width: 123px !important; flex: 0 0 123px !important; aspect-ratio: 16 / 9 !important; height: auto !important; border-radius: 6px !important; overflow: hidden !important; }',
                         'html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-compact img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .video-thumbnail-container-large img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytm-media-item-thumbnail-container img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .media-item-thumbnail-container img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .YtmCompactMediaItemThumbnailContainer img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .ytLockupViewModelContentImage img, html.browson-yt-watch ytm-watch-next-secondary-results-renderer .yt-lockup-view-model__content-image img, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .video-thumbnail-container-large img, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .ytLockupViewModelContentImage img, html.browson-yt-watch ytm-single-column-watch-next-results-renderer .yt-lockup-view-model__content-image img, html.browson-yt-watch .watch-below-the-player .yt-lockup-view-model__content-image img, html.browson-yt-watch ytm-playlist-panel-video-renderer .video-thumbnail-container-compact img, html.browson-yt-watch ytm-playlist-panel-video-renderer .media-item-thumbnail-container img, html.browson-yt-watch ytm-playlist-panel-renderer .video-thumbnail-container-compact img, html.browson-yt-watch .playlist-panel .video-thumbnail-container-compact img { width: 100% !important; height: 100% !important; object-fit: cover !important; }',
@@ -2971,6 +3372,12 @@ object SystemWebViewEngine {
                         var isWatchRoute = path.indexOf('/watch') === 0 ||
                             path.indexOf('/live/') === 0 ||
                             path.indexOf('/embed/') === 0;
+                        var isSearchPage = !isShortsPage && !isWatchRoute && (
+                            path.indexOf('/results') === 0 ||
+                            !!document.querySelector('ytm-search:not([hidden]), ytd-search:not([hidden])')
+                        );
+                        docEl.classList.toggle('browson-yt-search', !!isSearchPage);
+
                         var video = isWatchRoute
                             ? document.querySelector('#player video.video-stream, .html5-video-player video.video-stream, ytm-watch video, #movie_player video.video-stream')
                             : null;

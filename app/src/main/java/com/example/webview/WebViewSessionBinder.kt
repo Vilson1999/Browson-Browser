@@ -436,9 +436,43 @@ object WebViewSessionBinder {
                             "video_playback_changed" -> {
                                 if (!isMainFrame) return@addWebMessageListener
                                 val playing = json.optBoolean("playing", false)
+                                val pageUrl = json.optString("pageUrl").ifBlank {
+                                    session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                                }
+                                val pageTitle = json.optString("pageTitle").ifBlank { session.pageTitle }
+                                val isShortsDom = json.optBoolean("isShorts", false)
+                                val mediaTitle = json.optString("mediaTitle")
+                                val artist = json.optString("artist")
+                                val artworkUrl = json.optString("posterUrl")
+                                val siteIconUrl = json.optString("siteIconUrl")
                                 post {
-                                    if (!session.isDestroyed && isCurrentTab()) {
-                                        persistent()?.onVideoPlaybackChanged(playing)
+                                    if (!session.isDestroyed) {
+                                        if (isCurrentTab()) {
+                                            persistent()?.onVideoPlaybackChanged(playing)
+                                        }
+                                        persistent()?.onTabMediaPlaybackChanged(
+                                            tabId = tabKey,
+                                            playing = playing,
+                                            pageUrl = pageUrl,
+                                            pageTitle = pageTitle,
+                                            isShortsHint = isShortsDom,
+                                            mediaTitle = mediaTitle,
+                                            artist = artist,
+                                            artworkUrl = artworkUrl,
+                                            siteIconUrl = siteIconUrl
+                                        )
+                                        com.example.media.BackgroundYouTubeMediaHost.onSessionMediaStateReported(
+                                            context = appContext,
+                                            tabId = tabKey,
+                                            playing = playing,
+                                            pageUrl = pageUrl,
+                                            pageTitle = pageTitle,
+                                            isShortsHint = isShortsDom,
+                                            mediaTitle = mediaTitle,
+                                            artist = artist,
+                                            artworkUrl = artworkUrl,
+                                            siteIconUrl = siteIconUrl
+                                        )
                                     }
                                 }
                             }
@@ -530,9 +564,74 @@ object WebViewSessionBinder {
                 object {
                     @JavascriptInterface
                     fun onVideoPlaybackChanged(playing: Boolean) {
+                        val fallbackUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                        val fallbackTitle = session.pageTitle
+                        onVideoPlaybackChangedWithContext(playing, fallbackUrl, fallbackTitle, false)
+                    }
+
+                    @JavascriptInterface
+                    fun onVideoPlaybackChangedWithContext(
+                        playing: Boolean,
+                        pageUrl: String?,
+                        pageTitle: String?,
+                        isShortsHint: Boolean
+                    ) {
+                        onVideoPlaybackChangedWithMetadata(
+                            playing = playing,
+                            pageUrl = pageUrl,
+                            mediaTitle = pageTitle,
+                            artist = "",
+                            posterUrl = "",
+                            siteIconUrl = "",
+                            isShortsHint = isShortsHint
+                        )
+                    }
+
+                    @JavascriptInterface
+                    fun onVideoPlaybackChangedWithMetadata(
+                        playing: Boolean,
+                        pageUrl: String?,
+                        mediaTitle: String?,
+                        artist: String?,
+                        posterUrl: String?,
+                        siteIconUrl: String?,
+                        isShortsHint: Boolean
+                    ) {
+                        val resolvedUrl = pageUrl?.takeIf { it.isNotBlank() }
+                            ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                        val cleanMediaTitle = mediaTitle?.trim().orEmpty()
+                        val resolvedTitle = cleanMediaTitle.ifBlank { session.pageTitle }
+                        val cleanArtist = artist?.trim().orEmpty()
+                        val cleanPoster = posterUrl?.trim().orEmpty()
+                        val cleanSiteIcon = siteIconUrl?.trim().orEmpty()
                         post {
-                            if (!session.isDestroyed && isCurrentTab()) {
-                                persistent()?.onVideoPlaybackChanged(playing)
+                            if (!session.isDestroyed) {
+                                if (isCurrentTab()) {
+                                    persistent()?.onVideoPlaybackChanged(playing)
+                                }
+                                persistent()?.onTabMediaPlaybackChanged(
+                                    tabId = tabKey,
+                                    playing = playing,
+                                    pageUrl = resolvedUrl,
+                                    pageTitle = resolvedTitle,
+                                    isShortsHint = isShortsHint,
+                                    mediaTitle = cleanMediaTitle,
+                                    artist = cleanArtist,
+                                    artworkUrl = cleanPoster,
+                                    siteIconUrl = cleanSiteIcon
+                                )
+                                com.example.media.BackgroundYouTubeMediaHost.onSessionMediaStateReported(
+                                    context = appContext,
+                                    tabId = tabKey,
+                                    playing = playing,
+                                    pageUrl = resolvedUrl,
+                                    pageTitle = resolvedTitle,
+                                    isShortsHint = isShortsHint,
+                                    mediaTitle = cleanMediaTitle,
+                                    artist = cleanArtist,
+                                    artworkUrl = cleanPoster,
+                                    siteIconUrl = cleanSiteIcon
+                                )
                             }
                         }
                     }
@@ -1358,7 +1457,10 @@ object WebViewSessionBinder {
                     }
                     if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
                         SystemWebViewEngine.warmUpYouTubeHosts()
+                        val ytBgAllowed = cfg()?.youtubeBackgroundPlayAllowed ?: true
                         val ytStartJs = buildString {
+                            append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                            append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
                             YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
                             SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
                         }
@@ -1423,6 +1525,12 @@ object WebViewSessionBinder {
                     runCatching {
                         val batchedCommitJs = buildString {
                             if (inYouTube) {
+                                append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                                append(
+                                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(
+                                        liveCfg?.youtubeBackgroundPlayAllowed ?: true
+                                    )
+                                ).append('\n')
                                 YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { append(it).append('\n') }
                             } else {
                                 val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: adBlock
@@ -1592,6 +1700,15 @@ object WebViewSessionBinder {
                         val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
                         runCatching {
                             if (inYouTube) {
+                                val ytBgJs = buildString {
+                                    append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                                    append(
+                                        SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(
+                                            liveCfg?.youtubeBackgroundPlayAllowed ?: true
+                                        )
+                                    )
+                                }
+                                view?.evaluateJavascript(ytBgJs, null)
                                 YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
                                     view?.evaluateJavascript(ytFastAdJs) { res ->
                                         if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
@@ -1716,6 +1833,15 @@ object WebViewSessionBinder {
                     val pinchZoom = liveCfg?.pinchToZoomEnabled ?: true
                     runCatching {
                         if (inYouTube) {
+                            val ytBgJs = buildString {
+                                append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                                append(
+                                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(
+                                        liveCfg?.youtubeBackgroundPlayAllowed ?: true
+                                    )
+                                )
+                            }
+                            view?.evaluateJavascript(ytBgJs, null)
                             YouTubeAdBlocker.buildYouTubeFastSyncJs(targetUrl)?.let { ytFastAdJs ->
                                 view?.evaluateJavascript(ytFastAdJs) { res ->
                                     if (res != "\"1\"" && res != "1" && !session.isDestroyed) {
@@ -2269,6 +2395,15 @@ object WebViewSessionBinder {
                         if (isCurrentTab()) {
                             ui()?.onTitleChangedUi(cleanTitle)
                         }
+                    }
+                }
+
+                override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                    if (session.isDestroyed) return
+                    val validIcon = icon?.takeIf { !it.isRecycled }
+                    session.siteIconBitmap = validIcon
+                    if (validIcon != null) {
+                        com.example.media.BackgroundYouTubeMediaHost.onSessionSiteIconUpdated(tabKey, validIcon)
                     }
                 }
 

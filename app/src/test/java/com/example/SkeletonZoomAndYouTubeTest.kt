@@ -3,12 +3,15 @@ package com.example
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,15 +20,27 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
+import com.example.model.BrowserTab
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserUiState
 import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import com.example.media.WebMediaSessionController
+import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.theme.BrowsonTheme
 import com.example.webview.SystemWebViewEngine
@@ -43,6 +58,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -573,5 +589,455 @@ class SkeletonZoomAndYouTubeTest {
 
         composeRule.onNodeWithTag("long_press_download_media").assertIsDisplayed().performClick()
         assertEquals("https://cdn.example.com/clip.mp4", downloadedUrl)
+    }
+
+    @Test
+    fun `youtube search script shrinks search posters by 35 percent and background play hooks exclude shorts`() {
+        val searchJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/results?search_query=kotlin").orEmpty()
+        assertTrue(searchJs.contains("html.browson-yt-search"))
+        assertTrue(searchJs.contains("width: 65% !important"))
+        assertTrue(searchJs.contains("width: 109px !important"))
+        assertTrue(searchJs.contains("width: 234px !important"))
+        assertTrue(searchJs.contains("isSearchPage"))
+
+        assertTrue(SystemWebViewEngine.isYouTubeShortsUrl("https://m.youtube.com/shorts/abc123"))
+        assertTrue(SystemWebViewEngine.isYouTubeShortsUrl("https://www.youtube.com/shorts/"))
+        assertFalse(SystemWebViewEngine.isYouTubeShortsUrl("https://m.youtube.com/watch?v=abc123"))
+        assertFalse(SystemWebViewEngine.isYouTubeShortsUrl("https://m.youtube.com/results?search_query=test"))
+
+        val hookJs = SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()
+        assertTrue(hookJs.contains("__browsonYtBgPlayAllowed"))
+        assertTrue(hookJs.contains("visibilitychange"))
+        assertTrue(hookJs.contains("HTMLMediaElement.prototype.pause"))
+        assertTrue(hookJs.contains("/shorts/"))
+        assertTrue(hookJs.contains("page-shorts"))
+
+        assertTrue(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(true).contains("true"))
+        assertTrue(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(false).contains("false"))
+    }
+
+    @Test
+    fun `youtube background play keeps watch audio alive across tabs and direct close while stopping shorts and toggled-off tabs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+
+        viewModel.navigateToUrl("https://m.youtube.com/watch?v=music1", "Chill Mix")
+        val ytTabId = viewModel.uiState.value.activeTabId
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = ytTabId,
+            playing = true,
+            pageUrl = "https://m.youtube.com/watch?v=music1",
+            pageTitle = "Chill Mix"
+        )
+        assertTrue(ytTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+
+        // Persist & verify BrowserTab.youtubeBackgroundPlayEnabled round-trip
+        val savedTabs = viewModel.uiState.value.tabs
+        BrowserPreferencesStore.saveNormalTabs(savedTabs, ytTabId, sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertTrue(restored.tabs.first { it.id == ytTabId }.youtubeBackgroundPlayEnabled)
+
+        // Switching to another web tab or Home tab keeps YouTube watch tab alive in background
+        viewModel.addNewTab(false)
+        val homeTabId = viewModel.uiState.value.activeTabId
+        assertFalse(viewModel.uiState.value.isViewingWeb)
+        assertTrue(ytTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        assertFalse(ytTabId in viewModel.uiState.value.frozenTabIds)
+
+        // WebViewPool keeps eligible tab session active on policy update, background pause, and direct activity detach
+        val pool = TabWebViewPool()
+        val ytSession = pool.getOrCreate(ytTabId) { WebView(context) }
+        val otherSession = pool.getOrCreate("tab-other") { WebView(context) }
+        val keepSet = viewModel.computeKeepAliveBackgroundMediaTabIds()
+        pool.applyTabControlPolicy(
+            allWebTabIds = listOf(ytTabId, "tab-other"),
+            activeTabId = homeTabId,
+            orderedMruTabIds = listOf(homeTabId, ytTabId, "tab-other"),
+            smartTabControlEnabled = true,
+            runningTabLimitEnabled = true,
+            runningTabLimitCount = 1,
+            isViewingWeb = false,
+            isSecondaryScreenOpen = false,
+            keepAliveTabIds = keepSet
+        )
+        assertFalse(ytSession.isFrozen)
+        assertFalse(ytSession.isDestroyed)
+
+        pool.pauseActiveOnBackground(
+            activeTabId = homeTabId,
+            allowBackgroundMedia = true,
+            keepAliveTabIds = keepSet
+        )
+        assertFalse(ytSession.isDestroyed)
+
+        pool.detachActivityAndRetainBackgroundAudio(context, keepSet)
+        assertNotNull(pool.peek(ytTabId))
+        assertNull(pool.peek("tab-other"))
+        assertTrue(otherSession.isDestroyed)
+        pool.destroyAll()
+
+        // Toggling YouTube Play button OFF while on another tab disables background playback immediately
+        viewModel.toggleTabBackgroundPlay(ytTabId)
+        assertFalse(viewModel.uiState.value.tabs.first { it.id == ytTabId }.youtubeBackgroundPlayEnabled)
+        assertFalse(ytTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        assertFalse(ytTabId in viewModel.uiState.value.playingMediaByTab)
+
+        // YouTube Shorts never play in background even when Play button is ON
+        viewModel.addNewTab(false)
+        val shortsTabId = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://m.youtube.com/shorts/short99", "Funny Short")
+        assertTrue(viewModel.uiState.value.tabs.first { it.id == shortsTabId }.youtubeBackgroundPlayEnabled)
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = shortsTabId,
+            playing = true,
+            pageUrl = "https://m.youtube.com/shorts/short99",
+            pageTitle = "Funny Short"
+        )
+        assertFalse(shortsTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        viewModel.selectTab(homeTabId)
+        assertFalse(shortsTabId in viewModel.uiState.value.playingMediaByTab)
+
+        viewModel.shutdownAppCompletely()
+    }
+
+    @Test
+    fun `tabs sheet renders play button icon on youtube tab before pin icon and hides it on non-youtube tab`() {
+        val ytTab = BrowserTab(
+            id = "tab-yt-1",
+            title = "YouTube Video",
+            url = "https://m.youtube.com/watch?v=abc",
+            isHome = false,
+            isPinned = true,
+            youtubeBackgroundPlayEnabled = true
+        )
+        val wikiTab = BrowserTab(
+            id = "tab-wiki-2",
+            title = "Wikipedia",
+            url = "https://en.wikipedia.org",
+            isHome = false,
+            isPinned = false
+        )
+        var toggledTabId: String? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                TabsBottomSheet(
+                    tabs = listOf(ytTab, wikiTab),
+                    incognitoTabs = emptyList(),
+                    isIncognitoMode = false,
+                    activeTabId = ytTab.id,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismiss = {},
+                    onToggleTabBackgroundPlay = { toggledTabId = it }
+                )
+            }
+        }
+
+        val playNode = composeRule.onNodeWithTag("tab_poster_bg_play_${ytTab.id}", useUnmergedTree = true)
+        playNode.assertIsDisplayed()
+        val pinNode = composeRule.onNodeWithContentDescription("Pinned", useUnmergedTree = true)
+        pinNode.assertIsDisplayed()
+
+        // Play button is positioned strictly before the pin icon horizontally
+        val playBounds = playNode.getUnclippedBoundsInRoot()
+        val pinBounds = pinNode.getUnclippedBoundsInRoot()
+        assertTrue(playBounds.left < pinBounds.left)
+
+        // Clicking Play icon triggers toggle callback
+        playNode.performClick()
+        assertEquals(ytTab.id, toggledTabId)
+
+        // Non-YouTube tab must not display the YouTube background play toggle
+        composeRule.onNodeWithTag("tab_poster_bg_play_${wikiTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun `tabs sheet renders center play pause button on youtube tab only when background play is on`() {
+        var bgPlayEnabled by mutableStateOf(true)
+        var playingIds by mutableStateOf(emptySet<String>())
+        var toggledPlayPauseTabId: String? = null
+
+        val ytTab = BrowserTab(
+            id = "tab-yt-center-1",
+            title = "YouTube Video",
+            url = "https://m.youtube.com/watch?v=center1",
+            isHome = false,
+            youtubeBackgroundPlayEnabled = true
+        )
+        val wikiTab = BrowserTab(
+            id = "tab-wiki-center-2",
+            title = "Wikipedia",
+            url = "https://en.wikipedia.org",
+            isHome = false,
+            youtubeBackgroundPlayEnabled = true
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                TabsBottomSheet(
+                    tabs = listOf(ytTab.copy(youtubeBackgroundPlayEnabled = bgPlayEnabled), wikiTab),
+                    incognitoTabs = emptyList(),
+                    isIncognitoMode = false,
+                    activeTabId = wikiTab.id,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismiss = {},
+                    playingMediaTabIds = playingIds,
+                    backgroundMediaPlaybackEnabled = true,
+                    onToggleTabPlayPause = { toggledPlayPauseTabId = it }
+                )
+            }
+        }
+
+        // Visible & centered horizontally on YouTube tab when background play is ON
+        val centerBtn = composeRule.onNodeWithTag("tab_poster_center_play_pause_${ytTab.id}", useUnmergedTree = true)
+        centerBtn.assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Play", useUnmergedTree = true).assertIsDisplayed()
+
+        val cardBounds = composeRule.onNodeWithTag("tab_poster_card_${ytTab.id}", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val btnBounds = centerBtn.getUnclippedBoundsInRoot()
+        val cardCenterX = (cardBounds.left.value + cardBounds.right.value) / 2f
+        val btnCenterX = (btnBounds.left.value + btnBounds.right.value) / 2f
+        assertTrue(kotlin.math.abs(cardCenterX - btnCenterX) <= 6f)
+
+        // Clicking triggers direct play/pause callback
+        centerBtn.performClick()
+        assertEquals(ytTab.id, toggledPlayPauseTabId)
+
+        // Non-YouTube tab never shows the center play/pause button
+        composeRule.onNodeWithTag("tab_poster_center_play_pause_${wikiTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // When media is playing, icon updates to Pause
+        playingIds = setOf(ytTab.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Pause", useUnmergedTree = true).assertIsDisplayed()
+
+        // When background play is turned OFF, center play/pause button hides
+        bgPlayEnabled = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_poster_center_play_pause_${ytTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun `view model toggleTabDirectPlayPause pauses playing youtube tab without switching tabs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+
+        viewModel.navigateToUrl("https://m.youtube.com/watch?v=direct1", "YT Direct")
+        val ytTabId = viewModel.uiState.value.activeTabId
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = ytTabId,
+            playing = true,
+            pageUrl = "https://m.youtube.com/watch?v=direct1",
+            pageTitle = "YT Direct",
+            isShortsHint = false
+        )
+
+        // Switch to another tab while YouTube stays playing in background
+        viewModel.addNewTab(isIncognito = false)
+        val otherTabId = viewModel.uiState.value.activeTabId
+        assertTrue(ytTabId in viewModel.uiState.value.playingMediaByTab)
+
+        // Direct pause from YouTube tab pauses it while staying on the other tab
+        viewModel.toggleTabDirectPlayPause(ytTabId)
+        assertFalse(ytTabId in viewModel.uiState.value.playingMediaByTab)
+        assertEquals(otherTabId, viewModel.uiState.value.activeTabId)
+
+        viewModel.shutdownAppCompletely()
+    }
+
+    @Test
+    fun `youtube video id thumbnail and media title or domain fallback resolve cleanly`() {
+        assertEquals(
+            "dQw4w9WgXcQ",
+            SystemWebViewEngine.extractYouTubeVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=10s")
+        )
+        assertEquals(
+            "abc123XYZ_-",
+            SystemWebViewEngine.extractYouTubeVideoId("https://youtu.be/abc123XYZ_-?si=share")
+        )
+        assertEquals(
+            "shortId99",
+            SystemWebViewEngine.extractYouTubeVideoId("https://www.youtube.com/shorts/shortId99")
+        )
+        assertNull(SystemWebViewEngine.extractYouTubeVideoId("https://vimeo.com/123456"))
+
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            SystemWebViewEngine.extractYouTubeVideoThumbnailUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ")
+        )
+        assertNull(SystemWebViewEngine.extractYouTubeVideoThumbnailUrl("https://vimeo.com/123456"))
+
+        // Prefers explicit media title, strips " - YouTube" suffix, and falls back to page title or clean domain
+        assertEquals(
+            "Lofi Beats Radio",
+            SystemWebViewEngine.resolveMediaTitleOrDomain(
+                mediaTitle = "Lofi Beats Radio - YouTube",
+                pageTitle = "YouTube",
+                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
+        )
+        assertEquals(
+            "Live Concert Stream",
+            SystemWebViewEngine.resolveMediaTitleOrDomain(
+                mediaTitle = "",
+                pageTitle = "Live Concert Stream - YouTube",
+                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
+        )
+        assertEquals(
+            "m.youtube.com",
+            SystemWebViewEngine.resolveMediaTitleOrDomain(
+                mediaTitle = "",
+                pageTitle = "YouTube",
+                pageUrl = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
+        )
+        assertEquals(
+            "youtube.com",
+            SystemWebViewEngine.resolveMediaTitleOrDomain(
+                mediaTitle = "",
+                pageTitle = "YouTube",
+                pageUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
+        )
+        assertEquals(
+            "vimeo.com",
+            SystemWebViewEngine.resolveMediaTitleOrDomain(
+                mediaTitle = "https://vimeo.com/123456",
+                pageTitle = "",
+                pageUrl = "https://vimeo.com/123456"
+            )
+        )
+    }
+
+    @Test
+    fun `media notification displays poster or site icon fallback, title or domain fallback, and always shows youtube logo for youtube`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val controller = WebMediaSessionController(
+            context = app,
+            onTogglePlayPause = {},
+            onDismiss = {}
+        )
+
+        val posterBitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.RED)
+        }
+        val siteIconBitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLUE)
+        }
+
+        // 1. YouTube media with poster + title -> shows title, poster bitmap, visible YouTube badge, and YouTube small icon
+        controller.updatePlayback(
+            isPlayingWebVideo = true,
+            title = "Midnight Jazz Mix",
+            subtitle = "youtube.com",
+            posterBitmap = posterBitmap,
+            siteIconBitmap = siteIconBitmap,
+            isYouTube = true
+        )
+        var notification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)
+        assertNotNull(notification)
+        assertEquals(R.drawable.ic_youtube_small_icon, notification!!.smallIcon.resId)
+        var inflated = notification.contentView.apply(app, FrameLayout(app))
+        assertEquals(
+            "Midnight Jazz Mix",
+            inflated.findViewById<TextView>(R.id.media_notif_title).text.toString()
+        )
+        assertEquals(
+            View.VISIBLE,
+            inflated.findViewById<ImageView>(R.id.media_notif_youtube_logo).visibility
+        )
+        val posterDrawable1 = inflated.findViewById<ImageView>(R.id.media_notif_poster).drawable as? BitmapDrawable
+        assertNotNull(posterDrawable1)
+        assertEquals(Color.RED, posterDrawable1!!.bitmap.getPixel(0, 0))
+
+        // 2. Non-YouTube media with blank title and no poster, but site icon available -> falls back to domain and site icon, hides YouTube logo
+        controller.updatePlayback(
+            isPlayingWebVideo = true,
+            title = "",
+            subtitle = "vimeo.com",
+            posterBitmap = null,
+            siteIconBitmap = siteIconBitmap,
+            isYouTube = false
+        )
+        notification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)!!
+        assertEquals(android.R.drawable.ic_media_play, notification.smallIcon.resId)
+        inflated = notification.contentView.apply(app, FrameLayout(app))
+        assertEquals(
+            "vimeo.com",
+            inflated.findViewById<TextView>(R.id.media_notif_title).text.toString()
+        )
+        assertEquals(
+            View.GONE,
+            inflated.findViewById<ImageView>(R.id.media_notif_youtube_logo).visibility
+        )
+        val posterDrawable2 = inflated.findViewById<ImageView>(R.id.media_notif_poster).drawable as? BitmapDrawable
+        assertNotNull(posterDrawable2)
+        assertEquals(Color.BLUE, posterDrawable2!!.bitmap.getPixel(0, 0))
+
+        // 3. YouTube media with neither poster nor site icon -> still shows YouTube logo in both badge and poster slot
+        controller.updatePlayback(
+            isPlayingWebVideo = true,
+            title = "",
+            subtitle = "youtube.com",
+            posterBitmap = null,
+            siteIconBitmap = null,
+            isYouTube = true
+        )
+        notification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)!!
+        inflated = notification.contentView.apply(app, FrameLayout(app))
+        assertEquals(
+            "youtube.com",
+            inflated.findViewById<TextView>(R.id.media_notif_title).text.toString()
+        )
+        assertEquals(
+            View.VISIBLE,
+            inflated.findViewById<ImageView>(R.id.media_notif_youtube_logo).visibility
+        )
+        assertEquals(
+            R.drawable.ic_youtube_logo,
+            Shadows.shadowOf(inflated.findViewById<ImageView>(R.id.media_notif_poster).drawable).createdFromResId
+        )
+
+        // 4. Non-YouTube media with neither poster nor site icon -> falls back to generic web media logo
+        controller.updatePlayback(
+            isPlayingWebVideo = true,
+            title = "Podcast Episode",
+            subtitle = "example.com",
+            posterBitmap = null,
+            siteIconBitmap = null,
+            isYouTube = false
+        )
+        notification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)!!
+        inflated = notification.contentView.apply(app, FrameLayout(app))
+        assertEquals(
+            View.GONE,
+            inflated.findViewById<ImageView>(R.id.media_notif_youtube_logo).visibility
+        )
+        assertEquals(
+            R.drawable.ic_web_media_logo,
+            Shadows.shadowOf(inflated.findViewById<ImageView>(R.id.media_notif_poster).drawable).createdFromResId
+        )
+
+        controller.release()
     }
 }

@@ -28,9 +28,10 @@ class MediaPlaybackForegroundService : Service() {
 
         val notification = latestNotification ?: WebMediaSessionController.buildFallbackForegroundNotification(
             context = applicationContext,
-            title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Web Video" },
+            title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Browson" },
             subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { "Playing in Browson" },
-            isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+            isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true,
+            isYouTube = intent?.getBooleanExtra(EXTRA_IS_YOUTUBE, false) ?: false
         )
 
         val started = runCatching {
@@ -50,10 +51,14 @@ class MediaPlaybackForegroundService : Service() {
         if (!started) {
             stopSelf(startId)
         }
-        return START_NOT_STICKY
+        return if (BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) START_STICKY else START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) {
+            super.onTaskRemoved(rootIntent)
+            return
+        }
         latestNotification = null
         stopForegroundSafely(removeNotification = true)
         stopSelf()
@@ -81,6 +86,7 @@ class MediaPlaybackForegroundService : Service() {
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_SUBTITLE = "extra_subtitle"
         private const val EXTRA_IS_PLAYING = "extra_is_playing"
+        private const val EXTRA_IS_YOUTUBE = "extra_is_youtube"
 
         @Volatile
         private var latestNotification: Notification? = null
@@ -90,7 +96,8 @@ class MediaPlaybackForegroundService : Service() {
             notification: Notification,
             title: String,
             subtitle: String,
-            isPlaying: Boolean
+            isPlaying: Boolean,
+            isYouTube: Boolean = false
         ): Boolean {
             latestNotification = notification
             val appCtx = context.applicationContext ?: context
@@ -99,6 +106,7 @@ class MediaPlaybackForegroundService : Service() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
+                putExtra(EXTRA_IS_YOUTUBE, isYouTube)
             }
             return runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)

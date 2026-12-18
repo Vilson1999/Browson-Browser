@@ -168,7 +168,8 @@ data class BrowserTab(
     val groupName: String? = null,
     val groupColorHex: Long? = null,
     val isPinned: Boolean = false,
-    val scrollY: Int = 0
+    val scrollY: Int = 0,
+    val youtubeBackgroundPlayEnabled: Boolean = true
 )
 
 const val MAX_TABS_PER_GROUP = 4

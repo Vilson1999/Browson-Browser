@@ -14,8 +14,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Rational
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -54,6 +57,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -77,6 +81,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -92,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -109,8 +115,8 @@ import com.example.data.BrowserPreferencesStore
 import com.example.dns.CustomDnsStore
 import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadForegroundService
+import com.example.media.BackgroundYouTubeMediaHost
 import com.example.media.MediaPlaybackForegroundService
-import com.example.media.WebMediaSessionController
 import com.example.network.SearchSettingsStore
 import com.example.model.AnimationType
 import com.example.model.BookmarkItem
@@ -181,7 +187,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private val viewModel: BrowserViewModel by viewModels()
-    private val tabWebViewPool = TabWebViewPool()
+    private val tabWebViewPool: TabWebViewPool
+        get() = BackgroundYouTubeMediaHost.webViewPool
     private var allowPipForActiveVideo: Boolean = false
     private val isInPipModeState = mutableStateOf(false)
     private var explicitAppExitRequested: Boolean = false
@@ -422,6 +429,14 @@ class MainActivity : FragmentActivity() {
                     .map { it.id }
             }
             val activeWebTabIdSet = remember(activeWebTabIds) { activeWebTabIds.toSet() }
+            val keepAliveTabIds = remember(
+                uiState.tabs,
+                uiState.incognitoTabs,
+                uiState.playingMediaByTab,
+                uiState.backgroundMediaPlaybackEnabled
+            ) {
+                viewModel.computeKeepAliveBackgroundMediaTabIds(uiState)
+            }
             LaunchedEffect(activeWebTabIdSet) {
                 tabWebViewPool.retainOnlyTabs(activeWebTabIdSet)
             }
@@ -441,7 +456,8 @@ class MainActivity : FragmentActivity() {
                 uiState.manualFrozenTabIds,
                 uiState.timedFrozenTabIds,
                 uiState.showTabsSheet,
-                isSecondaryScreenOpen
+                isSecondaryScreenOpen,
+                keepAliveTabIds
             ) {
                 val forcedFrozen = uiState.manualFrozenTabIds + uiState.timedFrozenTabIds
                 val frozenIds = tabWebViewPool.applyTabControlPolicy(
@@ -455,7 +471,8 @@ class MainActivity : FragmentActivity() {
                     isSecondaryScreenOpen = isSecondaryScreenOpen,
                     forcedFrozenTabIds = forcedFrozen,
                     allowFreezeActiveTab = uiState.showTabsSheet,
-                    deferBackgroundPause = !uiState.isViewingWeb || uiState.showTabsSheet
+                    deferBackgroundPause = !uiState.isViewingWeb || uiState.showTabsSheet,
+                    keepAliveTabIds = keepAliveTabIds
                 )
                 viewModel.updateFrozenTabIds(frozenIds)
             }
@@ -466,7 +483,6 @@ class MainActivity : FragmentActivity() {
                 if (!uiState.isViewingWeb) {
                     isVideoFullscreen = false
                     activeSiteThemeColorArgb = null
-                    viewModel.setPlayingWebVideo(false)
                 }
             }
             val activeVideoFullscreen = isVideoFullscreen && uiState.isViewingWeb && !isSecondaryScreenOpen
@@ -476,26 +492,17 @@ class MainActivity : FragmentActivity() {
                     !isSecondaryScreenOpen &&
                     (uiState.isPlayingWebVideo || activeVideoFullscreen)
             }
-            val mediaSessionController = remember {
-                WebMediaSessionController(
-                    context = applicationContext,
-                    onTogglePlayPause = { viewModel.requestToggleMediaPlayback() },
-                    onDismiss = { viewModel.setPlayingWebVideo(false) },
-                    onPrevious = { viewModel.requestMediaPrevious() },
-                    onNext = { viewModel.requestMediaNext() }
-                )
-            }
-            DisposableEffect(Unit) {
-                onDispose { mediaSessionController.release() }
-            }
             WebMediaSessionSyncEffect(
+                context = applicationContext,
                 viewModel = viewModel,
-                mediaSessionController = mediaSessionController,
                 activeTabId = uiState.activeTabId,
-                isPlayingWebVideo = uiState.isPlayingWebVideo,
                 isViewingWeb = uiState.isViewingWeb,
+                isPlayingWebVideo = uiState.isPlayingWebVideo,
+                currentUrl = uiState.currentUrl,
                 webPageTitle = uiState.webPageTitle,
-                currentUrl = uiState.currentUrl
+                backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
+                keepAliveTabIds = keepAliveTabIds,
+                playingMediaByTab = uiState.playingMediaByTab
             )
             DisposableEffect(activeVideoFullscreen) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -538,6 +545,54 @@ class MainActivity : FragmentActivity() {
                 statusBarColorOverride = statusBarSiteColor
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    var keepAliveHostContainer by remember { mutableStateOf<FrameLayout?>(null) }
+                    AndroidView(
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                isFocusable = false
+                                isClickable = false
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                keepAliveHostContainer = this
+                            }
+                        },
+                        modifier = Modifier
+                            .size(1.dp)
+                            .alpha(0f)
+                            .clearAndSetSemantics { }
+                    )
+                    LaunchedEffect(
+                        keepAliveHostContainer,
+                        keepAliveTabIds,
+                        uiState.activeTabId,
+                        uiState.isViewingWeb
+                    ) {
+                        val container = keepAliveHostContainer ?: return@LaunchedEffect
+                        kotlinx.coroutines.yield()
+                        val foregroundTabId = if (uiState.isViewingWeb) uiState.activeTabId else null
+                        val bgKeepIds = keepAliveTabIds.filter { it != foregroundTabId }.toSet()
+                        val targetViews = bgKeepIds.mapNotNull { id ->
+                            tabWebViewPool.peek(id)?.takeIf { !it.isDestroyed }?.webView
+                        }.toSet()
+                        for (i in container.childCount - 1 downTo 0) {
+                            val child = container.getChildAt(i)
+                            if (child !in targetViews) {
+                                container.removeViewAt(i)
+                            }
+                        }
+                        targetViews.forEach { wv ->
+                            if (wv.parent !== container) {
+                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                wv.visibility = View.VISIBLE
+                                container.addView(
+                                    wv,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        }
+                    }
                     val appTheme = LocalAppTheme.current
                     val density = LocalDensity.current
                     val showBottomToolbar = !isInPipMode && (!uiState.isViewingWeb ||
@@ -673,7 +728,8 @@ class MainActivity : FragmentActivity() {
                                         onSelectTab = { viewModel.selectTab(it) },
                                         onCloseTab = { viewModel.closeTab(it) },
                                         onNewTab = { viewModel.addNewTab(uiState.isIncognitoMode) },
-                                        onOpenTabsOverview = { viewModel.toggleTabsSheet() }
+                                        onOpenTabsOverview = { viewModel.toggleTabsSheet() },
+                                        onToggleTabBackgroundPlay = { viewModel.toggleTabBackgroundPlay(it) }
                                     )
                                 }
 
@@ -705,9 +761,9 @@ class MainActivity : FragmentActivity() {
                                     val renderedWebTabId = if (uiState.isViewingWeb) uiState.activeTabId else lastWebTabId
                                     val renderedWebTabNavId = if (uiState.isViewingWeb) uiState.activeTabNavId else lastWebTabNavId
                                     val renderedWebIncognito = if (uiState.isViewingWeb) uiState.isIncognitoMode else lastWebTabIncognito
-                                    val renderedWebScrollY = (uiState.tabs + uiState.incognitoTabs)
+                                    val renderedTab = (uiState.tabs + uiState.incognitoTabs)
                                         .firstOrNull { it.id == renderedWebTabId }
-                                        ?.scrollY ?: 0
+                                    val renderedWebScrollY = renderedTab?.scrollY ?: 0
                                     BrowserScreen(
                                         url = renderedWebUrl,
                                         navigationTriggerId = uiState.navigationTriggerId,
@@ -882,6 +938,21 @@ class MainActivity : FragmentActivity() {
                                                 mimeType = mime,
                                                 contentLength = len,
                                                 referer = mediaReferer?.takeIf { it.isNotBlank() } ?: renderedWebUrl
+                                            )
+                                        },
+                                        backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
+                                        youtubeBackgroundPlayEnabled = renderedTab?.youtubeBackgroundPlayEnabled ?: true,
+                                        onTabMediaPlaybackChanged = { tabId, playing, pageUrl, pageTitle, isShortsHint, mediaTitle, artist, artworkUrl, siteIconUrl ->
+                                            viewModel.onTabMediaPlaybackChanged(
+                                                tabId = tabId,
+                                                playing = playing,
+                                                pageUrl = pageUrl,
+                                                pageTitle = pageTitle,
+                                                isShortsHint = isShortsHint,
+                                                mediaTitle = mediaTitle,
+                                                artist = artist,
+                                                artworkUrl = artworkUrl,
+                                                siteIconUrl = siteIconUrl
                                             )
                                         }
                                     )
@@ -1096,6 +1167,10 @@ class MainActivity : FragmentActivity() {
                                         viewModel.groupTabs(sourceTabId, targetTabId)
                                     },
                                     onTogglePinTab = { viewModel.toggleTabPinned(it) },
+                                    onToggleTabBackgroundPlay = { viewModel.toggleTabBackgroundPlay(it) },
+                                    playingMediaTabIds = uiState.playingMediaByTab.keys,
+                                    backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
+                                    onToggleTabPlayPause = { viewModel.toggleTabDirectPlayPause(it) },
                                     onDuplicateTab = { viewModel.duplicateTab(it) },
                                     onCloseOtherTabs = { viewModel.closeOtherTabs(it) },
                                     onCloseAllTabs = { viewModel.closeAllTabs() },
@@ -1308,8 +1383,6 @@ class MainActivity : FragmentActivity() {
                                 val state = viewModel.uiState.value
                                 val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
                                 tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
-                                mediaSessionController.release()
-                                tabWebViewPool.destroyAll()
                                 viewModel.shutdownAppCompletely()
                                 DownloadForegroundService.stop(applicationContext)
                                 MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
@@ -1658,16 +1731,20 @@ class MainActivity : FragmentActivity() {
         val state = viewModel.uiState.value
         val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
         tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
-        val allowBackgroundMedia = (state.isPlayingWebVideo && state.isViewingWeb) ||
+        val keepIds = if (explicitAppExitRequested) emptySet() else viewModel.computeKeepAliveBackgroundMediaTabIds(state)
+        val allowBackgroundMedia = keepIds.isNotEmpty() ||
+            (state.isPlayingWebVideo && state.isViewingWeb) ||
             allowPipForActiveVideo ||
             isInPipModeState.value
-        if (!isFinishing) {
+        if (!explicitAppExitRequested) {
             tabWebViewPool.pauseActiveOnBackground(
                 activeTabId = state.activeTabId,
-                allowBackgroundMedia = allowBackgroundMedia
+                allowBackgroundMedia = allowBackgroundMedia,
+                keepAliveTabIds = keepIds
             )
-            viewModel.saveAllStateOnExit(sync = false)
-        } else {
+            viewModel.saveAllStateOnExit(sync = isFinishing)
+        }
+        if (isFinishing) {
             viewModel.cleanupCacheOnExit(sync = true)
         }
         SystemWebViewEngine.flushCookies(force = true)
@@ -1678,11 +1755,13 @@ class MainActivity : FragmentActivity() {
         super.onTrimMemory(level)
         val state = viewModel.uiState.value
         val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+        val keepIds = viewModel.computeKeepAliveBackgroundMediaTabIds(state)
         tabWebViewPool.trimMemory(
             level = level,
             context = applicationContext,
             activeTabId = state.activeTabId,
-            incognitoTabIds = incognitoIds
+            incognitoTabIds = incognitoIds,
+            keepAliveTabIds = keepIds
         )
         runCatching {
             val memCache = Coil.imageLoader(applicationContext).memoryCache
@@ -1699,11 +1778,24 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        val state = viewModel.uiState.value
+        val keepIds = if (explicitAppExitRequested) {
+            emptySet()
+        } else {
+            viewModel.computeKeepAliveBackgroundMediaTabIds(state)
+        }
         val shouldKillProcess = explicitAppExitRequested &&
             !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         viewModel.cleanupCacheOnExit(sync = true)
         SystemWebViewEngine.flushCookies(force = true)
-        tabWebViewPool.destroyAll()
+        if (explicitAppExitRequested || keepIds.isEmpty()) {
+            BackgroundYouTubeMediaHost.shutdownEverything(applicationContext)
+        } else {
+            BackgroundYouTubeMediaHost.detachActivityAndRetainBackgroundAudio(
+                context = applicationContext,
+                keepAliveIds = keepIds
+            )
+        }
         if (explicitAppExitRequested) {
             DownloadForegroundService.stop(applicationContext)
             MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
@@ -1722,28 +1814,40 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 private fun WebMediaSessionSyncEffect(
+    context: Context,
     viewModel: BrowserViewModel,
-    mediaSessionController: WebMediaSessionController,
     activeTabId: String,
-    isPlayingWebVideo: Boolean,
     isViewingWeb: Boolean,
+    isPlayingWebVideo: Boolean,
+    currentUrl: String,
     webPageTitle: String,
-    currentUrl: String
+    backgroundMediaPlaybackEnabled: Boolean,
+    keepAliveTabIds: Set<String>,
+    playingMediaByTab: Map<String, com.example.media.TabMediaPlaybackState>
 ) {
     val tabPreviews by viewModel.tabPreviews.collectAsStateWithLifecycle()
-    val activeTabPoster = tabPreviews[activeTabId]
     LaunchedEffect(
-        isPlayingWebVideo,
+        activeTabId,
         isViewingWeb,
-        webPageTitle,
+        isPlayingWebVideo,
         currentUrl,
-        activeTabPoster
+        webPageTitle,
+        backgroundMediaPlaybackEnabled,
+        keepAliveTabIds,
+        playingMediaByTab,
+        tabPreviews
     ) {
-        mediaSessionController.updatePlayback(
-            isPlayingWebVideo = isPlayingWebVideo && isViewingWeb,
-            title = webPageTitle,
-            subtitle = currentUrl,
-            posterBitmap = activeTabPoster
+        BackgroundYouTubeMediaHost.syncFromViewModel(
+            appContext = context,
+            activeTabId = activeTabId,
+            isViewingWeb = isViewingWeb,
+            isPlayingWebVideo = isPlayingWebVideo,
+            currentUrl = currentUrl,
+            webPageTitle = webPageTitle,
+            backgroundMediaPlaybackEnabled = backgroundMediaPlaybackEnabled,
+            eligibleBackgroundTabIds = keepAliveTabIds,
+            playingMediaByTab = playingMediaByTab,
+            tabPreviews = tabPreviews
         )
     }
 }
