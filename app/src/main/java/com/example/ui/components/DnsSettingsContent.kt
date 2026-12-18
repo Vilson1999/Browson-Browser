@@ -697,7 +697,7 @@ fun LazyListScope.dnsSettingsItems(
                         color = primaryTextColor
                     )
                     Text(
-                        text = "Browson resolves requests through your selected DoH or custom DNS for sinkhole ad/malware blocking and diagnostics. For ISP-level DNS encryption on all Chromium sockets, also enable Private DNS in Android Settings.",
+                        text = "System DNS is blocked inside Browson's resolver — all lookups use your selected browser DoH or custom DNS server with no OS DNS fallback. For OS-level Chromium socket encryption as well, enable Private DNS in Android Settings.",
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                         color = secondaryTextColor

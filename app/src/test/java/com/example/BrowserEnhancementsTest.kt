@@ -127,6 +127,144 @@ class BrowserEnhancementsTest {
     }
 
     @Test
+    fun `pinned tab keeps position and cannot be closed manually or by close all until unpinned`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = BrowserViewModel()
+        vm.attachPersistence(context)
+        drainMainAndIo()
+
+        vm.navigateToUrl("https://first.example.com", "First")
+        val t1 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://second.example.com", isIncognito = false)
+        val t2 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://third.example.com", isIncognito = false)
+        val t3 = vm.uiState.value.activeTabId
+
+        // Pin middle tab (t2): order must remain [t1, t2, t3]
+        vm.toggleTabPinned(t2)
+        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertTrue(vm.uiState.value.tabs[1].isPinned)
+
+        // Manual close must ignore pinned tab
+        vm.closeTab(t2)
+        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+
+        // Close all must preserve pinned tab (t2) and close unpinned tabs (t1, t3)
+        vm.closeAllTabs()
+        assertEquals(listOf(t2), vm.uiState.value.tabs.map { it.id })
+        assertEquals(t2, vm.uiState.value.activeTabId)
+        assertTrue(vm.uiState.value.tabs.first().isPinned)
+        assertEquals(2, vm.uiState.value.closedTabsHistory.size)
+
+        // Close all when every tab is pinned must be a no-op
+        vm.closeAllTabs()
+        assertEquals(listOf(t2), vm.uiState.value.tabs.map { it.id })
+        assertEquals(2, vm.uiState.value.closedTabsHistory.size)
+
+        // Unpin t2 keeps it in place and allows closing
+        vm.openUrlInNewTab("https://fourth.example.com", isIncognito = false)
+        val t4 = vm.uiState.value.activeTabId
+        assertEquals(listOf(t2, t4), vm.uiState.value.tabs.map { it.id })
+        vm.toggleTabPinned(t2)
+        assertEquals(listOf(t2, t4), vm.uiState.value.tabs.map { it.id })
+        assertFalse(vm.uiState.value.tabs.first().isPinned)
+
+        vm.closeTab(t2)
+        assertEquals(listOf(t4), vm.uiState.value.tabs.map { it.id })
+    }
+
+    @Test
+    fun `pinned incognito tabs stay preserved on close all and group close`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = BrowserViewModel()
+        vm.attachPersistence(context)
+        drainMainAndIo()
+
+        // Group close preserves pinned tab inside the group
+        vm.navigateToUrl("https://g1.example.com", "G1")
+        val g1 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://g2.example.com", isIncognito = false)
+        val g2 = vm.uiState.value.activeTabId
+        vm.groupTabs(g1, g2)
+        val groupName = vm.uiState.value.tabs.first { it.id == g1 }.groupName!!
+        vm.toggleTabPinned(g1)
+        vm.closeTabGroup(groupName)
+        assertEquals(listOf(g1), vm.uiState.value.tabs.map { it.id })
+        assertTrue(vm.uiState.value.tabs.first().isPinned)
+
+        // Incognito closeAllTabs preserves pinned incognito tab and stays in incognito mode
+        vm.addNewTab(isIncognito = true)
+        vm.navigateToUrl("https://priv1.example.com", "Priv1")
+        val p1 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://priv2.example.com", isIncognito = true)
+        val p2 = vm.uiState.value.activeTabId
+        vm.toggleTabPinned(p1)
+        assertEquals(listOf(p1, p2), vm.uiState.value.incognitoTabs.map { it.id })
+
+        vm.closeAllTabs()
+        assertTrue(vm.uiState.value.isIncognitoMode)
+        assertEquals(listOf(p1), vm.uiState.value.incognitoTabs.map { it.id })
+        assertEquals(p1, vm.uiState.value.activeTabId)
+
+        // Unpin p1 and closeAllTabs -> stays in incognito mode on a fresh home tab
+        vm.toggleTabPinned(p1)
+        vm.closeAllTabs()
+        assertTrue(vm.uiState.value.isIncognitoMode)
+        assertEquals(1, vm.uiState.value.incognitoTabs.size)
+        assertTrue(vm.uiState.value.incognitoTabs.first().isHome)
+
+        // Group close of all incognito tabs -> stays in incognito mode on a fresh home tab
+        val ip1 = vm.uiState.value.activeTabId
+        vm.navigateToUrl("https://ig1.example.com", "IG1")
+        vm.openUrlInNewTab("https://ig2.example.com", isIncognito = true)
+        val ip2 = vm.uiState.value.activeTabId
+        vm.groupTabs(ip1, ip2)
+        val incogGroup = vm.uiState.value.incognitoTabs.first { it.id == ip1 }.groupName!!
+        vm.closeTabGroup(incogGroup)
+        assertTrue(vm.uiState.value.isIncognitoMode)
+        assertEquals(1, vm.uiState.value.incognitoTabs.size)
+        assertTrue(vm.uiState.value.incognitoTabs.first().isHome)
+    }
+
+    @Test
+    fun `new tabs and background tabs always open right after active tab`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = BrowserViewModel()
+        vm.attachPersistence(context)
+        drainMainAndIo()
+
+        vm.navigateToUrl("https://tab1.example.com", "Tab 1")
+        val t1 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://tab2.example.com", isIncognito = false)
+        val t2 = vm.uiState.value.activeTabId
+        vm.openUrlInNewTab("https://tab3.example.com", isIncognito = false)
+        val t3 = vm.uiState.value.activeTabId
+        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+
+        // Select t1 and open a background normal tab -> inserted at index 1, active stays t1
+        vm.selectTab(t1)
+        vm.openUrlInNewTab("https://bg.example.com", isIncognito = false, openInBackground = true)
+        val bg = vm.uiState.value.tabs[1].id
+        assertEquals(listOf(t1, bg, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertEquals(t1, vm.uiState.value.activeTabId)
+        assertFalse(vm.uiState.value.isIncognitoMode)
+        assertEquals("https://tab1.example.com", vm.uiState.value.currentUrl)
+        assertTrue(vm.uiState.value.isViewingWeb)
+
+        // Open a foreground new tab from t1 -> inserted right after t1 and becomes active
+        vm.addNewTab(isIncognito = false)
+        val fg = vm.uiState.value.activeTabId
+        assertEquals(listOf(t1, fg, bg, t2, t3), vm.uiState.value.tabs.map { it.id })
+
+        // Open a private background tab while in normal mode -> stays in normal mode on fg
+        vm.openUrlInNewTab("https://priv-bg.example.com", isIncognito = true, openInBackground = true)
+        assertEquals(fg, vm.uiState.value.activeTabId)
+        assertFalse(vm.uiState.value.isIncognitoMode)
+        assertEquals(1, vm.uiState.value.incognitoTabs.size)
+        assertEquals("https://priv-bg.example.com", vm.uiState.value.incognitoTabs.first().url)
+    }
+
+    @Test
     fun `visited domains tracking gesture settings and external app mode persist across restart and backup`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         SiteSettingsStore.init(context)
@@ -314,5 +452,41 @@ class BrowserEnhancementsTest {
         composeRule.onNodeWithTag("tab_poster_t1").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_poster_t2").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_view_mode_toggle").assertDoesNotExist()
+    }
+
+    @Test
+    fun `tabs bottom sheet disables close option for pinned tab`() {
+        var closeInvoked = false
+        val pinnedTab = BrowserTab(
+            id = "tp1",
+            title = "Pinned",
+            url = "https://pinned.example.com",
+            isHome = false,
+            isPinned = true
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                TabsBottomSheet(
+                    tabs = listOf(pinnedTab),
+                    incognitoTabs = emptyList(),
+                    isIncognitoMode = false,
+                    activeTabId = pinnedTab.id,
+                    onSelectTab = {},
+                    onCloseTab = { closeInvoked = true },
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tab_poster_menu_tp1", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_poster_menu_close_tp1").performClick()
+        composeRule.waitForIdle()
+        assertFalse(closeInvoked)
     }
 }

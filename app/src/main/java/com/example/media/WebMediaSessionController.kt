@@ -260,9 +260,6 @@ class WebMediaSessionController(
             .setCustomContentView(remoteViews)
             .setCustomBigContentView(remoteViews)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-        if (resolvedArtwork != null) {
-            builder.setLargeIcon(resolvedArtwork)
-        }
         val builtNotification = builder.build()
 
         if (isPlaying) {

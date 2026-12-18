@@ -278,6 +278,7 @@ object WebViewSessionBinder {
             val poolSession = pool.peek(tabKey) ?: return
             if (poolSession !== session || poolSession.isDestroyed || poolSession.webView !== wv) return
             if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
+            if ((poolSession.progress * 100f).toInt() < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return
             if (wv.scrollY > 4) return
 
             val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
@@ -773,7 +774,9 @@ object WebViewSessionBinder {
             val hideThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
             val showThresholdPx = (56f * resources.displayMetrics.density).toInt().coerceAtLeast(84)
             val topSnapThresholdPx = (16f * resources.displayMetrics.density).toInt().coerceAtLeast(24)
-            val minScrollYToHidePx = (72f * resources.displayMetrics.density).toInt().coerceAtLeast(108)
+            // Keep above combined top + bottom chrome height (~117dp) so hiding bars cannot clamp
+            // scrollY back to 0 and trigger an immediate hide/show oscillation loop.
+            val minScrollYToHidePx = (160f * resources.displayMetrics.density).toInt().coerceAtLeast(240)
             val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
 
             session.layoutChangeListener?.let { prevListener ->
@@ -819,6 +822,7 @@ object WebViewSessionBinder {
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                         lastTouchCssX = event.x / d
                         lastTouchCssY = event.y / d
+                        lastTouchRawY = event.rawY
                         isPullTracking = false
                         liveUi?.onPullRefreshOffsetUi(0f)
                     }
@@ -956,20 +960,22 @@ object WebViewSessionBinder {
                 val now = SystemClock.uptimeMillis()
                 if (scrollY <= topSnapThresholdPx && !session.isTouchInNestedScroller.get()) {
                     accumulatedScrollDy = 0
-                    if (!liveCfg.areBarsVisible && (scrollY <= 2 || now - lastBarToggleTimeMs > 120L)) {
+                    if (!liveCfg.areBarsVisible &&
+                        (scrollY <= 2 || (now - lastLayoutResizeTimeMs >= 320L && now - lastBarToggleTimeMs > 250L))
+                    ) {
                         lastBarToggleTimeMs = now
                         persistent()?.onBarsVisibilityChange(true)
                     }
                     return@setOnScrollChangeListener
                 }
-                if (now - lastLayoutResizeTimeMs < 300L || session.isTouchInNestedScroller.get()) {
+                if (now - lastLayoutResizeTimeMs < 320L || session.isTouchInNestedScroller.get()) {
                     accumulatedScrollDy = 0
                     return@setOnScrollChangeListener
                 }
                 val dy = scrollY - oldScrollY
                 if (dy == 0) return@setOnScrollChangeListener
 
-                if (now - lastBarToggleTimeMs < 420L) {
+                if (now - lastBarToggleTimeMs < 520L) {
                     accumulatedScrollDy = 0
                     return@setOnScrollChangeListener
                 }
@@ -987,7 +993,10 @@ object WebViewSessionBinder {
                     accumulatedScrollDy = 0
                 }
                 accumulatedScrollDy += dy
-                if (accumulatedScrollDy > hideThresholdPx && scrollY > minScrollYToHidePx) {
+                if (accumulatedScrollDy > hideThresholdPx &&
+                    scrollY > minScrollYToHidePx &&
+                    canScrollVertically(1)
+                ) {
                     accumulatedScrollDy = 0
                     if (liveCfg.areBarsVisible) {
                         lastBarToggleTimeMs = now
@@ -1374,9 +1383,9 @@ object WebViewSessionBinder {
                     }
 
                     val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
-                    val provider = liveCfg.dnsProvider
+                    val provider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
                     val customDns = liveCfg.customDns
-                    val usesCustomOrDohDns = provider != DnsProvider.SYSTEM || customDns != null
+                    val usesCustomOrDohDns = true
                     val dnsCanBlockDomains = provider.blocksAds || customDns != null
                     var inferredType: BlockerResourceType? = null
 
@@ -1571,12 +1580,15 @@ object WebViewSessionBinder {
                         }
                     } else {
                         runCatching {
+                            val bgAllowed = liveCfgAtStart?.youtubeBackgroundPlayAllowed ?: true
                             val startJs = buildString {
                                 append(flagsJs).append('\n')
                                 if (!hasDocStartScript) {
                                     append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
-                                    append(SystemWebViewEngine.buildFullscreenObserverJs())
+                                    append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                                    append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                                 }
+                                append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(bgAllowed))
                             }
                             view?.evaluateJavascript(startJs, null)
                         }
@@ -1649,6 +1661,14 @@ object WebViewSessionBinder {
                                 ).append('\n')
                                 YouTubeAdBlocker.buildYouTubeAdBlockJs(targetUrl)?.let { append(it).append('\n') }
                             } else {
+                                if (!hasDocStartScript) {
+                                    append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                                }
+                                append(
+                                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(
+                                        liveCfg?.youtubeBackgroundPlayAllowed ?: true
+                                    )
+                                ).append('\n')
                                 val blockAdsHere = SiteSettingsStore.getRule(targetUrl)?.adBlockEnabled ?: adBlock
                                 if (blockAdsHere && !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)) {
                                     append(WebViewAdBlocker.COSMETIC_FILTER_JS).append('\n')
@@ -2004,6 +2024,14 @@ object WebViewSessionBinder {
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                                append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                            }
+                            if (!inYouTube) {
+                                append(
+                                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(
+                                        liveCfg?.youtubeBackgroundPlayAllowed ?: true
+                                    )
+                                ).append('\n')
                             }
                             val (cssMode, skipIfDark) = resolveDesiredCssTheme(liveCfg)
                             if (cssMode != WebpageCssThemeMode.NONE) {
@@ -2089,7 +2117,10 @@ object WebViewSessionBinder {
                         injectLoginScriptsAndDetectAutofill(view, targetUrl)
                     }
                     val finishPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
-                    session.lastPreviewProgressCaptured = 100
+                    val isFullyLoaded = (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
+                    if (isFullyLoaded) {
+                        session.lastPreviewProgressCaptured = 100
+                    }
                     if ((session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != finishPageKey) &&
                         finishPageKey.isNotBlank() &&
                         persistent()?.onRestoreCachedTabPreview(tabKey, finishPageKey) == true
@@ -2098,9 +2129,11 @@ object WebViewSessionBinder {
                         session.previewLockedForCurrentPage = true
                         session.pendingBackForwardPreviewUpdate = false
                         session.previewCaptureGeneration++
-                    } else if (!session.previewLockedForCurrentPage ||
-                        session.previewCapturedPageKey != finishPageKey ||
-                        session.pendingBackForwardPreviewUpdate
+                    } else if (isFullyLoaded && (
+                        !session.previewLockedForCurrentPage ||
+                            session.previewCapturedPageKey != finishPageKey ||
+                            session.pendingBackForwardPreviewUpdate
+                        )
                     ) {
                         val gen = session.previewCaptureGeneration
                         view?.postDelayed({

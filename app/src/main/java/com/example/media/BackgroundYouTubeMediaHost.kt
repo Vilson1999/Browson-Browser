@@ -304,7 +304,6 @@ object BackgroundYouTubeMediaHost {
                 .filter { (id, media) ->
                     id in allowedTabIdsSnapshot &&
                         !media.isShorts &&
-                        SystemWebViewEngine.isYouTubeUrl(media.url) &&
                         !SystemWebViewEngine.isYouTubeShortsUrl(media.url)
                 }
                 .map { it.key }

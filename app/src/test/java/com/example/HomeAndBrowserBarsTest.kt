@@ -273,7 +273,7 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `address bar show animation tracks webview cleanly without pushing bottom content behind toolbar`() {
+    fun `address bar show animation keeps webview steady mid-animation without shaking or overlapping bottom toolbar`() {
         var barsVisible by mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -299,18 +299,18 @@ class HomeAndBrowserBarsTest {
         composeRule.mainClock.autoAdvance = false
         barsVisible = true
         composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(96L)
+        composeRule.mainClock.advanceTimeBy(80L)
         composeRule.waitForIdle()
 
         val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val barBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         assertTrue(
-            "Expected WebView to glide downward mid-animation (top=${midBounds.top.value})",
-            midBounds.top.value > 2f && midBounds.top.value < 50f
+            "Expected address bar to slide down mid-animation (barBottom=${barBounds.bottom.value})",
+            barBounds.bottom.value > 2f && barBounds.bottom.value < 51f
         )
         assertTrue(
-            "Expected zero blank gap between address bar bottom (${barBounds.bottom.value}) and WebView top (${midBounds.top.value})",
-            abs(barBounds.bottom.value - midBounds.top.value) <= 1.5f
+            "Expected WebView top to stay steady at 0 during slide-in to avoid shaking (top=${midBounds.top.value})",
+            midBounds.top.value <= 1f
         )
         assertTrue(
             "Expected WebView bottom (${midBounds.bottom.value}) never pushed past bottom toolbar bounds mid-animation",
@@ -326,9 +326,8 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `fast scroll address bar hide expands webview in single resize without mid-animation gap above toolbar`() {
+    fun `fast scroll address bar hide expands webview cleanly without overhanging below toolbar`() {
         var barsVisible by mutableStateOf(true)
-        var hideCommitPending by mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK) {
                 Box(modifier = Modifier.width(360.dp).height(640.dp)) {
@@ -337,7 +336,6 @@ class HomeAndBrowserBarsTest {
                         hideAddressBarOnScroll = true,
                         hideToolbarOnScroll = false,
                         areBarsVisible = barsVisible,
-                        externalHideCommitPending = hideCommitPending,
                         onNavigationUpdate = { _, _, _, _, _ -> },
                         onClose = {}
                     )
@@ -352,24 +350,25 @@ class HomeAndBrowserBarsTest {
         assertTrue("Expected initial WebView top >= 45f (${initialBounds.top.value})", initialBounds.top.value >= 45f)
 
         composeRule.mainClock.autoAdvance = false
-        hideCommitPending = true
         barsVisible = false
         composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(16L)
+        composeRule.mainClock.advanceTimeBy(48L)
         composeRule.waitForIdle()
 
-        // While Chromium is committing the full-height frame, WebView already measures full height once
-        // and keeps its address bar visible so no unpainted bottom gap is exposed above the toolbar.
-        val pendingBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        val pendingHeight = pendingBounds.bottom.value - pendingBounds.top.value
+        // WebView expands in one clean step flush to viewport bottom (never overhanging below the toolbar)
+        // while the address bar slides out smoothly via GPU translation.
+        val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val midHeight = midBounds.bottom.value - midBounds.top.value
         assertTrue(
-            "Expected WebView to resize to full height immediately in one step ($initialHeight -> $pendingHeight, expected ~$expectedFullHeight)",
-            pendingHeight > initialHeight && abs(pendingHeight - expectedFullHeight) <= 1.5f
+            "Expected WebView to expand immediately to full height in one step ($initialHeight -> $midHeight, expected ~$expectedFullHeight)",
+            midHeight > initialHeight && abs(midHeight - expectedFullHeight) <= 1.5f
+        )
+        assertTrue(
+            "Expected WebView bottom flush at viewport bottom (${midBounds.bottom.value} vs $expectedFullHeight)",
+            abs(midBounds.bottom.value - expectedFullHeight) <= 1.5f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
-        // Once Chromium commits the frame, clip opens cleanly to top=0 and height remains unchanged.
-        hideCommitPending = false
         composeRule.mainClock.autoAdvance = true
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
@@ -378,7 +377,7 @@ class HomeAndBrowserBarsTest {
         val hiddenHeight = hiddenBounds.bottom.value - hiddenBounds.top.value
         assertTrue("Expected hidden WebView top <= 1f", hiddenBounds.top.value <= 1f)
         assertTrue("Expected hidden WebView bottom flush at viewport bottom (${hiddenBounds.bottom.value} vs $expectedFullHeight)", abs(hiddenBounds.bottom.value - expectedFullHeight) <= 1.5f)
-        assertTrue("Expected zero height change after commit ($pendingHeight vs $hiddenHeight)", abs(pendingHeight - hiddenHeight) <= 1f)
+        assertTrue("Expected zero height change after slide finishes ($midHeight vs $hiddenHeight)", abs(midHeight - hiddenHeight) <= 1f)
         composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
     }
 

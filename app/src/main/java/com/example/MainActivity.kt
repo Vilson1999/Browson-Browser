@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -618,39 +619,20 @@ class MainActivity : FragmentActivity() {
                         uiState.showMenuSheet ||
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
-                    val isScrollHideTarget = uiState.isViewingWeb &&
-                        !uiState.isFullscreen &&
-                        !activeVideoFullscreen &&
-                        !isInPipMode &&
-                        ((uiState.hideAddressBarOnScroll && !uiState.areWebBarsVisible) ||
-                            (uiState.hideToolbarOnScroll && !showBottomToolbar))
-                    var hasCommittedScrollHideFrame by remember { mutableStateOf(!isScrollHideTarget) }
-                    LaunchedEffect(isScrollHideTarget) {
-                        if (!isScrollHideTarget) {
-                            hasCommittedScrollHideFrame = false
-                        }
-                    }
-                    val scrollHideCommitPending = isScrollHideTarget && !hasCommittedScrollHideFrame
-                    val isBottomHideTarget = useOverlayBottomToolbar &&
-                        !showBottomToolbar &&
-                        !uiState.isFullscreen &&
-                        !activeVideoFullscreen &&
-                        !isInPipMode
-                    val visualBottomToolbarVisible = showBottomToolbar || (isBottomHideTarget && scrollHideCommitPending)
+                    val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
                     val rawBottomToolbarVisibility by animateFloatAsState(
-                        targetValue = if (visualBottomToolbarVisible) 1f else 0f,
-                        animationSpec = if (!appTheme.isAnimationEnabled || (isBottomHideTarget && scrollHideCommitPending)) {
+                        targetValue = if (showBottomToolbar) 1f else 0f,
+                        animationSpec = if (!appTheme.isAnimationEnabled || (pinToolbarImmediately && showBottomToolbar)) {
                             snap()
                         } else {
                             tween(
-                                durationMillis = appTheme.scaledDuration(160),
+                                durationMillis = appTheme.scaledDuration(if (showBottomToolbar) 160 else 140),
                                 easing = FastOutSlowInEasing
                             )
                         },
                         label = "bottom_toolbar_visibility"
                     )
                     val bottomToolbarVisibility = rawBottomToolbarVisibility.coerceIn(0f, 1f)
-                    val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
                     val effectiveBottomToolbarVisibility = if (pinToolbarImmediately && showBottomToolbar) {
                         1f
                     } else {
@@ -661,27 +643,34 @@ class MainActivity : FragmentActivity() {
                     var overlayToolbarContentHeightPx by remember { mutableIntStateOf(defaultToolbarContentPx) }
                     var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
+                    val expressiveTopMarginPx = if (appTheme.isMaterialDesignUi) {
+                        with(density) { 6.dp.toPx() }.roundToInt()
+                    } else {
+                        0
+                    }
+                    val overlayToolbarReservedPx = (overlayToolbarContentHeightPx - expressiveTopMarginPx).coerceAtLeast(0)
                     val overlayToolbarVisiblePx = if (
                         useOverlayBottomToolbar &&
-                        (visualBottomToolbarVisible || effectiveBottomToolbarVisibility > 0.01f)
+                        (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)
                     ) {
                         (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
                     } else {
                         0
                     }
-                    val targetBottomOverlayHeightPx = if (hasScaffoldBottomBar) {
-                        0
-                    } else {
-                        navBarBottomPx + (if (showBottomToolbar) overlayToolbarContentHeightPx else 0)
-                    }
+                    val bottomToolbarSettledVisible = showBottomToolbar && (
+                        pinToolbarImmediately || effectiveBottomToolbarVisibility >= 0.99f
+                    )
+                    // Hold WebView bottom steady during slide-in so Chromium never lags behind per-frame
+                    // height shrinking (which leaves a blank bar above the rising toolbar). Only reserve
+                    // the toolbar height once the bar has settled visible, and keep target == current so
+                    // the WebView never overhangs underneath the browser toolbar.
                     val bottomOverlayHeightPx = when {
                         hasScaffoldBottomBar -> 0
-                        useOverlayBottomToolbar && isBottomHideTarget && scrollHideCommitPending ->
-                            navBarBottomPx + overlayToolbarContentHeightPx
-                        useOverlayBottomToolbar && isBottomHideTarget ->
-                            navBarBottomPx
-                        else -> navBarBottomPx + overlayToolbarVisiblePx
+                        useOverlayBottomToolbar && bottomToolbarSettledVisible ->
+                            navBarBottomPx + overlayToolbarReservedPx
+                        else -> navBarBottomPx
                     }
+                    val targetBottomOverlayHeightPx = bottomOverlayHeightPx
 
                     var zoomPillDismissNonce by remember { mutableIntStateOf(0) }
                     Scaffold(
@@ -746,7 +735,9 @@ class MainActivity : FragmentActivity() {
                                         onCloseTab = { viewModel.closeTab(it) },
                                         onNewTab = { viewModel.addNewTab(uiState.isIncognitoMode) },
                                         onOpenTabsOverview = { viewModel.toggleTabsSheet() },
-                                        onToggleTabBackgroundPlay = { viewModel.toggleTabBackgroundPlay(it) }
+                                        onToggleTabBackgroundPlay = { viewModel.toggleTabBackgroundPlay(it) },
+                                        playingMediaTabIds = uiState.playingMediaByTab.keys,
+                                        onToggleTabPlayPause = { viewModel.toggleTabDirectPlayPause(it) }
                                     )
                                 }
 
@@ -792,7 +783,11 @@ class MainActivity : FragmentActivity() {
                                         javaScriptEnabled = uiState.javaScriptEnabled,
                                         blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                                         adBlockEnabled = uiState.adBlockEnabled,
-                                        dnsProvider = if (uiState.dnsEnabled) uiState.dnsProvider else com.example.network.DnsProvider.SYSTEM,
+                                        dnsProvider = if (uiState.dnsProvider == com.example.network.DnsProvider.SYSTEM) {
+                                            com.example.network.DnsProvider.CLOUDFLARE
+                                        } else {
+                                            uiState.dnsProvider
+                                        },
                                         customDnsServers = uiState.customDnsServers,
                                         activeCustomDns = if (uiState.dnsEnabled) uiState.activeCustomDns else null,
                                         safeBrowsingEnabled = uiState.safeBrowsingEnabled,
@@ -910,9 +905,12 @@ class MainActivity : FragmentActivity() {
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
                                         targetBottomOverlayHeightPx = targetBottomOverlayHeightPx,
-                                        externalHideCommitPending = scrollHideCommitPending,
-                                        onHideFrameCommitted = { hasCommittedScrollHideFrame = true },
+                                        externalHideCommitPending = false,
+                                        onHideFrameCommitted = null,
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
+                                        onOpenUrlInBackgroundTab = { targetUrl, incognito ->
+                                            viewModel.openUrlInNewTab(targetUrl, incognito, openInBackground = true)
+                                        },
                                         onVideoFullscreenChange = { isVideoFullscreen = it },
                                         saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
                                         keepWebsitesLoggedIn = uiState.keepWebsitesLoggedIn,
@@ -1241,7 +1239,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            if (useOverlayBottomToolbar && (visualBottomToolbarVisible || effectiveBottomToolbarVisibility > 0.01f)) {
+                            if (useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1296,7 +1294,8 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                            if (!hasScaffoldBottomBar) {
+                            val imeVisible = WindowInsets.ime.getBottom(density) > 0
+                            if (!hasScaffoldBottomBar && !imeVisible) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1558,11 +1557,6 @@ class MainActivity : FragmentActivity() {
                         AppNotificationBus.dismiss(active.id)
                     }
 
-                    val expressiveTopMarginPx = if (appTheme.isMaterialDesignUi) {
-                        with(density) { 6.dp.toPx() }.roundToInt()
-                    } else {
-                        0
-                    }
                     val visibleToolbarHeightAboveNavPx = when {
                         isSecondaryScreenOpen || isInPipMode || activeVideoFullscreen -> 0
                         hasScaffoldBottomBar -> {
@@ -1757,7 +1751,7 @@ class MainActivity : FragmentActivity() {
         tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
         val keepIds = if (explicitAppExitRequested) emptySet() else viewModel.computeKeepAliveBackgroundMediaTabIds(state)
         val allowBackgroundMedia = keepIds.isNotEmpty() ||
-            (state.isPlayingWebVideo && state.isViewingWeb) ||
+            (state.backgroundMediaPlaybackEnabled && state.isPlayingWebVideo && state.isViewingWeb) ||
             allowPipForActiveVideo ||
             isInPipModeState.value
         if (!explicitAppExitRequested) {

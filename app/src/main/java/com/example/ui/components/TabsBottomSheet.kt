@@ -603,10 +603,7 @@ fun TabsBottomSheet(
                                     isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
                                     isInGroupFolder = true,
                                     isMediaPlaying = tab.id in playingMediaTabIds,
-                                    showCenterPlayPause = !tab.isHome &&
-                                        SystemWebViewEngine.isYouTubeUrl(tab.url) &&
-                                        tab.youtubeBackgroundPlayEnabled &&
-                                        backgroundMediaPlaybackEnabled,
+                                    showCenterPlayPause = !tab.isHome && tab.id in playingMediaTabIds,
                                     cardWidth = cardWidth,
                                     cardHeight = cardHeight,
                                     previewBitmap = tabPreviews[tab.id],
@@ -703,10 +700,7 @@ fun TabsBottomSheet(
                                             isSelected = tab.id == activeTabId,
                                             isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
                                             isMediaPlaying = tab.id in playingMediaTabIds,
-                                            showCenterPlayPause = !tab.isHome &&
-                                                SystemWebViewEngine.isYouTubeUrl(tab.url) &&
-                                                tab.youtubeBackgroundPlayEnabled &&
-                                                backgroundMediaPlaybackEnabled,
+                                            showCenterPlayPause = !tab.isHome && tab.id in playingMediaTabIds,
                                             cardWidth = cardWidth,
                                             cardHeight = cardHeight,
                                             previewBitmap = tabPreviews[tab.id],
@@ -1773,8 +1767,8 @@ private fun TabPosterView(
                     onDragCancel = { currentOnDragCancel() }
                 )
             }
-            .pointerInput(tab.id, isDragging, dismissThresholdPx, dismissTargetPx) {
-                if (!isDragging) {
+            .pointerInput(tab.id, tab.isPinned, isDragging, dismissThresholdPx, dismissTargetPx) {
+                if (!isDragging && !tab.isPinned) {
                     detectVerticalDragGestures(
                         onDragStart = {
                             isSwipingVertically = true
@@ -2089,19 +2083,23 @@ private fun TabPosterView(
                                         text = {
                                             Text(
                                                 text = stringResource(R.string.tab_close),
-                                                color = Color(0xFFEF4444)
+                                                color = if (tab.isPinned) appTheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                else Color(0xFFEF4444)
                                             )
                                         },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Filled.Close,
                                                 contentDescription = null,
-                                                tint = Color(0xFFEF4444),
+                                                tint = if (tab.isPinned) appTheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                else Color(0xFFEF4444),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
+                                        enabled = !tab.isPinned,
                                         modifier = Modifier.testTag("tab_poster_menu_close_${tab.id}"),
                                         onClick = {
+                                            if (tab.isPinned) return@BouncyDropdownMenuItem
                                             showPosterMenu = false
                                             coroutineScope.launch {
                                                 if (!appTheme.isAnimationEnabled) {

@@ -704,6 +704,55 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
+    fun `background media playback works for non-youtube sites and respects media grabber setting`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+
+        // Setting ON: non-YouTube audio/video tab stays alive across tab switch and direct app detach
+        viewModel.setBackgroundMediaPlaybackEnabled(true)
+        viewModel.navigateToUrl("https://example.org/podcast", "Example Podcast")
+        val mediaTabId = viewModel.uiState.value.activeTabId
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = mediaTabId,
+            playing = true,
+            pageUrl = "https://example.org/podcast",
+            pageTitle = "Example Podcast"
+        )
+        assertTrue(mediaTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+
+        viewModel.addNewTab(false)
+        assertTrue(mediaTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        assertTrue(mediaTabId in viewModel.uiState.value.playingMediaByTab)
+        assertFalse(mediaTabId in viewModel.uiState.value.frozenTabIds)
+
+        val pool = TabWebViewPool()
+        val mediaSession = pool.getOrCreate(mediaTabId) { WebView(context) }
+        val keepSet = viewModel.computeKeepAliveBackgroundMediaTabIds()
+        pool.detachActivityAndRetainBackgroundAudio(context, keepSet)
+        assertNotNull(pool.peek(mediaTabId))
+        assertFalse(mediaSession.isDestroyed)
+        pool.destroyAll()
+
+        // Turning off Background Media Playback in Media Grabber settings stops background playback
+        viewModel.setBackgroundMediaPlaybackEnabled(false)
+        assertFalse(mediaTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        assertFalse(mediaTabId in viewModel.uiState.value.playingMediaByTab)
+
+        // With setting OFF, another non-YouTube site playing in background is rejected
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = mediaTabId,
+            playing = true,
+            pageUrl = "https://example.org/podcast",
+            pageTitle = "Example Podcast"
+        )
+        assertFalse(mediaTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+        assertFalse(mediaTabId in viewModel.uiState.value.playingMediaByTab)
+
+        viewModel.shutdownAppCompletely()
+    }
+
+    @Test
     fun `tabs sheet renders play button icon on youtube tab before pin icon and hides it on non-youtube tab`() {
         val ytTab = BrowserTab(
             id = "tab-yt-1",
@@ -800,10 +849,18 @@ class SkeletonZoomAndYouTubeTest {
             }
         }
 
-        // Visible & centered horizontally on YouTube tab when background play is ON
+        // When no tab is playing media, play/pause button must not be shown on either tab
+        composeRule.onNodeWithTag("tab_poster_center_play_pause_${ytTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_poster_center_play_pause_${wikiTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // When YouTube tab plays media, centered Pause button appears and triggers toggle callback
+        playingIds = setOf(ytTab.id)
+        composeRule.waitForIdle()
         val centerBtn = composeRule.onNodeWithTag("tab_poster_center_play_pause_${ytTab.id}", useUnmergedTree = true)
         centerBtn.assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Play", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Pause", useUnmergedTree = true).assertIsDisplayed()
 
         val cardBounds = composeRule.onNodeWithTag("tab_poster_card_${ytTab.id}", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
@@ -812,23 +869,23 @@ class SkeletonZoomAndYouTubeTest {
         val btnCenterX = (btnBounds.left.value + btnBounds.right.value) / 2f
         assertTrue(kotlin.math.abs(cardCenterX - btnCenterX) <= 6f)
 
-        // Clicking triggers direct play/pause callback
         centerBtn.performClick()
         assertEquals(ytTab.id, toggledPlayPauseTabId)
 
-        // Non-YouTube tab never shows the center play/pause button
-        composeRule.onNodeWithTag("tab_poster_center_play_pause_${wikiTab.id}", useUnmergedTree = true)
-            .assertDoesNotExist()
-
-        // When media is playing, icon updates to Pause
-        playingIds = setOf(ytTab.id)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Pause", useUnmergedTree = true).assertIsDisplayed()
-
-        // When background play is turned OFF, center play/pause button hides
-        bgPlayEnabled = false
+        // When a non-YouTube website plays media, its tab also shows the play/pause button
+        playingIds = setOf(wikiTab.id)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_poster_center_play_pause_${ytTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+        val wikiBtn = composeRule.onNodeWithTag("tab_poster_center_play_pause_${wikiTab.id}", useUnmergedTree = true)
+        wikiBtn.assertIsDisplayed()
+        wikiBtn.performClick()
+        assertEquals(wikiTab.id, toggledPlayPauseTabId)
+
+        // When playback stops, the button disappears again
+        playingIds = emptySet()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_poster_center_play_pause_${wikiTab.id}", useUnmergedTree = true)
             .assertDoesNotExist()
     }
 
@@ -857,6 +914,20 @@ class SkeletonZoomAndYouTubeTest {
         viewModel.toggleTabDirectPlayPause(ytTabId)
         assertFalse(ytTabId in viewModel.uiState.value.playingMediaByTab)
         assertEquals(otherTabId, viewModel.uiState.value.activeTabId)
+
+        // Direct pause also works for any non-YouTube website playing media
+        viewModel.navigateToUrl("https://example.org/video", "Example Video")
+        val siteTabId = viewModel.uiState.value.activeTabId
+        viewModel.onTabMediaPlaybackChanged(
+            tabId = siteTabId,
+            playing = true,
+            pageUrl = "https://example.org/video",
+            pageTitle = "Example Video",
+            isShortsHint = false
+        )
+        assertTrue(siteTabId in viewModel.uiState.value.playingMediaByTab)
+        viewModel.toggleTabDirectPlayPause(siteTabId)
+        assertFalse(siteTabId in viewModel.uiState.value.playingMediaByTab)
 
         viewModel.shutdownAppCompletely()
     }
@@ -956,7 +1027,8 @@ class SkeletonZoomAndYouTubeTest {
         )
         var notification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)
         assertNotNull(notification)
-        assertEquals(R.drawable.ic_youtube_small_icon, notification!!.smallIcon.resId)
+        assertEquals(null, notification!!.getLargeIcon())
+        assertEquals(R.drawable.ic_youtube_small_icon, notification.smallIcon.resId)
         var inflated = notification.contentView.apply(app, FrameLayout(app))
         assertEquals(
             "Midnight Jazz Mix",

@@ -299,33 +299,33 @@ fun ClosedTabUndoPill(
             shadowElevation = 4.dp,
             modifier = Modifier
                 .wrapContentWidth()
-                .height(44.dp)
+                .height(35.dp)
                 .testTag("toolbar_closed_tab_undo_pill")
         ) {
             Row(
                 modifier = Modifier
                     .wrapContentWidth()
-                    .padding(start = 18.dp, end = 6.dp),
+                    .padding(start = 14.dp, end = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = "Tab closed",
-                    fontSize = 15.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = appTheme.onSurface,
                     maxLines = 1
                 )
                 BouncyTextButton(
                     onClick = onUndo,
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(29.dp)
                         .testTag("toolbar_closed_tab_undo_btn")
                 ) {
                     Text(
                         text = "Undo",
-                        fontSize = 15.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = appTheme.primary
                     )

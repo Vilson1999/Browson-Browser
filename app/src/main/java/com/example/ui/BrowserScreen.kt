@@ -257,6 +257,7 @@ fun BrowserScreen(
     externalHideCommitPending: Boolean? = null,
     onHideFrameCommitted: (() -> Unit)? = null,
     onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
+    onOpenUrlInBackgroundTab: ((url: String, isIncognito: Boolean) -> Unit)? = null,
     onVideoFullscreenChange: (Boolean) -> Unit = {},
     saveLoginDetailsEnabled: Boolean = true,
     keepWebsitesLoggedIn: Boolean = true,
@@ -406,6 +407,7 @@ fun BrowserScreen(
     val latestOnEnqueueMediaDownload by rememberUpdatedState(onEnqueueMediaDownload)
     val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
     val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
+    val latestOnOpenUrlInBackgroundTab by rememberUpdatedState(onOpenUrlInBackgroundTab)
     val latestOnVideoFullscreenChange by rememberUpdatedState(onVideoFullscreenChange)
     val latestOnExitFullscreen by rememberUpdatedState(onExitFullscreen)
     val latestSaveLoginDetails by rememberUpdatedState(saveLoginDetailsEnabled)
@@ -865,7 +867,8 @@ fun BrowserScreen(
         hasLongPressTarget = longPressTarget != null,
         hasBlockedSecurityTarget = blockedSecurityTarget != null,
         activeBlockedPopupNoticeId = blockedPopupNotice?.id,
-        youtubeBackgroundPlayAllowed = youtubeBackgroundPlayEnabled && backgroundMediaPlaybackEnabled
+        youtubeBackgroundPlayAllowed = backgroundMediaPlaybackEnabled &&
+            (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled)
     )
 
     val persistentCallbacks = remember(pool) {
@@ -1298,6 +1301,7 @@ fun BrowserScreen(
         val poolSession = pool.peek(targetTabId) ?: return
         if (poolSession.isDestroyed || poolSession.webView !== wv) return
         if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
+        if ((poolSession.progress * 100f).toInt() < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return
         if (wv.scrollY > 4) return
 
         val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
@@ -1390,13 +1394,11 @@ fun BrowserScreen(
 
     LaunchedEffect(hostConfig.youtubeBackgroundPlayAllowed, webViewInstance, currentDisplayUrl) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
-        if (YouTubeAdBlocker.isYouTubePage(currentDisplayUrl)) {
-            runCatching {
-                wv.evaluateJavascript(
-                    SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
-                    null
-                )
-            }
+        runCatching {
+            wv.evaluateJavascript(
+                SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
+                null
+            )
         }
     }
 
@@ -1902,67 +1904,14 @@ fun BrowserScreen(
         appTheme.primary
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
-    val isHideTargetTopBar = hideAddressBarOnScroll && !effectiveFullscreen && !showTopAddressBar
-    val isHideTargetBottomOverlay = !isVideoFullscreenActive && targetBottomOverlayHeightPx < bottomOverlayHeightPx
-    val isHidingForScroll = isHideTargetTopBar || isHideTargetBottomOverlay
-    var internalHideCommitDone by remember { mutableStateOf(true) }
-    var wasHidingForScroll by remember { mutableStateOf(isHidingForScroll) }
-    val latestOnHideFrameCommitted by rememberUpdatedState(onHideFrameCommitted)
-    LaunchedEffect(isHidingForScroll, effectiveTabKey) {
-        val transitionedToHiding = !wasHidingForScroll && isHidingForScroll
-        wasHidingForScroll = isHidingForScroll
-        if (!isHidingForScroll) {
-            internalHideCommitDone = true
-            return@LaunchedEffect
-        }
-        if (!transitionedToHiding) {
-            internalHideCommitDone = true
-            latestOnHideFrameCommitted?.invoke()
-            return@LaunchedEffect
-        }
-        internalHideCommitDone = false
-        withFrameNanos { }
-        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
-        var callbackCompleted = wv == null || !wv.isAttachedToWindow
-        if (!callbackCompleted && wv != null) {
-            val requestId = SystemClock.uptimeMillis()
-            runCatching {
-                wv.postVisualStateCallback(
-                    requestId,
-                    object : WebView.VisualStateCallback() {
-                        override fun onComplete(completedRequestId: Long) {
-                            callbackCompleted = true
-                        }
-                    }
-                )
-            }.onFailure {
-                callbackCompleted = true
-            }
-        }
-        if (!callbackCompleted) {
-            val startNanos = withFrameNanos { it }
-            val deadlineNanos = startNanos + 80_000_000L
-            while (!callbackCompleted) {
-                val nowNanos = withFrameNanos { it }
-                if (nowNanos >= deadlineNanos) break
-            }
-        }
-        internalHideCommitDone = true
-        latestOnHideFrameCommitted?.invoke()
-    }
-    val isHideCommitPending = if (!isHidingForScroll) {
-        false
-    } else {
-        !internalHideCommitDone || (externalHideCommitPending == true)
-    }
-    val visualTopHeaderVisible = showTopAddressBar || (isHideTargetTopBar && isHideCommitPending)
+    val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar
     val rawTopBarVisibility by animateFloatAsState(
-        targetValue = if (visualTopHeaderVisible) 1f else 0f,
-        animationSpec = if (!appTheme.isAnimationEnabled || (isHideTargetTopBar && isHideCommitPending)) {
+        targetValue = if (showTopAddressBar) 1f else 0f,
+        animationSpec = if (!appTheme.isAnimationEnabled || (pinTopBarImmediately && showTopAddressBar)) {
             snap()
         } else {
             tween(
-                durationMillis = appTheme.scaledDuration(160),
+                durationMillis = appTheme.scaledDuration(if (showTopAddressBar) 160 else 140),
                 easing = FastOutSlowInEasing
             )
         },
@@ -1973,22 +1922,20 @@ fun BrowserScreen(
     val headerTopOffsetPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
+        pinTopBarImmediately && showTopAddressBar -> topHeaderHeightPx
         else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
     }
-    val webViewClipTopPx = when {
+    // Keep WebView top padding fixed while the address bar glides in/out so the webpage never
+    // shifts or resizes frame-by-frame during scroll-up (eliminating shaking and blank-bar lag).
+    val topBarSettledVisible = showTopAddressBar && (
+        !hideAddressBarOnScroll || pinTopBarImmediately || topBarVisibility >= 0.99f
+    )
+    val webViewTopPaddingPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
-        !showTopAddressBar && !isHideCommitPending -> 0
-        !showTopAddressBar && isHideCommitPending -> topHeaderHeightPx
-        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
+        topBarSettledVisible -> topHeaderHeightPx
+        else -> 0
     }
-    val webViewTargetLayoutTopPx = when {
-        effectiveFullscreen -> 0
-        !hideAddressBarOnScroll -> topHeaderHeightPx
-        !showTopAddressBar -> 0
-        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
-    }
-    var webAreaContainerHeightPx by remember { mutableIntStateOf(0) }
 
     PredictiveBackSurface(
         enabled = isScreenActive && !hasOverlayBackTarget,
@@ -2042,10 +1989,9 @@ fun BrowserScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds()
-                .onSizeChanged { if (it.height > 0) webAreaContainerHeightPx = it.height }
                 .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
         ) {
-            if (visualTopHeaderVisible || topBarVisibility > 0.01f) {
+            if (showTopAddressBar || topBarVisibility > 0.01f) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2258,19 +2204,16 @@ fun BrowserScreen(
             } else {
                 bottomOverlayDp
             }
+            val isKeyboardOpenForPageInput = !isEditingUrl && imeBottomInsetPx > 0
             val fixedWebViewBottomPaddingDp = if (isVideoFullscreenActive) {
                 baseWebViewBottomPaddingDp
-            } else {
+            } else if (isKeyboardOpenForPageInput) {
                 maxOf(baseWebViewBottomPaddingDp, imeBottomInsetDp)
-            }
-            val targetBottomInsetPx = if (isVideoFullscreenActive) {
-                0
             } else {
-                maxOf(targetBottomOverlayHeightPx.coerceAtLeast(0), imeBottomInsetPx)
+                baseWebViewBottomPaddingDp
             }
-            val overlayTopPaddingDp = with(density) { webViewClipTopPx.coerceAtLeast(0).toDp() }
+            val overlayTopPaddingDp = with(density) { webViewTopPaddingPx.coerceAtLeast(0).toDp() }
             val webViewTopPaddingDp = overlayTopPaddingDp
-            val targetLayoutHeightPx = (webAreaContainerHeightPx - webViewTargetLayoutTopPx - targetBottomInsetPx).coerceAtLeast(0)
 
             Box(
                 modifier = Modifier
@@ -2279,28 +2222,9 @@ fun BrowserScreen(
                     .clipToBounds()
                     .background(if (isVideoFullscreenActive) Color.Black else Color(webViewBgArgb))
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layout { measurable, constraints ->
-                            val desiredHeight = if (webAreaContainerHeightPx > 0 && constraints.hasBoundedHeight) {
-                                targetLayoutHeightPx.coerceAtLeast(constraints.maxHeight)
-                            } else {
-                                constraints.maxHeight
-                            }
-                            val childConstraints = constraints.copy(
-                                minHeight = desiredHeight,
-                                maxHeight = desiredHeight
-                            )
-                            val placeable = measurable.measure(childConstraints)
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        }
-                ) {
-                    key(effectiveTabKey, webViewRecreateKey) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
+                key(effectiveTabKey, webViewRecreateKey) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
                     val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx, isIncognito = isIncognitoMode) {
                         WebView(MutableContextWrapper(ctx))
@@ -2469,7 +2393,6 @@ fun BrowserScreen(
                     }
                 }
             )
-            }
             }
             }
 
@@ -3144,10 +3067,22 @@ fun BrowserScreen(
             target = target,
             onDismiss = { longPressTarget = null },
             onOpenInNewTab = { targetUrl ->
-                latestOnOpenUrlInNewTab(targetUrl, isIncognitoMode)
+                val bgHandler = latestOnOpenUrlInBackgroundTab
+                if (bgHandler != null) {
+                    bgHandler(targetUrl, isIncognitoMode)
+                } else {
+                    latestOnOpenUrlInNewTab(targetUrl, isIncognitoMode)
+                }
+                AppNotificationBus.show("Opened in background tab")
             },
             onOpenInPrivateTab = { targetUrl ->
-                latestOnOpenUrlInNewTab(targetUrl, true)
+                val bgHandler = latestOnOpenUrlInBackgroundTab
+                if (bgHandler != null) {
+                    bgHandler(targetUrl, true)
+                } else {
+                    latestOnOpenUrlInNewTab(targetUrl, true)
+                }
+                AppNotificationBus.show("Opened in private background tab")
             },
             onCopyUrl = { label, copiedUrl ->
                 clipboardManager.setText(AnnotatedString(copiedUrl))

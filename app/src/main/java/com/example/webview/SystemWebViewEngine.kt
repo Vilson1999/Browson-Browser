@@ -1483,6 +1483,7 @@ object SystemWebViewEngine {
                     append(WebViewScriptBuilders.buildNestedScrollDetectorJs()).append('\n')
                     append(WebViewScriptBuilders.buildFullscreenObserverJs()).append('\n')
                     append(WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                    append(buildYouTubeBackgroundPlayHookJs()).append('\n')
                     append(WebLoginScripts.buildLoginCaptureJs())
                 }
                 WebViewCompat.addDocumentStartJavaScript(
@@ -2133,7 +2134,7 @@ object SystemWebViewEngine {
         }.getOrDefault(raw)
     }
 
-    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 99
+    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 100
 
     fun shouldCapturePreviewAtProgress(progressPercent: Int, lastCapturedProgress: Int): Boolean {
         if (progressPercent !in PREVIEW_CAPTURE_MIN_PROGRESS..100) return false
@@ -2510,17 +2511,11 @@ object SystemWebViewEngine {
             "redirector.googlevideo.com",
             "youtubei.googleapis.com"
         ).forEach { host ->
-            if (dnsCfg.usesCustomOrDoh) {
-                com.example.network.WebViewDnsResolver.prefetchHostAsync(
-                    host = host,
-                    provider = dnsCfg.effectiveProvider,
-                    customDns = dnsCfg.effectiveCustomDns
-                )
-            } else {
-                backgroundIoExecutor.execute {
-                    runCatching { InetAddress.getByName(host) }
-                }
-            }
+            com.example.network.WebViewDnsResolver.prefetchHostAsync(
+                host = host,
+                provider = dnsCfg.effectiveProvider,
+                customDns = dnsCfg.effectiveCustomDns
+            )
         }
     }
 
@@ -2805,6 +2800,10 @@ object SystemWebViewEngine {
 
                 var isShortsRoute = function() {
                     try {
+                        var host = (location && location.hostname) ? String(location.hostname).toLowerCase() : '';
+                        if (host.indexOf('youtube.com') === -1 && host.indexOf('youtube-nocookie.com') === -1 && host !== 'youtu.be') {
+                            return false;
+                        }
                         var path = (location && location.pathname) ? String(location.pathname).toLowerCase() : '';
                         if (path === '/shorts' || path.indexOf('/shorts/') === 0) return true;
                         if (document.body && document.body.classList && document.body.classList.contains('page-shorts')) return true;

@@ -90,9 +90,11 @@ import com.example.ui.components.HomeFolderPopupDialog
 import com.example.ui.components.HomeFolderTile
 import com.example.ui.components.HomeGridDragState
 import com.example.ui.components.HomeGridSlotDropWrapper
+import com.example.ui.components.HomeUrlIconSuggestionsRow
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
+import com.example.ui.components.buildHomeUrlIconSuggestions
 import com.example.ui.components.TopAddressBar
 import com.example.ui.components.adaptiveHomeGridColumns
 import com.example.ui.components.adaptiveMaxContentWidth
@@ -201,9 +203,19 @@ fun HomeScreen(
     }
     val coroutineScope = rememberCoroutineScope()
 
+    val isDarkForSuggestions = appTheme.isDark || appTheme.isAmoled
+    val urlIconSuggestions = remember(searchQuery, speedDials, bookmarks, recentHistory, isDarkForSuggestions) {
+        buildHomeUrlIconSuggestions(
+            query = searchQuery,
+            speedDials = speedDials,
+            bookmarks = bookmarks,
+            recentHistory = recentHistory,
+            isDark = isDarkForSuggestions
+        )
+    }
     val visibleSuggestions = if (searchSuggestionsEnabled && searchQuery.isNotBlank()) searchSuggestions else emptyList()
     val showRecentSearchesList = isAddressBarFocused && searchQuery.isBlank() && recentSearches.isNotEmpty()
-    BackHandler(enabled = isActive && (visibleSuggestions.isNotEmpty() || showRecentSearchesList || isAddressBarFocused)) {
+    BackHandler(enabled = isActive && (visibleSuggestions.isNotEmpty() || urlIconSuggestions.isNotEmpty() || showRecentSearchesList || isAddressBarFocused)) {
         if (visibleSuggestions.isNotEmpty()) {
             onClearSuggestions()
         }
@@ -266,7 +278,7 @@ fun HomeScreen(
                 )
 
                 val clipHint = clipboardUrlHint
-                if (isAddressBarFocused && searchQuery.isEmpty() && !clipHint.isNullOrBlank()) {
+                if (isAddressBarFocused && !clipHint.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -291,20 +303,14 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ContentPaste,
-                                contentDescription = "Paste and Go",
+                                contentDescription = "Copied link",
                                 tint = appTheme.primary,
                                 modifier = Modifier.size(17.dp)
                             )
                             Text(
-                                text = "Paste & Go",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.primary
-                            )
-                            Text(
                                 text = clipHint,
                                 fontSize = 12.sp,
-                                color = appTheme.onSurfaceVariant,
+                                color = appTheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -503,22 +509,42 @@ fun HomeScreen(
                             .zIndex(10f)
                     )
 
-                    SearchSuggestionsDropdown(
-                        suggestions = visibleSuggestions,
-                        onSuggestionClick = { suggestion ->
-                            isAddressBarFocused = false
-                            focusManager.clearFocus()
-                            onClearSuggestions()
-                            onSearchSubmit(suggestion)
-                        },
-                        onInsertSuggestion = { suggestion ->
-                            onSearchQueryChange(suggestion)
-                        },
+                    Column(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
+                            .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .zIndex(10f)
-                    )
+                            .zIndex(10f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeUrlIconSuggestionsRow(
+                            items = urlIconSuggestions,
+                            onItemClick = { item ->
+                                isAddressBarFocused = false
+                                focusManager.clearFocus()
+                                onClearSuggestions()
+                                when {
+                                    item.speedDial != null -> onSpeedDialClick(item.speedDial)
+                                    item.bookmark != null -> onBookmarkClick(item.bookmark)
+                                    item.historyItem != null -> onHistoryItemClick(item.historyItem)
+                                    else -> onSearchSubmit(item.url)
+                                }
+                            }
+                        )
+
+                        SearchSuggestionsDropdown(
+                            suggestions = visibleSuggestions,
+                            onSuggestionClick = { suggestion ->
+                                isAddressBarFocused = false
+                                focusManager.clearFocus()
+                                onClearSuggestions()
+                                onSearchSubmit(suggestion)
+                            },
+                            onInsertSuggestion = { suggestion ->
+                                onSearchQueryChange(suggestion)
+                            }
+                        )
+                    }
                 }
             }
         }

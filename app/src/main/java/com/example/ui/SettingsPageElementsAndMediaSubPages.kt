@@ -392,7 +392,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
         ) {
             SettingsIconToggleRow(
                 title = "Background Media Playback",
-                subtitle = "Keep video and audio playing with notification controls when leaving the app",
+                subtitle = "Keep video and audio playing when switching tabs or closing the app directly, with notification controls",
                 icon = Icons.Filled.PlayCircle,
                 iconTint = Color(0xFF10B981),
                 checked = uiState.backgroundMediaPlaybackEnabled,

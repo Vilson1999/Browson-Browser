@@ -126,8 +126,14 @@ class IncognitoModeTest {
 
         val incogTabId = viewModel.uiState.value.activeTabId
         viewModel.closeTab(incogTabId)
+        assertTrue(viewModel.uiState.value.isIncognitoMode)
+        assertEquals(1, viewModel.uiState.value.incognitoTabs.size)
+        assertTrue(viewModel.uiState.value.incognitoTabs.first().isHome)
+        assertFalse(viewModel.uiState.value.isViewingWeb)
+
+        // Manually switch back to normal mode
+        viewModel.setIncognitoMode(false)
         assertFalse(viewModel.uiState.value.isIncognitoMode)
-        assertTrue(viewModel.uiState.value.incognitoTabs.isEmpty())
 
         viewModel.navigateToUrl("https://public.example.org", "Public Site")
         assertTrue(viewModel.uiState.value.historyItems.any { it.url == "https://public.example.org" })

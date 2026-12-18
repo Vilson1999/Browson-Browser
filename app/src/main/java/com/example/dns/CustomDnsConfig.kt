@@ -205,7 +205,8 @@ object CustomDnsStore {
 
     fun saveProvider(provider: DnsProvider) {
         val p = prefs ?: return
-        p.edit().putString(KEY_PROVIDER, provider.name).apply()
+        val normalized = if (provider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else provider
+        p.edit().putString(KEY_PROVIDER, normalized.name).apply()
     }
 
     fun loadActiveCustomId(): String? {

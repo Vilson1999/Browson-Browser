@@ -234,12 +234,19 @@ class BrowserSiteAuditAndDashboardTest {
         assertFalse(viewModel.uiState.value.showSettingsScreen)
         assertNull(viewModel.uiState.value.initialSettingsSubPage)
 
-        // Switch across all built-in DNS providers cleanly
+        // Switch across all built-in DNS providers cleanly; SYSTEM is blocked and mapped to CLOUDFLARE
         DnsProvider.entries.forEach { provider ->
             viewModel.setDnsProvider(provider)
-            assertEquals(provider, viewModel.uiState.value.dnsProvider)
-            assertEquals(provider.label, viewModel.uiState.value.activeDnsLabel)
+            val expected = if (provider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else provider
+            assertEquals(expected, viewModel.uiState.value.dnsProvider)
+            assertEquals(expected.label, viewModel.uiState.value.activeDnsLabel)
         }
+        viewModel.setDnsEnabled(false)
+        assertEquals(
+            DnsProvider.CLOUDFLARE,
+            com.example.network.WebViewDnsResolver.currentActiveConfig().effectiveProvider
+        )
+        assertTrue(com.example.network.WebViewDnsResolver.currentActiveConfig().usesCustomOrDoh)
     }
 
     @Test

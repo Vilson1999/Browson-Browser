@@ -568,7 +568,8 @@ object BackupRestoreManager {
             blockThirdPartyCookies = s.optBoolean("blockThirdPartyCookies", false),
             adBlockEnabled = s.optBoolean("adBlockEnabled", true),
             dnsProvider = runCatching { DnsProvider.valueOf(s.optString("dnsProvider", DnsProvider.CLOUDFLARE.name)) }
-                .getOrDefault(DnsProvider.CLOUDFLARE),
+                .getOrDefault(DnsProvider.CLOUDFLARE)
+                .let { if (it == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else it },
             safeBrowsingEnabled = s.optBoolean("safeBrowsingEnabled", true),
             httpsOnlyMode = s.optBoolean("httpsOnlyMode", false),
             antiTrackingStrictEnabled = s.optBoolean("antiTrackingStrictEnabled", false),

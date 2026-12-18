@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -60,7 +61,9 @@ fun TabletTabStrip(
     onNewTab: () -> Unit,
     onOpenTabsOverview: () -> Unit,
     modifier: Modifier = Modifier,
-    onToggleTabBackgroundPlay: (String) -> Unit = {}
+    onToggleTabBackgroundPlay: (String) -> Unit = {},
+    playingMediaTabIds: Set<String> = emptySet(),
+    onToggleTabPlayPause: (String) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val listState = rememberLazyListState()
@@ -185,6 +188,27 @@ fun TabletTabStrip(
                                         iconSize = 15.dp
                                     )
                                 }
+                                if (!tab.isHome && tab.id in playingMediaTabIds) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(appTheme.primary.copy(alpha = 0.18f))
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = stringResource(R.string.tab_direct_pause)
+                                            ) { onToggleTabPlayPause(tab.id) }
+                                            .testTag("tablet_tab_media_play_pause_${tab.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Pause,
+                                            contentDescription = stringResource(R.string.tab_direct_pause),
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                                 if (!tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)) {
                                     val bgPlayOn = tab.youtubeBackgroundPlayEnabled
                                     Box(
@@ -234,23 +258,25 @@ fun TabletTabStrip(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Close tab $label"
-                                        ) { onCloseTab(tab.id) }
-                                        .testTag("tablet_tab_close_${tab.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Close tab",
-                                        tint = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                if (!tab.isPinned) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = "Close tab $label"
+                                            ) { onCloseTab(tab.id) }
+                                            .testTag("tablet_tab_close_${tab.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Close tab",
+                                            tint = appTheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

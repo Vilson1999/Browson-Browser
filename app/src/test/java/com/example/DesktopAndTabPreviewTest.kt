@@ -532,15 +532,16 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress only triggers at 99 and 100 percent`() {
+    fun `shouldCapturePreviewAtProgress only triggers at 100 percent`() {
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(89, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(90, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(95, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
-        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 99))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
     }

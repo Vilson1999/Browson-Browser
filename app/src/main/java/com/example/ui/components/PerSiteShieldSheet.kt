@@ -609,7 +609,7 @@ fun PerSiteShieldSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    DnsProvider.entries.forEach { provider ->
+                    DnsProvider.entries.filter { it != DnsProvider.SYSTEM }.forEach { provider ->
                         val selected = activeCustomDns == null && provider == dnsProvider
                         val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
                         FilterChip(

@@ -192,8 +192,16 @@ class FullBrowserCapabilityTest {
         assertEquals("https://youtube.com", viewModel.uiState.value.currentUrl)
         val incogTabId = viewModel.uiState.value.activeTabId
 
-        // Closing last incognito tab restores previous normal tab's URL and viewing state
+        // Closing last incognito tab stays in incognito mode on a fresh home tab
         viewModel.closeTab(incogTabId)
+        assertTrue(viewModel.uiState.value.isIncognitoMode)
+        assertEquals(1, viewModel.uiState.value.incognitoTabs.size)
+        assertTrue(viewModel.uiState.value.incognitoTabs.first().isHome)
+        assertEquals("", viewModel.uiState.value.currentUrl)
+        assertFalse(viewModel.uiState.value.isViewingWeb)
+
+        // Manually switching back to normal mode restores tab2's URL and viewing state
+        viewModel.setIncognitoMode(false)
         assertFalse(viewModel.uiState.value.isIncognitoMode)
         assertEquals(tab2Id, viewModel.uiState.value.activeTabId)
         assertEquals("https://github.com", viewModel.uiState.value.currentUrl)

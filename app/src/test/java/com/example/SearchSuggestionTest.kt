@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.example.model.BookmarkItem
+import com.example.model.HistoryItem
+import com.example.model.SpeedDialItem
 import com.example.network.SearchSettingsStore
 import com.example.network.SearchSuggestionService
 import com.example.ui.BrowserScreen
@@ -27,6 +30,8 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.HomeScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import com.example.ui.components.HomeUrlSuggestionSource
+import com.example.ui.components.buildHomeUrlIconSuggestions
 import com.example.ui.theme.BrowsonTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -428,6 +433,8 @@ class SearchSuggestionTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("home_paste_and_go_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("Paste & Go").assertDoesNotExist()
+        composeRule.onNodeWithText("Paste and Go").assertDoesNotExist()
         composeRule.onNodeWithTag("recent_searches_container").assertIsDisplayed()
 
         val addressBounds = composeRule.onNodeWithTag("home_top_address_bar").getUnclippedBoundsInRoot()
@@ -494,5 +501,95 @@ class SearchSuggestionTest {
 
         vm.clearRecentSearches()
         assertTrue(vm.uiState.value.recentSearches.isEmpty())
+    }
+
+    @Test
+    fun `buildHomeUrlIconSuggestions prioritizes speed dial then bookmark then recent and deduplicates urls`() {
+        val speedDials = listOf(
+            SpeedDialItem(id = "sd1", title = "GitHub", url = "https://github.com", initial = "G", colorHex = 0xFF24292EL)
+        )
+        val bookmarks = listOf(
+            BookmarkItem(id = "bm1", title = "GitHub Dup", url = "https://www.github.com/", initial = "G", colorHex = 0xFF24292EL),
+            BookmarkItem(id = "bm2", title = "GitLab", url = "https://gitlab.com/explore", initial = "L", colorHex = 0xFFFC6D26L)
+        )
+        val recent = listOf(
+            HistoryItem(id = "rc1", title = "Git Guide", url = "https://git-scm.com/docs", timestamp = 100L),
+            HistoryItem(id = "rc2", title = "GitLab Dup", url = "http://gitlab.com/explore/", timestamp = 90L),
+            HistoryItem(id = "rc3", title = "Unrelated", url = "https://wikipedia.org", timestamp = 80L)
+        )
+
+        assertTrue(buildHomeUrlIconSuggestions("", speedDials, bookmarks, recent, isDark = false).isEmpty())
+
+        val matches = buildHomeUrlIconSuggestions("git", speedDials, bookmarks, recent, isDark = false)
+        assertEquals(3, matches.size)
+        assertEquals(HomeUrlSuggestionSource.SPEED_DIAL, matches[0].source)
+        assertEquals("GitHub", matches[0].title)
+        assertEquals(HomeUrlSuggestionSource.BOOKMARK, matches[1].source)
+        assertEquals("GitLab", matches[1].title)
+        assertEquals(HomeUrlSuggestionSource.RECENT, matches[2].source)
+        assertEquals("Git Guide", matches[2].title)
+    }
+
+    @Test
+    fun `home screen renders matching speed dial bookmark and recent icons in a single row above suggestions`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Copied URL", "https://example.org/copied"))
+
+        val sd = SpeedDialItem(id = "sd1", title = "GitHub", url = "https://github.com", initial = "G", colorHex = 0xFF24292EL)
+        val bm = BookmarkItem(id = "bm1", title = "GitLab", url = "https://gitlab.com", initial = "L", colorHex = 0xFFFC6D26L)
+        val rc = HistoryItem(id = "rc1", title = "Git Docs", url = "https://git-scm.com/docs", timestamp = 100L)
+        var clickedBookmark: BookmarkItem? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    searchQuery = "git",
+                    speedDials = listOf(sd),
+                    bookmarks = listOf(bm),
+                    recentHistory = listOf(rc),
+                    searchSuggestions = listOf("git clone", "git status"),
+                    onSearchQueryChange = {},
+                    onSearchSubmit = {},
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = { clickedBookmark = it },
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("address_bar_input").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_paste_and_go_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_url_icon_suggestions_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_suggestions_container").assertIsDisplayed()
+
+        val addressBounds = composeRule.onNodeWithTag("home_top_address_bar").getUnclippedBoundsInRoot()
+        val copyLinkBounds = composeRule.onNodeWithTag("home_paste_and_go_btn").getUnclippedBoundsInRoot()
+        val icon0Bounds = composeRule.onNodeWithTag("home_url_icon_suggestion_0").getUnclippedBoundsInRoot()
+        val icon1Bounds = composeRule.onNodeWithTag("home_url_icon_suggestion_1").getUnclippedBoundsInRoot()
+        val icon2Bounds = composeRule.onNodeWithTag("home_url_icon_suggestion_2").getUnclippedBoundsInRoot()
+        val rowBounds = composeRule.onNodeWithTag("home_url_icon_suggestions_row").getUnclippedBoundsInRoot()
+        val suggestionsBounds = composeRule.onNodeWithTag("search_suggestions_container").getUnclippedBoundsInRoot()
+
+        // Vertical order: address bar -> copy link -> icon row -> web search suggestions
+        assertTrue(copyLinkBounds.top >= addressBounds.bottom)
+        assertTrue(rowBounds.top >= copyLinkBounds.bottom)
+        assertTrue(suggestionsBounds.top >= rowBounds.bottom)
+
+        // Single horizontal row: identical top y, increasing left x
+        assertEquals(icon0Bounds.top.value, icon1Bounds.top.value, 1f)
+        assertEquals(icon1Bounds.top.value, icon2Bounds.top.value, 1f)
+        assertTrue(icon1Bounds.left > icon0Bounds.left)
+        assertTrue(icon2Bounds.left > icon1Bounds.left)
+
+        // Clicking bookmark icon dispatches onBookmarkClick
+        composeRule.onNodeWithTag("home_url_icon_suggestion_1").performClick()
+        assertEquals(bm.id, clickedBookmark?.id)
     }
 }

@@ -250,7 +250,7 @@ data class BrowserUiState(
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
 
     val activeDnsLabel: String
-        get() = activeCustomDns?.name ?: dnsProvider.label
+        get() = activeCustomDns?.name ?: if (dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE.label else dnsProvider.label
 
     val activeTabNavId: Long
         get() {
@@ -887,9 +887,8 @@ class BrowserViewModel(
             val isBgTarget = targetTabId != state.activeTabId || !state.isViewingWeb
             val shouldStopBgOnNav = currentMedia != null && isBgTarget && (
                 navigatedIsShorts ||
-                    !SystemWebViewEngine.isYouTubeUrl(cleanUrl) ||
-                    !(existingTarget?.youtubeBackgroundPlayEnabled ?: true) ||
-                    !state.backgroundMediaPlaybackEnabled
+                    !state.backgroundMediaPlaybackEnabled ||
+                    (SystemWebViewEngine.isYouTubeUrl(cleanUrl) && !(existingTarget?.youtubeBackgroundPlayEnabled ?: true))
                 )
             val nextMediaMap = when {
                 shouldStopBgOnNav -> state.playingMediaByTab - targetTabId
@@ -2176,8 +2175,9 @@ class BrowserViewModel(
         }
         val currentState = _uiState.value
         (currentState.tabs + currentState.incognitoTabs).forEach { tab ->
-            if (!tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)) {
-                val allowed = enabled && tab.youtubeBackgroundPlayEnabled && !SystemWebViewEngine.isYouTubeShortsUrl(tab.url)
+            if (!tab.isHome) {
+                val isYouTube = SystemWebViewEngine.isYouTubeUrl(tab.url)
+                val allowed = enabled && (!isYouTube || (tab.youtubeBackgroundPlayEnabled && !SystemWebViewEngine.isYouTubeShortsUrl(tab.url)))
                 BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
                     tab.id,
                     SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(allowed)
@@ -2631,7 +2631,11 @@ class BrowserViewModel(
         _uiState.update { state ->
             val prevActiveId = state.activeTabId
             val targetTabs = if (isIncognito) state.incognitoTabs else state.tabs
-            val rawTargetTab = targetTabs.firstOrNull { it.id == state.activeTabId } ?: targetTabs.firstOrNull()
+            val targetTabIds = targetTabs.mapTo(HashSet()) { it.id }
+            val recentTargetId = state.recentTabOrder.firstOrNull { it in targetTabIds }
+            val rawTargetTab = targetTabs.firstOrNull { it.id == state.activeTabId }
+                ?: recentTargetId?.let { id -> targetTabs.firstOrNull { it.id == id } }
+                ?: targetTabs.lastOrNull()
             val targetTab = rawTargetTab?.let(::sanitizeTabForDisplay)
             val updated = if (targetTab != null) {
                 state.copy(
@@ -2662,6 +2666,19 @@ class BrowserViewModel(
         }
     }
 
+    private fun insertTabAfterActive(
+        list: List<BrowserTab>,
+        activeTabId: String,
+        newTab: BrowserTab
+    ): List<BrowserTab> {
+        val activeIdx = list.indexOfFirst { it.id == activeTabId }
+        return if (activeIdx >= 0) {
+            list.toMutableList().apply { add(activeIdx + 1, newTab) }
+        } else {
+            list + newTab
+        }
+    }
+
     fun addNewTab(isIncognito: Boolean = _uiState.value.isIncognitoMode) {
         val existingIds = (_uiState.value.tabs + _uiState.value.incognitoTabs).map { it.id }.toSet()
         val prefix = if (isIncognito) "incog-tab" else "tab"
@@ -2672,9 +2689,22 @@ class BrowserViewModel(
         val newTab = BrowserTab(newId, "New Tab", "", isHome = true, isIncognito = isIncognito)
         _uiState.update { state ->
             val prevActiveId = state.activeTabId
+            val sameMode = isIncognito == state.isIncognitoMode
+            val nextIncognitoTabs = if (isIncognito) {
+                if (sameMode) insertTabAfterActive(state.incognitoTabs, prevActiveId, newTab)
+                else state.incognitoTabs + newTab
+            } else {
+                state.incognitoTabs
+            }
+            val nextNormalTabs = if (isIncognito) {
+                state.tabs
+            } else {
+                if (sameMode) insertTabAfterActive(state.tabs, prevActiveId, newTab)
+                else state.tabs + newTab
+            }
             val updated = state.copy(
-                incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
-                tabs = if (isIncognito) state.tabs else state.tabs + newTab,
+                incognitoTabs = nextIncognitoTabs,
+                tabs = nextNormalTabs,
                 activeTabId = newId,
                 isIncognitoMode = isIncognito,
                 isViewingWeb = false,
@@ -2707,7 +2737,11 @@ class BrowserViewModel(
         if (!isIncognito) persistNormalTabs()
     }
 
-    fun openUrlInNewTab(url: String, isIncognito: Boolean = false) {
+    fun openUrlInNewTab(
+        url: String,
+        isIncognito: Boolean = false,
+        openInBackground: Boolean = false
+    ) {
         val normalized = normalizeUrl(url)
         if (normalized.isBlank()) return
         val existingIds = (_uiState.value.tabs + _uiState.value.incognitoTabs).map { it.id }.toSet()
@@ -2726,36 +2760,59 @@ class BrowserViewModel(
         )
         _uiState.update { state ->
             val prevActiveId = state.activeTabId
-            val updated = state.copy(
-                incognitoTabs = if (isIncognito) state.incognitoTabs + newTab else state.incognitoTabs,
-                tabs = if (isIncognito) state.tabs else state.tabs + newTab,
-                activeTabId = newId,
-                isIncognitoMode = isIncognito,
-                isViewingWeb = true,
-                currentUrl = normalized,
-                searchInput = normalized,
-                webPageTitle = normalized,
-                canGoBack = false,
-                canGoForward = false,
-                areWebBarsVisible = true,
-                navigationTriggerId = state.navigationTriggerId + 1,
-                showTabsSheet = false,
-                showMenuSheet = false
-            )
-            recomputeTabPolicy(
-                updated,
-                bumpedTabId = newId,
-                unfreezeTabId = newId,
-                previousActiveTabId = prevActiveId
-            )
+            val sameMode = isIncognito == state.isIncognitoMode
+            val nextIncognitoTabs = if (isIncognito) {
+                if (sameMode) insertTabAfterActive(state.incognitoTabs, prevActiveId, newTab)
+                else state.incognitoTabs + newTab
+            } else {
+                state.incognitoTabs
+            }
+            val nextNormalTabs = if (isIncognito) {
+                state.tabs
+            } else {
+                if (sameMode) insertTabAfterActive(state.tabs, prevActiveId, newTab)
+                else state.tabs + newTab
+            }
+            if (openInBackground) {
+                val updated = state.copy(
+                    incognitoTabs = nextIncognitoTabs,
+                    tabs = nextNormalTabs
+                )
+                recomputeTabPolicy(updated)
+            } else {
+                val updated = state.copy(
+                    incognitoTabs = nextIncognitoTabs,
+                    tabs = nextNormalTabs,
+                    activeTabId = newId,
+                    isIncognitoMode = isIncognito,
+                    isViewingWeb = true,
+                    currentUrl = normalized,
+                    searchInput = normalized,
+                    webPageTitle = normalized,
+                    canGoBack = false,
+                    canGoForward = false,
+                    areWebBarsVisible = true,
+                    navigationTriggerId = state.navigationTriggerId + 1,
+                    showTabsSheet = false,
+                    showMenuSheet = false
+                )
+                recomputeTabPolicy(
+                    updated,
+                    bumpedTabId = newId,
+                    unfreezeTabId = newId,
+                    previousActiveTabId = prevActiveId
+                )
+            }
         }
         if (!isIncognito) {
             persistNormalTabs()
-            viewModelScope.launch(Dispatchers.IO) {
-                SiteSettingsStore.recordVisitedDomain(normalized)
-                val updatedDomains = SiteSettingsStore.getVisitedDomains()
-                _uiState.update { it.copy(visitedDomains = updatedDomains) }
-                historyRepository?.recordVisit(normalized, normalized)
+            if (!openInBackground) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    SiteSettingsStore.recordVisitedDomain(normalized)
+                    val updatedDomains = SiteSettingsStore.getVisitedDomains()
+                    _uiState.update { it.copy(visitedDomains = updatedDomains) }
+                    historyRepository?.recordVisit(normalized, normalized)
+                }
             }
         }
     }
@@ -2817,6 +2874,7 @@ class BrowserViewModel(
             } else {
                 state.tabs.firstOrNull { it.id == tabId }
             }
+            if (closed?.isPinned == true) return@update state
             val updatedClosedHistory = if (closed != null) {
                 val latestMillis = state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L
                 val entry = ClosedTabEntry(
@@ -2836,20 +2894,16 @@ class BrowserViewModel(
             val updated = if (state.isIncognitoMode) {
                 val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
                 if (remaining.isEmpty()) {
-                    val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                    val ensuredTab = sanitizeTabForDisplay(
-                        existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                    )
-                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
+                    val freshTabId = "incog-tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "New Tab", "", isHome = true, isIncognito = true)
                     state.copy(
-                        tabs = ensuredTabs,
-                        incognitoTabs = emptyList(),
-                        activeTabId = ensuredTab.id,
-                        isIncognitoMode = false,
-                        isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
-                        currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
-                        searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
-                        webPageTitle = ensuredTab.title,
+                        incognitoTabs = listOf(freshTab),
+                        activeTabId = freshTabId,
+                        isIncognitoMode = true,
+                        isViewingWeb = false,
+                        currentUrl = "",
+                        searchInput = "",
+                        webPageTitle = "New Tab",
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
                         lastClosedTab = closed,
@@ -3718,10 +3772,11 @@ class BrowserViewModel(
     }
 
     fun setDnsProvider(provider: DnsProvider) {
+        val effective = if (provider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else provider
         WebViewDnsResolver.clearCache()
-        CustomDnsStore.saveProvider(provider)
+        CustomDnsStore.saveProvider(effective)
         CustomDnsStore.saveActiveCustomId(null)
-        _uiState.update { it.copy(dnsProvider = provider, activeCustomDnsId = null) }
+        _uiState.update { it.copy(dnsProvider = effective, activeCustomDnsId = null) }
         syncActiveDnsResolverConfig()
     }
 
@@ -4415,10 +4470,8 @@ class BrowserViewModel(
 
     fun toggleTabPinned(tabId: String) {
         _uiState.update { state ->
-            fun transformList(list: List<BrowserTab>): List<BrowserTab> {
-                val toggled = list.map { if (it.id == tabId) it.copy(isPinned = !it.isPinned) else it }
-                return toggled.filter { it.isPinned } + toggled.filterNot { it.isPinned }
-            }
+            fun transformList(list: List<BrowserTab>): List<BrowserTab> =
+                list.map { if (it.id == tabId) it.copy(isPinned = !it.isPinned) else it }
             if (state.isIncognitoMode) {
                 state.copy(incognitoTabs = transformList(state.incognitoTabs))
             } else {
@@ -4474,7 +4527,7 @@ class BrowserViewModel(
     fun toggleTabDirectPlayPause(tabId: String) {
         val state = _uiState.value
         val target = (state.tabs + state.incognitoTabs).firstOrNull { it.id == tabId } ?: return
-        if (target.isHome || !SystemWebViewEngine.isYouTubeUrl(target.url)) return
+        if (target.isHome) return
 
         val isPlaying = tabId in state.playingMediaByTab
         if (isPlaying) {
@@ -4491,7 +4544,9 @@ class BrowserViewModel(
             return
         }
 
-        if (!target.youtubeBackgroundPlayEnabled || !state.backgroundMediaPlaybackEnabled) return
+        val isActiveTab = tabId == state.activeTabId
+        val isYouTube = SystemWebViewEngine.isYouTubeUrl(target.url)
+        if (!isActiveTab && (!state.backgroundMediaPlaybackEnabled || (isYouTube && !target.youtubeBackgroundPlayEnabled))) return
         if (SystemWebViewEngine.isYouTubeShortsUrl(target.url)) return
 
         val hasLiveSession = BackgroundYouTubeMediaHost.webViewPool.peek(tabId) != null
@@ -4522,10 +4577,12 @@ class BrowserViewModel(
             )
         }
         syncBackgroundMediaHost()
-        BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
-            tabId,
-            SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(true)
-        )
+        if (isYouTube) {
+            BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
+                tabId,
+                SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(true)
+            )
+        }
         BackgroundYouTubeMediaHost.webViewPool.evaluateJavascriptOnTab(
             tabId,
             SystemWebViewEngine.buildPlayMediaJs()
@@ -4673,10 +4730,11 @@ class BrowserViewModel(
         val closedIdsForCache = mutableListOf<String>()
         _uiState.update { state ->
             val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
-            val toClose = currentList.filter { it.groupName == trimmed }
+            val toClose = currentList.filter { it.groupName == trimmed && !it.isPinned }
             if (toClose.isEmpty()) return@update state
-            closedIdsForCache.addAll(toClose.map { it.id })
-            val remaining = dissolveSingleTabGroups(currentList.filterNot { it.groupName == trimmed })
+            val toCloseIdSet = toClose.mapTo(HashSet()) { it.id }
+            closedIdsForCache.addAll(toCloseIdSet)
+            val remaining = dissolveSingleTabGroups(currentList.filterNot { it.id in toCloseIdSet })
             val baseMillis = maxOf(
                 System.currentTimeMillis(),
                 (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
@@ -4690,20 +4748,16 @@ class BrowserViewModel(
 
             val updated = if (state.isIncognitoMode) {
                 if (remaining.isEmpty()) {
-                    val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                    val ensuredTab = sanitizeTabForDisplay(
-                        existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                    )
-                    val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
+                    val freshTabId = "incog-tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "New Tab", "", isHome = true, isIncognito = true)
                     state.copy(
-                        tabs = ensuredTabs,
-                        incognitoTabs = emptyList(),
-                        activeTabId = ensuredTab.id,
-                        isIncognitoMode = false,
-                        isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
-                        currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
-                        searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
-                        webPageTitle = ensuredTab.title,
+                        incognitoTabs = listOf(freshTab),
+                        activeTabId = freshTabId,
+                        isIncognitoMode = true,
+                        isViewingWeb = false,
+                        currentUrl = "",
+                        searchInput = "",
+                        webPageTitle = "New Tab",
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
                         lastClosedTab = toClose.lastOrNull(),
@@ -4795,7 +4849,11 @@ class BrowserViewModel(
     fun closeAllTabs() {
         val closedIdsForCache = mutableListOf<String>()
         _uiState.update { state ->
-            val toClose = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+            val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
+            val pinnedTabs = dissolveSingleTabGroups(currentList.filter { it.isPinned })
+                .map(::sanitizeTabForDisplay)
+            val toClose = currentList.filterNot { it.isPinned }
+            if (toClose.isEmpty()) return@update state
             closedIdsForCache.addAll(toClose.map { it.id })
             val baseMillis = maxOf(
                 System.currentTimeMillis(),
@@ -4808,21 +4866,52 @@ class BrowserViewModel(
                 .distinctBy { it.tab.id }
                 .take(30)
 
-            val updated = if (state.isIncognitoMode) {
-                val existingFallback = state.tabs.lastOrNull() ?: state.tabs.firstOrNull()
-                val ensuredTab = sanitizeTabForDisplay(
-                    existingFallback ?: BrowserTab("tab-${UUID.randomUUID().toString().take(8)}", "Home", "", isHome = true)
-                )
-                val ensuredTabs = if (existingFallback == null) listOf(ensuredTab) else state.tabs.map(::sanitizeTabForDisplay)
+            val updated = if (pinnedTabs.isNotEmpty()) {
+                val nextActive = pinnedTabs.firstOrNull { it.id == state.activeTabId } ?: pinnedTabs.last()
+                val activeChanged = state.activeTabId != nextActive.id
+                if (state.isIncognitoMode) {
+                    state.copy(
+                        incognitoTabs = pinnedTabs,
+                        activeTabId = nextActive.id,
+                        isIncognitoMode = true,
+                        isViewingWeb = !nextActive.isHome && nextActive.url.isNotBlank(),
+                        currentUrl = if (nextActive.isHome) "" else nextActive.url,
+                        searchInput = if (nextActive.isHome) "" else nextActive.url,
+                        webPageTitle = nextActive.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (activeChanged) state.navigationTriggerId + 1 else state.navigationTriggerId,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true,
+                        showTabsSheet = false
+                    )
+                } else {
+                    state.copy(
+                        tabs = pinnedTabs,
+                        activeTabId = nextActive.id,
+                        isViewingWeb = !nextActive.isHome && nextActive.url.isNotBlank(),
+                        currentUrl = if (nextActive.isHome) "" else nextActive.url,
+                        searchInput = if (nextActive.isHome) "" else nextActive.url,
+                        webPageTitle = nextActive.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (activeChanged) state.navigationTriggerId + 1 else state.navigationTriggerId,
+                        lastClosedTab = toClose.lastOrNull(),
+                        closedTabsHistory = mergedClosed,
+                        showClosedTabPopup = true,
+                        showTabsSheet = false
+                    )
+                }
+            } else if (state.isIncognitoMode) {
+                val freshTabId = "incog-tab-${UUID.randomUUID().toString().take(8)}"
+                val freshTab = BrowserTab(freshTabId, "New Tab", "", isHome = true, isIncognito = true)
                 state.copy(
-                    tabs = ensuredTabs,
-                    incognitoTabs = emptyList(),
-                    activeTabId = ensuredTab.id,
-                    isIncognitoMode = false,
-                    isViewingWeb = !ensuredTab.isHome && ensuredTab.url.isNotBlank(),
-                    currentUrl = if (ensuredTab.isHome) "" else ensuredTab.url,
-                    searchInput = if (ensuredTab.isHome) "" else ensuredTab.url,
-                    webPageTitle = ensuredTab.title,
+                    incognitoTabs = listOf(freshTab),
+                    activeTabId = freshTabId,
+                    isIncognitoMode = true,
+                    isViewingWeb = false,
+                    currentUrl = "",
+                    searchInput = "",
+                    webPageTitle = "New Tab",
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1,
                     lastClosedTab = toClose.lastOrNull(),
@@ -5184,9 +5273,9 @@ class BrowserViewModel(
         val allTabs = state.tabs + state.incognitoTabs
         return allTabs.asSequence()
             .filter { tab ->
+                val isYouTube = SystemWebViewEngine.isYouTubeUrl(tab.url)
                 !tab.isHome &&
-                    tab.youtubeBackgroundPlayEnabled &&
-                    SystemWebViewEngine.isYouTubeUrl(tab.url) &&
+                    (!isYouTube || tab.youtubeBackgroundPlayEnabled) &&
                     !SystemWebViewEngine.isYouTubeShortsUrl(tab.url) &&
                     state.playingMediaByTab[tab.id]?.let { media ->
                         !media.isShorts && !SystemWebViewEngine.isYouTubeShortsUrl(media.url)
@@ -5244,8 +5333,7 @@ class BrowserViewModel(
                     !state.backgroundMediaPlaybackEnabled ||
                     tab == null ||
                     tab.isHome ||
-                    !tab.youtubeBackgroundPlayEnabled ||
-                    !SystemWebViewEngine.isYouTubeUrl(resolvedUrl)
+                    (SystemWebViewEngine.isYouTubeUrl(resolvedUrl) && !tab.youtubeBackgroundPlayEnabled)
                 )
             if (shouldRejectBg) {
                 pauseBackgroundShorts = true
