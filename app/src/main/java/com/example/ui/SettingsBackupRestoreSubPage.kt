@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AutoBackupConfig
+import com.example.data.AutoBackupFrequency
+import com.example.ui.components.AutoBackupCard
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyOutlinedButton
 import com.example.ui.components.SettingsIconBadge
@@ -40,6 +43,16 @@ import com.example.ui.components.SettingsOptionCard
 import com.example.ui.theme.LocalAppTheme
 
 internal fun LazyListScope.settingsBackupRestoreSubPage(
+    autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
+    isRunningAutoBackup: Boolean = false,
+    onToggleAutoBackupEnabled: (Boolean) -> Unit = {},
+    onSelectAutoBackupFrequency: (AutoBackupFrequency) -> Unit = {},
+    onToggleAutoBackupCategory: (settings: Boolean?, speedDials: Boolean?, bookmarks: Boolean?, passwords: Boolean?) -> Unit = { _, _, _, _ -> },
+    onChooseAutoBackupFolder: () -> Unit = {},
+    onResetAutoBackupFolder: () -> Unit = {},
+    onSetAutoBackupPassphraseClick: () -> Unit = {},
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreLatestAutoBackup: () -> Unit = {},
     speedDialsCount: Int = 0,
     bookmarksCount: Int = 0,
     savedLoginsCount: Int,
@@ -61,6 +74,29 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
     onExportEncryptedLogins: (() -> Unit)? = null,
     onImportEncryptedLogins: (() -> Unit)? = null
 ) {
+    item {
+        AutoBackupCard(
+            config = autoBackupConfig,
+            isRunningBackup = isRunningAutoBackup,
+            accentTint = accentTint,
+            cardBgColor = cardBgColor,
+            cardBorderColor = cardBorderColor,
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor,
+            onToggleEnabled = onToggleAutoBackupEnabled,
+            onSelectFrequency = onSelectAutoBackupFrequency,
+            onToggleSettings = { onToggleAutoBackupCategory(it, null, null, null) },
+            onToggleSpeedDials = { onToggleAutoBackupCategory(null, it, null, null) },
+            onToggleBookmarks = { onToggleAutoBackupCategory(null, null, it, null) },
+            onTogglePasswords = { onToggleAutoBackupCategory(null, null, null, it) },
+            onChooseFolder = onChooseAutoBackupFolder,
+            onResetDefaultFolder = onResetAutoBackupFolder,
+            onSetPassphrase = onSetAutoBackupPassphraseClick,
+            onBackupNow = onRunAutoBackupNow,
+            onRestoreLatest = onRestoreLatestAutoBackup
+        )
+    }
+
     item {
         Card(
             modifier = Modifier

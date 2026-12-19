@@ -240,4 +240,26 @@
     <string name="http_auth_sign_in">Sign in</string>
     <string name="find_prev_match">Previous match</string>
     <string name="find_next_match">Next match</string>
+    <string name="download_speed_limit_title">Download Speed Limit</string>
+    <string name="download_speed_limit_desc">Cap maximum bandwidth</string>
+    <string name="download_speed_limit_unlimited">Unlimited</string>
+    <string name="download_turtle_mode_label">Turtle Mode (20 KB/s)</string>
+    <string name="download_turtle_mode_desc">20 KB/s separate limit per download file</string>
+    <string name="download_turtle_mode_badge">20 KB/s</string>
+    <string name="download_turtle_mode_all_on">Turtle Mode (all files • 20 KB/s each)</string>
+    <string name="download_turtle_mode_all_off">Turn off Turtle Mode (all files)</string>
+    <string name="download_background_title">Background Downloads</string>
+    <string name="download_background_desc_unrestricted">Unrestricted — downloads keep running when Browson is in the background</string>
+    <string name="download_background_desc_optimized">Battery optimization may pause downloads in the background</string>
+    <string name="download_background_action_open">Battery Settings</string>
+    <string name="download_background_status_active">Unrestricted</string>
+    <string name="download_quality_title">Quality</string>
+    <string name="download_quality_probing">Checking stream qualities...</string>
+    <string name="download_quality_auto">Best (Auto)</string>
+    <string name="download_quality_audio_only">Audio Only (.m4a)</string>
+    <string name="download_move_to_top">Move to top</string>
+    <string name="download_duplicate_title">File already exists</string>
+    <string name="download_duplicate_open">Open existing</string>
+    <string name="download_duplicate_keep_both">Keep both</string>
+    <string name="download_duplicate_overwrite">Overwrite</string>
 </resources>

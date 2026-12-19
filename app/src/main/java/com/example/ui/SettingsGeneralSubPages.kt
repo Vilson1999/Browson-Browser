@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -861,7 +865,8 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     onChooseCustomDownloadFolder: () -> Unit,
     onResetDefaultDownloadFolder: () -> Unit,
     onToggleMultiThreadDownloads: (Boolean) -> Unit,
-    onMultiThreadCountChange: (Int) -> Unit
+    onMultiThreadCountChange: (Int) -> Unit,
+    onDownloadSpeedLimitChange: (Int) -> Unit = {}
 ) {
     item {
         SettingsOptionCard(
@@ -1008,6 +1013,152 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                                 modifier = Modifier.testTag(
                                     "concurrent_download_option_${optionLabel.lowercase()}"
                                 )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val speedLimitKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(uiState.downloadSpeedLimitKbps)
+        val isTurtleSelected = speedLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS
+        val speedLimitLabel = when (speedLimitKbps) {
+            BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS ->
+                stringResource(R.string.download_speed_limit_unlimited)
+            BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
+                stringResource(R.string.download_turtle_mode_label)
+            else -> BrowserDownloadManager.formatSpeedLimitLabel(speedLimitKbps)
+        }
+        val speedLimitSubtitle = if (isTurtleSelected) {
+            stringResource(R.string.download_turtle_mode_desc)
+        } else {
+            stringResource(R.string.download_speed_limit_desc)
+        }
+        var showSpeedLimitDropdown by remember { mutableStateOf(false) }
+
+        SettingsOptionCard(
+            title = stringResource(R.string.download_speed_limit_title),
+            subtitle = speedLimitSubtitle,
+            icon = if (isTurtleSelected) Icons.Filled.SlowMotionVideo else Icons.Filled.Speed,
+            iconTint = if (isTurtleSelected) Color(0xFF0D9488) else Color(0xFFF59E0B),
+            modifier = Modifier.testTag("download_menu_speed_limit")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(
+                    icon = if (isTurtleSelected) Icons.Filled.SlowMotionVideo else Icons.Filled.Speed,
+                    tint = if (isTurtleSelected) Color(0xFF0D9488) else Color(0xFFF59E0B),
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.download_speed_limit_title),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface
+                    )
+                    Text(
+                        text = speedLimitSubtitle,
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box {
+                    BouncyOutlinedButton(
+                        onClick = { showSpeedLimitDropdown = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_download_speed_limit_btn")
+                    ) {
+                        Text(
+                            text = speedLimitLabel,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.download_speed_limit_title),
+                            tint = appTheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showSpeedLimitDropdown,
+                        onDismissRequest = { showSpeedLimitDropdown = false }
+                    ) {
+                        BrowserDownloadManager.SPEED_LIMIT_OPTIONS_KBPS.forEach { optionKbps ->
+                            val isTurtleOption = optionKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS
+                            val optionLabel = when (optionKbps) {
+                                BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS ->
+                                    stringResource(R.string.download_speed_limit_unlimited)
+                                BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
+                                    stringResource(R.string.download_turtle_mode_label)
+                                else -> BrowserDownloadManager.formatSpeedLimitLabel(optionKbps)
+                            }
+                            val isSelected = speedLimitKbps == optionKbps
+                            BouncyDropdownMenuItem(
+                                leadingIcon = if (isTurtleOption) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.SlowMotionVideo,
+                                            contentDescription = null,
+                                            tint = if (isSelected) appTheme.primary else Color(0xFF0D9488),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = optionLabel,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (isTurtleOption) {
+                                            Text(
+                                                text = stringResource(R.string.download_turtle_mode_desc),
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = appTheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showSpeedLimitDropdown = false
+                                    onDownloadSpeedLimitChange(optionKbps)
+                                },
+                                modifier = Modifier.testTag("speed_limit_option_${optionKbps}")
                             )
                         }
                     }
@@ -1237,6 +1388,124 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                                 color = if (isSelectedDot) appTheme.primary else appTheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        var isUnrestricted by remember {
+            mutableStateOf(
+                runCatching {
+                    val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                }.getOrDefault(false)
+            )
+        }
+        DisposableEffect(lifecycleOwner, context) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    isUnrestricted = runCatching {
+                        val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                    }.getOrDefault(false)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val statusText = if (isUnrestricted) {
+            stringResource(R.string.download_background_desc_unrestricted)
+        } else {
+            stringResource(R.string.download_background_desc_optimized)
+        }
+        SettingsOptionCard(
+            title = stringResource(R.string.download_background_title),
+            subtitle = statusText,
+            icon = Icons.Filled.Shield,
+            iconTint = if (isUnrestricted) Color(0xFF10B981) else Color(0xFFF59E0B),
+            modifier = Modifier.testTag("download_menu_background_protection")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Shield,
+                    tint = if (isUnrestricted) Color(0xFF10B981) else Color(0xFFF59E0B),
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.download_background_title),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface
+                    )
+                    Text(
+                        text = statusText,
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (isUnrestricted) {
+                    Surface(
+                        color = Color(0xFF10B981).copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_background_status_active),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF10B981),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    BouncyOutlinedButton(
+                        onClick = {
+                            val opened = runCatching {
+                                val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                                context.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                            if (!opened) {
+                                runCatching {
+                                    val fallback = Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null)
+                                    ).apply {
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    }
+                                    context.startActivity(fallback)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_battery_optimization_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_background_action_open),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.primary
+                        )
                     }
                 }
             }

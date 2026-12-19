@@ -73,9 +73,11 @@ import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -142,9 +144,15 @@ fun DownloadScreen(
     modifier: Modifier = Modifier,
     onRetryDownload: (String) -> Unit = onPauseOrResume,
     onStartNow: (String) -> Unit = {},
+    onMoveToTop: (String) -> Unit = {},
     onDeleteDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
     onRemoveDownloads: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
-    onUpdateDownloadUrl: (String, String) -> Unit = { _, _ -> }
+    onUpdateDownloadUrl: (String, String) -> Unit = { _, _ -> },
+    isGlobalTurtleMode: Boolean = false,
+    turtleModeDownloadIds: Set<String> = emptySet(),
+    turtleExcludedDownloadIds: Set<String> = emptySet(),
+    onToggleDownloadTurtleMode: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleGlobalTurtleMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -445,6 +453,43 @@ fun DownloadScreen(
                                 }
                             )
                             BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isGlobalTurtleMode) {
+                                            stringResource(R.string.download_turtle_mode_all_off)
+                                        } else {
+                                            stringResource(R.string.download_turtle_mode_all_on)
+                                        },
+                                        color = if (isGlobalTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.SlowMotionVideo,
+                                        contentDescription = null,
+                                        tint = if (isGlobalTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = if (isGlobalTurtleMode) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0D9488),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.testTag("download_overflow_turtle_mode"),
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleGlobalTurtleMode()
+                                }
+                            )
+                            BouncyDropdownMenuItem(
                                 text = { Text("Download settings") },
                                 leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = { showOverflowMenu = false; onOpenSettings() }
@@ -631,15 +676,20 @@ fun DownloadScreen(
             } else {
                 val renderItem: @Composable (DownloadItem) -> Unit = { item ->
                     val isSelected = item.id in activeSelectedIds
+                    val isTurtleEnabled = (isGlobalTurtleMode && item.id !in turtleExcludedDownloadIds) ||
+                        item.id in turtleModeDownloadIds
                     DownloadItemCard(
                         item = item,
                         isSelected = isSelected,
                         isSelectionMode = isSelectionMode,
+                        isTurtleMode = isTurtleEnabled,
                         onSelectToggle = {
                             selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                         },
                         onTogglePause = { onPauseOrResume(item.id) },
+                        onToggleTurtleMode = { onToggleDownloadTurtleMode(item.id, !isTurtleEnabled) },
                         onStartNow = { onStartNow(item.id) },
+                        onMoveToTop = { onMoveToTop(item.id) },
                         onRetry = { onRetryDownload(item.id) },
                         onOpenFile = {
                             if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
@@ -845,9 +895,12 @@ private fun DownloadItemCard(
     item: DownloadItem,
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
+    isTurtleMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
     onTogglePause: () -> Unit,
+    onToggleTurtleMode: () -> Unit = {},
     onStartNow: () -> Unit,
+    onMoveToTop: () -> Unit = {},
     onRetry: () -> Unit,
     onOpenFile: () -> Unit,
     onCopyLink: () -> Unit,
@@ -973,6 +1026,34 @@ private fun DownloadItemCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (!isComplete && isTurtleMode) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFF0D9488).copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.testTag("download_turtle_badge_${item.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SlowMotionVideo,
+                                        contentDescription = stringResource(R.string.download_turtle_mode_label),
+                                        tint = Color(0xFF0D9488),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.download_turtle_mode_badge),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF0D9488),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         if (isActive && itemRemainingSec > 0L) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -1064,6 +1145,23 @@ private fun DownloadItemCard(
                                             onStartNow()
                                         }
                                     )
+                                    BouncyDropdownMenuItem(
+                                        text = {
+                                            Text(text = stringResource(R.string.download_move_to_top))
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.VerticalAlignTop,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("download_move_to_top_${item.id}"),
+                                        onClick = {
+                                            showItemMenu = false
+                                            onMoveToTop()
+                                        }
+                                    )
                                 }
                                 BouncyDropdownMenuItem(
                                     text = {
@@ -1090,6 +1188,36 @@ private fun DownloadItemCard(
                                         showItemMenu = false
                                         if (isActive || isPaused) onTogglePause() else onRetry()
                                     }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.download_turtle_mode_label),
+                                            color = if (isTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SlowMotionVideo,
+                                            contentDescription = null,
+                                            tint = if (isTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = if (isTurtleMode) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = Color(0xFF0D9488),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.testTag("download_turtle_mode_${item.id}"),
+                                    onClick = { showItemMenu = false; onToggleTurtleMode() }
                                 )
                                 BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.download_refresh_link)) },

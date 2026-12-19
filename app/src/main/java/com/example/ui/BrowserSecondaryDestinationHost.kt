@@ -76,6 +76,8 @@ fun BrowserSecondaryDestinationHost(
     onExportEncryptedLogins: (String) -> Unit,
     onImportEncryptedLogins: (String) -> Unit,
     onChooseCustomDownloadFolder: () -> Unit,
+    onChooseAutoBackupFolder: () -> Unit = {},
+    onRestoreLatestAutoBackup: () -> Unit = {},
     onExportBookmarks: (String) -> Unit,
     onImportBookmarks: (folderId: String, folderName: String) -> Unit
 ) {
@@ -155,6 +157,7 @@ fun BrowserSecondaryDestinationHost(
             onMaxConcurrentDownloadsChange = { viewModel.setMaxConcurrentDownloads(it) },
             onToggleMultiThreadDownloads = { viewModel.setMultiThreadEnabled(it) },
             onMultiThreadCountChange = { viewModel.setMultiThreadCount(it) },
+            onDownloadSpeedLimitChange = { viewModel.setDownloadSpeedLimitKbps(it) },
             onToggleSaveLoginDetails = { viewModel.setSaveLoginDetailsEnabled(it) },
             onToggleKeepWebsitesLoggedIn = { viewModel.setKeepWebsitesLoggedIn(it) },
             onDeleteSavedLogin = { viewModel.deleteSavedLogin(it) },
@@ -228,7 +231,35 @@ fun BrowserSecondaryDestinationHost(
             onToggleSmartCache = { viewModel.setSmartCacheEnabled(it) },
             onToggleClearUnnecessaryCacheOnExit = { viewModel.setClearUnnecessaryCacheOnExit(it) },
             onCleanUnnecessaryCacheNow = { viewModel.cleanUnnecessaryCacheNow() },
-            onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() }
+            onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() },
+            onToggleAutoBackupEnabled = { enabled ->
+                viewModel.setAutoBackupEnabled(enabled)
+                AppNotificationBus.show(if (enabled) "Auto backup enabled" else "Auto backup turned off")
+            },
+            onSelectAutoBackupFrequency = { freq ->
+                viewModel.setAutoBackupFrequency(freq)
+                AppNotificationBus.show("Auto backup schedule: ${freq.label}")
+            },
+            onToggleAutoBackupCategory = { settings, speedDials, bookmarks, passwords ->
+                viewModel.setAutoBackupCategories(settings, speedDials, bookmarks, passwords)
+            },
+            onChooseAutoBackupFolder = onChooseAutoBackupFolder,
+            onResetAutoBackupFolder = {
+                viewModel.resetAutoBackupFolder()
+                AppNotificationBus.show("Auto backup folder reset to Browson/backup")
+            },
+            onSaveAutoBackupPassphrase = { passphrase -> viewModel.setAutoBackupPassphrase(passphrase) },
+            onRunAutoBackupNow = {
+                viewModel.runAutoBackupNow { result ->
+                    result.onSuccess { info ->
+                        val encText = if (info.isEncrypted) "Encrypted backup" else "Backup"
+                        AppNotificationBus.show("$encText saved to ${info.locationLabel}")
+                    }.onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Auto backup failed", isError = true)
+                    }
+                }
+            },
+            onRestoreLatestAutoBackup = onRestoreLatestAutoBackup
         )
 
         BrowserDestination.PRIVACY_DASHBOARD -> {
@@ -269,6 +300,7 @@ fun BrowserSecondaryDestinationHost(
             downloadItems = uiState.downloadItems,
             onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
             onStartNow = { viewModel.startDownloadNow(it) },
+            onMoveToTop = { viewModel.moveQueuedDownloadToTop(it) },
             onRetryDownload = { viewModel.retryDownload(it) },
             onUpdateDownloadUrl = { id, newUrl -> viewModel.updateDownloadUrlAndRetry(id, newUrl) },
             onDeleteDownload = { viewModel.deleteDownload(it) },
@@ -278,6 +310,11 @@ fun BrowserSecondaryDestinationHost(
             onResumeAll = { viewModel.resumeAllDownloads() },
             onClearCompleted = { viewModel.clearCompletedDownloads() },
             onClearAllDownloads = { viewModel.clearAllDownloads() },
+            isGlobalTurtleMode = uiState.downloadSpeedLimitKbps == com.example.downloads.BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS,
+            turtleModeDownloadIds = uiState.turtleModeDownloadIds,
+            turtleExcludedDownloadIds = uiState.turtleExcludedDownloadIds,
+            onToggleDownloadTurtleMode = { id, enabled -> viewModel.setDownloadTurtleMode(id, enabled) },
+            onToggleGlobalTurtleMode = { viewModel.toggleGlobalTurtleMode() },
             onOpenSettings = {
                 viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
             },

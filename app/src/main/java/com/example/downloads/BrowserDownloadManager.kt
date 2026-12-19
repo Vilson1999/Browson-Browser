@@ -36,6 +36,9 @@ import com.example.data.BrowserPreferencesStore
 import com.example.data.downloads.DownloadRepository
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.model.DuplicateResolutionMode
+import com.example.model.ExistingDownloadMatch
+import com.example.model.StreamQualityOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -207,11 +210,27 @@ class BrowserDownloadManager(
 
     private val speedTracker = ConcurrentHashMap<String, SpeedSample>()
     private val destinationsById = ConcurrentHashMap<String, DownloadDestination>()
+    private val streamSelectionsById = ConcurrentHashMap<String, StreamQualityOption>()
+    private val bandwidthLimiter = DownloadBandwidthLimiter(UNLIMITED_SPEED_LIMIT_KBPS)
+    private val perFileTurtleLimiters = ConcurrentHashMap<String, DownloadBandwidthLimiter>()
+    private val turtlePrefs by lazy {
+        runCatching { appContext.getSharedPreferences(TURTLE_PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+    }
+    private val turtleModeIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
+    private val turtleExcludedIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
+    private val _turtleModeDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val turtleModeDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleModeDownloadIdsFlow
+    private val _turtleExcludedDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val turtleExcludedDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleExcludedDownloadIdsFlow
     private val activeHandles = ConcurrentHashMap<String, ActiveDownloadHandle>()
     private val waitingQueue = ArrayDeque<QueuedDownloadRequest>()
     private val controlMutexes = ConcurrentHashMap<String, Mutex>()
     private val progressMutexes = ConcurrentHashMap<String, Mutex>()
     private val jobLock = Any()
+
+    init {
+        loadTurtlePrefs()
+    }
     private val userTouchedIds = ConcurrentHashMap.newKeySet<String>()
     private val wifiWaiters = ConcurrentHashMap.newKeySet<() -> Unit>()
 
@@ -241,6 +260,10 @@ class BrowserDownloadManager(
     var multiThreadCount: Int = DEFAULT_MULTI_THREAD_COUNT
         private set
 
+    @Volatile
+    var downloadSpeedLimitKbps: Int = UNLIMITED_SPEED_LIMIT_KBPS
+        private set
+
     fun setMaxConcurrentDownloads(limit: Int) {
         val sanitized = sanitizeConcurrentDownloadsLimit(limit)
         maxConcurrentDownloads = sanitized
@@ -252,6 +275,107 @@ class BrowserDownloadManager(
 
     fun setMultiThreadCount(count: Int) {
         multiThreadCount = sanitizeMultiThreadCount(count)
+    }
+
+    fun setDownloadSpeedLimitKbps(kbps: Int) {
+        val sanitized = sanitizeDownloadSpeedLimitKbps(kbps)
+        downloadSpeedLimitKbps = sanitized
+        // Global Turtle Mode applies a SEPARATE 20 KB/s limiter to every file,
+        // so the shared global limiter is set to unlimited to avoid dividing 20 KB/s across files.
+        turtleExcludedIds.clear()
+        if (sanitized == TURTLE_MODE_SPEED_LIMIT_KBPS) {
+            bandwidthLimiter.setLimitKbps(UNLIMITED_SPEED_LIMIT_KBPS)
+        } else {
+            bandwidthLimiter.setLimitKbps(sanitized)
+            // Release per-file limiters for files not explicitly pinned to Turtle Mode.
+            perFileTurtleLimiters.keys.filter { it !in turtleModeIds }.forEach {
+                perFileTurtleLimiters.remove(it)
+            }
+        }
+        persistAndPublishTurtleState()
+    }
+
+    fun isGlobalTurtleModeEnabled(): Boolean = downloadSpeedLimitKbps == TURTLE_MODE_SPEED_LIMIT_KBPS
+
+    fun isTurtleModeEnabledFor(downloadId: String): Boolean =
+        (isGlobalTurtleModeEnabled() && downloadId !in turtleExcludedIds) || downloadId in turtleModeIds
+
+    fun setDownloadTurtleMode(downloadId: String, enabled: Boolean) {
+        if (downloadId.isBlank()) return
+        if (isGlobalTurtleModeEnabled()) {
+            if (enabled) {
+                turtleExcludedIds.remove(downloadId)
+                perFileTurtleLimiters.getOrPut(downloadId) {
+                    DownloadBandwidthLimiter(TURTLE_MODE_SPEED_LIMIT_KBPS)
+                }
+            } else {
+                turtleExcludedIds.add(downloadId)
+                turtleModeIds.remove(downloadId)
+                perFileTurtleLimiters.remove(downloadId)
+            }
+        } else {
+            if (enabled) {
+                turtleModeIds.add(downloadId)
+                perFileTurtleLimiters.getOrPut(downloadId) {
+                    DownloadBandwidthLimiter(TURTLE_MODE_SPEED_LIMIT_KBPS)
+                }
+            } else {
+                turtleModeIds.remove(downloadId)
+                perFileTurtleLimiters.remove(downloadId)
+            }
+        }
+        persistAndPublishTurtleState()
+    }
+
+    private suspend fun acquireDownloadBandwidth(downloadId: String, bytes: Int) {
+        if (bytes <= 0) return
+        if (isTurtleModeEnabledFor(downloadId)) {
+            val fileLimiter = perFileTurtleLimiters.getOrPut(downloadId) {
+                DownloadBandwidthLimiter(TURTLE_MODE_SPEED_LIMIT_KBPS)
+            }
+            fileLimiter.acquire(bytes)
+        } else {
+            bandwidthLimiter.acquire(bytes)
+        }
+    }
+
+    private fun readChunkSizeFor(downloadId: String): Int =
+        DownloadBandwidthLimiter.readChunkBytes(isTurtleModeEnabledFor(downloadId))
+
+    private fun loadTurtlePrefs() {
+        runCatching {
+            val p = turtlePrefs ?: return
+            val savedIds = p.getStringSet(KEY_TURTLE_IDS, emptySet()).orEmpty()
+            val savedExcluded = p.getStringSet(KEY_TURTLE_EXCLUDED_IDS, emptySet()).orEmpty()
+            turtleModeIds.clear()
+            turtleModeIds.addAll(savedIds.filter { it.isNotBlank() })
+            turtleExcludedIds.clear()
+            turtleExcludedIds.addAll(savedExcluded.filter { it.isNotBlank() })
+            _turtleModeDownloadIdsFlow.value = turtleModeIds.toSet()
+            _turtleExcludedDownloadIdsFlow.value = turtleExcludedIds.toSet()
+        }
+    }
+
+    private fun persistAndPublishTurtleState() {
+        val idsSnapshot = turtleModeIds.toSet()
+        val excludedSnapshot = turtleExcludedIds.toSet()
+        _turtleModeDownloadIdsFlow.value = idsSnapshot
+        _turtleExcludedDownloadIdsFlow.value = excludedSnapshot
+        runCatching {
+            turtlePrefs?.edit()
+                ?.putStringSet(KEY_TURTLE_IDS, idsSnapshot)
+                ?.putStringSet(KEY_TURTLE_EXCLUDED_IDS, excludedSnapshot)
+                ?.apply()
+        }
+    }
+
+    private fun clearTurtleStateFor(downloadId: String, persist: Boolean = true) {
+        perFileTurtleLimiters.remove(downloadId)
+        val removedId = turtleModeIds.remove(downloadId)
+        val removedExcluded = turtleExcludedIds.remove(downloadId)
+        if (persist && (removedId || removedExcluded)) {
+            persistAndPublishTurtleState()
+        }
     }
 
     internal fun activeExecutionCount(): Int = synchronized(jobLock) { activeHandles.size }
@@ -306,6 +430,7 @@ class BrowserDownloadManager(
         }
         speedTracker.clear()
         destinationsById.clear()
+        streamSelectionsById.clear()
         wifiWaiters.clear()
         controlMutexes.clear()
         progressMutexes.clear()
@@ -340,6 +465,7 @@ class BrowserDownloadManager(
             activeHandles.size + waitingQueue.size
         }
         if (activeCount > 0) {
+            val wasRunning = foregroundServiceRunning
             foregroundServiceRunning = true
             DownloadForegroundService.syncState(
                 context = appContext,
@@ -348,7 +474,9 @@ class BrowserDownloadManager(
                 downloadedBytes = latestItem?.downloadedBytes ?: 0L,
                 totalBytes = latestItem?.totalBytes ?: 0L
             )
-            DownloadResumeWorker.schedule(appContext, wifiOnly = wifiOnlyDownloads)
+            if (!wasRunning) {
+                DownloadResumeWorker.schedule(appContext, wifiOnly = wifiOnlyDownloads, replace = false)
+            }
         } else if (foregroundServiceRunning) {
             foregroundServiceRunning = false
             DownloadForegroundService.stop(appContext)
@@ -518,6 +646,104 @@ class BrowserDownloadManager(
         }.getOrDefault(-1L to null)
     }
 
+    suspend fun probeStreamQualities(
+        url: String,
+        userAgent: String = "",
+        referer: String? = null
+    ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return@withContext emptyList()
+        }
+        when {
+            DownloadMetadataUtils.isHlsUrl(trimmed) ->
+                hlsDownloader.probeMasterQualities(trimmed, userAgent, referer)
+            DownloadMetadataUtils.isDashUrl(trimmed) ->
+                dashDownloader.probeDashQualities(trimmed, userAgent, referer)
+            else -> emptyList()
+        }
+    }
+
+    suspend fun findExistingDownloadMatch(
+        fileName: String,
+        url: String,
+        targetDirectoryType: String? = null,
+        targetTreeUri: String? = null
+    ): ExistingDownloadMatch? = withContext(Dispatchers.IO) {
+        val cleanName = DownloadMetadataUtils.sanitizeDownloadFileName(fileName).trim()
+        val cleanUrl = url.trim()
+        if (cleanName.isBlank() && cleanUrl.isBlank()) return@withContext null
+
+        val allItems = runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
+        val completedItems = allItems.filter { it.isCompleted }
+        val isHttpUrl = cleanUrl.startsWith("http://", ignoreCase = true) ||
+            cleanUrl.startsWith("https://", ignoreCase = true)
+
+        val matchedByName = if (cleanName.isNotBlank()) {
+            completedItems.firstOrNull {
+                it.fileName.equals(cleanName, ignoreCase = true) && doesDownloadItemFileExist(it)
+            }
+        } else null
+
+        val matchedByUrl = if (matchedByName == null && isHttpUrl) {
+            completedItems.firstOrNull {
+                it.url.trim() == cleanUrl && doesDownloadItemFileExist(it)
+            }
+        } else null
+
+        val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
+        val diskFile = if (cleanName.isNotBlank()) File(resolvedDir, cleanName) else null
+        val diskExists = diskFile != null && diskFile.exists() && diskFile.isFile && diskFile.length() > 0L
+
+        val safUri = if (!targetTreeUri.isNullOrBlank() && cleanName.isNotBlank()) {
+            findSafDocumentByName(appContext, targetTreeUri, cleanName)
+        } else null
+
+        val existingItem = matchedByName ?: matchedByUrl
+        if (existingItem == null && !diskExists && safUri == null) {
+            return@withContext null
+        }
+
+        val itemExists = existingItem != null && doesDownloadItemFileExist(existingItem)
+        val uriStr = existingItem?.localUri
+            ?: diskFile?.takeIf { diskExists }?.let { Uri.fromFile(it).toString() }
+            ?: safUri?.toString()
+        val existingBytes = existingItem?.downloadedBytes?.takeIf { it > 0L }
+            ?: existingItem?.totalBytes?.takeIf { it > 0L }
+            ?: diskFile?.takeIf { diskExists }?.length()
+            ?: safUri?.let { queryUriSize(appContext, it) }
+            ?: 0L
+
+        ExistingDownloadMatch(
+            existingItem = existingItem,
+            fileExistsOnDisk = diskExists || itemExists || safUri != null,
+            existingUriString = uriStr,
+            existingBytes = existingBytes
+        )
+    }
+
+    private fun doesDownloadItemFileExist(item: DownloadItem): Boolean {
+        val uriStr = item.localUri?.takeIf { it.isNotBlank() }
+        if (uriStr != null) {
+            val parsed = runCatching { Uri.parse(uriStr) }.getOrNull()
+            when (parsed?.scheme) {
+                "file" -> {
+                    val f = parsed.path?.let(::File)
+                    if (f != null && f.exists() && f.isFile && f.length() > 0L) return true
+                }
+                "content" -> {
+                    val size = queryUriSize(appContext, parsed)
+                    if (size > 0L) return true
+                }
+            }
+        }
+        val dir = getDownloadsDirectoryForType(appContext, item.directoryType)
+        val fallback = File(dir, item.fileName)
+        return fallback.exists() && fallback.isFile && fallback.length() > 0L
+    }
+
     suspend fun enqueueWebDownload(
         url: String,
         userAgent: String = "",
@@ -527,21 +753,51 @@ class BrowserDownloadManager(
         referer: String? = null,
         overrideFileName: String? = null,
         targetDirectoryType: String? = null,
-        targetTreeUri: String? = null
+        targetTreeUri: String? = null,
+        selectedStreamOption: StreamQualityOption? = null,
+        duplicateMode: DuplicateResolutionMode = DuplicateResolutionMode.KEEP_BOTH
     ): DownloadItem {
         val trimmedUrl = url.trim()
         val initialMime = resolveMimeType(trimmedUrl, mimeType)
         val isStreamTarget = DownloadMetadataUtils.isConvertibleStream(trimmedUrl, initialMime)
-        val resolvedMime = if (isStreamTarget) "video/mp4" else initialMime
+        val isAudioOnly = isStreamTarget && selectedStreamOption?.isAudioOnly == true
+        val resolvedMime = when {
+            isAudioOnly -> "audio/mp4"
+            isStreamTarget -> "video/mp4"
+            else -> initialMime
+        }
         val sanitizedOverride = overrideFileName?.trim()?.takeIf { it.isNotBlank() }?.let(DownloadMetadataUtils::sanitizeDownloadFileName)
         val baseFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
             ?: guessSafeFileName(trimmedUrl, contentDisposition, initialMime)
-        val rawFileName = if (isStreamTarget) {
-            DownloadMetadataUtils.ensureMp4FileName(baseFileName)
-        } else {
-            baseFileName
+        val rawFileName = when {
+            isAudioOnly -> DownloadMetadataUtils.ensureM4aFileName(baseFileName)
+            isStreamTarget -> DownloadMetadataUtils.ensureMp4FileName(baseFileName)
+            else -> baseFileName
         }
         val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
+
+        if (duplicateMode == DuplicateResolutionMode.OVERWRITE) {
+            val allDb = runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
+            val staleCompleted = allDb.filter {
+                it.isCompleted && it.fileName.equals(rawFileName, ignoreCase = true)
+            }
+            staleCompleted.forEach { old ->
+                cancelAllNotificationsForItem(old.id)
+                destinationsById.remove(old.id)
+                streamSelectionsById.remove(old.id)
+                speedTracker.remove(old.id)
+                deleteLocalFileIfOwned(old)
+                repository.deleteById(old.id)
+            }
+            runCatching { File(resolvedDir, rawFileName).delete() }
+            runCatching { partFileFor(resolvedDir, rawFileName).delete() }
+            if (!targetTreeUri.isNullOrBlank()) {
+                findSafDocumentByName(appContext, targetTreeUri, rawFileName)?.let { safUri ->
+                    runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, safUri) }
+                }
+            }
+        }
+
         val reservedNames = buildSet {
             runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
                 .filter { !it.isCompleted }
@@ -550,17 +806,25 @@ class BrowserDownloadManager(
                 waitingQueue.forEach { add(it.item.fileName) }
             }
         }
-        val uniqueFileName = deduplicateFileName(appContext, rawFileName, resolvedDir, reservedNames)
+        val uniqueFileName = if (duplicateMode == DuplicateResolutionMode.OVERWRITE && rawFileName !in reservedNames) {
+            rawFileName
+        } else {
+            deduplicateFileName(appContext, rawFileName, resolvedDir, reservedNames)
+        }
         val ext = extractDownloadExtension(uniqueFileName)
         val id = UUID.randomUUID().toString()
         val expectedBytes = contentLength.coerceAtLeast(0L)
 
         destinationsById[id] = DownloadDestination(targetDirectoryType, targetTreeUri)
+        if (selectedStreamOption != null) {
+            streamSelectionsById[id] = selectedStreamOption
+        }
         synchronized(jobLock) {
             userTouchedIds.add(id)
         }
 
         if (trimmedUrl.startsWith("data:", ignoreCase = true)) {
+            streamSelectionsById.remove(id)
             return handleDataUriDownload(
                 id = id,
                 fileName = uniqueFileName,
@@ -598,6 +862,7 @@ class BrowserDownloadManager(
             !trimmedUrl.startsWith("https://", ignoreCase = true)
         ) {
             destinationsById.remove(id)
+            streamSelectionsById.remove(id)
             val failed = initialItem.copy(
                 isDownloading = false,
                 status = DownloadStatus.FAILED,
@@ -1523,18 +1788,23 @@ class BrowserDownloadManager(
                     debugStage = "openDirectSink:${directDest.localUriString}"
                     openDirectOutputSink(directDest, if (isResumed) existingBytes else 0L).use { output ->
                         debugStage = "readingLoop"
-                        val buffer = ByteArray(16 * 1024)
+                        val buffer = ByteArray(DownloadBandwidthLimiter.DEFAULT_READ_CHUNK_BYTES)
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             if (!isHandleStillValid(handle)) return
-                            val read = input.read(buffer)
+                            val readSize = readChunkSizeFor(currentItem.id).coerceAtMost(buffer.size)
+                            val read = input.read(buffer, 0, readSize)
                             if (read == -1) break
                             if (!isHandleStillValid(handle)) return
                             if (read > 0) {
+                                acquireDownloadBandwidth(currentItem.id, read)
+                                if (!isHandleStillValid(handle)) return
                                 output.write(buffer, read)
                                 downloaded += read
                                 val now = System.currentTimeMillis()
-                                if (now - lastReportTimeMs >= 300L || downloaded - lastReportedBytes >= 256 * 1024L) {
+                                if (now - lastReportTimeMs >= 350L ||
+                                    (downloaded - lastReportedBytes >= 2L * 1024L * 1024L && now - lastReportTimeMs >= 200L)
+                                ) {
                                     output.flush()
                                     val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
                                     val wrote = runIfHandleActive(handle) {
@@ -1664,12 +1934,17 @@ class BrowserDownloadManager(
         playlistUrlOverride: String,
         initialManifestBody: String?
     ) {
+        val streamChoice = streamSelectionsById[initialItem.id]
+        val isAudioOnly = streamChoice?.isAudioOnly == true ||
+            initialItem.fileName.endsWith(".m4a", ignoreCase = true) ||
+            initialItem.mimeType.equals("audio/mp4", ignoreCase = true)
         executeStreamConversionDownload(
             handle = handle,
             initialItem = initialItem,
             downloadsDir = downloadsDir,
             destination = destination,
-            stageLabel = "hlsStart"
+            stageLabel = "hlsStart",
+            audioOnly = isAudioOnly
         ) { currentItem, workDir, muxedTempMp4, reportProgress ->
             hlsDownloader.downloadAndConvertToMp4(
                 playlistUrl = playlistUrlOverride,
@@ -1681,6 +1956,9 @@ class BrowserDownloadManager(
                 isStillActive = { isHandleStillValid(handle) },
                 registerCall = { call -> handle.registerCall(call) },
                 unregisterCall = { call -> handle.unregisterCall(call) },
+                preferredVariantUrl = streamChoice?.variantUrl,
+                audioOnly = isAudioOnly,
+                onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                 onProgress = reportProgress
             )
         }
@@ -1696,12 +1974,17 @@ class BrowserDownloadManager(
         mpdUrlOverride: String,
         initialManifestBody: String?
     ) {
+        val streamChoice = streamSelectionsById[initialItem.id]
+        val isAudioOnly = streamChoice?.isAudioOnly == true ||
+            initialItem.fileName.endsWith(".m4a", ignoreCase = true) ||
+            initialItem.mimeType.equals("audio/mp4", ignoreCase = true)
         executeStreamConversionDownload(
             handle = handle,
             initialItem = initialItem,
             downloadsDir = downloadsDir,
             destination = destination,
-            stageLabel = "dashStart"
+            stageLabel = "dashStart",
+            audioOnly = isAudioOnly
         ) { _, workDir, muxedTempMp4, reportProgress ->
             dashDownloader.downloadAndConvertToMp4(
                 mpdUrl = mpdUrlOverride,
@@ -1713,6 +1996,9 @@ class BrowserDownloadManager(
                 isStillActive = { isHandleStillValid(handle) },
                 registerCall = { call -> handle.registerCall(call) },
                 unregisterCall = { call -> handle.unregisterCall(call) },
+                preferredVideoTrackId = streamChoice?.trackId,
+                audioOnly = isAudioOnly,
+                onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                 onProgress = reportProgress
             )
         }
@@ -1862,9 +2148,12 @@ class BrowserDownloadManager(
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     if (!isHandleStillValid(handle)) throw CancellationException("Download paused or cancelled")
-                    val n = inputStream.read(buf)
+                    val readSize = readChunkSizeFor(initialItem.id).coerceAtMost(buf.size)
+                    val n = inputStream.read(buf, 0, readSize)
                     if (n == -1) break
                     if (n > 0) {
+                        acquireDownloadBandwidth(initialItem.id, n)
+                        if (!isHandleStillValid(handle)) throw CancellationException("Download paused or cancelled")
                         out.write(buf, 0, n)
                         totalDownloaded += n.toLong()
                         val now = System.currentTimeMillis()
@@ -1902,6 +2191,7 @@ class BrowserDownloadManager(
         downloadsDir: File,
         destination: DownloadDestination?,
         stageLabel: String,
+        audioOnly: Boolean = false,
         converter: suspend (
             currentItem: DownloadItem,
             workDir: File,
@@ -1910,28 +2200,39 @@ class BrowserDownloadManager(
         ) -> HlsToMp4Downloader.ConversionResult
     ) {
         if (!isHandleStillValid(handle)) return
-        val desiredMp4Name = if (initialItem.fileName.endsWith(".mp4", ignoreCase = true)) {
-            initialItem.fileName
+        val targetExt = if (audioOnly) "m4a" else "mp4"
+        val targetMime = if (audioOnly) "audio/mp4" else "video/mp4"
+        val desiredOutName = if (audioOnly) {
+            if (initialItem.fileName.endsWith(".m4a", ignoreCase = true)) {
+                initialItem.fileName
+            } else {
+                val m4aCandidate = DownloadMetadataUtils.ensureM4aFileName(initialItem.fileName)
+                deduplicateFileName(appContext, m4aCandidate, downloadsDir)
+            }
         } else {
-            val mp4Candidate = DownloadMetadataUtils.ensureMp4FileName(initialItem.fileName)
-            deduplicateFileName(appContext, mp4Candidate, downloadsDir)
+            if (initialItem.fileName.endsWith(".mp4", ignoreCase = true)) {
+                initialItem.fileName
+            } else {
+                val mp4Candidate = DownloadMetadataUtils.ensureMp4FileName(initialItem.fileName)
+                deduplicateFileName(appContext, mp4Candidate, downloadsDir)
+            }
         }
         val resolvedDest = destination ?: resolveDestination(initialItem.id)
         val workDir = hlsWorkDirFor(downloadsDir, initialItem.id).apply { mkdirs() }
-        val muxedTempMp4 = File(workDir, "muxed_output.mp4")
+        val muxedTempMp4 = File(workDir, "muxed_output.$targetExt")
 
         try {
             val directDest = prepareDirectDestination(
                 currentItem = initialItem,
                 destination = resolvedDest,
                 downloadsDir = downloadsDir,
-                fileName = desiredMp4Name,
-                mimeType = "video/mp4"
+                fileName = desiredOutName,
+                mimeType = targetMime
             )
             val currentItem = initialItem.copy(
                 fileName = directDest.resolvedName,
-                extension = "mp4",
-                mimeType = "video/mp4",
+                extension = targetExt,
+                mimeType = targetMime,
                 localUri = directDest.localUriString,
                 isDownloading = true,
                 status = DownloadStatus.RUNNING,
@@ -2001,8 +2302,8 @@ class BrowserDownloadManager(
                 handle = handle,
                 currentItem = currentItem,
                 directDest = directDest,
-                resolvedExt = "mp4",
-                finalMime = "video/mp4",
+                resolvedExt = targetExt,
+                finalMime = targetMime,
                 resolvedTotalBytes = result.outputBytes,
                 downloaded = result.outputBytes
             )
@@ -2136,19 +2437,24 @@ class BrowserDownloadManager(
                 val body = segResp.body ?: throw IOException("Empty segment response")
                 var writtenInSeg = existingSegLen
                 body.byteStream().use { input ->
-                    val buffer = ByteArray(16 * 1024)
+                    val buffer = ByteArray(DownloadBandwidthLimiter.DEFAULT_READ_CHUNK_BYTES)
                     while (writtenInSeg < expectedLen) {
                         currentCoroutineContext().ensureActive()
                         if (!isHandleStillValid(handle)) {
                             throw CancellationException("Download paused or cancelled")
                         }
-                        val remaining = (expectedLen - writtenInSeg).coerceAtMost(buffer.size.toLong()).toInt()
+                        val readSize = readChunkSizeFor(handle.id).coerceAtMost(buffer.size)
+                        val remaining = (expectedLen - writtenInSeg).coerceAtMost(readSize.toLong()).toInt()
                         val read = input.read(buffer, 0, remaining)
                         if (read == -1) break
                         if (!isHandleStillValid(handle)) {
                             throw CancellationException("Download paused or cancelled")
                         }
                         if (read > 0) {
+                            acquireDownloadBandwidth(handle.id, read)
+                            if (!isHandleStillValid(handle)) {
+                                throw CancellationException("Download paused or cancelled")
+                            }
                             writeBufferAtOffset(channel, buffer, read, segment.start + writtenInSeg)
                             writtenInSeg += read
                             progressArray.set(segment.index, writtenInSeg)
@@ -2156,7 +2462,9 @@ class BrowserDownloadManager(
                             val now = System.currentTimeMillis()
                             val prevTime = lastReportTimeMs.get()
                             val prevBytes = lastReportedBytes.get()
-                            if (now - prevTime >= 250L || combined - prevBytes >= 128 * 1024L) {
+                            if (now - prevTime >= 350L ||
+                                (combined - prevBytes >= 2L * 1024L * 1024L && now - prevTime >= 200L)
+                            ) {
                                 if (lastReportTimeMs.compareAndSet(prevTime, now)) {
                                     lastReportedBytes.set(combined)
                                     val prevMetaTime = lastMetaPersistTimeMs.get()
@@ -2265,6 +2573,7 @@ class BrowserDownloadManager(
         debugStage = "upsertCompleted"
         val completedOk = runIfHandleActive(handle) {
             destinationsById.remove(currentItem.id)
+            streamSelectionsById.remove(currentItem.id)
             speedTracker.remove(currentItem.id)
             repository.upsert(completed)
             cancelProgressNotification(completed.id)
@@ -2661,6 +2970,45 @@ class BrowserDownloadManager(
         }
     }
 
+    suspend fun prioritizeQueuedDownload(downloadId: String): Boolean {
+        var prioritizedReq: QueuedDownloadRequest? = null
+        var topTimestamp = System.currentTimeMillis()
+        synchronized(jobLock) {
+            val idx = waitingQueue.indexOfFirst { it.item.id == downloadId }
+            if (idx >= 0) {
+                val list = waitingQueue.toMutableList()
+                val req = list.removeAt(idx)
+                val maxExistingTs = list.maxOfOrNull { it.item.timestamp } ?: 0L
+                topTimestamp = maxOf(System.currentTimeMillis(), maxExistingTs + 1L)
+                val updatedReq = req.copy(
+                    item = req.item.copy(
+                        timestamp = topTimestamp,
+                        errorReason = "Next in queue"
+                    )
+                )
+                waitingQueue.clear()
+                waitingQueue.addLast(updatedReq)
+                list.forEach { waitingQueue.addLast(it) }
+                prioritizedReq = updatedReq
+            }
+        }
+        val moved = prioritizedReq ?: return false
+        progressMutexFor(downloadId).withLock {
+            val latest = repository.getById(downloadId)
+            if (latest != null && !latest.isCompleted && latest.status == DownloadStatus.QUEUED) {
+                repository.upsert(
+                    latest.copy(
+                        timestamp = topTimestamp,
+                        errorReason = "Next in queue"
+                    )
+                )
+            } else {
+                repository.upsert(moved.item)
+            }
+        }
+        return true
+    }
+
     suspend fun updateUrlAndRetry(downloadId: String, newUrl: String) {
         val trimmed = newUrl.trim()
         if (!trimmed.startsWith("http://", ignoreCase = true) &&
@@ -2785,6 +3133,7 @@ class BrowserDownloadManager(
                 runCatching { dm?.remove(item.systemDownloadId) }
             }
             speedTracker.remove(item.id)
+            clearTurtleStateFor(item.id)
             cancelAllNotificationsForItem(item.id)
             deleteLocalFileIfOwned(item)
             progressMutexFor(item.id).withLock {
@@ -2801,7 +3150,9 @@ class BrowserDownloadManager(
                 stopActiveHandle(item.id, awaitCompletionMs = 600L, dispatchNext = true)
             }
             destinationsById.remove(item.id)
+            streamSelectionsById.remove(item.id)
             speedTracker.remove(item.id)
+            clearTurtleStateFor(item.id)
             cancelAllNotificationsForItem(item.id)
             progressMutexFor(item.id).withLock {
                 repository.deleteById(item.id)
@@ -2816,7 +3167,10 @@ class BrowserDownloadManager(
             cancelAllNotificationsForItem(it.id)
             speedTracker.remove(it.id)
             destinationsById.remove(it.id)
+            streamSelectionsById.remove(it.id)
+            clearTurtleStateFor(it.id, persist = false)
         }
+        persistAndPublishTurtleState()
         repository.deleteCompleted()
         cleanupIdleMutexes()
     }
@@ -2835,13 +3189,16 @@ class BrowserDownloadManager(
                     runCatching { dm?.remove(item.systemDownloadId) }
                 }
                 destinationsById.remove(item.id)
+                streamSelectionsById.remove(item.id)
                 speedTracker.remove(item.id)
+                clearTurtleStateFor(item.id, persist = false)
                 cancelAllNotificationsForItem(item.id)
                 if (!item.isCompleted) {
                     deleteLocalFileIfOwned(item)
                 }
             }
         }
+        persistAndPublishTurtleState()
         repository.deleteAll()
         cleanupIdleMutexes()
     }
@@ -3015,6 +3372,13 @@ class BrowserDownloadManager(
         const val DEFAULT_MULTI_THREAD_COUNT = 4
         const val MULTI_THREAD_MIN_SIZE_BYTES = 64L * 1024L
 
+        const val UNLIMITED_SPEED_LIMIT_KBPS = DownloadBandwidthLimiter.UNLIMITED_KBPS
+        const val TURTLE_MODE_SPEED_LIMIT_KBPS = DownloadBandwidthLimiter.TURTLE_MODE_KBPS
+        private const val TURTLE_PREFS_NAME = "browson_download_turtle_prefs"
+        private const val KEY_TURTLE_IDS = "turtle_mode_ids"
+        private const val KEY_TURTLE_EXCLUDED_IDS = "turtle_excluded_ids"
+        val SPEED_LIMIT_OPTIONS_KBPS: List<Int> = DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS
+
         fun sanitizeConcurrentDownloadsLimit(limit: Int): Int {
             if (limit <= 0) return UNLIMITED_CONCURRENT_DOWNLOADS
             return if (limit in CONCURRENT_DOWNLOAD_OPTIONS) limit else limit.coerceIn(1, 10)
@@ -3027,6 +3391,12 @@ class BrowserDownloadManager(
 
         fun sanitizeMultiThreadCount(count: Int): Int =
             count.coerceIn(MIN_MULTI_THREAD_COUNT, MAX_MULTI_THREAD_COUNT)
+
+        fun sanitizeDownloadSpeedLimitKbps(kbps: Int): Int =
+            DownloadBandwidthLimiter.sanitizeKbps(kbps)
+
+        fun formatSpeedLimitLabel(kbps: Int): String =
+            DownloadBandwidthLimiter.formatLimitLabel(kbps)
 
         const val CHANNEL_PROGRESS_ID = "browson_downloads_progress"
         const val CHANNEL_COMPLETE_ID = "browson_downloads_complete"
@@ -3123,11 +3493,17 @@ class BrowserDownloadManager(
             "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         private val sharedDefaultHttpClient: OkHttpClient by lazy {
+            val dispatcher = okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 12
+            }
             OkHttpClient.Builder()
-                .connectionPool(okhttp3.ConnectionPool(5, 60L, TimeUnit.SECONDS))
+                .dispatcher(dispatcher)
+                .connectionPool(okhttp3.ConnectionPool(16, 2L, TimeUnit.MINUTES))
                 .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .writeTimeout(45, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
@@ -3471,6 +3847,39 @@ class BrowserDownloadManager(
                 }
             }.getOrDefault(-1L)
         }
+
+        private fun findSafDocumentByName(
+            context: Context,
+            treeUriString: String,
+            fileName: String
+        ): Uri? = runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val name = if (nameCol >= 0) cursor.getString(nameCol) else null
+                    if (name != null && name.equals(fileName, ignoreCase = true) && idCol >= 0) {
+                        val docId = cursor.getString(idCol)
+                        if (!docId.isNullOrBlank()) {
+                            return@runCatching DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        }
+                    }
+                }
+            }
+            null
+        }.getOrNull()
 
         private fun createSafDocument(
             context: Context,

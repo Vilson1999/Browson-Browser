@@ -73,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -123,16 +124,21 @@ import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadFolderPreset
+import com.example.model.DownloadItem
+import com.example.model.DownloadStatus
+import com.example.model.DuplicateResolutionMode
 import com.example.model.WebpageThemeOverride
 import com.example.security.BiometricAuthHelper
 import com.example.ui.BrowserScreen
 import com.example.ui.BrowserSecondaryDestinationHost
 import com.example.ui.BrowserViewModel
 import com.example.ui.CloseAppDownloadWarningDialog
+import com.example.ui.DuplicateDownloadGuardDialog
 import com.example.ui.EncryptedBackupUnlockDialog
 import com.example.ui.HomeScreen
 import com.example.ui.SettingsMenuPage
 import com.example.ui.ThemeMode
+import com.example.ui.computeWebViewBottomChromeLayout
 import com.example.ui.rememberBrowserActivityLaunchers
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
@@ -620,7 +626,7 @@ class MainActivity : FragmentActivity() {
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
-                    val rawBottomToolbarVisibility by animateFloatAsState(
+                    val rawBottomToolbarVisibilityState = animateFloatAsState(
                         targetValue = if (showBottomToolbar) 1f else 0f,
                         animationSpec = if (!appTheme.isAnimationEnabled || (pinToolbarImmediately && showBottomToolbar)) {
                             snap()
@@ -632,15 +638,26 @@ class MainActivity : FragmentActivity() {
                         },
                         label = "bottom_toolbar_visibility"
                     )
-                    val bottomToolbarVisibility = rawBottomToolbarVisibility.coerceIn(0f, 1f)
-                    val effectiveBottomToolbarVisibility = if (pinToolbarImmediately && showBottomToolbar) {
-                        1f
-                    } else {
-                        bottomToolbarVisibility
+                    val bottomToolbarVisibilityProvider = remember(
+                        rawBottomToolbarVisibilityState,
+                        pinToolbarImmediately,
+                        showBottomToolbar
+                    ) {
+                        {
+                            if (pinToolbarImmediately && showBottomToolbar) {
+                                1f
+                            } else {
+                                rawBottomToolbarVisibilityState.value.coerceIn(0f, 1f)
+                            }
+                        }
                     }
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
-                    val defaultToolbarContentPx = remember(density) { with(density) { 49.dp.toPx() }.toInt() }
-                    var overlayToolbarContentHeightPx by remember { mutableIntStateOf(defaultToolbarContentPx) }
+                    val defaultToolbarContentPx = remember(density, appTheme.isMaterialDesignUi) {
+                        with(density) { (if (appTheme.isMaterialDesignUi) 66.dp else 49.dp).toPx() }.roundToInt()
+                    }
+                    var overlayToolbarContentHeightPx by remember(appTheme.isMaterialDesignUi, density) {
+                        mutableIntStateOf(defaultToolbarContentPx)
+                    }
                     var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
                     val expressiveTopMarginPx = if (appTheme.isMaterialDesignUi) {
@@ -648,27 +665,33 @@ class MainActivity : FragmentActivity() {
                     } else {
                         0
                     }
-                    val overlayToolbarReservedPx = (overlayToolbarContentHeightPx - expressiveTopMarginPx).coerceAtLeast(0)
-                    val overlayToolbarVisiblePx = if (
-                        useOverlayBottomToolbar &&
-                        (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)
+                    val bottomChromeLayoutProvider = remember(
+                        hasScaffoldBottomBar,
+                        useOverlayBottomToolbar,
+                        showBottomToolbar,
+                        pinToolbarImmediately,
+                        navBarBottomPx,
+                        expressiveTopMarginPx,
+                        bottomToolbarVisibilityProvider
                     ) {
-                        (overlayToolbarContentHeightPx * effectiveBottomToolbarVisibility).roundToInt()
-                    } else {
-                        0
+                        {
+                            computeWebViewBottomChromeLayout(
+                                hasScaffoldBottomBar = hasScaffoldBottomBar,
+                                useOverlayBottomToolbar = useOverlayBottomToolbar,
+                                showBottomToolbar = showBottomToolbar,
+                                pinToolbarImmediately = pinToolbarImmediately,
+                                effectiveVisibility = bottomToolbarVisibilityProvider(),
+                                navBarBottomPx = navBarBottomPx,
+                                toolbarContentHeightPx = overlayToolbarContentHeightPx,
+                                expressiveTopMarginPx = expressiveTopMarginPx
+                            )
+                        }
                     }
-                    val bottomToolbarSettledVisible = showBottomToolbar && (
-                        pinToolbarImmediately || effectiveBottomToolbarVisibility >= 0.99f
-                    )
-                    // Hold WebView bottom steady during slide-in so Chromium never lags behind per-frame
-                    // height shrinking (which leaves a blank bar above the rising toolbar). Only reserve
-                    // the toolbar height once the bar has settled visible, and keep target == current so
-                    // the WebView never overhangs underneath the browser toolbar.
-                    val bottomOverlayHeightPx = when {
-                        hasScaffoldBottomBar -> 0
-                        useOverlayBottomToolbar && bottomToolbarSettledVisible ->
-                            navBarBottomPx + overlayToolbarReservedPx
-                        else -> navBarBottomPx
+                    val bottomOverlayHeightPx by remember(bottomChromeLayoutProvider) {
+                        derivedStateOf { bottomChromeLayoutProvider().bottomOverlayHeightPx }
+                    }
+                    val bottomToolbarSlidePxProvider = remember(bottomChromeLayoutProvider) {
+                        { bottomChromeLayoutProvider().bottomToolbarSlidePx }
                     }
                     val targetBottomOverlayHeightPx = bottomOverlayHeightPx
 
@@ -905,6 +928,18 @@ class MainActivity : FragmentActivity() {
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
                                         targetBottomOverlayHeightPx = targetBottomOverlayHeightPx,
+                                        bottomToolbarSlidePxProvider = bottomToolbarSlidePxProvider,
+                                        externalBarVisibilityProvider = if (
+                                            useOverlayBottomToolbar &&
+                                            !pinToolbarImmediately &&
+                                            !uiState.isFullscreen &&
+                                            !activeVideoFullscreen &&
+                                            !isInPipMode
+                                        ) {
+                                            bottomToolbarVisibilityProvider
+                                        } else {
+                                            null
+                                        },
                                         externalHideCommitPending = false,
                                         onHideFrameCommitted = null,
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
@@ -1239,7 +1274,16 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            if (useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f)) {
+                            val keepOverlayBottomToolbarMounted = useOverlayBottomToolbar &&
+                                !isInPipMode &&
+                                ((!uiState.isFullscreen && !activeVideoFullscreen) ||
+                                    uiState.showClosedTabPopup ||
+                                    uiState.showTabsSheet ||
+                                    uiState.showMenuSheet)
+                            if (keepOverlayBottomToolbarMounted) {
+                                val isBottomToolbarInteractive by remember(showBottomToolbar, bottomToolbarVisibilityProvider) {
+                                    derivedStateOf { showBottomToolbar || bottomToolbarVisibilityProvider() > 0.01f }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1247,16 +1291,22 @@ class MainActivity : FragmentActivity() {
                                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                         .clipToBounds()
                                         .zIndex(2f)
-                                        .pointerInput(Unit) {
-                                            awaitPointerEventScope {
-                                                while (true) {
-                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                                        zoomPillDismissNonce++
+                                        .then(
+                                            if (!isBottomToolbarInteractive) {
+                                                Modifier.clearAndSetSemantics { }
+                                            } else {
+                                                Modifier.pointerInput(Unit) {
+                                                    awaitPointerEventScope {
+                                                        while (true) {
+                                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                            if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                                                zoomPillDismissNonce++
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
+                                        )
                                 ) {
                                     BottomToolbar(
                                         canGoBack = uiState.canGoBack,
@@ -1283,12 +1333,12 @@ class MainActivity : FragmentActivity() {
                                                 if (it.height > 0) overlayToolbarContentHeightPx = it.height
                                             }
                                             .graphicsLayer {
-                                                val fallbackPx = defaultToolbarContentPx.toFloat()
                                                 translationY = if (overlayToolbarContentHeightPx > 0) {
-                                                    (overlayToolbarContentHeightPx - overlayToolbarVisiblePx).toFloat()
+                                                    bottomChromeLayoutProvider().toolbarTranslationYPx
                                                 } else {
-                                                    fallbackPx * (1f - effectiveBottomToolbarVisibility)
+                                                    defaultToolbarContentPx.toFloat() * (1f - bottomToolbarVisibilityProvider())
                                                 }
+                                                alpha = if (isBottomToolbarInteractive) 1f else 0f
                                             }
                                     )
                                 }
@@ -1432,6 +1482,8 @@ class MainActivity : FragmentActivity() {
                         onExportEncryptedLogins = launchers.launchEncryptedLoginsExport,
                         onImportEncryptedLogins = launchers.launchEncryptedLoginsImport,
                         onChooseCustomDownloadFolder = launchers.launchCustomFolderPicker,
+                        onChooseAutoBackupFolder = launchers.launchAutoBackupFolderPicker,
+                        onRestoreLatestAutoBackup = launchers.launchRestoreLatestAutoBackup,
                         onExportBookmarks = launchers.launchBookmarkExport,
                         onImportBookmarks = launchers.launchBookmarkImport
                     )
@@ -1451,7 +1503,44 @@ class MainActivity : FragmentActivity() {
                             },
                             onDownload = launchers.confirmDownloadWithNotificationPermission,
                             appSecurityEnabled = uiState.appSecurityEnabled,
+                            onSelectStreamOption = { optionId ->
+                                viewModel.selectPendingStreamQuality(optionId)
+                            },
                             modifier = Modifier.zIndex(40f)
+                        )
+                    }
+
+                    uiState.pendingDuplicateDownloadPrompt?.let { dupPrompt ->
+                        DuplicateDownloadGuardDialog(
+                            prompt = dupPrompt,
+                            onOpenExisting = {
+                                val targetItem = dupPrompt.match.existingItem ?: DownloadItem(
+                                    id = "dup-open",
+                                    fileName = dupPrompt.finalFileName,
+                                    url = dupPrompt.request.url,
+                                    totalBytes = dupPrompt.match.existingBytes,
+                                    downloadedBytes = dupPrompt.match.existingBytes,
+                                    localUri = dupPrompt.match.existingUriString,
+                                    mimeType = dupPrompt.request.mimeType,
+                                    status = DownloadStatus.COMPLETED
+                                )
+                                if (!BrowserDownloadManager.openDownloadedFile(this@MainActivity, targetItem)) {
+                                    AppNotificationBus.show(
+                                        "Unable to open ${dupPrompt.finalFileName}",
+                                        isError = true
+                                    )
+                                }
+                                viewModel.dismissDuplicateDownloadPrompt()
+                            },
+                            onKeepBoth = {
+                                viewModel.resolveDuplicateDownload(DuplicateResolutionMode.KEEP_BOTH)
+                            },
+                            onOverwrite = {
+                                viewModel.resolveDuplicateDownload(DuplicateResolutionMode.OVERWRITE)
+                            },
+                            onDismiss = {
+                                viewModel.dismissDuplicateDownloadPrompt()
+                            }
                         )
                     }
 
@@ -1557,34 +1646,57 @@ class MainActivity : FragmentActivity() {
                         AppNotificationBus.dismiss(active.id)
                     }
 
-                    val visibleToolbarHeightAboveNavPx = when {
-                        isSecondaryScreenOpen || isInPipMode || activeVideoFullscreen -> 0
-                        hasScaffoldBottomBar -> {
-                            val basePx = if (scaffoldToolbarTotalHeightPx > 0) {
-                                (scaffoldToolbarTotalHeightPx - navBarBottomPx).coerceAtLeast(0)
-                            } else if (appTheme.isMaterialDesignUi) {
-                                with(density) { 66.dp.toPx() }.roundToInt()
-                            } else {
-                                defaultToolbarContentPx
+                    val baseNotificationBottomPadding = with(density) { navBarBottomPx.toDp() } + 4.dp
+                    val visibleToolbarHeightAboveNavPxProvider = remember(
+                        isSecondaryScreenOpen,
+                        isInPipMode,
+                        activeVideoFullscreen,
+                        hasScaffoldBottomBar,
+                        scaffoldToolbarTotalHeightPx,
+                        navBarBottomPx,
+                        appTheme.isMaterialDesignUi,
+                        defaultToolbarContentPx,
+                        expressiveTopMarginPx,
+                        useOverlayBottomToolbar,
+                        showBottomToolbar,
+                        bottomToolbarVisibilityProvider
+                    ) {
+                        {
+                            when {
+                                isSecondaryScreenOpen || isInPipMode || activeVideoFullscreen -> 0
+                                hasScaffoldBottomBar -> {
+                                    val basePx = if (scaffoldToolbarTotalHeightPx > 0) {
+                                        (scaffoldToolbarTotalHeightPx - navBarBottomPx).coerceAtLeast(0)
+                                    } else if (appTheme.isMaterialDesignUi) {
+                                        with(density) { 66.dp.toPx() }.roundToInt()
+                                    } else {
+                                        defaultToolbarContentPx
+                                    }
+                                    (basePx - expressiveTopMarginPx).coerceAtLeast(0)
+                                }
+                                useOverlayBottomToolbar -> {
+                                    val visibility = bottomToolbarVisibilityProvider()
+                                    if (showBottomToolbar || visibility > 0.01f) {
+                                        val basePx = (overlayToolbarContentHeightPx - expressiveTopMarginPx).coerceAtLeast(0)
+                                        (basePx * visibility).roundToInt()
+                                    } else {
+                                        0
+                                    }
+                                }
+                                else -> 0
                             }
-                            (basePx - expressiveTopMarginPx).coerceAtLeast(0)
                         }
-                        useOverlayBottomToolbar && (showBottomToolbar || effectiveBottomToolbarVisibility > 0.01f) -> {
-                            val basePx = (overlayToolbarContentHeightPx - expressiveTopMarginPx).coerceAtLeast(0)
-                            (basePx * effectiveBottomToolbarVisibility).roundToInt()
-                        }
-                        else -> 0
                     }
-                    val globalNotificationBottomPadding = with(density) {
-                        (navBarBottomPx + visibleToolbarHeightAboveNavPx).toDp()
-                    } + 4.dp
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = globalNotificationBottomPadding, start = 16.dp, end = 16.dp)
+                            .padding(bottom = baseNotificationBottomPadding, start = 16.dp, end = 16.dp)
+                            .graphicsLayer {
+                                translationY = -visibleToolbarHeightAboveNavPxProvider().toFloat()
+                            }
                             .zIndex(100f)
                     ) {
                         FloatingDownloadProgressPill(

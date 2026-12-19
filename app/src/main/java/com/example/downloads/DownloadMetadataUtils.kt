@@ -378,6 +378,15 @@ internal object DownloadMetadataUtils {
         return "$finalStem.mp4"
     }
 
+    fun ensureM4aFileName(rawFileName: String): String {
+        val cleaned = sanitizeDownloadFileName(rawFileName).ifBlank { "audio_${System.currentTimeMillis()}" }
+        if (cleaned.endsWith(".m4a", ignoreCase = true)) return cleaned
+        val dotIdx = cleaned.lastIndexOf('.')
+        val stem = if (dotIdx > 0) cleaned.substring(0, dotIdx).trimEnd('.') else cleaned
+        val finalStem = stem.ifBlank { "audio_${System.currentTimeMillis()}" }
+        return "$finalStem.m4a"
+    }
+
     fun guessSafeFileName(
         url: String,
         contentDisposition: String?,

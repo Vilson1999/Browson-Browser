@@ -12,9 +12,16 @@ internal object WebViewScriptBuilders {
             try {
                 if (window.__browsonNestedTouchHooked) return;
                 window.__browsonNestedTouchHooked = true;
+                var lastNestedActive = false;
+                var SKIP_TAGS = {
+                    SPAN: 1, SVG: 1, PATH: 1, USE: 1, G: 1, CIRCLE: 1, RECT: 1, POLYGON: 1,
+                    IMG: 1, PICTURE: 1, SOURCE: 1, I: 1, B: 1, EM: 1, STRONG: 1, SMALL: 1,
+                    BR: 1, HR: 1, INPUT: 1, LABEL: 1
+                };
                 function isScrollableContainer(el) {
                     if (!el || el === document.documentElement || el === document.body) return false;
                     var tag = (el.tagName || '').toUpperCase();
+                    if (SKIP_TAGS[tag]) return false;
                     if (tag === 'YTM-ENGAGEMENT-PANEL' ||
                         tag === 'YTM-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER' ||
                         tag === 'YTM-PLAYLIST-PANEL-RENDERER' ||
@@ -43,26 +50,36 @@ internal object WebViewScriptBuilders {
                     if (el.getAttribute && (el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true')) {
                         return true;
                     }
+                    var canScrollY = el.scrollHeight > el.clientHeight + 2;
+                    var canScrollX = !canScrollY && el.scrollWidth > el.clientWidth + 2;
+                    if (!canScrollY && !canScrollX) return false;
                     var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
                     if (!st) return false;
-                    var oy = st.overflowY;
-                    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 2) {
-                        return true;
+                    if (canScrollY) {
+                        var oy = st.overflowY;
+                        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+                            return true;
+                        }
                     }
-                    var ox = st.overflowX;
-                    if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 2) {
-                        return true;
+                    if (canScrollX) {
+                        var ox = st.overflowX;
+                        if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
+                            return true;
+                        }
                     }
                     return false;
                 }
                 function notifyNested(active) {
+                    var next = !!active;
+                    if (next === lastNestedActive) return;
+                    lastNestedActive = next;
                     if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
                         window.BrowsonSecureBridge.postMessage(JSON.stringify({
                             type: 'nested_scroll',
-                            active: !!active
+                            active: next
                         }));
                     } else if (window.BrowsonTouchBridge && typeof window.BrowsonTouchBridge.setNestedScrollActive === 'function') {
-                        window.BrowsonTouchBridge.setNestedScrollActive(!!active);
+                        window.BrowsonTouchBridge.setNestedScrollActive(next);
                     }
                 }
                 document.addEventListener('touchstart', function(ev) {
@@ -70,7 +87,7 @@ internal object WebViewScriptBuilders {
                     var cur = (tgt && tgt.nodeType === 1) ? tgt : (tgt ? tgt.parentElement : null);
                     var nested = false;
                     var steps = 0;
-                    while (cur && steps < 18 && cur !== document.body && cur !== document.documentElement) {
+                    while (cur && steps < 14 && cur !== document.body && cur !== document.documentElement) {
                         if (isScrollableContainer(cur)) {
                             nested = true;
                             break;

@@ -311,6 +311,29 @@ enum class DownloadFolderPreset(val label: String, val directoryType: String) {
     MOVIES("Movies", android.os.Environment.DIRECTORY_MOVIES)
 }
 
+enum class DuplicateResolutionMode {
+    KEEP_BOTH,
+    OVERWRITE
+}
+
+data class StreamQualityOption(
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val height: Int = 0,
+    val bandwidth: Long = 0L,
+    val isAudioOnly: Boolean = false,
+    val variantUrl: String? = null,
+    val trackId: String? = null
+)
+
+data class ExistingDownloadMatch(
+    val existingItem: DownloadItem?,
+    val fileExistsOnDisk: Boolean,
+    val existingUriString: String?,
+    val existingBytes: Long = 0L
+)
+
 data class PendingDownloadRequest(
     val id: String,
     val url: String,
@@ -320,7 +343,17 @@ data class PendingDownloadRequest(
     val mimeType: String = "*/*",
     val contentLength: Long = -1L,
     val referer: String? = null,
-    val isStreamConversion: Boolean = false
+    val isStreamConversion: Boolean = false,
+    val streamQualityOptions: List<StreamQualityOption> = emptyList(),
+    val selectedStreamOptionId: String? = null,
+    val isProbingStreamQualities: Boolean = false
+)
+
+data class PendingDuplicateDownloadPrompt(
+    val request: PendingDownloadRequest,
+    val finalFileName: String,
+    val match: ExistingDownloadMatch,
+    val resolvedLocationLabel: String = ""
 )
 
 data class SavedLoginEntry(

@@ -1,0 +1,680 @@
+package com.example.data
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.SavedLoginEntry
+import com.example.ui.BrowserUiState
+import java.io.File
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+enum class AutoBackupFrequency(
+    val label: String,
+    val intervalHours: Long?
+) {
+    ON_EXIT("On App Exit", null),
+    EVERY_6_HOURS("Every 6 Hours", 6L),
+    DAILY("Daily", 24L),
+    WEEKLY("Weekly", 168L);
+
+    companion object {
+        fun fromName(raw: String?): AutoBackupFrequency =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: DAILY
+    }
+}
+
+data class AutoBackupConfig(
+    val enabled: Boolean = false,
+    val frequency: AutoBackupFrequency = AutoBackupFrequency.DAILY,
+    val folderTreeUri: String? = null,
+    val folderLabel: String = AutoBackupManager.DEFAULT_FOLDER_LABEL,
+    val includeSettings: Boolean = true,
+    val includeSpeedDials: Boolean = true,
+    val includeBookmarks: Boolean = true,
+    val includePasswords: Boolean = true,
+    val keepCopies: Int = AutoBackupManager.DEFAULT_KEEP_COPIES,
+    val lastBackupAtMillis: Long = 0L,
+    val lastBackupStatus: String = "",
+    val lastBackupSucceeded: Boolean = true,
+    val hasPassphrase: Boolean = false
+)
+
+data class AutoBackupResult(
+    val fileName: String,
+    val locationLabel: String,
+    val isEncrypted: Boolean,
+    val timestampMillis: Long,
+    val sectionsCount: Int
+)
+
+object AutoBackupManager {
+    private const val PREFS_NAME = "browson_auto_backup_prefs"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_FREQUENCY = "frequency"
+    private const val KEY_FOLDER_TREE_URI = "folder_tree_uri"
+    private const val KEY_FOLDER_LABEL = "folder_label"
+    private const val KEY_INCLUDE_SETTINGS = "include_settings"
+    private const val KEY_INCLUDE_SPEED_DIALS = "include_speed_dials"
+    private const val KEY_INCLUDE_BOOKMARKS = "include_bookmarks"
+    private const val KEY_INCLUDE_PASSWORDS = "include_passwords"
+    private const val KEY_KEEP_COPIES = "keep_copies"
+    private const val KEY_LAST_BACKUP_AT = "last_backup_at_millis"
+    private const val KEY_LAST_BACKUP_STATUS = "last_backup_status"
+    private const val KEY_LAST_BACKUP_SUCCEEDED = "last_backup_succeeded"
+    private const val KEY_ENCRYPTED_PASSPHRASE = "encrypted_passphrase_v1"
+
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEYSTORE_ALIAS = "browson_auto_backup_passphrase_key"
+    private const val CIPHER_PREFIX = "v1:"
+    private const val GCM_IV_BYTES = 12
+    private const val GCM_TAG_BITS = 128
+
+    const val DEFAULT_FOLDER_LABEL = "Browson/backup"
+    const val DEFAULT_RELATIVE_MEDIASTORE_PATH = "Downloads/Browson/backup"
+    const val DEFAULT_KEEP_COPIES = 3
+    const val LATEST_PLAIN_FILE_NAME = "browson-auto-backup-latest.json"
+    const val LATEST_ENCRYPTED_FILE_NAME = "browson-auto-backup-latest.enc.json"
+    private const val SNAPSHOT_PREFIX = "browson-auto-backup-"
+    private const val MIN_EXIT_BACKUP_GAP_MS = 10_000L
+    private const val DEFAULT_APP_DIR_SUBPATH = "Browson/backup"
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
+    private var boundAppContext: java.lang.ref.WeakReference<Context>? = null
+
+    @Volatile
+    private var ephemeralJvmFallbackKey: SecretKey? = null
+
+    private val backupLock = Any()
+
+    fun init(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        if (prefs == null || boundAppContext?.get() !== appCtx) {
+            synchronized(this) {
+                if (prefs == null || boundAppContext?.get() !== appCtx) {
+                    prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    boundAppContext = java.lang.ref.WeakReference(appCtx)
+                }
+            }
+        }
+    }
+
+    fun loadConfig(): AutoBackupConfig {
+        val p = prefs ?: return AutoBackupConfig()
+        val treeUri = p.getString(KEY_FOLDER_TREE_URI, null)?.takeIf { it.isNotBlank() }
+        val label = p.getString(KEY_FOLDER_LABEL, null)?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_FOLDER_LABEL
+        return AutoBackupConfig(
+            enabled = p.getBoolean(KEY_ENABLED, false),
+            frequency = AutoBackupFrequency.fromName(p.getString(KEY_FREQUENCY, null)),
+            folderTreeUri = treeUri,
+            folderLabel = if (treeUri == null) DEFAULT_FOLDER_LABEL else label,
+            includeSettings = p.getBoolean(KEY_INCLUDE_SETTINGS, true),
+            includeSpeedDials = p.getBoolean(KEY_INCLUDE_SPEED_DIALS, true),
+            includeBookmarks = p.getBoolean(KEY_INCLUDE_BOOKMARKS, true),
+            includePasswords = p.getBoolean(KEY_INCLUDE_PASSWORDS, true),
+            keepCopies = p.getInt(KEY_KEEP_COPIES, DEFAULT_KEEP_COPIES).coerceIn(1, 10),
+            lastBackupAtMillis = p.getLong(KEY_LAST_BACKUP_AT, 0L).coerceAtLeast(0L),
+            lastBackupStatus = p.getString(KEY_LAST_BACKUP_STATUS, "").orEmpty(),
+            lastBackupSucceeded = p.getBoolean(KEY_LAST_BACKUP_SUCCEEDED, true),
+            hasPassphrase = !p.getString(KEY_ENCRYPTED_PASSPHRASE, null).isNullOrBlank()
+        )
+    }
+
+    fun saveConfig(config: AutoBackupConfig, sync: Boolean = false): AutoBackupConfig {
+        val sanitized = config.copy(
+            folderTreeUri = config.folderTreeUri?.takeIf { it.isNotBlank() },
+            folderLabel = if (config.folderTreeUri.isNullOrBlank()) {
+                DEFAULT_FOLDER_LABEL
+            } else {
+                config.folderLabel.trim().ifBlank { DEFAULT_FOLDER_LABEL }
+            },
+            keepCopies = config.keepCopies.coerceIn(1, 10),
+            hasPassphrase = hasPassphrase()
+        )
+        prefs?.edit()?.apply {
+            putBoolean(KEY_ENABLED, sanitized.enabled)
+            putString(KEY_FREQUENCY, sanitized.frequency.name)
+            if (sanitized.folderTreeUri == null) {
+                remove(KEY_FOLDER_TREE_URI)
+            } else {
+                putString(KEY_FOLDER_TREE_URI, sanitized.folderTreeUri)
+            }
+            putString(KEY_FOLDER_LABEL, sanitized.folderLabel)
+            putBoolean(KEY_INCLUDE_SETTINGS, sanitized.includeSettings)
+            putBoolean(KEY_INCLUDE_SPEED_DIALS, sanitized.includeSpeedDials)
+            putBoolean(KEY_INCLUDE_BOOKMARKS, sanitized.includeBookmarks)
+            putBoolean(KEY_INCLUDE_PASSWORDS, sanitized.includePasswords)
+            putInt(KEY_KEEP_COPIES, sanitized.keepCopies)
+            putLong(KEY_LAST_BACKUP_AT, sanitized.lastBackupAtMillis)
+            putString(KEY_LAST_BACKUP_STATUS, sanitized.lastBackupStatus)
+            putBoolean(KEY_LAST_BACKUP_SUCCEEDED, sanitized.lastBackupSucceeded)
+            if (sync) commit() else apply()
+        }
+        return sanitized
+    }
+
+    fun hasPassphrase(): Boolean =
+        !prefs?.getString(KEY_ENCRYPTED_PASSPHRASE, null).isNullOrBlank()
+
+    fun savePassphrase(passphrase: String): Result<Unit> = runCatching {
+        val cleaned = passphrase.trim()
+        require(cleaned.length >= 4) { "Passphrase must be at least 4 characters" }
+        val p = prefs ?: error("Auto backup store is not initialized")
+        val sealed = encryptPassphraseLocally(passphrase)
+        p.edit().putString(KEY_ENCRYPTED_PASSPHRASE, sealed).commit()
+    }
+
+    fun clearPassphrase() {
+        prefs?.edit()?.remove(KEY_ENCRYPTED_PASSPHRASE)?.apply()
+    }
+
+    fun getPassphraseForBackup(): String? {
+        val raw = prefs?.getString(KEY_ENCRYPTED_PASSPHRASE, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        return decryptPassphraseLocally(raw)
+    }
+
+    private fun getOrCreateKeystoreKey(): SecretKey {
+        runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+            val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            kg.init(spec)
+            return kg.generateKey()
+        }
+        ephemeralJvmFallbackKey?.let { return it }
+        val fallback = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        ephemeralJvmFallbackKey = fallback
+        return fallback
+    }
+
+    private fun encryptPassphraseLocally(plain: String): String {
+        val key = getOrCreateKeystoreKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + ct.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(ct, 0, combined, iv.size, ct.size)
+        return CIPHER_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decryptPassphraseLocally(encoded: String): String? = runCatching {
+        if (!encoded.startsWith(CIPHER_PREFIX)) return@runCatching null
+        val combined = Base64.decode(encoded.removePrefix(CIPHER_PREFIX), Base64.NO_WRAP)
+        if (combined.size <= GCM_IV_BYTES) return@runCatching null
+        val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+        val ct = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+        val key = getOrCreateKeystoreKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        String(cipher.doFinal(ct), Charsets.UTF_8)
+    }.getOrNull()
+
+    fun selectedSections(config: AutoBackupConfig): Set<MasterBackupSection> = buildSet {
+        if (config.includeSettings) add(MasterBackupSection.BROWSER)
+        if (config.includeSpeedDials) add(MasterBackupSection.SPEED_DIALS)
+        if (config.includeBookmarks) add(MasterBackupSection.BOOKMARKS)
+        if (config.includePasswords) add(MasterBackupSection.PASSWORDS)
+    }
+
+    fun shouldRunAutoBackup(
+        config: AutoBackupConfig,
+        nowMs: Long,
+        isAppExit: Boolean
+    ): Boolean {
+        if (!config.enabled) return false
+        if (selectedSections(config).isEmpty()) return false
+        if (config.includePasswords && !config.hasPassphrase) return false
+        val elapsedMs = (nowMs - config.lastBackupAtMillis).coerceAtLeast(0L)
+        if (isAppExit) {
+            if (config.frequency == AutoBackupFrequency.ON_EXIT) {
+                return config.lastBackupAtMillis == 0L || elapsedMs >= MIN_EXIT_BACKUP_GAP_MS
+            }
+            val intervalMs = (config.frequency.intervalHours ?: return false) * 3_600_000L
+            return config.lastBackupAtMillis == 0L || elapsedMs >= intervalMs
+        }
+        val intervalMs = (config.frequency.intervalHours ?: return false) * 3_600_000L
+        return config.lastBackupAtMillis == 0L || elapsedMs >= intervalMs
+    }
+
+    fun sanitizeBackupFileName(rawName: String): String {
+        val base = rawName.replace('\\', '/').substringAfterLast('/').trim()
+        val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") {
+            return LATEST_ENCRYPTED_FILE_NAME
+        }
+        return cleaned.take(120)
+    }
+
+    fun resolveFolderDisplayLabel(context: Context, treeUriString: String?): String {
+        if (treeUriString.isNullOrBlank()) return DEFAULT_FOLDER_LABEL
+        return BrowserDownloadManager.resolveSafFolderName(context, treeUriString)
+            .ifBlank { DEFAULT_FOLDER_LABEL }
+    }
+
+    fun runAutoBackupNow(
+        context: Context,
+        uiState: BrowserUiState,
+        savedLogins: List<SavedLoginEntry> = SavedLoginStore.getAllLogins(),
+        neverSaveDomains: Set<String> = SavedLoginStore.getNeverSaveDomains(),
+        configOverride: AutoBackupConfig? = null
+    ): Result<AutoBackupResult> = synchronized(backupLock) {
+        init(context)
+        SavedLoginStore.init(context)
+        val config = configOverride ?: loadConfig()
+        val sections = selectedSections(config)
+        if (sections.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one category for auto backup"))
+        }
+        val passphrase = getPassphraseForBackup()
+        if (MasterBackupSection.PASSWORDS in sections && passphrase.isNullOrBlank()) {
+            val msg = "Set a backup passphrase before backing up accounts & passwords"
+            recordOutcome(config, System.currentTimeMillis(), msg, succeeded = false)
+            return Result.failure(IllegalStateException(msg))
+        }
+
+        val exportResult = MasterBackupManager.exportMasterBackupJson(
+            uiState = uiState,
+            sections = sections,
+            savedLogins = savedLogins,
+            neverSaveDomains = neverSaveDomains,
+            passphrase = passphrase
+        )
+        val (payloadJson, isEncrypted) = exportResult.getOrElse { err ->
+            val msg = err.message ?: "Could not build backup"
+            recordOutcome(config, System.currentTimeMillis(), msg, succeeded = false)
+            return Result.failure(err)
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val ext = if (isEncrypted) ".enc.json" else ".json"
+        val latestFileName = sanitizeBackupFileName(
+            if (isEncrypted) LATEST_ENCRYPTED_FILE_NAME else LATEST_PLAIN_FILE_NAME
+        )
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMs))
+        val snapshotFileName = sanitizeBackupFileName("$SNAPSHOT_PREFIX$stamp$ext")
+        val payloadBytes = payloadJson.toByteArray(Charsets.UTF_8)
+
+        val writeResult = if (!config.folderTreeUri.isNullOrBlank()) {
+            writeToSafFolder(
+                context = context,
+                treeUriString = config.folderTreeUri,
+                latestFileName = latestFileName,
+                snapshotFileName = snapshotFileName,
+                payloadBytes = payloadBytes,
+                keepCopies = config.keepCopies
+            )
+        } else {
+            writeToDefaultBrowsonBackupFolder(
+                context = context,
+                latestFileName = latestFileName,
+                snapshotFileName = snapshotFileName,
+                payloadBytes = payloadBytes,
+                keepCopies = config.keepCopies
+            )
+        }
+
+        return writeResult.fold(
+            onSuccess = { locationLabel ->
+                val statusMsg = if (isEncrypted) {
+                    "Encrypted backup saved to $locationLabel"
+                } else {
+                    "Backup saved to $locationLabel"
+                }
+                recordOutcome(config, nowMs, statusMsg, succeeded = true)
+                Result.success(
+                    AutoBackupResult(
+                        fileName = latestFileName,
+                        locationLabel = locationLabel,
+                        isEncrypted = isEncrypted,
+                        timestampMillis = nowMs,
+                        sectionsCount = sections.size
+                    )
+                )
+            },
+            onFailure = { err ->
+                val msg = err.message ?: "Could not write backup file"
+                recordOutcome(config, nowMs, msg, succeeded = false)
+                Result.failure(err)
+            }
+        )
+    }
+
+    private fun recordOutcome(
+        baseConfig: AutoBackupConfig,
+        timestampMillis: Long,
+        status: String,
+        succeeded: Boolean
+    ) {
+        saveConfig(
+            baseConfig.copy(
+                lastBackupAtMillis = if (succeeded) timestampMillis else baseConfig.lastBackupAtMillis,
+                lastBackupStatus = status,
+                lastBackupSucceeded = succeeded
+            ),
+            sync = true
+        )
+    }
+
+    fun readLatestBackupFromFolder(
+        context: Context,
+        config: AutoBackupConfig = loadConfig()
+    ): Result<Pair<String, String>> = runCatching {
+        if (!config.folderTreeUri.isNullOrBlank()) {
+            val found = readLatestFromSafFolder(context, config.folderTreeUri)
+            if (found != null) return@runCatching found
+        }
+        val defaultFound = readLatestFromDefaultFolder(context)
+        if (defaultFound != null) return@runCatching defaultFound
+        error("No auto backup file found in ${config.folderLabel}")
+    }
+
+    private fun writeToSafFolder(
+        context: Context,
+        treeUriString: String,
+        latestFileName: String,
+        snapshotFileName: String,
+        payloadBytes: ByteArray,
+        keepCopies: Int
+    ): Result<String> = runCatching {
+        val treeUri = Uri.parse(treeUriString)
+        val label = resolveFolderDisplayLabel(context, treeUriString)
+
+        val latestUri = findSafDocument(context, treeUri, latestFileName)
+            ?: createSafDocument(context, treeUri, latestFileName, "application/json")
+            ?: error("Permission lost or cannot write to selected folder")
+        writeBytesToContentUri(context, latestUri, payloadBytes)
+
+        val snapshotUri = createSafDocument(context, treeUri, snapshotFileName, "application/json")
+        if (snapshotUri != null) {
+            runCatching { writeBytesToContentUri(context, snapshotUri, payloadBytes) }
+        }
+        pruneSafSnapshots(context, treeUri, keepCopies)
+        label
+    }
+
+    private fun writeToDefaultBrowsonBackupFolder(
+        context: Context,
+        latestFileName: String,
+        snapshotFileName: String,
+        payloadBytes: ByteArray,
+        keepCopies: Int
+    ): Result<String> = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val mediaResult = runCatching {
+                writeMediaStoreBackup(context, latestFileName, payloadBytes, replaceExisting = true)
+                writeMediaStoreBackup(context, snapshotFileName, payloadBytes, replaceExisting = false)
+                pruneMediaStoreSnapshots(context, keepCopies)
+            }
+            if (mediaResult.isSuccess) {
+                return@runCatching DEFAULT_FOLDER_LABEL
+            }
+        }
+        val backupDir = resolveAppFallbackBackupDir(context)
+        if (!backupDir.exists() && !backupDir.mkdirs()) {
+            error("Cannot create backup folder ${backupDir.name}")
+        }
+        val baseCanonical = backupDir.canonicalPath + File.separator
+        val latestFile = File(backupDir, sanitizeBackupFileName(latestFileName))
+        require(latestFile.canonicalPath.startsWith(baseCanonical)) { "Invalid backup path" }
+        latestFile.writeBytes(payloadBytes)
+
+        val snapFile = File(backupDir, sanitizeBackupFileName(snapshotFileName))
+        require(snapFile.canonicalPath.startsWith(baseCanonical)) { "Invalid snapshot path" }
+        snapFile.writeBytes(payloadBytes)
+
+        pruneFileSnapshots(backupDir, keepCopies)
+        DEFAULT_FOLDER_LABEL
+    }
+
+    private fun resolveAppFallbackBackupDir(context: Context): File {
+        val root = context.getExternalFilesDir(null) ?: context.filesDir
+        return File(root, DEFAULT_APP_DIR_SUBPATH)
+    }
+
+    private fun writeMediaStoreBackup(
+        context: Context,
+        fileName: String,
+        payloadBytes: ByteArray,
+        replaceExisting: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val resolver = context.contentResolver
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val relPath = "$DEFAULT_RELATIVE_MEDIASTORE_PATH/"
+        if (replaceExisting) {
+            val existing = listMediaStoreBackups(context)
+                .filter { (_, name) -> name.equals(fileName, ignoreCase = true) }
+                .map { it.first }
+            existing.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeBackupFileName(fileName))
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: error("Could not create backup file in $DEFAULT_FOLDER_LABEL")
+        try {
+            writeBytesToContentUri(context, uri, payloadBytes)
+            val publishValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (err: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw err
+        }
+    }
+
+    private fun listMediaStoreBackups(context: Context): List<Pair<Uri, String>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val resolver = context.contentResolver
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val selectionArgs = arrayOf("$DEFAULT_RELATIVE_MEDIASTORE_PATH%")
+        val results = mutableListOf<Triple<Uri, String, Long>>()
+        runCatching {
+            resolver.query(
+                collection,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val modCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                while (cursor.moveToNext()) {
+                    if (idCol < 0 || nameCol < 0) continue
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol).orEmpty()
+                    val mod = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                    results.add(Triple(ContentUris.withAppendedId(collection, id), name, mod))
+                }
+            }
+        }
+        return results.map { it.first to it.second }
+    }
+
+    private fun pruneMediaStoreSnapshots(context: Context, keepCopies: Int) {
+        val snapshots = listMediaStoreBackups(context)
+            .filter { (_, name) ->
+                name.startsWith(SNAPSHOT_PREFIX) &&
+                    !name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
+                    !name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+            }
+            .sortedByDescending { it.second }
+        snapshots.drop(keepCopies).forEach { (uri, _) ->
+            runCatching { context.contentResolver.delete(uri, null, null) }
+        }
+    }
+
+    private fun pruneFileSnapshots(backupDir: File, keepCopies: Int) {
+        val files = backupDir.listFiles()
+            ?.filter { f ->
+                f.isFile &&
+                    f.name.startsWith(SNAPSHOT_PREFIX) &&
+                    !f.name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
+                    !f.name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+            }
+            ?.sortedByDescending { it.name }
+            .orEmpty()
+        files.drop(keepCopies).forEach { old -> runCatching { old.delete() } }
+    }
+
+    private fun readLatestFromSafFolder(context: Context, treeUriString: String): Pair<String, String>? {
+        val treeUri = Uri.parse(treeUriString)
+        val candidates = listSafDocuments(context, treeUri)
+        val latest = candidates.firstOrNull { (_, name) ->
+            name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+        } ?: candidates.firstOrNull { (_, name) ->
+            name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true)
+        } ?: candidates
+            .filter { (_, name) -> name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(".json") }
+            .maxByOrNull { it.second }
+            ?: return null
+        val text = context.contentResolver.openInputStream(latest.first)?.bufferedReader()?.use { it.readText() }
+            ?.takeIf { it.isNotBlank() } ?: return null
+        return latest.second to text
+    }
+
+    private fun readLatestFromDefaultFolder(context: Context): Pair<String, String>? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val entries = listMediaStoreBackups(context)
+            val chosen = entries.firstOrNull { (_, name) ->
+                name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+            } ?: entries.firstOrNull { (_, name) ->
+                name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true)
+            } ?: entries
+                .filter { (_, name) -> name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(".json") }
+                .maxByOrNull { it.second }
+            if (chosen != null) {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(chosen.first)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (!text.isNullOrBlank()) return chosen.second to text
+            }
+        }
+        val backupDir = resolveAppFallbackBackupDir(context)
+        if (!backupDir.exists()) return null
+        val files = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val chosen = files.firstOrNull { it.name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true) }
+            ?: files.firstOrNull { it.name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) }
+            ?: files.filter { it.name.startsWith(SNAPSHOT_PREFIX) && it.name.endsWith(".json") }
+                .maxByOrNull { it.name }
+            ?: return null
+        val text = runCatching { chosen.readText(Charsets.UTF_8) }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return null
+        return chosen.name to text
+    }
+
+    private fun writeBytesToContentUri(context: Context, uri: Uri, bytes: ByteArray) {
+        val out = context.contentResolver.openOutputStream(uri, "wt")
+            ?: context.contentResolver.openOutputStream(uri)
+            ?: error("Could not open output stream for backup file")
+        out.use { stream ->
+            stream.write(bytes)
+            stream.flush()
+        }
+    }
+
+    private fun listSafDocuments(context: Context, treeUri: Uri): List<Pair<Uri, String>> = runCatching {
+        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val list = mutableListOf<Pair<Uri, String>>()
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (idCol < 0 || nameCol < 0) continue
+                val docId = cursor.getString(idCol) ?: continue
+                val name = cursor.getString(nameCol) ?: continue
+                list.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, docId) to name)
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    private fun findSafDocument(context: Context, treeUri: Uri, fileName: String): Uri? =
+        listSafDocuments(context, treeUri)
+            .firstOrNull { (_, name) -> name.equals(fileName, ignoreCase = true) }
+            ?.first
+
+    private fun createSafDocument(
+        context: Context,
+        treeUri: Uri,
+        fileName: String,
+        mimeType: String
+    ): Uri? = runCatching {
+        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            mimeType,
+            sanitizeBackupFileName(fileName)
+        )
+    }.getOrNull()
+
+    private fun pruneSafSnapshots(context: Context, treeUri: Uri, keepCopies: Int) {
+        val snapshots = listSafDocuments(context, treeUri)
+            .filter { (_, name) ->
+                name.startsWith(SNAPSHOT_PREFIX) &&
+                    !name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
+                    !name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+            }
+            .sortedByDescending { it.second }
+        snapshots.drop(keepCopies).forEach { (uri, _) ->
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
+    }
+}

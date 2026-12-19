@@ -72,6 +72,7 @@ object BrowserPreferencesStore {
     private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
     private const val KEY_MULTI_THREAD_ENABLED = "multi_thread_enabled"
     private const val KEY_MULTI_THREAD_COUNT = "multi_thread_count"
+    private const val KEY_DOWNLOAD_SPEED_LIMIT_KBPS = "download_speed_limit_kbps"
     private const val KEY_SAVE_LOGIN_DETAILS_ENABLED = "save_login_details_enabled"
     private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
     private const val KEY_SITE_THEME_COLOR_BAR_ENABLED = "site_theme_color_bar_enabled"
@@ -168,6 +169,18 @@ object BrowserPreferencesStore {
             ?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
         val treeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, null)?.takeIf { it.isNotBlank() }
         return dirType to treeUri
+    }
+
+    fun getDownloadSpeedLimitKbps(context: Context): Int {
+        val p = prefs ?: (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return com.example.downloads.BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(
+            safeInt(
+                p,
+                KEY_DOWNLOAD_SPEED_LIMIT_KBPS,
+                com.example.downloads.BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS
+            )
+        )
     }
 
     fun applyToState(current: BrowserUiState): BrowserUiState {
@@ -327,6 +340,9 @@ object BrowserPreferencesStore {
             multiThreadEnabled = safeBoolean(p, KEY_MULTI_THREAD_ENABLED, current.multiThreadEnabled),
             multiThreadCount = com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(
                 safeInt(p, KEY_MULTI_THREAD_COUNT, current.multiThreadCount)
+            ),
+            downloadSpeedLimitKbps = com.example.downloads.BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(
+                safeInt(p, KEY_DOWNLOAD_SPEED_LIMIT_KBPS, current.downloadSpeedLimitKbps)
             ),
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
             keepWebsitesLoggedIn = true,
@@ -520,6 +536,10 @@ object BrowserPreferencesStore {
             putInt(
                 KEY_MULTI_THREAD_COUNT,
                 com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(state.multiThreadCount)
+            )
+            putInt(
+                KEY_DOWNLOAD_SPEED_LIMIT_KBPS,
+                com.example.downloads.BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(state.downloadSpeedLimitKbps)
             )
             putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
             putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, true)

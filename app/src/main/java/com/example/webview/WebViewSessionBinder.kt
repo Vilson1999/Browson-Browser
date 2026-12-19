@@ -402,6 +402,14 @@ object WebViewSessionBinder {
         }
 
         session.webView.apply {
+            val lastReportedPullOffsetBits = java.util.concurrent.atomic.AtomicInteger(0)
+            fun emitPullOffset(nextOffsetPx: Float) {
+                val prevPx = java.lang.Float.intBitsToFloat(lastReportedPullOffsetBits.get())
+                if (!shouldEmitScrollOffset(prevPx, nextOffsetPx)) return
+                val liveUi = ui() ?: return
+                lastReportedPullOffsetBits.set(java.lang.Float.floatToRawIntBits(nextOffsetPx))
+                liveUi.onPullRefreshOffsetUi(nextOffsetPx)
+            }
             val useSecureWebMessageBridge = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
             runCatching {
                 if (useSecureWebMessageBridge) {
@@ -503,10 +511,10 @@ object WebViewSessionBinder {
                                 }
                                 val active = json.optBoolean("active", false)
                                 session.isTouchInNestedScroller.set(active)
-                                if (active) {
+                                if (active && lastReportedPullOffsetBits.get() != 0) {
                                     post {
                                         if (!session.isDestroyed) {
-                                            ui()?.onPullRefreshOffsetUi(0f)
+                                            emitPullOffset(0f)
                                         }
                                     }
                                 }
@@ -748,9 +756,11 @@ object WebViewSessionBinder {
                         @JavascriptInterface
                         fun setNestedScrollActive(active: Boolean) {
                             session.isTouchInNestedScroller.set(active)
-                            if (active) {
+                            if (active && lastReportedPullOffsetBits.get() != 0) {
                                 post {
-                                    ui()?.onPullRefreshOffsetUi(0f)
+                                    if (!session.isDestroyed) {
+                                        emitPullOffset(0f)
+                                    }
                                 }
                             }
                         }
@@ -759,10 +769,15 @@ object WebViewSessionBinder {
                 )
             }
 
-            var accumulatedScrollDy = 0
-            var lastBarToggleTimeMs = 0L
-            var lastScrollPersistTimeMs = 0L
-            var lastLayoutResizeTimeMs = 0L
+            var pendingScrollPersistValue = -1
+            val scrollPersistRunnable = Runnable {
+                if (session.isDestroyed || !session.hasPageCommitted || session.pageError != null) return@Runnable
+                val yToPersist = pendingScrollPersistValue
+                pendingScrollPersistValue = -1
+                if (yToPersist >= 0) {
+                    persistent()?.onTabScrollYChanged(tabKey, yToPersist)
+                }
+            }
             var lastTouchCssX = 0f
             var lastTouchCssY = 0f
             var activePointerDown = false
@@ -778,13 +793,19 @@ object WebViewSessionBinder {
             // scrollY back to 0 and trigger an immediate hide/show oscillation loop.
             val minScrollYToHidePx = (160f * resources.displayMetrics.density).toInt().coerceAtLeast(240)
             val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
+            val scrollBarController = WebViewScrollBarController(
+                hideThresholdPx = hideThresholdPx,
+                showThresholdPx = showThresholdPx,
+                topSnapThresholdPx = topSnapThresholdPx,
+                minScrollYToHidePx = minScrollYToHidePx
+            )
 
             session.layoutChangeListener?.let { prevListener ->
                 runCatching { removeOnLayoutChangeListener(prevListener) }
             }
             val layoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                 if (bottom - top != oldBottom - oldTop) {
-                    lastLayoutResizeTimeMs = SystemClock.uptimeMillis()
+                    scrollBarController.onLayoutResized(SystemClock.uptimeMillis())
                 }
             }
             session.layoutChangeListener = layoutListener
@@ -798,6 +819,7 @@ object WebViewSessionBinder {
                         if (liveCfg?.showZoomBar == true) {
                             liveUi?.onDismissZoomBarUi()
                         }
+                        scrollBarController.resetAccumulated()
                         activePointerDown = true
                         session.isTouchInNestedScroller.set(false)
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -816,7 +838,7 @@ object WebViewSessionBinder {
                         } else {
                             isPullTracking = false
                         }
-                        liveUi?.onPullRefreshOffsetUi(0f)
+                        emitPullOffset(0f)
                     }
                     MotionEvent.ACTION_POINTER_DOWN -> {
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -824,7 +846,7 @@ object WebViewSessionBinder {
                         lastTouchCssY = event.y / d
                         lastTouchRawY = event.rawY
                         isPullTracking = false
-                        liveUi?.onPullRefreshOffsetUi(0f)
+                        emitPullOffset(0f)
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -838,19 +860,19 @@ object WebViewSessionBinder {
                                 liveCfg?.pullToRefreshEnabled != true
                             ) {
                                 isPullTracking = false
-                                liveUi?.onPullRefreshOffsetUi(0f)
+                                emitPullOffset(0f)
                             } else {
                                 val dx = abs(event.rawX - pullStartRawX)
                                 val dy = event.rawY - pullStartRawY
                                 val pullSlopPx = (24f * d).coerceAtLeast(32f)
                                 if (dx > abs(dy) && dx > 16f * d) {
                                     isPullTracking = false
-                                    liveUi?.onPullRefreshOffsetUi(0f)
+                                    emitPullOffset(0f)
                                 } else if (dy > pullSlopPx) {
                                     val nextOffset = ((dy - pullSlopPx) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
-                                    liveUi?.onPullRefreshOffsetUi(nextOffset)
+                                    emitPullOffset(nextOffset)
                                 } else {
-                                    liveUi?.onPullRefreshOffsetUi(0f)
+                                    emitPullOffset(0f)
                                 }
                             }
                         }
@@ -888,7 +910,7 @@ object WebViewSessionBinder {
                             }
                         }
                         isPullTracking = false
-                        liveUi?.onPullRefreshOffsetUi(0f)
+                        emitPullOffset(0f)
                         netFingerDragY = 0f
                         session.isTouchInNestedScroller.set(false)
                     }
@@ -938,12 +960,17 @@ object WebViewSessionBinder {
                 if (session.hasPageCommitted &&
                     session.pageError == null &&
                     (abs(clampedScrollY - session.lastReportedScrollY) >= 48 ||
-                        (clampedScrollY == 0 && session.lastReportedScrollY > 0)) &&
-                    nowScrollMs - lastScrollPersistTimeMs >= 300L
+                        (clampedScrollY == 0 && session.lastReportedScrollY > 0))
                 ) {
                     session.lastReportedScrollY = clampedScrollY
-                    lastScrollPersistTimeMs = nowScrollMs
-                    persistent()?.onTabScrollYChanged(tabKey, clampedScrollY)
+                    removeCallbacks(scrollPersistRunnable)
+                    if (clampedScrollY == 0) {
+                        pendingScrollPersistValue = -1
+                        persistent()?.onTabScrollYChanged(tabKey, 0)
+                    } else {
+                        pendingScrollPersistValue = clampedScrollY
+                        postDelayed(scrollPersistRunnable, 900L)
+                    }
                 }
                 val liveCfg = cfg() ?: return@setOnScrollChangeListener
                 if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) ||
@@ -954,60 +981,24 @@ object WebViewSessionBinder {
                     liveCfg.showZoomBar ||
                     SystemWebViewEngine.isPureBenchmarkHost(session.pageUrlRef.get())
                 ) {
-                    accumulatedScrollDy = 0
+                    scrollBarController.resetAccumulated()
                     return@setOnScrollChangeListener
                 }
-                val now = SystemClock.uptimeMillis()
-                if (scrollY <= topSnapThresholdPx && !session.isTouchInNestedScroller.get()) {
-                    accumulatedScrollDy = 0
-                    if (!liveCfg.areBarsVisible &&
-                        (scrollY <= 2 || (now - lastLayoutResizeTimeMs >= 320L && now - lastBarToggleTimeMs > 250L))
-                    ) {
-                        lastBarToggleTimeMs = now
-                        persistent()?.onBarsVisibilityChange(true)
-                    }
-                    return@setOnScrollChangeListener
-                }
-                if (now - lastLayoutResizeTimeMs < 320L || session.isTouchInNestedScroller.get()) {
-                    accumulatedScrollDy = 0
-                    return@setOnScrollChangeListener
-                }
-                val dy = scrollY - oldScrollY
-                if (dy == 0) return@setOnScrollChangeListener
-
-                if (now - lastBarToggleTimeMs < 520L) {
-                    accumulatedScrollDy = 0
-                    return@setOnScrollChangeListener
-                }
-
-                if (abs(dy) <= 2) return@setOnScrollChangeListener
-
-                if (activePointerDown &&
-                    ((netFingerDragY < -14f && dy < 0) || (netFingerDragY > 14f && dy > 0))
+                when (
+                    scrollBarController.onScroll(
+                        scrollY = scrollY,
+                        oldScrollY = oldScrollY,
+                        nowMs = nowScrollMs,
+                        areBarsVisible = liveCfg.areBarsVisible,
+                        canScrollDown = canScrollVertically(1),
+                        isTouchInNestedScroller = session.isTouchInNestedScroller.get(),
+                        activePointerDown = activePointerDown,
+                        netFingerDragY = netFingerDragY
+                    )
                 ) {
-                    accumulatedScrollDy = 0
-                    return@setOnScrollChangeListener
-                }
-
-                if ((dy > 0 && accumulatedScrollDy < 0) || (dy < 0 && accumulatedScrollDy > 0)) {
-                    accumulatedScrollDy = 0
-                }
-                accumulatedScrollDy += dy
-                if (accumulatedScrollDy > hideThresholdPx &&
-                    scrollY > minScrollYToHidePx &&
-                    canScrollVertically(1)
-                ) {
-                    accumulatedScrollDy = 0
-                    if (liveCfg.areBarsVisible) {
-                        lastBarToggleTimeMs = now
-                        persistent()?.onBarsVisibilityChange(false)
-                    }
-                } else if (accumulatedScrollDy < -showThresholdPx) {
-                    accumulatedScrollDy = 0
-                    if (!liveCfg.areBarsVisible) {
-                        lastBarToggleTimeMs = now
-                        persistent()?.onBarsVisibilityChange(true)
-                    }
+                    ScrollBarDecision.SHOW -> persistent()?.onBarsVisibilityChange(true)
+                    ScrollBarDecision.HIDE -> persistent()?.onBarsVisibilityChange(false)
+                    ScrollBarDecision.NO_CHANGE -> Unit
                 }
             }
 

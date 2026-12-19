@@ -3879,7 +3879,13 @@ object SystemWebViewEngine {
                         }, { passive: true, capture: true });
                         var scrollSyncRaf = 0;
                         var lastSyncedStickyScrollY = -1;
+                        var lastScrollMarkMs = 0;
                         function markActivelyScrolling() {
+                            var nowMs = Date.now ? Date.now() : 0;
+                            if (isActivelyScrolling && nowMs > 0 && nowMs - lastScrollMarkMs < 100) {
+                                return;
+                            }
+                            lastScrollMarkMs = nowMs;
                             isActivelyScrolling = true;
                             if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
                             scrollIdleTimer = setTimeout(function() { isActivelyScrolling = false; }, 350);

@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -74,6 +76,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.blocker.BlockDecision
+import com.example.downloads.BrowserDownloadManager
+import com.example.model.PendingDuplicateDownloadPrompt
 import com.example.security.AppSecurityGuard
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyOutlinedButton
@@ -687,7 +691,7 @@ internal fun BrowserLoadingProgressBar(
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
-    val shimmerShift by infiniteTransition.animateFloat(
+    val shimmerShiftState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -714,7 +718,7 @@ internal fun BrowserLoadingProgressBar(
         if (currentProgress < 1f) {
             val filledWidth = size.width * currentProgress.coerceIn(0.04f, 1f)
             val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
-            val startX = (shimmerShift * spanWidth) - spanWidth
+            val startX = (shimmerShiftState.value * spanWidth) - spanWidth
             val brush = Brush.horizontalGradient(
                 colors = glowColors,
                 startX = startX,
@@ -1025,4 +1029,147 @@ internal fun WebHttpAuthDialog(
         }
     )
 }
+
+@Composable
+internal fun DuplicateDownloadGuardDialog(
+    prompt: PendingDuplicateDownloadPrompt,
+    onOpenExisting: () -> Unit,
+    onKeepBoth: () -> Unit,
+    onOverwrite: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val warningAccent = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val overwriteAccent = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val canOpenExisting = prompt.match.existingItem != null || !prompt.match.existingUriString.isNullOrBlank()
+    val sizeText = prompt.match.existingBytes.takeIf { it > 0L }?.let {
+        " (${BrowserDownloadManager.formatBytes(it)})"
+    }.orEmpty()
+    val locationLine = prompt.resolvedLocationLabel.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = appTheme.surface,
+        titleContentColor = appTheme.onSurface,
+        textContentColor = appTheme.onSurfaceVariant,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.testTag("duplicate_download_dialog"),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(warningAccent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.WarningAmber,
+                    contentDescription = stringResource(R.string.download_duplicate_title),
+                    tint = warningAccent,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.download_duplicate_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "${prompt.finalFileName}$sizeText already exists$locationLine. Choose how to proceed:",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canOpenExisting) {
+                        BouncyOutlinedButton(
+                            onClick = onOpenExisting,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("duplicate_open_existing_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = stringResource(R.string.download_duplicate_open),
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary
+                            )
+                        }
+                    }
+                    BouncyButton(
+                        onClick = onKeepBoth,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appTheme.primary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("duplicate_keep_both_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(R.string.download_duplicate_keep_both),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    BouncyOutlinedButton(
+                        onClick = onOverwrite,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, overwriteAccent.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = overwriteAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("duplicate_overwrite_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_duplicate_overwrite),
+                            fontWeight = FontWeight.SemiBold,
+                            color = overwriteAccent
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            BouncyTextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("duplicate_cancel_btn")
+            ) {
+                Text("Cancel", fontWeight = FontWeight.Medium)
+            }
+        }
+    )
+}
+
 

@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import com.example.model.StreamQualityOption
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -18,6 +19,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -67,6 +69,28 @@ class DashToMp4Downloader(
     private val maxConcurrentSegments: Int = 4
 ) {
 
+    suspend fun probeDashQualities(
+        mpdUrl: String,
+        userAgent: String,
+        referer: String?
+    ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (finalUrl, raw) = fetchBytesWithFinalUrl(
+                url = mpdUrl,
+                userAgent = userAgent,
+                referer = referer,
+                rangeStart = null,
+                rangeEnd = null,
+                isStillActive = { true },
+                registerCall = {},
+                unregisterCall = {},
+                onThrottleBytes = null
+            )
+            val parsed = parseMpd(finalUrl, raw.toString(Charsets.UTF_8))
+            extractDashQualityOptions(parsed)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun downloadAndConvertToMp4(
         mpdUrl: String,
         initialManifestBody: String? = null,
@@ -77,6 +101,9 @@ class DashToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
+        preferredVideoTrackId: String? = null,
+        audioOnly: Boolean = false,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): HlsToMp4Downloader.ConversionResult = withContext(Dispatchers.IO) {
         if (!workDir.exists()) workDir.mkdirs()
@@ -92,13 +119,20 @@ class DashToMp4Downloader(
                 rangeEnd = null,
                 isStillActive = isStillActive,
                 registerCall = registerCall,
-                unregisterCall = unregisterCall
+                unregisterCall = unregisterCall,
+                onThrottleBytes = null
             )
             finalUrl to raw.toString(Charsets.UTF_8)
         }
 
         val parsed = parseMpd(effectiveUrl, bodyText)
-        val bestVideo = pickBestVideoTrack(parsed.videoTracks)
+        val bestVideo = if (audioOnly) {
+            null
+        } else {
+            preferredVideoTrackId?.let { targetId ->
+                parsed.videoTracks.firstOrNull { !it.isDrmProtected && it.id == targetId }
+            } ?: pickBestVideoTrack(parsed.videoTracks)
+        }
         val bestAudio = pickBestAudioTrack(parsed.audioTracks)
 
         if (bestVideo == null && bestAudio == null) {
@@ -143,7 +177,7 @@ class DashToMp4Downloader(
             }
         }
 
-        suspend fun downloadTrackFile(prefix: String, track: DashRepresentationTrack): HlsTrackRun {
+        suspend fun downloadTrackFile(prefix: String, track: DashRepresentationTrack, markAudioOnly: Boolean): HlsTrackRun {
             val initBytes = track.initSegment?.let { initRef ->
                 val data = fetchBytesWithFinalUrl(
                     url = initRef.url,
@@ -153,7 +187,8 @@ class DashToMp4Downloader(
                     rangeEnd = initRef.byteRangeEnd,
                     isStillActive = isStillActive,
                     registerCall = registerCall,
-                    unregisterCall = unregisterCall
+                    unregisterCall = unregisterCall,
+                    onThrottleBytes = onThrottleBytes
                 ).second
                 downloadedBytes.addAndGet(data.size.toLong())
                 completedUnits.incrementAndGet()
@@ -186,7 +221,8 @@ class DashToMp4Downloader(
                                 rangeEnd = segRef.byteRangeEnd,
                                 isStillActive = isStillActive,
                                 registerCall = registerCall,
-                                unregisterCall = unregisterCall
+                                unregisterCall = unregisterCall,
+                                onThrottleBytes = onThrottleBytes
                             ).second
                             val tmp = File(workDir, "${prefix}_seg_$idx.tmp")
                             tmp.writeBytes(data)
@@ -214,16 +250,16 @@ class DashToMp4Downloader(
                 }
                 out.flush()
             }
-            return HlsTrackRun(file = runFile, isFmp4 = true)
+            return HlsTrackRun(file = runFile, isFmp4 = true, audioOnly = markAudioOnly)
         }
 
         val videoRuns = if (bestVideo != null) {
-            listOf(downloadTrackFile("dash_video", bestVideo))
+            listOf(downloadTrackFile("dash_video", bestVideo, markAudioOnly = false))
         } else {
             emptyList()
         }
         val audioRuns = if (safeAudio != null) {
-            listOf(downloadTrackFile("dash_audio", safeAudio))
+            listOf(downloadTrackFile("dash_audio", safeAudio, markAudioOnly = audioOnly))
         } else {
             emptyList()
         }
@@ -235,8 +271,8 @@ class DashToMp4Downloader(
         onProgress(finalDownloaded, (finalDownloaded * 1.03).toLong())
 
         muxerEngine.muxRunsToMp4(
-            videoRuns = videoRuns.ifEmpty { audioRuns },
-            audioRuns = if (videoRuns.isNotEmpty()) audioRuns else emptyList(),
+            videoRuns = videoRuns,
+            audioRuns = audioRuns,
             outputMp4File = outputPartMp4File,
             onProgress = { _ -> }
         )
@@ -261,7 +297,8 @@ class DashToMp4Downloader(
         rangeEnd: Long?,
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
-        unregisterCall: (Call) -> Unit
+        unregisterCall: (Call) -> Unit,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): Pair<String, ByteArray> {
         var lastError: Throwable? = null
         for (attempt in 0..1) {
@@ -305,7 +342,25 @@ class DashToMp4Downloader(
                     throw IOException(msg)
                 }
                 val body = response.body ?: throw IOException("Empty DASH response")
-                return response.request.url.toString() to body.bytes()
+                val finalUrl = response.request.url.toString()
+                if (onThrottleBytes == null) {
+                    return finalUrl to body.bytes()
+                }
+                val baos = ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                body.byteStream().use { input ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        if (read > 0) {
+                            onThrottleBytes(read)
+                            baos.write(chunk, 0, read)
+                        }
+                    }
+                }
+                return finalUrl to baos.toByteArray()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -735,6 +790,53 @@ class DashToMp4Downloader(
                 t.mimeType.contains("mp4") || c.contains("mp4a") || c.contains("aac")
             }.ifEmpty { unencrypted }
             return mp4Compatible.maxByOrNull { it.bandwidth }
+        }
+
+        fun extractDashQualityOptions(parsed: ParsedDashMpd): List<StreamQualityOption> {
+            val options = mutableListOf<StreamQualityOption>()
+            val unencryptedVideos = parsed.videoTracks.filterNot { it.isDrmProtected }
+                .sortedWith(
+                    compareByDescending<DashRepresentationTrack> { it.height }
+                        .thenByDescending { it.width }
+                        .thenByDescending { it.bandwidth }
+                )
+            val seenHeights = HashSet<String>()
+            unencryptedVideos.forEachIndexed { idx, track ->
+                val label = when {
+                    track.height > 0 -> "${track.height}p"
+                    track.bandwidth > 0L -> "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                    else -> "Video ${idx + 1}"
+                }
+                val key = if (track.height > 0) "${track.height}p" else track.id.ifBlank { label }
+                if (seenHeights.add(key)) {
+                    val bwSub = if (track.bandwidth > 0L) {
+                        val mbps = track.bandwidth / 1_000_000.0
+                        if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
+                        else "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                    } else ""
+                    options += StreamQualityOption(
+                        id = "dash_${track.id}_${track.height}_$idx",
+                        label = label,
+                        subtitle = bwSub,
+                        height = track.height,
+                        bandwidth = track.bandwidth,
+                        isAudioOnly = false,
+                        trackId = track.id
+                    )
+                }
+            }
+            val hasUnencryptedAudio = parsed.audioTracks.any { !it.isDrmProtected }
+            if (hasUnencryptedAudio) {
+                options += StreamQualityOption(
+                    id = "audio_only",
+                    label = "Audio Only",
+                    subtitle = ".m4a",
+                    height = 0,
+                    bandwidth = 0L,
+                    isAudioOnly = true
+                )
+            }
+            return options
         }
 
         private fun deriveOriginHeader(url: String?): String? {

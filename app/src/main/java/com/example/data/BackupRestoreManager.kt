@@ -69,6 +69,7 @@ data class BackupPayload(
     val maxConcurrentDownloads: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     val multiThreadEnabled: Boolean = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
     val multiThreadCount: Int = com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
+    val downloadSpeedLimitKbps: Int = com.example.downloads.BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
     val homeRecentFolders: List<HomeIconFolder> = emptyList(),
     val homeBookmarkOrder: List<String> = emptyList(),
     val homeRecentOrder: List<String> = emptyList(),
@@ -382,6 +383,10 @@ object BackupRestoreManager {
                 "multiThreadCount",
                 com.example.downloads.BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
             )
+            put(
+                "downloadSpeedLimitKbps",
+                com.example.downloads.BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(uiState.downloadSpeedLimitKbps)
+            )
             put("externalAppLinkMode", uiState.externalAppLinkMode.name)
             put("pullToRefreshEnabled", uiState.pullToRefreshEnabled)
             put("swipeToolbarToSwitchTabsEnabled", uiState.swipeToolbarToSwitchTabsEnabled)
@@ -607,6 +612,12 @@ object BackupRestoreManager {
                 s.optInt(
                     "multiThreadCount",
                     com.example.downloads.BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT
+                )
+            ),
+            downloadSpeedLimitKbps = com.example.downloads.BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(
+                s.optInt(
+                    "downloadSpeedLimitKbps",
+                    com.example.downloads.BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS
                 )
             ),
             homeRecentFolders = homeRecentFolders,

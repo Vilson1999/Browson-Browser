@@ -141,6 +141,7 @@ internal object BrowserBackupDelegate {
                 maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(payload.maxConcurrentDownloads),
                 multiThreadEnabled = payload.multiThreadEnabled,
                 multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(payload.multiThreadCount),
+                downloadSpeedLimitKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(payload.downloadSpeedLimitKbps),
                 externalAppLinkMode = payload.externalAppLinkMode,
                 pullToRefreshEnabled = payload.pullToRefreshEnabled,
                 swipeToolbarToSwitchTabsEnabled = payload.swipeToolbarToSwitchTabsEnabled,
@@ -167,6 +168,7 @@ internal object BrowserBackupDelegate {
         downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
         downloadManager?.multiThreadEnabled = current.multiThreadEnabled
         downloadManager?.setMultiThreadCount(current.multiThreadCount)
+        downloadManager?.setDownloadSpeedLimitKbps(current.downloadSpeedLimitKbps)
         BrowserPreferencesStore.saveSettings(current, sync = true)
         BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
         BrowserPreferencesStore.saveHomeFolders(
@@ -308,6 +310,7 @@ internal object BrowserBackupDelegate {
                     maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(bp.maxConcurrentDownloads),
                     multiThreadEnabled = bp.multiThreadEnabled,
                     multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(bp.multiThreadCount),
+                    downloadSpeedLimitKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(bp.downloadSpeedLimitKbps),
                     externalAppLinkMode = bp.externalAppLinkMode,
                     pullToRefreshEnabled = bp.pullToRefreshEnabled,
                     swipeToolbarToSwitchTabsEnabled = bp.swipeToolbarToSwitchTabsEnabled,
@@ -386,6 +389,7 @@ internal object BrowserBackupDelegate {
             downloadManager?.setMaxConcurrentDownloads(current.maxConcurrentDownloads)
             downloadManager?.multiThreadEnabled = current.multiThreadEnabled
             downloadManager?.setMultiThreadCount(current.multiThreadCount)
+            downloadManager?.setDownloadSpeedLimitKbps(current.downloadSpeedLimitKbps)
         }
         if (restoreBrowser || restoreSpeedDials || restoreBookmarks || restoreHistory) {
             BrowserPreferencesStore.saveSettings(current, sync = true)

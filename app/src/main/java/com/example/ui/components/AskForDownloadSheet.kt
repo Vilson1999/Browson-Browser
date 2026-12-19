@@ -9,12 +9,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,15 +42,20 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,13 +76,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadMetadataUtils
 import com.example.model.DownloadCategory
 import com.example.model.DownloadFolderPreset
 import com.example.model.PendingDownloadRequest
@@ -82,6 +93,7 @@ import com.example.security.AppSecurityGuard
 import com.example.security.DownloadRiskLevel
 import com.example.ui.theme.LocalAppTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AskForDownloadSheet(
     request: PendingDownloadRequest,
@@ -93,7 +105,8 @@ fun AskForDownloadSheet(
     onCancel: () -> Unit,
     onDownload: (editedFileName: String) -> Unit,
     modifier: Modifier = Modifier,
-    appSecurityEnabled: Boolean = true
+    appSecurityEnabled: Boolean = true,
+    onSelectStreamOption: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
@@ -101,6 +114,7 @@ fun AskForDownloadSheet(
     var lastAutoName by remember(request.id) { mutableStateOf(request.fileName) }
     var isEditingName by remember(request.id) { mutableStateOf(false) }
     var showLocationMenu by remember { mutableStateOf(false) }
+    var selectedQualityId by remember(request.id) { mutableStateOf(request.selectedStreamOptionId) }
 
     LaunchedEffect(request.fileName) {
         if (!isEditingName && editedFileName == lastAutoName) {
@@ -108,8 +122,16 @@ fun AskForDownloadSheet(
             lastAutoName = request.fileName
         }
     }
+    LaunchedEffect(request.selectedStreamOptionId) {
+        selectedQualityId = request.selectedStreamOptionId
+    }
 
     BackHandler { onCancel() }
+
+    val selectedStreamOption = remember(request.streamQualityOptions, selectedQualityId) {
+        request.streamQualityOptions.firstOrNull { it.id == selectedQualityId }
+    }
+    val isAudioOnlySelected = selectedStreamOption?.isAudioOnly == true
 
     val sanitizedInputName = editedFileName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
     val displayFileName = sanitizedInputName.ifBlank { request.fileName }
@@ -123,6 +145,7 @@ fun AskForDownloadSheet(
     }
     val fileSizeText = when {
         request.contentLength > 0L && !isStreamConversion -> BrowserDownloadManager.formatBytes(request.contentLength)
+        isStreamConversion && isAudioOnlySelected -> "Audio Only → M4A"
         isStreamConversion -> "Stream → MP4"
         else -> "Unknown size"
     }
@@ -334,6 +357,7 @@ fun AskForDownloadSheet(
                             )
                             Text(
                                 text = when {
+                                    isStreamConversion && isAudioOnlySelected -> "Extracts audio track into playable M4A"
                                     isStreamConversion -> "Converts stream into playable MP4"
                                     resolvedExt.isNotBlank() -> "${resolvedExt.uppercase()} file"
                                     else -> "File download"
@@ -488,6 +512,136 @@ fun AskForDownloadSheet(
                                     },
                                     modifier = Modifier.testTag("ask_download_choose_custom_folder")
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (isStreamConversion && (request.isProbingStreamQualities || request.streamQualityOptions.isNotEmpty())) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_download_quality_row"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = appTheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, appTheme.cardBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HighQuality,
+                                    contentDescription = stringResource(R.string.download_quality_title),
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.download_quality_title),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (request.isProbingStreamQualities) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = appTheme.primary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.download_quality_probing),
+                                        fontSize = 11.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedQualityId == null,
+                                    onClick = {
+                                        editedFileName = DownloadMetadataUtils.ensureMp4FileName(
+                                            editedFileName.ifBlank { request.fileName }
+                                        )
+                                        lastAutoName = DownloadMetadataUtils.ensureMp4FileName(lastAutoName)
+                                        selectedQualityId = null
+                                        onSelectStreamOption(null)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(R.string.download_quality_auto),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selectedQualityId == null) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
+                                        selectedLabelColor = appTheme.primary
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ask_download_quality_auto")
+                                )
+                                request.streamQualityOptions.forEach { option ->
+                                    val isSelected = selectedQualityId == option.id
+                                    val chipLabel = if (option.isAudioOnly) {
+                                        stringResource(R.string.download_quality_audio_only)
+                                    } else if (option.subtitle.isNotBlank()) {
+                                        "${option.label} • ${option.subtitle}"
+                                    } else {
+                                        option.label
+                                    }
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            val sourceName = editedFileName.ifBlank { request.fileName }
+                                            if (option.isAudioOnly) {
+                                                editedFileName = DownloadMetadataUtils.ensureM4aFileName(sourceName)
+                                                lastAutoName = DownloadMetadataUtils.ensureM4aFileName(lastAutoName)
+                                            } else {
+                                                editedFileName = DownloadMetadataUtils.ensureMp4FileName(sourceName)
+                                                lastAutoName = DownloadMetadataUtils.ensureMp4FileName(lastAutoName)
+                                            }
+                                            selectedQualityId = option.id
+                                            onSelectStreamOption(option.id)
+                                        },
+                                        leadingIcon = if (option.isAudioOnly) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MusicNote,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        label = {
+                                            Text(
+                                                text = chipLabel,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
+                                            selectedLabelColor = appTheme.primary
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("ask_download_quality_${option.id}")
+                                    )
+                                }
                             }
                         }
                     }

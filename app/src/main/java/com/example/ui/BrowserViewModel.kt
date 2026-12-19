@@ -18,6 +18,7 @@ import com.example.data.bookmarks.BookmarkRepository
 import com.example.data.downloads.DownloadRepository
 import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadForegroundService
+import com.example.downloads.DownloadMetadataUtils
 import com.example.data.history.BrowsonDatabase
 import com.example.data.history.HistoryRepository
 import com.example.media.BackgroundYouTubeMediaHost
@@ -35,14 +36,17 @@ import com.example.model.ClosedTabEntry
 import com.example.model.DownloadFolderPreset
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.model.DuplicateResolutionMode
 import com.example.model.ExternalAppLinkMode
 import com.example.model.HistoryItem
 import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.PendingDownloadRequest
+import com.example.model.PendingDuplicateDownloadPrompt
 import com.example.model.PendingSaveLoginPrompt
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
+import com.example.model.StreamQualityOption
 import com.example.model.WebpageThemeOverride
 import com.example.model.applyCustomItemOrder
 import com.example.model.reorderHomeGridItems
@@ -197,6 +201,10 @@ data class BrowserUiState(
     val maxConcurrentDownloads: Int = BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     val multiThreadEnabled: Boolean = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
     val multiThreadCount: Int = BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
+    val downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
+    val turtleModeDownloadIds: Set<String> = emptySet(),
+    val turtleExcludedDownloadIds: Set<String> = emptySet(),
+    val pendingDuplicateDownloadPrompt: PendingDuplicateDownloadPrompt? = null,
     val downloadNotificationPill: DownloadNotificationPill? = null,
     val saveLoginDetailsEnabled: Boolean = true,
     val keepWebsitesLoggedIn: Boolean = true,
@@ -244,7 +252,9 @@ data class BrowserUiState(
     val webpageThemeOverrides: Map<String, WebpageThemeOverride> = emptyMap(),
     val webpageNativeDarkByTab: Map<String, Boolean> = emptyMap(),
     val mediaGrabberWishlist: List<String> = emptyList(),
-    val mediaGrabberBlacklist: List<String> = emptyList()
+    val mediaGrabberBlacklist: List<String> = emptyList(),
+    val autoBackupConfig: com.example.data.AutoBackupConfig = com.example.data.AutoBackupConfig(),
+    val isRunningAutoBackup: Boolean = false
 ) {
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
@@ -317,6 +327,8 @@ class BrowserViewModel(
     internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
     private val tabLastActiveAtMs = mutableMapOf<String, Long>()
     private var tabFreezeTickerJob: Job? = null
+    private var scrollPersistJob: Job? = null
+    private var hasPendingScrollPersist: Boolean = false
     private var isAppInForeground: Boolean = true
     private val backgroundMediaHostListener = object : BackgroundYouTubeMediaHost.HostEventListener {
         override fun onHostMediaPlaybackChanged(
@@ -500,6 +512,10 @@ class BrowserViewModel(
             recomputeTabPolicy(syncedState, bumpedTabId = syncedState.activeTabId)
         }
         syncTabFreezeTicker()
+        com.example.data.AutoBackupManager.init(appContext)
+        val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
+        _uiState.update { it.copy(autoBackupConfig = loadedAutoBackup) }
+        com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup)
         BackgroundYouTubeMediaHost.setHostListener(backgroundMediaHostListener)
         syncBackgroundMediaHost()
 
@@ -547,6 +563,7 @@ class BrowserViewModel(
             setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
             multiThreadEnabled = _uiState.value.multiThreadEnabled
             setMultiThreadCount(_uiState.value.multiThreadCount)
+            setDownloadSpeedLimitKbps(_uiState.value.downloadSpeedLimitKbps)
         }
         downloadManager = dlMgr
 
@@ -555,12 +572,23 @@ class BrowserViewModel(
                 _uiState.update { it.copy(downloadItems = items) }
             }
         }
+        viewModelScope.launch {
+            dlMgr.turtleModeDownloadIdsFlow.collect { ids ->
+                _uiState.update { it.copy(turtleModeDownloadIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            dlMgr.turtleExcludedDownloadIdsFlow.collect { excluded ->
+                _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+            }
+        }
     }
 
     override fun onCleared() {
         BackgroundYouTubeMediaHost.clearListenerIfMatches(backgroundMediaHostListener)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
+        flushPendingScrollPersist()
         downloadManager?.release()
         previewBitmapCache.clear()
         tabLastActiveAtMs.clear()
@@ -578,6 +606,15 @@ class BrowserViewModel(
             tabs = state.tabs,
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
         )
+    }
+
+    private fun flushPendingScrollPersist() {
+        scrollPersistJob?.cancel()
+        scrollPersistJob = null
+        if (hasPendingScrollPersist) {
+            hasPendingScrollPersist = false
+            persistNormalTabs()
+        }
     }
 
     private fun recomputeTabPolicy(
@@ -964,7 +1001,15 @@ class BrowserViewModel(
             if (!mutated) state else state.copy(tabs = nextNormal, incognitoTabs = nextIncognito)
         }
         if (changedNormalTab) {
-            persistNormalTabs()
+            hasPendingScrollPersist = true
+            scrollPersistJob?.cancel()
+            scrollPersistJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(750L)
+                if (hasPendingScrollPersist) {
+                    hasPendingScrollPersist = false
+                    persistNormalTabs()
+                }
+            }
         }
     }
 
@@ -2058,6 +2103,36 @@ class BrowserViewModel(
         }
     }
 
+    fun moveQueuedDownloadToTop(id: String) {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                mgr.prioritizeQueuedDownload(id)
+            }
+            return
+        }
+        val target = _uiState.value.downloadItems.firstOrNull { it.id == id } ?: return
+        if (target.status != DownloadStatus.QUEUED) return
+        val maxTs = _uiState.value.downloadItems.maxOfOrNull { it.timestamp } ?: 0L
+        val bumpedTs = maxOf(System.currentTimeMillis(), maxTs + 1L)
+        var updatedItem: DownloadItem? = null
+        _uiState.update { state ->
+            state.copy(
+                downloadItems = state.downloadItems.map {
+                    if (it.id == id && it.status == DownloadStatus.QUEUED) {
+                        it.copy(timestamp = bumpedTs, errorReason = "Next in queue")
+                            .also { next -> updatedItem = next }
+                    } else {
+                        it
+                    }
+                }
+            )
+        }
+        updatedItem?.let { item ->
+            viewModelScope.launch(Dispatchers.IO) { downloadRepository?.upsert(item) }
+        }
+    }
+
     fun activeDownloadCount(items: List<DownloadItem> = _uiState.value.downloadItems): Int {
         return items.count {
             !it.isCompleted && (
@@ -2310,6 +2385,31 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setDownloadSpeedLimitKbps(kbps: Int) {
+        val sanitized = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(kbps)
+        downloadManager?.setDownloadSpeedLimitKbps(sanitized)
+        _uiState.update {
+            it.copy(
+                downloadSpeedLimitKbps = sanitized,
+                turtleExcludedDownloadIds = emptySet()
+            )
+        }
+        persistSettings()
+    }
+
+    fun setDownloadTurtleMode(downloadId: String, enabled: Boolean) {
+        downloadManager?.setDownloadTurtleMode(downloadId, enabled)
+    }
+
+    fun toggleGlobalTurtleMode() {
+        val nextKbps = if (_uiState.value.downloadSpeedLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS) {
+            BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS
+        } else {
+            BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS
+        }
+        setDownloadSpeedLimitKbps(nextKbps)
+    }
+
     fun requestDownloadConfirmation(
         url: String,
         userAgent: String = "",
@@ -2334,6 +2434,12 @@ class BrowserViewModel(
                 BrowserDownloadManager.decodeDataUriByteLength(trimmedUrl)
             else -> contentLength
         }
+        val mgr = downloadManager
+        val isHttpUrl = trimmedUrl.startsWith("http://", ignoreCase = true) ||
+            trimmedUrl.startsWith("https://", ignoreCase = true)
+        val shouldProbeStreamQualities = mgr != null && isStream && isHttpUrl &&
+            (DownloadMetadataUtils.isHlsUrl(trimmedUrl) || DownloadMetadataUtils.isDashUrl(trimmedUrl))
+
         val reqId = UUID.randomUUID().toString()
         val request = PendingDownloadRequest(
             id = reqId,
@@ -2344,14 +2450,32 @@ class BrowserViewModel(
             mimeType = resolvedMime,
             contentLength = initialLength,
             referer = referer,
-            isStreamConversion = isStream
+            isStreamConversion = isStream,
+            isProbingStreamQualities = shouldProbeStreamQualities
         )
         _uiState.update { it.copy(pendingDownloadRequest = request) }
 
-        val mgr = downloadManager
-        if (!isStream && mgr != null && initialLength <= 0L &&
-            (trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true))
-        ) {
+        if (shouldProbeStreamQualities) {
+            val activeMgr = mgr ?: return
+            viewModelScope.launch(Dispatchers.IO) {
+                val options = runCatching {
+                    activeMgr.probeStreamQualities(trimmedUrl, userAgent, referer)
+                }.getOrDefault(emptyList())
+                _uiState.update { state ->
+                    val current = state.pendingDownloadRequest
+                    if (current?.id == reqId) {
+                        state.copy(
+                            pendingDownloadRequest = current.copy(
+                                streamQualityOptions = options,
+                                isProbingStreamQualities = false
+                            )
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        } else if (!isStream && mgr != null && initialLength <= 0L && isHttpUrl) {
             viewModelScope.launch(Dispatchers.IO) {
                 val (probedLen, probedCd) = mgr.probeContentLength(trimmedUrl, userAgent, referer)
                 if (probedLen > 0L || !probedCd.isNullOrBlank()) {
@@ -2379,6 +2503,30 @@ class BrowserViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun selectPendingStreamQuality(optionId: String?) {
+        _uiState.update { state ->
+            val current = state.pendingDownloadRequest ?: return@update state
+            val option = current.streamQualityOptions.firstOrNull { it.id == optionId }
+            val nextMime = when {
+                option?.isAudioOnly == true -> "audio/mp4"
+                current.isStreamConversion -> "video/mp4"
+                else -> current.mimeType
+            }
+            val nextFileName = when {
+                option?.isAudioOnly == true -> DownloadMetadataUtils.ensureM4aFileName(current.fileName)
+                current.isStreamConversion -> DownloadMetadataUtils.ensureMp4FileName(current.fileName)
+                else -> current.fileName
+            }
+            state.copy(
+                pendingDownloadRequest = current.copy(
+                    selectedStreamOptionId = option?.id,
+                    mimeType = nextMime,
+                    fileName = nextFileName
+                )
+            )
         }
     }
 
@@ -2413,7 +2561,85 @@ class BrowserViewModel(
         val state = _uiState.value
         val req = state.pendingDownloadRequest ?: return
         _uiState.update { it.copy(pendingDownloadRequest = null) }
-        val finalName = editedFileName.trim().ifBlank { req.fileName }
+        val selectedOption = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
+        val baseName = editedFileName.trim().ifBlank { req.fileName }
+        val finalName = when {
+            selectedOption?.isAudioOnly == true -> DownloadMetadataUtils.ensureM4aFileName(baseName)
+            req.isStreamConversion -> DownloadMetadataUtils.ensureMp4FileName(baseName)
+            else -> baseName
+        }
+        val mgr = downloadManager
+        if (mgr == null) {
+            enqueueWebDownload(
+                url = req.url,
+                userAgent = req.userAgent,
+                contentDisposition = req.contentDisposition,
+                mimeType = req.mimeType,
+                contentLength = req.contentLength,
+                referer = req.referer,
+                overrideFileName = finalName,
+                targetDirectoryType = state.downloadDirectoryType,
+                targetTreeUri = state.downloadTreeUri,
+                selectedStreamOption = selectedOption
+            )
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val match = mgr.findExistingDownloadMatch(
+                fileName = finalName,
+                url = req.url,
+                targetDirectoryType = state.downloadDirectoryType,
+                targetTreeUri = state.downloadTreeUri
+            )
+            if (match != null) {
+                val ctx = appContextRef
+                val resolvedLabel = if (ctx != null) {
+                    BrowserDownloadManager.formatStorageLocationDisplay(
+                        context = ctx,
+                        directoryType = state.downloadDirectoryType,
+                        treeUri = state.downloadTreeUri,
+                        locationLabel = state.downloadLocationLabel
+                    )
+                } else {
+                    state.downloadLocationLabel
+                }
+                _uiState.update {
+                    it.copy(
+                        pendingDuplicateDownloadPrompt = PendingDuplicateDownloadPrompt(
+                            request = req.copy(fileName = finalName),
+                            finalFileName = finalName,
+                            match = match,
+                            resolvedLocationLabel = resolvedLabel
+                        )
+                    )
+                }
+            } else {
+                enqueueWebDownload(
+                    url = req.url,
+                    userAgent = req.userAgent,
+                    contentDisposition = req.contentDisposition,
+                    mimeType = req.mimeType,
+                    contentLength = req.contentLength,
+                    referer = req.referer,
+                    overrideFileName = finalName,
+                    targetDirectoryType = state.downloadDirectoryType,
+                    targetTreeUri = state.downloadTreeUri,
+                    selectedStreamOption = selectedOption
+                )
+            }
+        }
+    }
+
+    fun dismissDuplicateDownloadPrompt() {
+        _uiState.update { it.copy(pendingDuplicateDownloadPrompt = null) }
+    }
+
+    fun resolveDuplicateDownload(mode: DuplicateResolutionMode) {
+        val state = _uiState.value
+        val prompt = state.pendingDuplicateDownloadPrompt ?: return
+        _uiState.update { it.copy(pendingDuplicateDownloadPrompt = null) }
+        val req = prompt.request
+        val selectedOption = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
         enqueueWebDownload(
             url = req.url,
             userAgent = req.userAgent,
@@ -2421,9 +2647,11 @@ class BrowserViewModel(
             mimeType = req.mimeType,
             contentLength = req.contentLength,
             referer = req.referer,
-            overrideFileName = finalName,
+            overrideFileName = prompt.finalFileName,
             targetDirectoryType = state.downloadDirectoryType,
-            targetTreeUri = state.downloadTreeUri
+            targetTreeUri = state.downloadTreeUri,
+            selectedStreamOption = selectedOption,
+            duplicateMode = mode
         )
     }
 
@@ -2436,7 +2664,9 @@ class BrowserViewModel(
         referer: String? = null,
         overrideFileName: String? = null,
         targetDirectoryType: String? = _uiState.value.downloadDirectoryType,
-        targetTreeUri: String? = _uiState.value.downloadTreeUri
+        targetTreeUri: String? = _uiState.value.downloadTreeUri,
+        selectedStreamOption: StreamQualityOption? = null,
+        duplicateMode: DuplicateResolutionMode = DuplicateResolutionMode.KEEP_BOTH
     ) {
         val mgr = downloadManager
         if (mgr != null) {
@@ -2450,7 +2680,9 @@ class BrowserViewModel(
                     referer = referer,
                     overrideFileName = overrideFileName,
                     targetDirectoryType = targetDirectoryType,
-                    targetTreeUri = targetTreeUri
+                    targetTreeUri = targetTreeUri,
+                    selectedStreamOption = selectedStreamOption,
+                    duplicateMode = duplicateMode
                 )
             }
         } else {
@@ -3694,6 +3926,8 @@ class BrowserViewModel(
         BackgroundYouTubeMediaHost.shutdownEverything(appContextRef)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
+        flushPendingScrollPersist()
+        triggerAutoBackupIfDue(isAppExit = true, runSynchronously = true)
         val mgr = downloadManager
         if (mgr != null) {
             mgr.shutdownForAppExit()
@@ -4029,6 +4263,8 @@ class BrowserViewModel(
                 maxConcurrentDownloads = BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS,
                 multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED,
                 multiThreadCount = BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT,
+                downloadSpeedLimitKbps = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
+                pendingDuplicateDownloadPrompt = null,
                 saveLoginDetailsEnabled = true,
                 keepWebsitesLoggedIn = true,
                 pendingSaveLoginPrompt = null,
@@ -4069,6 +4305,7 @@ class BrowserViewModel(
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
         downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)
+        downloadManager?.setDownloadSpeedLimitKbps(BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS)
         syncTabFreezeTicker()
         persistSettings()
     }
@@ -5178,6 +5415,8 @@ class BrowserViewModel(
         if (!inForeground) {
             tabFreezeTickerJob?.cancel()
             tabFreezeTickerJob = null
+            flushPendingScrollPersist()
+            triggerAutoBackupIfDue(isAppExit = true, runSynchronously = false)
         } else {
             if (_uiState.value.tabFreezeEnabled) {
                 evaluateTimedTabFreeze(clockMsProvider())
@@ -5472,6 +5711,139 @@ class BrowserViewModel(
             syncTabFreezeTicker = ::syncTabFreezeTicker,
             syncActiveDnsResolverConfig = ::syncActiveDnsResolverConfig
         )
+
+    private fun updateAndPersistAutoBackupConfig(
+        transform: (com.example.data.AutoBackupConfig) -> com.example.data.AutoBackupConfig
+    ) {
+        val updated = transform(_uiState.value.autoBackupConfig)
+        val saved = com.example.data.AutoBackupManager.saveConfig(updated)
+        _uiState.update { it.copy(autoBackupConfig = saved) }
+        appContextRef?.let { ctx ->
+            com.example.data.AutoBackupWorker.scheduleOrCancel(ctx, saved)
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        updateAndPersistAutoBackupConfig { it.copy(enabled = enabled) }
+    }
+
+    fun setAutoBackupFrequency(frequency: com.example.data.AutoBackupFrequency) {
+        updateAndPersistAutoBackupConfig { it.copy(frequency = frequency) }
+    }
+
+    fun setAutoBackupCategories(
+        includeSettings: Boolean? = null,
+        includeSpeedDials: Boolean? = null,
+        includeBookmarks: Boolean? = null,
+        includePasswords: Boolean? = null
+    ) {
+        updateAndPersistAutoBackupConfig { cfg ->
+            cfg.copy(
+                includeSettings = includeSettings ?: cfg.includeSettings,
+                includeSpeedDials = includeSpeedDials ?: cfg.includeSpeedDials,
+                includeBookmarks = includeBookmarks ?: cfg.includeBookmarks,
+                includePasswords = includePasswords ?: cfg.includePasswords
+            )
+        }
+    }
+
+    fun setAutoBackupFolder(treeUri: String?, folderLabel: String) {
+        updateAndPersistAutoBackupConfig { cfg ->
+            cfg.copy(
+                folderTreeUri = treeUri?.takeIf { it.isNotBlank() },
+                folderLabel = if (treeUri.isNullOrBlank()) {
+                    com.example.data.AutoBackupManager.DEFAULT_FOLDER_LABEL
+                } else {
+                    folderLabel.trim().ifBlank { com.example.data.AutoBackupManager.DEFAULT_FOLDER_LABEL }
+                }
+            )
+        }
+    }
+
+    fun resetAutoBackupFolder() {
+        setAutoBackupFolder(null, com.example.data.AutoBackupManager.DEFAULT_FOLDER_LABEL)
+    }
+
+    fun setAutoBackupPassphrase(passphrase: String): Result<Unit> {
+        val res = com.example.data.AutoBackupManager.savePassphrase(passphrase)
+        if (res.isSuccess) {
+            updateAndPersistAutoBackupConfig { it.copy(hasPassphrase = true) }
+        }
+        return res
+    }
+
+    fun clearAutoBackupPassphrase() {
+        com.example.data.AutoBackupManager.clearPassphrase()
+        updateAndPersistAutoBackupConfig {
+            it.copy(
+                hasPassphrase = false,
+                enabled = if (it.includePasswords) false else it.enabled
+            )
+        }
+    }
+
+    fun runAutoBackupNow(
+        onComplete: ((Result<com.example.data.AutoBackupResult>) -> Unit)? = null
+    ) {
+        val ctx = appContextRef ?: run {
+            val err = IllegalStateException("App context unavailable")
+            onComplete?.invoke(Result.failure(err))
+            return
+        }
+        if (_uiState.value.isRunningAutoBackup) return
+        _uiState.update { it.copy(isRunningAutoBackup = true) }
+        val snapshot = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = com.example.data.AutoBackupManager.runAutoBackupNow(
+                context = ctx,
+                uiState = snapshot
+            )
+            val refreshed = com.example.data.AutoBackupManager.loadConfig()
+            withContext(Dispatchers.Main) {
+                _uiState.update {
+                    it.copy(
+                        autoBackupConfig = refreshed,
+                        isRunningAutoBackup = false
+                    )
+                }
+                onComplete?.invoke(result)
+            }
+        }
+    }
+
+    fun triggerAutoBackupIfDue(isAppExit: Boolean, runSynchronously: Boolean = false) {
+        val ctx = appContextRef ?: return
+        val cfg = _uiState.value.autoBackupConfig
+        val nowMs = clockMsProvider()
+        if (!com.example.data.AutoBackupManager.shouldRunAutoBackup(cfg, nowMs, isAppExit)) return
+        val snapshot = _uiState.value
+        if (runSynchronously) {
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(2_000L) {
+                        com.example.data.AutoBackupManager.runAutoBackupNow(
+                            context = ctx,
+                            uiState = snapshot,
+                            configOverride = cfg
+                        )
+                    }
+                }
+            }
+            _uiState.update { it.copy(autoBackupConfig = com.example.data.AutoBackupManager.loadConfig()) }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.data.AutoBackupManager.runAutoBackupNow(
+                    context = ctx,
+                    uiState = snapshot,
+                    configOverride = cfg
+                )
+                val refreshed = com.example.data.AutoBackupManager.loadConfig()
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(autoBackupConfig = refreshed) }
+                }
+            }
+        }
+    }
 
     companion object {
         private const val MAX_TAB_PREVIEW_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB cap across all tab previews

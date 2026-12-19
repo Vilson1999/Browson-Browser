@@ -45,6 +45,8 @@ import kotlinx.coroutines.withContext
 class BrowserActivityLaunchers(
     val launchVoiceSearch: () -> Unit,
     val launchCustomFolderPicker: () -> Unit,
+    val launchAutoBackupFolderPicker: () -> Unit,
+    val launchRestoreLatestAutoBackup: () -> Unit,
     val launchMasterBackupExport: (Set<MasterBackupSection>, String?) -> Unit,
     val launchMasterBackupImport: () -> Unit,
     val launchHomeBackupExport: () -> Unit,
@@ -82,6 +84,18 @@ fun rememberBrowserActivityLaunchers(
             runCatching { contentResolver.takePersistableUriPermission(treeUri, flags) }
             val displayName = BrowserDownloadManager.resolveSafFolderName(context, treeUri.toString())
             viewModel.selectCustomDownloadTreeUri(treeUri.toString(), displayName)
+        }
+    }
+
+    val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { contentResolver.takePersistableUriPermission(treeUri, flags) }
+            val displayName = com.example.data.AutoBackupManager.resolveFolderDisplayLabel(context, treeUri.toString())
+            viewModel.setAutoBackupFolder(treeUri.toString(), displayName)
+            AppNotificationBus.show("Auto backup folder: $displayName")
         }
     }
 
@@ -502,6 +516,37 @@ fun rememberBrowserActivityLaunchers(
             launchCustomFolderPicker = {
                 runCatching { customFolderLauncher.launch(null) }.onFailure {
                     AppNotificationBus.show("Folder picker unavailable", isError = true, sizeScale = 1.3f)
+                }
+            },
+            launchAutoBackupFolderPicker = {
+                runCatching { autoBackupFolderLauncher.launch(null) }.onFailure {
+                    AppNotificationBus.show("Folder picker unavailable", isError = true)
+                }
+            },
+            launchRestoreLatestAutoBackup = {
+                coroutineScope.launch(Dispatchers.IO) {
+                    val readResult = com.example.data.AutoBackupManager.readLatestBackupFromFolder(context)
+                    readResult.onFailure { err ->
+                        withContext(Dispatchers.Main) {
+                            AppNotificationBus.show(err.message ?: "No auto backup found", isError = true)
+                        }
+                    }.onSuccess { (fileName, raw) ->
+                        if (MasterBackupManager.isEncryptedMasterBackupPayload(raw)) {
+                            withContext(Dispatchers.Main) {
+                                pendingMasterBackupEncryptedRawPayload = raw
+                                AppNotificationBus.show("Loaded $fileName — enter passphrase to unlock")
+                            }
+                        } else {
+                            val parsed = viewModel.parseMasterBackup(raw)
+                            withContext(Dispatchers.Main) {
+                                parsed.onSuccess { payload ->
+                                    pendingMasterBackupPayload = payload
+                                }.onFailure { err ->
+                                    AppNotificationBus.show(err.message ?: "Invalid auto backup file", isError = true)
+                                }
+                            }
+                        }
+                    }
                 }
             },
             launchMasterBackupExport = { sections, passphrase ->

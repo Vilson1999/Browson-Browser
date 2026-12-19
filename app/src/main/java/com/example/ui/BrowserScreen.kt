@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,6 +89,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,6 +112,7 @@ import com.example.model.SavedLoginEntry
 import com.example.model.WebpageThemeOverride
 import com.example.network.DnsProvider
 import com.example.network.WebViewDnsResolver
+import com.example.webview.shouldEmitScrollOffset
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AutofillLoginBar
 import com.example.ui.components.BlockedPopupNotice
@@ -254,6 +257,10 @@ fun BrowserScreen(
     onOpenPrivacyDashboard: () -> Unit = {},
     bottomOverlayHeightPx: Int = 0,
     targetBottomOverlayHeightPx: Int = bottomOverlayHeightPx,
+    bottomToolbarSlidePx: Int = 0,
+    bottomToolbarSlidePxProvider: (() -> Int)? = null,
+    externalBarVisibility: Float? = null,
+    externalBarVisibilityProvider: (() -> Float)? = null,
     externalHideCommitPending: Boolean? = null,
     onHideFrameCommitted: (() -> Unit)? = null,
     onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
@@ -1104,7 +1111,9 @@ fun BrowserScreen(
             }
 
             override fun onPullRefreshOffsetUi(offsetPx: Float) {
-                pullRefreshOffsetPx = offsetPx
+                if (shouldEmitScrollOffset(pullRefreshOffsetPx, offsetPx)) {
+                    pullRefreshOffsetPx = offsetPx
+                }
             }
 
             override fun onPullRefreshTriggeredUi() {
@@ -1905,7 +1914,7 @@ fun BrowserScreen(
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
     val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar
-    val rawTopBarVisibility by animateFloatAsState(
+    val rawTopBarVisibilityState = animateFloatAsState(
         targetValue = if (showTopAddressBar) 1f else 0f,
         animationSpec = if (!appTheme.isAnimationEnabled || (pinTopBarImmediately && showTopAddressBar)) {
             snap()
@@ -1917,19 +1926,59 @@ fun BrowserScreen(
         },
         label = "top_address_bar_visibility"
     )
-    val topBarVisibility = rawTopBarVisibility.coerceIn(0f, 1f)
+    val topBarVisibilityProvider = remember(
+        rawTopBarVisibilityState,
+        externalBarVisibilityProvider,
+        externalBarVisibility,
+        pinTopBarImmediately,
+        effectiveFullscreen,
+        hideAddressBarOnScroll
+    ) {
+        {
+            when {
+                externalBarVisibilityProvider != null &&
+                    !pinTopBarImmediately &&
+                    !effectiveFullscreen &&
+                    hideAddressBarOnScroll -> externalBarVisibilityProvider().coerceIn(0f, 1f)
+                externalBarVisibility != null &&
+                    !pinTopBarImmediately &&
+                    !effectiveFullscreen &&
+                    hideAddressBarOnScroll -> externalBarVisibility.coerceIn(0f, 1f)
+                else -> rawTopBarVisibilityState.value.coerceIn(0f, 1f)
+            }
+        }
+    }
     val topHeaderHeightDp = with(density) { topHeaderHeightPx.toDp() }
-    val headerTopOffsetPx = when {
-        effectiveFullscreen -> 0
-        !hideAddressBarOnScroll -> topHeaderHeightPx
-        pinTopBarImmediately && showTopAddressBar -> topHeaderHeightPx
-        else -> (topHeaderHeightPx * topBarVisibility).roundToInt()
+    val headerTopOffsetPxProvider = remember(
+        effectiveFullscreen,
+        hideAddressBarOnScroll,
+        pinTopBarImmediately,
+        showTopAddressBar,
+        topBarVisibilityProvider
+    ) {
+        {
+            when {
+                effectiveFullscreen -> 0
+                !hideAddressBarOnScroll -> topHeaderHeightPx
+                pinTopBarImmediately && showTopAddressBar -> topHeaderHeightPx
+                else -> (topHeaderHeightPx * topBarVisibilityProvider()).roundToInt()
+            }
+        }
     }
     // Keep WebView top padding fixed while the address bar glides in/out so the webpage never
     // shifts or resizes frame-by-frame during scroll-up (eliminating shaking and blank-bar lag).
-    val topBarSettledVisible = showTopAddressBar && (
-        !hideAddressBarOnScroll || pinTopBarImmediately || topBarVisibility >= 0.99f
-    )
+    val topBarSettledVisible by remember(
+        showTopAddressBar,
+        hideAddressBarOnScroll,
+        pinTopBarImmediately,
+        topBarVisibilityProvider
+    ) {
+        derivedStateOf {
+            showTopAddressBar && (
+                !hideAddressBarOnScroll || pinTopBarImmediately || topBarVisibilityProvider() >= 0.99f
+            )
+        }
+    }
     val webViewTopPaddingPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
@@ -1991,20 +2040,25 @@ fun BrowserScreen(
                 .clipToBounds()
                 .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
         ) {
-            if (showTopAddressBar || topBarVisibility > 0.01f) {
+            if (!effectiveFullscreen) {
+                val isTopBarInteractive by remember(showTopAddressBar, topBarVisibilityProvider) {
+                    derivedStateOf { showTopAddressBar || topBarVisibilityProvider() > 0.01f }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .zIndex(10f)
                         .onSizeChanged { size ->
-                            if (showTopAddressBar && size.height > 0) {
+                            if (size.height > 0) {
                                 topHeaderHeightPx = size.height
                             }
                         }
                         .graphicsLayer {
-                            translationY = (headerTopOffsetPx - topHeaderHeightPx).toFloat()
+                            translationY = (headerTopOffsetPxProvider() - topHeaderHeightPx).toFloat()
+                            alpha = if (isTopBarInteractive) 1f else 0f
                         }
+                        .then(if (!isTopBarInteractive) Modifier.clearAndSetSemantics { } else Modifier)
                 ) {
                     BrowserHeaderBar(
                         currentDisplayUrl = currentDisplayUrl,
@@ -2183,7 +2237,7 @@ fun BrowserScreen(
             if (!effectiveFullscreen && isLoading) {
                 BrowserLoadingProgressBar(
                     progressProvider = { progress },
-                    topOffsetPxProvider = { headerTopOffsetPx },
+                    topOffsetPxProvider = headerTopOffsetPxProvider,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
@@ -2215,6 +2269,11 @@ fun BrowserScreen(
             val overlayTopPaddingDp = with(density) { webViewTopPaddingPx.coerceAtLeast(0).toDp() }
             val webViewTopPaddingDp = overlayTopPaddingDp
 
+            val currentIsVideoFullscreen by rememberUpdatedState(isVideoFullscreenActive)
+            val currentIsKeyboardOpenForPageInput by rememberUpdatedState(isKeyboardOpenForPageInput)
+            val currentBottomToolbarSlidePx by rememberUpdatedState(bottomToolbarSlidePx)
+            val currentBottomToolbarSlidePxProvider by rememberUpdatedState(bottomToolbarSlidePxProvider)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2222,6 +2281,18 @@ fun BrowserScreen(
                     .clipToBounds()
                     .background(if (isVideoFullscreenActive) Color.Black else Color(webViewBgArgb))
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val slidePx = if (currentIsVideoFullscreen || currentIsKeyboardOpenForPageInput) {
+                                0
+                            } else {
+                                (currentBottomToolbarSlidePxProvider?.invoke() ?: currentBottomToolbarSlidePx).coerceAtLeast(0)
+                            }
+                            translationY = -slidePx.toFloat()
+                        }
+                ) {
                 key(effectiveTabKey, webViewRecreateKey) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
@@ -2383,9 +2454,9 @@ fun BrowserScreen(
                             session.lastAppliedBgArgb = webViewBgArgb
                             webView.setBackgroundColor(webViewBgArgb)
                         }
-                        val desiredConfigKey = runtimeConfig to true
-                        if (session.lastAppliedConfig != desiredConfigKey) {
-                            session.lastAppliedConfig = desiredConfigKey
+                        val prevConfig = session.lastAppliedConfig
+                        if (prevConfig == null || !prevConfig.second || prevConfig.first != runtimeConfig) {
+                            session.lastAppliedConfig = runtimeConfig to true
                             SystemWebViewEngine.applySettings(webView, runtimeConfig)
                             webView.settings.setSupportMultipleWindows(true)
                             webView.settings.javaScriptCanOpenWindowsAutomatically = true
@@ -2393,6 +2464,7 @@ fun BrowserScreen(
                     }
                 }
             )
+            }
             }
             }
 

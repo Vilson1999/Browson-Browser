@@ -181,6 +181,7 @@ fun SettingsScreen(
     onMaxConcurrentDownloadsChange: (Int) -> Unit = {},
     onToggleMultiThreadDownloads: (Boolean) -> Unit = {},
     onMultiThreadCountChange: (Int) -> Unit = {},
+    onDownloadSpeedLimitChange: (Int) -> Unit = {},
     onToggleSaveLoginDetails: (Boolean) -> Unit = {},
     onToggleKeepWebsitesLoggedIn: (Boolean) -> Unit = {},
     onDeleteSavedLogin: (String) -> Unit = {},
@@ -246,7 +247,15 @@ fun SettingsScreen(
     onClearMediaGrabberWishlist: () -> Unit = {},
     onAddMediaGrabberBlacklistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
     onRemoveMediaGrabberBlacklistSite: (String) -> Unit = {},
-    onClearMediaGrabberBlacklist: () -> Unit = {}
+    onClearMediaGrabberBlacklist: () -> Unit = {},
+    onToggleAutoBackupEnabled: (Boolean) -> Unit = {},
+    onSelectAutoBackupFrequency: (com.example.data.AutoBackupFrequency) -> Unit = {},
+    onToggleAutoBackupCategory: (settings: Boolean?, speedDials: Boolean?, bookmarks: Boolean?, passwords: Boolean?) -> Unit = { _, _, _, _ -> },
+    onChooseAutoBackupFolder: () -> Unit = {},
+    onResetAutoBackupFolder: () -> Unit = {},
+    onSaveAutoBackupPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreLatestAutoBackup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -258,6 +267,9 @@ fun SettingsScreen(
     var showEncryptedBackupDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedBackupPassphrase by remember { mutableStateOf("") }
     var showMasterBackupExportDialog by remember { mutableStateOf(false) }
+    var showAutoBackupPassphraseDialog by remember { mutableStateOf(false) }
+    var autoBackupPassphraseInput by remember { mutableStateOf("") }
+    var autoBackupEnableAfterPassphrase by remember { mutableStateOf(false) }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
@@ -368,7 +380,8 @@ fun SettingsScreen(
                 onChooseCustomDownloadFolder = onChooseCustomDownloadFolder,
                 onResetDefaultDownloadFolder = onResetDefaultDownloadFolder,
                 onToggleMultiThreadDownloads = onToggleMultiThreadDownloads,
-                onMultiThreadCountChange = onMultiThreadCountChange
+                onMultiThreadCountChange = onMultiThreadCountChange,
+                onDownloadSpeedLimitChange = onDownloadSpeedLimitChange
             )
             SettingsMenuPage.ADS_BLOCKER -> settingsAdsBlockerSubPage(
                 blockerState = blockerState,
@@ -514,6 +527,36 @@ fun SettingsScreen(
                 }
             )
             SettingsMenuPage.BACKUP_RESTORE -> settingsBackupRestoreSubPage(
+                autoBackupConfig = uiState.autoBackupConfig,
+                isRunningAutoBackup = uiState.isRunningAutoBackup,
+                onToggleAutoBackupEnabled = onToggleAutoBackupEnabled,
+                onSelectAutoBackupFrequency = onSelectAutoBackupFrequency,
+                onToggleAutoBackupCategory = onToggleAutoBackupCategory,
+                onChooseAutoBackupFolder = onChooseAutoBackupFolder,
+                onResetAutoBackupFolder = onResetAutoBackupFolder,
+                onSetAutoBackupPassphraseClick = {
+                    val openDialog = {
+                        autoBackupPassphraseInput = ""
+                        autoBackupEnableAfterPassphrase = !uiState.autoBackupConfig.enabled
+                        showAutoBackupPassphraseDialog = true
+                    }
+                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
+                        onRequireSavedLoginAuth { openDialog() }
+                    } else {
+                        openDialog()
+                    }
+                },
+                onRunAutoBackupNow = {
+                    val cfg = uiState.autoBackupConfig
+                    if (cfg.includePasswords && !cfg.hasPassphrase) {
+                        autoBackupPassphraseInput = ""
+                        autoBackupEnableAfterPassphrase = false
+                        showAutoBackupPassphraseDialog = true
+                    } else {
+                        onRunAutoBackupNow()
+                    }
+                },
+                onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
                 speedDialsCount = uiState.speedDials.size,
                 bookmarksCount = uiState.bookmarks.size,
                 savedLoginsCount = uiState.savedLogins.size,
@@ -909,6 +952,68 @@ fun SettingsScreen(
                     onClick = {
                         showEncryptedBackupDialogMode = null
                         encryptedBackupPassphrase = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showAutoBackupPassphraseDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showAutoBackupPassphraseDialog = false
+                autoBackupPassphraseInput = ""
+            },
+            title = { Text("Auto Backup Passphrase", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose a passphrase (at least 4 characters) to encrypt automatic backups containing your accounts, logins, and passwords. Keep it safe—you will need it when restoring.",
+                        fontSize = 13.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = autoBackupPassphraseInput,
+                        onValueChange = { autoBackupPassphraseInput = it },
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auto_backup_passphrase_input")
+                    )
+                }
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    enabled = autoBackupPassphraseInput.trim().length >= 4,
+                    modifier = Modifier.testTag("auto_backup_passphrase_confirm_btn"),
+                    onClick = {
+                        val pass = autoBackupPassphraseInput
+                        val shouldEnable = autoBackupEnableAfterPassphrase
+                        showAutoBackupPassphraseDialog = false
+                        autoBackupPassphraseInput = ""
+                        onSaveAutoBackupPassphrase(pass).onSuccess {
+                            if (shouldEnable) onToggleAutoBackupEnabled(true)
+                            AppNotificationBus.show(
+                                if (shouldEnable) "Auto backup enabled with encryption" else "Auto backup passphrase saved"
+                            )
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Could not save passphrase", isError = true)
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(
+                    onClick = {
+                        showAutoBackupPassphraseDialog = false
+                        autoBackupPassphraseInput = ""
                     }
                 ) {
                     Text("Cancel")

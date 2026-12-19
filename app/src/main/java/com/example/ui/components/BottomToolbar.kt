@@ -82,7 +82,7 @@ fun BottomToolbar(
     val iconColor = appTheme.onSurface
     val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
     val density = LocalDensity.current
-    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
     var accumulatedDragX by remember { mutableFloatStateOf(0f) }
     var swipeTriggered by remember { mutableStateOf(false) }
 
@@ -94,6 +94,7 @@ fun BottomToolbar(
     }
 
     val isExpressive = appTheme.isMaterialDesignUi
+    val toolbarShape = remember(appTheme.toolbarCornerRadius) { RoundedCornerShape(appTheme.toolbarCornerRadius) }
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -113,9 +114,9 @@ fun BottomToolbar(
                             .background(Color.Transparent)
                             .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(appTheme.toolbarCornerRadius))
+                            .clip(toolbarShape)
                             .background(appTheme.toolbarBg)
-                            .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), RoundedCornerShape(appTheme.toolbarCornerRadius))
+                            .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), toolbarShape)
                     } else {
                         Modifier.background(appTheme.toolbarBg)
                     }

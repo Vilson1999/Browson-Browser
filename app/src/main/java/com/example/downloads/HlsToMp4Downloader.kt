@@ -15,11 +15,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import com.example.model.StreamQualityOption
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -98,7 +100,8 @@ sealed class ParsedHlsPlaylist {
 
 data class HlsTrackRun(
     val file: File,
-    val isFmp4: Boolean
+    val isFmp4: Boolean,
+    val audioOnly: Boolean = false
 )
 
 fun interface HlsMp4MuxerEngine {
@@ -131,8 +134,15 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             outputMp4File.delete()
         }
 
+        val audioOnlyMode = primaryRuns.any { it.audioOnly }
         val muxResult = runCatching {
-            muxWithMediaExtractorAndMuxer(primaryRuns, secondaryAudioRuns, outputMp4File, onProgress)
+            muxWithMediaExtractorAndMuxer(
+                videoRuns = primaryRuns,
+                audioRuns = secondaryAudioRuns,
+                outputMp4File = outputMp4File,
+                excludeVideo = audioOnlyMode,
+                onProgress = onProgress
+            )
         }
         if (muxResult.isSuccess) return
 
@@ -141,7 +151,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
 
         // Fallback only for intact single-run fMP4 streams if the device MediaExtractor cannot re-mux fMP4 atoms
         val singlePrimary = primaryRuns.singleOrNull()
-        if (singlePrimary != null && singlePrimary.isFmp4 && secondaryAudioRuns.isEmpty() && isValidIsoBmffContainer(singlePrimary.file)) {
+        if (singlePrimary != null &&
+            !audioOnlyMode &&
+            singlePrimary.isFmp4 &&
+            secondaryAudioRuns.isEmpty() &&
+            isValidIsoBmffContainer(singlePrimary.file)
+        ) {
             runCatching {
                 singlePrimary.file.copyTo(outputMp4File, overwrite = true)
                 onProgress(1f)
@@ -162,6 +177,7 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
         videoRuns: List<HlsTrackRun>,
         audioRuns: List<HlsTrackRun>,
         outputMp4File: File,
+        excludeVideo: Boolean = false,
         onProgress: (Float) -> Unit
     ) {
         if (audioRuns.isNotEmpty()) {
@@ -190,7 +206,7 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                         val format = extractor.getTrackFormat(i)
                         val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
                         val family = when {
-                            mime.startsWith("video/") -> "video"
+                            mime.startsWith("video/") -> if (excludeVideo || run.audioOnly) null else "video"
                             mime.startsWith("audio/") -> "audio"
                             else -> null
                         } ?: continue
@@ -539,6 +555,34 @@ class HlsToMp4Downloader(
         val segmentCount: Int
     )
 
+    suspend fun probeMasterQualities(
+        playlistUrl: String,
+        userAgent: String,
+        referer: String?
+    ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (effectiveUrl, bodyText) = fetchText(
+                url = playlistUrl,
+                userAgent = userAgent,
+                referer = referer,
+                isStillActive = { true },
+                registerCall = {},
+                unregisterCall = {}
+            )
+            when (val parsed = parsePlaylist(effectiveUrl, bodyText)) {
+                is ParsedHlsPlaylist.Master -> extractMasterQualityOptions(parsed.master)
+                is ParsedHlsPlaylist.Media -> listOf(
+                    StreamQualityOption(
+                        id = "audio_only",
+                        label = "Audio Only",
+                        subtitle = ".m4a",
+                        isAudioOnly = true
+                    )
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun downloadAndConvertToMp4(
         playlistUrl: String,
         initialManifestBody: String? = null,
@@ -549,6 +593,9 @@ class HlsToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
+        preferredVariantUrl: String? = null,
+        audioOnly: Boolean = false,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): ConversionResult = withContext(Dispatchers.IO) {
         if (!workDir.exists()) workDir.mkdirs()
@@ -561,17 +608,21 @@ class HlsToMp4Downloader(
             isStillActive = isStillActive,
             registerCall = registerCall,
             unregisterCall = unregisterCall,
+            preferredVariantUrl = preferredVariantUrl,
+            audioOnly = audioOnly,
             depth = 0
         )
 
         val videoPlaylist = resolved.videoPlaylist
         val audioPlaylist = resolved.audioPlaylist
 
-        if (videoPlaylist.segments.isEmpty()) {
-            throw HlsConversionException("Stream playlist contains no video segments")
+        val activeVideoSegments = videoPlaylist?.segments.orEmpty()
+        val activeAudioSegments = audioPlaylist?.segments.orEmpty()
+        if (activeVideoSegments.isEmpty() && activeAudioSegments.isEmpty()) {
+            throw HlsConversionException("Stream playlist contains no playable segments")
         }
 
-        val allSegments = videoPlaylist.segments + audioPlaylist?.segments.orEmpty()
+        val allSegments = activeVideoSegments + activeAudioSegments
         allSegments.firstOrNull { seg ->
             val method = seg.key?.method
             !method.isNullOrBlank() &&
@@ -581,7 +632,7 @@ class HlsToMp4Downloader(
             throw HlsConversionException("DRM-protected stream (${drmSeg.key?.method}) cannot be converted to MP4")
         }
 
-        val totalSegments = videoPlaylist.segments.size + (audioPlaylist?.segments?.size ?: 0)
+        val totalSegments = allSegments.size
         val completedSegments = AtomicInteger(0)
         val downloadedBytesTotal = AtomicLong(0L)
         val lastReportTimeMs = AtomicLong(0L)
@@ -607,23 +658,28 @@ class HlsToMp4Downloader(
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         val initCache = ConcurrentHashMap<String, ByteArray>()
 
-        val videoRuns = downloadTrackRuns(
-            trackPrefix = "video",
-            playlist = videoPlaylist,
-            workDir = workDir,
-            userAgent = userAgent,
-            referer = referer,
-            keyCache = keyCache,
-            initCache = initCache,
-            isStillActive = isStillActive,
-            registerCall = registerCall,
-            unregisterCall = unregisterCall,
-            onChunkBytesDownloaded = { addedBytes, segCompleted ->
-                downloadedBytesTotal.addAndGet(addedBytes)
-                if (segCompleted) completedSegments.incrementAndGet()
-                reportProgress(force = segCompleted && completedSegments.get() == totalSegments)
-            }
-        )
+        val videoRuns = if (videoPlaylist != null && videoPlaylist.segments.isNotEmpty()) {
+            downloadTrackRuns(
+                trackPrefix = "video",
+                playlist = videoPlaylist,
+                workDir = workDir,
+                userAgent = userAgent,
+                referer = referer,
+                keyCache = keyCache,
+                initCache = initCache,
+                isStillActive = isStillActive,
+                registerCall = registerCall,
+                unregisterCall = unregisterCall,
+                onThrottleBytes = onThrottleBytes,
+                onChunkBytesDownloaded = { addedBytes, segCompleted ->
+                    downloadedBytesTotal.addAndGet(addedBytes)
+                    if (segCompleted) completedSegments.incrementAndGet()
+                    reportProgress(force = segCompleted && completedSegments.get() == totalSegments)
+                }
+            )
+        } else {
+            emptyList()
+        }
 
         val audioRuns = if (audioPlaylist != null && audioPlaylist.segments.isNotEmpty()) {
             downloadTrackRuns(
@@ -637,6 +693,8 @@ class HlsToMp4Downloader(
                 isStillActive = isStillActive,
                 registerCall = registerCall,
                 unregisterCall = unregisterCall,
+                audioOnly = audioOnly,
+                onThrottleBytes = onThrottleBytes,
                 onChunkBytesDownloaded = { addedBytes, segCompleted ->
                     downloadedBytesTotal.addAndGet(addedBytes)
                     if (segCompleted) completedSegments.incrementAndGet()
@@ -673,7 +731,7 @@ class HlsToMp4Downloader(
     }
 
     private data class ResolvedPlaylists(
-        val videoPlaylist: HlsMediaPlaylist,
+        val videoPlaylist: HlsMediaPlaylist?,
         val audioPlaylist: HlsMediaPlaylist?
     )
 
@@ -685,6 +743,8 @@ class HlsToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
+        preferredVariantUrl: String? = null,
+        audioOnly: Boolean = false,
         depth: Int
     ): ResolvedPlaylists {
         if (depth > 4) {
@@ -697,42 +757,105 @@ class HlsToMp4Downloader(
         }
 
         return when (val parsed = parsePlaylist(effectiveUrl, bodyText)) {
-            is ParsedHlsPlaylist.Media -> ResolvedPlaylists(parsed.media, null)
+            is ParsedHlsPlaylist.Media -> if (audioOnly) {
+                ResolvedPlaylists(videoPlaylist = null, audioPlaylist = parsed.media)
+            } else {
+                ResolvedPlaylists(videoPlaylist = parsed.media, audioPlaylist = null)
+            }
             is ParsedHlsPlaylist.Master -> {
-                val bestVariant = pickBestVariant(parsed.master.variants)
-                    ?: throw HlsConversionException("No playable stream variants found in playlist")
-
-                val matchedAudioUri = selectAudioRenditionUri(parsed.master, bestVariant)
-                val resolvedVideo = resolveMediaPlaylists(
-                    url = bestVariant.url,
-                    initialBody = null,
-                    userAgent = userAgent,
-                    referer = referer,
-                    isStillActive = isStillActive,
-                    registerCall = registerCall,
-                    unregisterCall = unregisterCall,
-                    depth = depth + 1
-                )
-                val resolvedAudio = if (!matchedAudioUri.isNullOrBlank() && matchedAudioUri != bestVariant.url) {
-                    runCatching {
-                        resolveMediaPlaylists(
-                            url = matchedAudioUri,
+                val chosenVariant = if (audioOnly) {
+                    val audioRendition = parsed.master.mediaRenditions.firstOrNull {
+                        it.type == "AUDIO" && !it.uri.isNullOrBlank() && (it.isDefault || it.isAutoSelect)
+                    } ?: parsed.master.mediaRenditions.firstOrNull {
+                        it.type == "AUDIO" && !it.uri.isNullOrBlank()
+                    }
+                    if (audioRendition?.uri != null) {
+                        val resolvedAudio = resolveMediaPlaylists(
+                            url = audioRendition.uri,
                             initialBody = null,
                             userAgent = userAgent,
                             referer = referer,
                             isStillActive = isStillActive,
                             registerCall = registerCall,
                             unregisterCall = unregisterCall,
+                            preferredVariantUrl = null,
+                            audioOnly = true,
                             depth = depth + 1
-                        ).videoPlaylist
-                    }.getOrNull()
+                        )
+                        return ResolvedPlaylists(
+                            videoPlaylist = null,
+                            audioPlaylist = resolvedAudio.audioPlaylist ?: resolvedAudio.videoPlaylist
+                        )
+                    }
+                    parsed.master.variants.minByOrNull {
+                        it.bandwidth.takeIf { bw -> bw > 0L } ?: Long.MAX_VALUE
+                    } ?: pickBestVariant(parsed.master.variants)
                 } else {
-                    null
-                }
-                ResolvedPlaylists(
-                    videoPlaylist = resolvedVideo.videoPlaylist,
-                    audioPlaylist = resolvedAudio ?: resolvedVideo.audioPlaylist
+                    preferredVariantUrl?.let { target ->
+                        parsed.master.variants.firstOrNull { it.url == target }
+                    } ?: pickBestVariant(parsed.master.variants)
+                } ?: throw HlsConversionException("No playable stream variants found in playlist")
+
+                val matchedAudioUri = selectAudioRenditionUri(parsed.master, chosenVariant)
+                val resolvedVideo = resolveMediaPlaylists(
+                    url = chosenVariant.url,
+                    initialBody = null,
+                    userAgent = userAgent,
+                    referer = referer,
+                    isStillActive = isStillActive,
+                    registerCall = registerCall,
+                    unregisterCall = unregisterCall,
+                    preferredVariantUrl = null,
+                    audioOnly = audioOnly,
+                    depth = depth + 1
                 )
+                if (audioOnly) {
+                    val separateAudio = if (!matchedAudioUri.isNullOrBlank() && matchedAudioUri != chosenVariant.url) {
+                        runCatching {
+                            val res = resolveMediaPlaylists(
+                                url = matchedAudioUri,
+                                initialBody = null,
+                                userAgent = userAgent,
+                                referer = referer,
+                                isStillActive = isStillActive,
+                                registerCall = registerCall,
+                                unregisterCall = unregisterCall,
+                                preferredVariantUrl = null,
+                                audioOnly = true,
+                                depth = depth + 1
+                            )
+                            res.audioPlaylist ?: res.videoPlaylist
+                        }.getOrNull()
+                    } else null
+                    ResolvedPlaylists(
+                        videoPlaylist = null,
+                        audioPlaylist = separateAudio ?: resolvedVideo.audioPlaylist ?: resolvedVideo.videoPlaylist
+                    )
+                } else {
+                    val resolvedAudio = if (!matchedAudioUri.isNullOrBlank() && matchedAudioUri != chosenVariant.url) {
+                        runCatching {
+                            val res = resolveMediaPlaylists(
+                                url = matchedAudioUri,
+                                initialBody = null,
+                                userAgent = userAgent,
+                                referer = referer,
+                                isStillActive = isStillActive,
+                                registerCall = registerCall,
+                                unregisterCall = unregisterCall,
+                                preferredVariantUrl = null,
+                                audioOnly = false,
+                                depth = depth + 1
+                            )
+                            res.videoPlaylist ?: res.audioPlaylist
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    ResolvedPlaylists(
+                        videoPlaylist = resolvedVideo.videoPlaylist,
+                        audioPlaylist = resolvedAudio ?: resolvedVideo.audioPlaylist
+                    )
+                }
             }
         }
     }
@@ -748,6 +871,8 @@ class HlsToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
+        audioOnly: Boolean = false,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onChunkBytesDownloaded: suspend (addedBytes: Long, segmentCompleted: Boolean) -> Unit
     ): List<HlsTrackRun> {
         val segments = playlist.segments
@@ -777,7 +902,8 @@ class HlsToMp4Downloader(
                             byteRangeOffset = seg.byteRangeOffset,
                             isStillActive = isStillActive,
                             registerCall = registerCall,
-                            unregisterCall = unregisterCall
+                            unregisterCall = unregisterCall,
+                            onThrottleBytes = onThrottleBytes
                         )
 
                         val segKey = seg.key
@@ -839,7 +965,7 @@ class HlsToMp4Downloader(
             }
             val f = currentRunFile
             if (f != null && f.exists() && f.length() > 0L) {
-                runs += HlsTrackRun(file = f, isFmp4 = currentIsFmp4)
+                runs += HlsTrackRun(file = f, isFmp4 = currentIsFmp4, audioOnly = audioOnly)
             }
             currentOut = null
             currentRunFile = null
@@ -876,7 +1002,8 @@ class HlsToMp4Downloader(
                             byteRangeOffset = initMap.byteRangeOffset,
                             isStillActive = isStillActive,
                             registerCall = registerCall,
-                            unregisterCall = unregisterCall
+                            unregisterCall = unregisterCall,
+                            onThrottleBytes = onThrottleBytes
                         ).also { initCache[initKey] = it }
                         currentOut!!.write(initBytes)
                     }
@@ -912,7 +1039,8 @@ class HlsToMp4Downloader(
             byteRangeOffset = null,
             isStillActive = isStillActive,
             registerCall = registerCall,
-            unregisterCall = unregisterCall
+            unregisterCall = unregisterCall,
+            onThrottleBytes = null
         )
         return effectiveUrl to bytes.toString(Charsets.UTF_8)
     }
@@ -925,7 +1053,8 @@ class HlsToMp4Downloader(
         byteRangeOffset: Long?,
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
-        unregisterCall: (Call) -> Unit
+        unregisterCall: (Call) -> Unit,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): ByteArray = fetchBytesWithFinalUrl(
         url = url,
         userAgent = userAgent,
@@ -934,7 +1063,8 @@ class HlsToMp4Downloader(
         byteRangeOffset = byteRangeOffset,
         isStillActive = isStillActive,
         registerCall = registerCall,
-        unregisterCall = unregisterCall
+        unregisterCall = unregisterCall,
+        onThrottleBytes = onThrottleBytes
     ).second
 
     private suspend fun fetchBytesWithFinalUrl(
@@ -945,7 +1075,8 @@ class HlsToMp4Downloader(
         byteRangeOffset: Long?,
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
-        unregisterCall: (Call) -> Unit
+        unregisterCall: (Call) -> Unit,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): Pair<String, ByteArray> {
         var lastError: Throwable? = null
         for (attempt in 0..1) {
@@ -992,7 +1123,24 @@ class HlsToMp4Downloader(
                 }
                 val body = response.body ?: throw IOException("Empty stream response")
                 val finalUrl = response.request.url.toString()
-                return finalUrl to body.bytes()
+                if (onThrottleBytes == null) {
+                    return finalUrl to body.bytes()
+                }
+                val baos = ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                body.byteStream().use { input ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        if (read > 0) {
+                            onThrottleBytes(read)
+                            baos.write(chunk, 0, read)
+                        }
+                    }
+                }
+                return finalUrl to baos.toByteArray()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -1200,6 +1348,54 @@ class HlsToMp4Downloader(
                     { it.bandwidth }
                 )
             )
+        }
+
+        fun extractMasterQualityOptions(master: HlsMasterPlaylist): List<StreamQualityOption> {
+            val options = mutableListOf<StreamQualityOption>()
+            val sortedVariants = master.variants.sortedWith(
+                compareByDescending<HlsVariant> { it.height }
+                    .thenByDescending { it.width }
+                    .thenByDescending { it.bandwidth }
+            )
+            val seenLabels = HashSet<String>()
+            sortedVariants.forEachIndexed { idx, variant ->
+                val primaryLabel = when {
+                    variant.height > 0 -> "${variant.height}p"
+                    variant.bandwidth > 0L -> "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                    else -> "Stream ${idx + 1}"
+                }
+                val dedupKey = if (variant.height > 0) "${variant.height}p" else primaryLabel
+                if (seenLabels.add(dedupKey)) {
+                    val bwSub = if (variant.bandwidth > 0L) {
+                        val mbps = variant.bandwidth / 1_000_000.0
+                        if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
+                        else "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                    } else ""
+                    options += StreamQualityOption(
+                        id = "hls_${variant.height}_${variant.bandwidth}_$idx",
+                        label = primaryLabel,
+                        subtitle = bwSub,
+                        height = variant.height,
+                        bandwidth = variant.bandwidth,
+                        isAudioOnly = false,
+                        variantUrl = variant.url
+                    )
+                }
+            }
+            val hasAudioTrack = master.mediaRenditions.any {
+                it.type == "AUDIO" && !it.uri.isNullOrBlank()
+            } || master.variants.isNotEmpty()
+            if (hasAudioTrack) {
+                options += StreamQualityOption(
+                    id = "audio_only",
+                    label = "Audio Only",
+                    subtitle = ".m4a",
+                    height = 0,
+                    bandwidth = 0L,
+                    isAudioOnly = true
+                )
+            }
+            return options
         }
 
         fun selectAudioRenditionUri(master: HlsMasterPlaylist, variant: HlsVariant): String? {
