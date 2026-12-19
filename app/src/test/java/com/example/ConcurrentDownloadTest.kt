@@ -461,4 +461,259 @@ class ConcurrentDownloadTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("download_start_now_dl-running-1").assertDoesNotExist()
     }
+
+    @Test
+    fun `pausing or failing a running download immediately starts the next queued download`(): Unit = runBlocking {
+        val payload = ByteArray(2048) { (it % 151).toByte() }
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val firstReached = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondStartedAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val failReached = CountDownLatch(1)
+        val thirdStartedAt = java.util.concurrent.atomic.AtomicLong(0L)
+
+        val acceptThread = thread(start = true) {
+            while (!serverSocket.isClosed) {
+                val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true) {
+                    runCatching {
+                        sock.use { client ->
+                            val reader = client.getInputStream().bufferedReader()
+                            var path = ""
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (path.isEmpty() && line.startsWith("GET ")) {
+                                    path = line.substringAfter("GET ").substringBefore(" ")
+                                }
+                                if (line.isEmpty()) break
+                            }
+                            val out = client.getOutputStream()
+                            when {
+                                path.contains("slow_pause") -> {
+                                    firstReached.countDown()
+                                    releaseFirst.await(5, TimeUnit.SECONDS)
+                                    val header = (
+                                        "HTTP/1.1 200 OK\r\n" +
+                                            "Content-Type: application/octet-stream\r\n" +
+                                            "Content-Length: ${payload.size}\r\n" +
+                                            "Connection: close\r\n\r\n"
+                                        ).toByteArray(Charsets.US_ASCII)
+                                    out.write(header)
+                                    out.write(payload)
+                                    out.flush()
+                                }
+                                path.contains("will_fail") -> {
+                                    secondStartedAt.compareAndSet(0L, System.currentTimeMillis())
+                                    failReached.countDown()
+                                    val header = (
+                                        "HTTP/1.1 404 Not Found\r\n" +
+                                            "Content-Type: text/plain\r\n" +
+                                            "Content-Length: 9\r\n" +
+                                            "Connection: close\r\n\r\nNot Found"
+                                        ).toByteArray(Charsets.US_ASCII)
+                                    out.write(header)
+                                    out.flush()
+                                }
+                                else -> {
+                                    thirdStartedAt.compareAndSet(0L, System.currentTimeMillis())
+                                    val header = (
+                                        "HTTP/1.1 200 OK\r\n" +
+                                            "Content-Type: application/octet-stream\r\n" +
+                                            "Content-Length: ${payload.size}\r\n" +
+                                            "Connection: close\r\n\r\n"
+                                        ).toByteArray(Charsets.US_ASCII)
+                                    out.write(header)
+                                    out.write(payload)
+                                    out.flush()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val createdFiles = mutableListOf<String>()
+        try {
+            manager.setMaxConcurrentDownloads(1)
+
+            val first = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/slow_pause.bin",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong(),
+                overrideFileName = "handoff_first.bin"
+            ).also { createdFiles.add(it.fileName) }
+            val second = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/will_fail.bin",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong(),
+                overrideFileName = "handoff_second_fail.bin"
+            ).also { createdFiles.add(it.fileName) }
+            val third = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/after_fail.bin",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong(),
+                overrideFileName = "handoff_third.bin"
+            ).also { createdFiles.add(it.fileName) }
+
+            assertTrue(firstReached.await(5, TimeUnit.SECONDS))
+            kotlinx.coroutines.delay(150L)
+            assertEquals(DownloadStatus.QUEUED, repository.getById(second.id)!!.status)
+            assertEquals(DownloadStatus.QUEUED, repository.getById(third.id)!!.status)
+
+            // Pause first while server keeps it blocked -> second must start immediately,
+            // then second fails (HTTP 404) -> third must start and complete right away.
+            val pauseRequestedAt = System.currentTimeMillis()
+            manager.pauseById(first.id)
+            assertTrue(failReached.await(3, TimeUnit.SECONDS))
+            val pauseHandoffMs = secondStartedAt.get() - pauseRequestedAt
+            assertTrue("Expected fast handoff on pause, took ${pauseHandoffMs}ms", pauseHandoffMs < 1000L)
+
+            val thirdDone = withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == third.id }?.status == DownloadStatus.COMPLETED &&
+                        list.firstOrNull { it.id == second.id }?.status == DownloadStatus.FAILED &&
+                        list.firstOrNull { it.id == first.id }?.status == DownloadStatus.PAUSED
+                }
+            }
+            assertEquals(DownloadStatus.PAUSED, thirdDone.first { it.id == first.id }.status)
+            assertEquals(DownloadStatus.FAILED, thirdDone.first { it.id == second.id }.status)
+            assertEquals(DownloadStatus.COMPLETED, thirdDone.first { it.id == third.id }.status)
+            assertTrue(thirdStartedAt.get() >= secondStartedAt.get())
+        } finally {
+            releaseFirst.countDown()
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { acceptThread.join(1000L) }
+            val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+            createdFiles.forEach { name ->
+                File(dir, name).delete()
+                File(dir, "$name.part").delete()
+            }
+        }
+    }
+
+    @Test
+    fun `resuming paused or failed download queues when limit reached and starts immediately when idle`(): Unit = runBlocking {
+        val payload = ByteArray(2048) { (it % 131).toByte() }
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val blockerReached = CountDownLatch(1)
+        val releaseBlocker = CountDownLatch(1)
+
+        val acceptThread = thread(start = true) {
+            while (!serverSocket.isClosed) {
+                val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true) {
+                    runCatching {
+                        sock.use { client ->
+                            val reader = client.getInputStream().bufferedReader()
+                            var path = ""
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (path.isEmpty() && line.startsWith("GET ")) {
+                                    path = line.substringAfter("GET ").substringBefore(" ")
+                                }
+                                if (line.isEmpty()) break
+                            }
+                            if (path.contains("blocker")) {
+                                blockerReached.countDown()
+                                releaseBlocker.await(5, TimeUnit.SECONDS)
+                            }
+                            val header = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/octet-stream\r\n" +
+                                    "Content-Length: ${payload.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.US_ASCII)
+                            val out = client.getOutputStream()
+                            out.write(header)
+                            out.write(payload)
+                            out.flush()
+                        }
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val createdFiles = mutableListOf<String>()
+        try {
+            manager.setMaxConcurrentDownloads(1)
+
+            val pausedItem = DownloadItem(
+                id = "paused-resume-test",
+                fileName = "paused_resume.bin",
+                url = "http://127.0.0.1:$port/paused.bin",
+                totalBytes = payload.size.toLong(),
+                downloadedBytes = 0L,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                extension = "bin",
+                timestamp = 1_000L,
+                status = DownloadStatus.PAUSED
+            ).also { createdFiles.add(it.fileName) }
+            val failedItem = DownloadItem(
+                id = "failed-resume-test",
+                fileName = "failed_resume.bin",
+                url = "http://127.0.0.1:$port/failed.bin",
+                totalBytes = payload.size.toLong(),
+                downloadedBytes = 0L,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                extension = "bin",
+                timestamp = 900L,
+                status = DownloadStatus.FAILED,
+                errorReason = "HTTP 500"
+            ).also { createdFiles.add(it.fileName) }
+            repository.upsert(pausedItem)
+            repository.upsert(failedItem)
+
+            // Start a blocking download occupying the single slot
+            val blocker = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/blocker.bin",
+                mimeType = "application/octet-stream",
+                contentLength = payload.size.toLong(),
+                overrideFileName = "blocker_limit.bin"
+            ).also { createdFiles.add(it.fileName) }
+            assertTrue(blockerReached.await(5, TimeUnit.SECONDS))
+
+            // Resume paused item while blocker is running -> must stay QUEUED
+            manager.pauseOrResumeById(pausedItem.id)
+            kotlinx.coroutines.delay(200L)
+            assertEquals(1, manager.activeExecutionCount())
+            assertEquals(1, manager.waitingQueueCount())
+            assertEquals(DownloadStatus.QUEUED, repository.getById(pausedItem.id)!!.status)
+
+            // Release blocker -> queued paused item auto-starts and both complete
+            releaseBlocker.countDown()
+            withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == blocker.id }?.status == DownloadStatus.COMPLETED &&
+                        list.firstOrNull { it.id == pausedItem.id }?.status == DownloadStatus.COMPLETED
+                }
+            }
+
+            // Now no download is running -> starting failed item must begin and finish right away
+            assertEquals(0, manager.activeExecutionCount())
+            manager.retryOrResume(failedItem)
+            withTimeout(5_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == failedItem.id }?.status == DownloadStatus.COMPLETED
+                }
+            }
+        } finally {
+            releaseBlocker.countDown()
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { acceptThread.join(1000L) }
+            val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+            createdFiles.forEach { name ->
+                File(dir, name).delete()
+                File(dir, "$name.part").delete()
+            }
+        }
+    }
 }

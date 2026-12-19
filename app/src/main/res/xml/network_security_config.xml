@@ -19,5 +19,7 @@
         <domain includeSubdomains="true">dns.google</domain>
         <domain includeSubdomains="true">dns.quad9.net</domain>
         <domain includeSubdomains="true">dns.adguard-dns.com</domain>
+        <domain includeSubdomains="true">doh.opendns.com</domain>
+        <domain includeSubdomains="true">freedns.controld.com</domain>
     </domain-config>
 </network-security-config>

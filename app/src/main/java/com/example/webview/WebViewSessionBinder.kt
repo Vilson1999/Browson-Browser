@@ -1409,25 +1409,37 @@ object WebViewSessionBinder {
                             if (request.isForMainFrame) {
                                 val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
                                 if (cached != null) {
-                                    session.lastReportedHostRef.set(host)
-                                    livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                    if (cached.ips.isNotEmpty() || cached.isBlocked) {
+                                        session.lastReportedHostRef.set(host)
+                                        livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                    }
                                 } else {
                                     WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { dnsResult ->
-                                        session.lastReportedHostRef.set(host)
-                                        livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                        if (dnsResult.ips.isNotEmpty() || dnsResult.isBlocked) {
+                                            session.lastReportedHostRef.set(host)
+                                            livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                        }
                                     }
                                 }
                             }
                         } else if (request.isForMainFrame) {
                             val dnsResult = WebViewDnsResolver.getCachedResult(host, provider, customDns)
-                            if (dnsResult == null) {
-                                WebViewDnsResolver.prefetchHostAsync(host, provider, customDns) { resolved ->
-                                    session.lastReportedHostRef.set(host)
-                                    livePersistent.onHostResolved(host, resolved.ips.firstOrNull(), resolved.latencyMs)
+                                ?: WebViewDnsResolver.resolveHostWithBriefWait(
+                                    host = host,
+                                    provider = provider,
+                                    customDns = customDns,
+                                    timeoutMs = 450L
+                                ) { resolved ->
+                                    if (resolved.ips.isNotEmpty() || resolved.isBlocked) {
+                                        session.lastReportedHostRef.set(host)
+                                        livePersistent.onHostResolved(host, resolved.ips.firstOrNull(), resolved.latencyMs)
+                                    }
                                 }
-                            } else {
-                                session.lastReportedHostRef.set(host)
-                                livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                            if (dnsResult != null) {
+                                if (dnsResult.ips.isNotEmpty() || dnsResult.isBlocked) {
+                                    session.lastReportedHostRef.set(host)
+                                    livePersistent.onHostResolved(host, dnsResult.ips.firstOrNull(), dnsResult.latencyMs)
+                                }
                                 if (dnsResult.isBlocked && !ContentBlockerEngine.isUnsafeHostAllowedForSession(host)) {
                                     val providerLabel = customDns?.name ?: provider.label
                                     ContentBlockerEngine.recordDnsBlockedEvent(
@@ -1455,7 +1467,7 @@ object WebViewSessionBinder {
                         } else if (host != pageHost) {
                             val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
                             if (cached != null) {
-                                if (session.lastReportedHostRef.get() == null) {
+                                if (session.lastReportedHostRef.get() == null && (cached.ips.isNotEmpty() || cached.isBlocked)) {
                                     session.lastReportedHostRef.set(host)
                                     livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
                                 }

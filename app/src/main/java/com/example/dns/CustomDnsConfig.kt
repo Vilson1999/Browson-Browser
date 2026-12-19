@@ -21,8 +21,10 @@ data class CustomDnsServer(
 
     fun hostPort(): Pair<String, Int> {
         if (isDoh) {
-            val uriHost = runCatching { URI(address).host }.getOrNull().orEmpty()
-            return uriHost.lowercase(Locale.US) to 443
+            val uri = runCatching { URI(address) }.getOrNull()
+            val uriHost = uri?.host.orEmpty()
+            val uriPort = uri?.port?.takeIf { it in 1..65535 } ?: 443
+            return uriHost.lowercase(Locale.US) to uriPort
         }
         val trimmed = address.trim()
         if (trimmed.startsWith("[")) {
@@ -89,7 +91,19 @@ object CustomDnsValidator {
             if (host.isEmpty() || !isValidHostOrIp(host)) {
                 return Result.failure(IllegalArgumentException("Invalid DoH hostname"))
             }
-            val finalUrl = if (uri.rawPath.isNullOrEmpty()) "$normalizedUrl/dns-query" else normalizedUrl
+            val finalUrl = if (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") {
+                URI(
+                    uri.scheme,
+                    uri.rawUserInfo,
+                    uri.host,
+                    uri.port,
+                    "/dns-query",
+                    uri.rawQuery,
+                    uri.rawFragment
+                ).toString()
+            } else {
+                normalizedUrl
+            }
             val label = rawName.trim().ifBlank { host }
             return Result.success(
                 CustomDnsServer(

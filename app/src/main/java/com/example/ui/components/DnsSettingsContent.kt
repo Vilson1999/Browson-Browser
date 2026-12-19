@@ -26,9 +26,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -70,7 +68,10 @@ import kotlinx.coroutines.withContext
 private val VISIBLE_BUILTIN_DNS_PROVIDERS = listOf(
     DnsProvider.CLOUDFLARE,
     DnsProvider.GOOGLE,
-    DnsProvider.QUAD9
+    DnsProvider.QUAD9,
+    DnsProvider.ADGUARD,
+    DnsProvider.OPENDNS,
+    DnsProvider.CONTROLD
 )
 
 private enum class CustomDnsCheckState {
@@ -336,10 +337,13 @@ fun LazyListScope.dnsSettingsItems(
                                                     WebViewDnsResolver.checkDnsConnection(DnsProvider.CLOUDFLARE, server)
                                                 }.getOrNull()
                                             }
-                                            customCheckStates[server.id] = if (result?.isWorking == true) {
-                                                CustomDnsCheckState.WORKING
+                                            if (result?.isWorking == true) {
+                                                customCheckStates[server.id] = CustomDnsCheckState.WORKING
                                             } else {
-                                                CustomDnsCheckState.FAILED
+                                                customCheckStates[server.id] = CustomDnsCheckState.FAILED
+                                                AppNotificationBus.show(
+                                                    result?.errorMessage ?: "${server.name} is unreachable"
+                                                )
                                             }
                                         }
                                     }
@@ -532,10 +536,25 @@ fun LazyListScope.dnsSettingsItems(
                                     showAddCustomDialog = false
                                     editingServer = null
                                     if (target != null) {
-                                        customCheckStates.remove(target.id)
                                         AppNotificationBus.show("Updated ${saved.name}")
                                     } else {
                                         AppNotificationBus.show("Added ${saved.name}")
+                                    }
+                                    customCheckStates[saved.id] = CustomDnsCheckState.CHECKING
+                                    coroutineScope.launch {
+                                        val check = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                WebViewDnsResolver.checkDnsConnection(DnsProvider.CLOUDFLARE, saved)
+                                            }.getOrNull()
+                                        }
+                                        if (check?.isWorking == true) {
+                                            customCheckStates[saved.id] = CustomDnsCheckState.WORKING
+                                        } else {
+                                            customCheckStates[saved.id] = CustomDnsCheckState.FAILED
+                                            AppNotificationBus.show(
+                                                check?.errorMessage ?: "${saved.name} is unreachable"
+                                            )
+                                        }
                                     }
                                 }
                                 .onFailure { err ->
@@ -560,179 +579,5 @@ fun LazyListScope.dnsSettingsItems(
                 }
             )
         }
-    }
-
-    // 3. DNS Cache & Diagnostics card
-    item {
-        var cacheStats by remember(lastResolvedHost, lastResolvedIp, lastDnsLatencyMs, dnsBlockedCount) {
-            mutableStateOf(WebViewDnsResolver.getCacheStats())
-        }
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("dns_cache_stats_card"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBgColor),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, cardBorderColor)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SettingsIconBadge(
-                            icon = Icons.Filled.Speed,
-                            tint = Color(0xFF0D9488),
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            cornerRadius = 10.dp
-                        )
-                        Column {
-                            Text(
-                                text = "DNS Cache & Diagnostics",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryTextColor
-                            )
-                            Text(
-                                text = if (cacheStats.lastUsedFallback) "DoH Fallback Active" else "Live Resolver Telemetry",
-                                fontSize = 11.sp,
-                                color = secondaryTextColor
-                            )
-                        }
-                    }
-                    BouncyIconButton(
-                        onClick = { cacheStats = WebViewDnsResolver.getCacheStats() },
-                        modifier = Modifier.testTag("dns_refresh_stats_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Refresh DNS stats",
-                            tint = accentTint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                DnsDiagRow("Cached Entries", "${cacheStats.cachedEntries}", primaryTextColor, secondaryTextColor)
-                DnsDiagRow("Cache Hits / Misses", "${cacheStats.cacheHits} / ${cacheStats.cacheMisses}", primaryTextColor, secondaryTextColor)
-                DnsDiagRow("Last TTL", if (cacheStats.lastTtlSeconds > 0L) "${cacheStats.lastTtlSeconds}s" else "—", primaryTextColor, secondaryTextColor)
-                DnsDiagRow("DoH Fallbacks", "${cacheStats.dohFallbacks}", primaryTextColor, secondaryTextColor)
-                DnsDiagRow("Blocked DNS Queries", "$dnsBlockedCount", primaryTextColor, secondaryTextColor)
-                if (!lastResolvedHost.isNullOrBlank()) {
-                    DnsDiagRow(
-                        label = "Last Lookup",
-                        value = "$lastResolvedHost → ${lastResolvedIp ?: "—"} (${lastDnsLatencyMs} ms)",
-                        primaryTextColor = primaryTextColor,
-                        secondaryTextColor = secondaryTextColor
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(2.dp))
-                BouncyOutlinedButton(
-                    onClick = {
-                        WebViewDnsResolver.clearCache()
-                        cacheStats = WebViewDnsResolver.getCacheStats()
-                        AppNotificationBus.show("DNS cache cleared")
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dns_clear_cache_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Clear DNS Cache", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-
-    // 4. How Browson DNS works note
-    item {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("dns_info_note_card"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBgColor),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, cardBorderColor)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Security,
-                    contentDescription = "DNS privacy note",
-                    tint = accentTint,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(18.dp)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "How DoH & Custom DNS Work in Android WebView",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = "System DNS is blocked inside Browson's resolver — all lookups use your selected browser DoH or custom DNS server with no OS DNS fallback. For OS-level Chromium socket encryption as well, enable Private DNS in Android Settings.",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = secondaryTextColor
-                    )
-                }
-            }
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun DnsDiagRow(
-    label: String,
-    value: String,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = secondaryTextColor
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = primaryTextColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

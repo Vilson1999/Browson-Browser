@@ -505,25 +505,32 @@ class BrowserDownloadManager(
         dispatchNext: Boolean = true
     ) {
         val handle: ActiveDownloadHandle?
+        val removedFromQueue: Boolean
         val jobsToStart: List<Pair<ActiveDownloadHandle?, Job>>
         synchronized(jobLock) {
-            waitingQueue.removeAll { it.item.id == id }
+            removedFromQueue = waitingQueue.removeAll { it.item.id == id }
             handle = activeHandles.remove(id)
+            if (handle != null) {
+                handle.cancelledByControl.set(true)
+            }
             jobsToStart = if (dispatchNext && handle != null) dispatchQueuedLocked() else emptyList()
         }
+        val activeJob = handle?.job
+        activeJob?.cancel()
+        if (jobsToStart.isNotEmpty()) {
+            startPreparedJobs(jobsToStart)
+        } else if (handle != null || removedFromQueue) {
+            syncForegroundDownloadService()
+        }
         if (handle != null) {
-            handle.cancelledByControl.set(true)
-            handle.cancelAllResources()
-            val activeJob = handle.job
-            activeJob?.cancel()
+            // Close sockets/streams asynchronously so pausing never stalls the next queued download
+            // behind network teardown or activeJob.join() waits.
+            scope.launch(Dispatchers.IO) {
+                handle.cancelAllResources()
+            }
             if (awaitCompletionMs > 0L && activeJob != null && currentCoroutineContext()[Job] !== activeJob) {
                 withTimeoutOrNull(awaitCompletionMs) { activeJob.join() }
             }
-        }
-        if (jobsToStart.isNotEmpty()) {
-            startPreparedJobs(jobsToStart)
-        } else {
-            syncForegroundDownloadService()
         }
     }
 
@@ -961,7 +968,7 @@ class BrowserDownloadManager(
 
     private fun onDownloadSlotReleased(id: String, handle: ActiveDownloadHandle) {
         val jobsToStart = synchronized(jobLock) {
-            activeHandles.remove(id, handle)
+            if (!activeHandles.remove(id, handle)) return
             dispatchQueuedLocked()
         }
         startPreparedJobs(jobsToStart)
@@ -2576,10 +2583,12 @@ class BrowserDownloadManager(
             streamSelectionsById.remove(currentItem.id)
             speedTracker.remove(currentItem.id)
             repository.upsert(completed)
-            cancelProgressNotification(completed.id)
-            postCompletionNotification(completed)
         }
         if (completedOk) {
+            // Release the slot immediately after persisting COMPLETED so queued downloads start right away.
+            onDownloadSlotReleased(currentItem.id, handle)
+            cancelProgressNotification(completed.id)
+            postCompletionNotification(completed)
             cleanupIdleMutexes()
             notifyUser("Downloaded ${completed.fileName}")
             debugStage = "done"
@@ -2647,15 +2656,15 @@ class BrowserDownloadManager(
         downloadedBytes: Long,
         reason: String
     ) {
+        val failed = item.copy(
+            downloadedBytes = downloadedBytes,
+            speedBytesPerSec = 0L,
+            isDownloading = false,
+            status = DownloadStatus.FAILED,
+            errorReason = reason
+        )
         val wrote = runIfHandleActive(handle) {
             speedTracker.remove(item.id)
-            val failed = item.copy(
-                downloadedBytes = downloadedBytes,
-                speedBytesPerSec = 0L,
-                isDownloading = false,
-                status = DownloadStatus.FAILED,
-                errorReason = reason
-            )
             repository.updateProgress(
                 id = item.id,
                 downloadedBytes = downloadedBytes,
@@ -2666,10 +2675,13 @@ class BrowserDownloadManager(
                 localUri = item.localUri,
                 errorReason = reason
             )
-            cancelProgressNotification(item.id)
-            postCompletionNotification(failed)
         }
         if (wrote) {
+            // Release the slot immediately after persisting FAILED so queued downloads start right away
+            // without waiting for notifications, Main-thread toasts, or socket teardown.
+            onDownloadSlotReleased(item.id, handle)
+            cancelProgressNotification(item.id)
+            postCompletionNotification(failed)
             notifyUser("Download failed: $reason")
         }
     }
@@ -3064,9 +3076,15 @@ class BrowserDownloadManager(
         )
         progressMutexFor(item.id).withLock {
             repository.upsert(queued)
+        }
+        val startedImmediately = enqueueOrStartHttpDownload(queued, item.userAgent, null, item.referer)
+        if (!startedImmediately) {
             postProgressNotification(queued)
         }
-        enqueueOrStartHttpDownload(queued, item.userAgent, null, item.referer)
+        notifyUser(
+            if (startedImmediately) "Downloading ${queued.fileName}"
+            else "Queued ${queued.fileName}"
+        )
     }
 
     suspend fun pauseAll() {

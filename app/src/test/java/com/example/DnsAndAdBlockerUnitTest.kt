@@ -364,4 +364,112 @@ class DnsAndAdBlockerUnitTest {
         viewModel.setDnsEnabled(true)
         assertTrue(viewModel.uiState.value.dnsEnabled)
     }
+
+    @Test
+    fun `six built-in free doh providers are configured and selectable with correct nxdomain policy`() {
+        val visibleProviders = listOf(
+            DnsProvider.CLOUDFLARE,
+            DnsProvider.GOOGLE,
+            DnsProvider.QUAD9,
+            DnsProvider.ADGUARD,
+            DnsProvider.OPENDNS,
+            DnsProvider.CONTROLD
+        )
+        assertEquals(6, visibleProviders.size)
+        val vm = BrowserViewModel()
+        visibleProviders.forEach { provider ->
+            assertNotNull(provider.dohEndpoint)
+            assertTrue(provider.dohEndpoint!!.startsWith("https://"))
+            vm.setDnsProvider(provider)
+            assertEquals(provider, vm.uiState.value.dnsProvider)
+            assertEquals(provider.label, vm.uiState.value.activeDnsLabel)
+        }
+        assertTrue(DnsProvider.QUAD9.blocksWithNxDomain)
+        assertFalse(DnsProvider.ADGUARD.blocksWithNxDomain)
+        assertFalse(DnsProvider.OPENDNS.blocksWithNxDomain)
+        assertFalse(DnsProvider.CONTROLD.blocksWithNxDomain)
+        assertFalse(DnsProvider.CLOUDFLARE.blocksWithNxDomain)
+        assertFalse(DnsProvider.GOOGLE.blocksWithNxDomain)
+    }
+
+    @Test
+    fun `custom dns validator normalizes root slash query strings and custom doh ports`() {
+        val withSlash = CustomDnsValidator.parseAndValidate("Root Slash", "https://dns.example.com/").getOrThrow()
+        assertEquals("https://dns.example.com/dns-query", withSlash.address)
+        assertEquals("dns.example.com" to 443, withSlash.hostPort())
+
+        val withQuery = CustomDnsValidator.parseAndValidate("Query", "https://dns.example.com?token=abc").getOrThrow()
+        assertEquals("https://dns.example.com/dns-query?token=abc", withQuery.address)
+        assertEquals("dns.example.com" to 443, withQuery.hostPort())
+
+        val withPort = CustomDnsValidator.parseAndValidate("Local DoH", "https://dns.home.local:8443/dns-query").getOrThrow()
+        assertEquals("dns.home.local" to 8443, withPort.hostPort())
+    }
+
+    @Test
+    fun `wire dns parser rejects non-response qr bit detects cname sinkhole and respects nxdomain flag`() {
+        // Non-response packet (QR=0) must be rejected so HTML/echo responses aren't treated as valid DNS
+        val queryOnly = WebViewDnsResolver.buildDnsAQuery("example.com", txId = 0x1234, includeEdns0 = false)
+        assertNull(
+            WebViewDnsResolver.parseDnsAResponse(
+                host = "example.com",
+                data = queryOnly,
+                expectedTxId = 0x1234,
+                provider = DnsProvider.CLOUDFLARE,
+                startMs = System.currentTimeMillis()
+            )
+        )
+
+        // Build CNAME sinkhole response pointing to blockpage.opendns.com
+        val cnameOut = ByteArrayOutputStream()
+        // ID=0, QR=1 RD=1 RA=1 (0x81 0x80), QD=1, AN=1, NS=0, AR=0
+        cnameOut.write(byteArrayOf(0x00, 0x00, 0x81.toByte(), 0x80.toByte(), 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00))
+        // Question: bad.example. A IN
+        cnameOut.write(byteArrayOf(3, 'b'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte(), 7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(), 0, 0, 1, 0, 1))
+        val targetLabels = listOf("blockpage", "opendns", "com")
+        val rdata = ByteArrayOutputStream()
+        targetLabels.forEach { lbl ->
+            rdata.write(lbl.length)
+            rdata.write(lbl.toByteArray(Charsets.US_ASCII))
+        }
+        rdata.write(0)
+        val rdataBytes = rdata.toByteArray()
+        // Answer: ptr 0xC00C, TYPE=CNAME (5), CLASS=IN, TTL=60, RDLENGTH, RDATA
+        cnameOut.write(byteArrayOf(0xC0.toByte(), 0x0C, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, rdataBytes.size.toByte()))
+        cnameOut.write(rdataBytes)
+
+        val cnameResult = WebViewDnsResolver.parseDnsAResponse(
+            host = "bad.example",
+            data = cnameOut.toByteArray(),
+            provider = DnsProvider.OPENDNS,
+            startMs = System.currentTimeMillis()
+        )
+        assertNotNull(cnameResult)
+        assertTrue(cnameResult!!.isBlocked)
+
+        // NXDOMAIN packet (RCODE=3, AN=0)
+        val nxOut = ByteArrayOutputStream()
+        nxOut.write(byteArrayOf(0x00, 0x00, 0x81.toByte(), 0x83.toByte(), 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        nxOut.write(byteArrayOf(4, 'n'.code.toByte(), 'o'.code.toByte(), 'p'.code.toByte(), 'e'.code.toByte(), 7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(), 0, 0, 1, 0, 1))
+        val nxBytes = nxOut.toByteArray()
+
+        val adguardNx = WebViewDnsResolver.parseDnsAResponse(
+            host = "nope.example",
+            data = nxBytes,
+            provider = DnsProvider.ADGUARD,
+            startMs = System.currentTimeMillis()
+        )
+        assertNotNull(adguardNx)
+        assertFalse(adguardNx!!.isBlocked)
+        assertEquals(3, adguardNx.rcode)
+
+        val quad9Nx = WebViewDnsResolver.parseDnsAResponse(
+            host = "nope.example",
+            data = nxBytes,
+            provider = DnsProvider.QUAD9,
+            startMs = System.currentTimeMillis()
+        )
+        assertNotNull(quad9Nx)
+        assertTrue(quad9Nx!!.isBlocked)
+    }
 }

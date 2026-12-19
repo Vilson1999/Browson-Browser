@@ -267,8 +267,6 @@ fun DownloadScreen(
     } else {
         "$completedCount"
     }
-    val totalActiveDownloaded = activeDownloads.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
-    val totalDownloadingSize = activeDownloads.sumOf { maxOf(it.totalBytes, it.downloadedBytes).coerceAtLeast(0L) }
     val totalSpeedBytes = activeDownloads.sumOf { it.speedBytesPerSec }
     val totalRemainingBytes = activeDownloads.sumOf { (it.totalBytes - it.downloadedBytes).coerceAtLeast(0L) }
     val remainingSeconds = if (totalSpeedBytes > 0) totalRemainingBytes / totalSpeedBytes else 0L
@@ -563,15 +561,16 @@ fun DownloadScreen(
                         )
                     }
 
-                    // Item 2: Downloaded / total size
+                    // Item 2: Remaining download size
                     Box(
                         modifier = Modifier.testTag("download_summary_size"),
                         contentAlignment = Alignment.Center
                     ) {
-                        val sizeText = if (activeDownloads.isNotEmpty()) {
-                            "${BrowserDownloadManager.formatBytes(totalActiveDownloaded)}/${BrowserDownloadManager.formatBytes(totalDownloadingSize)}"
-                        } else {
-                            "0 B/0 B"
+                        val sizeText = when {
+                            activeDownloads.isNotEmpty() && totalRemainingBytes > 0L ->
+                                BrowserDownloadManager.formatBytes(totalRemainingBytes)
+                            activeDownloads.isNotEmpty() -> "--"
+                            else -> "0 B"
                         }
                         Text(
                             text = sizeText,
@@ -1017,6 +1016,9 @@ private fun DownloadItemCard(
                                     if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
                                 item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
                                     item.errorReason ?: "Waiting in queue..."
+                                item.status == DownloadStatus.QUEUED ->
+                                    "${item.errorReason ?: "Queued"} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
+                                        if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
                                 item.totalBytes > 0 -> "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${BrowserDownloadManager.formatBytes(item.totalBytes)}"
                                 else -> "Downloading • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                             },

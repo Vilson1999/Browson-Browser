@@ -63,7 +63,7 @@ class DownloadScreenSummaryTest {
         composeRule.onNodeWithText("0").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Remaining time").assertIsDisplayed()
         composeRule.onNodeWithText("--").assertIsDisplayed()
-        composeRule.onNodeWithText("0 B/0 B").assertIsDisplayed()
+        composeRule.onNodeWithText("0 B").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Download speed").assertIsDisplayed()
         composeRule.onNodeWithText("0 KB/s").assertIsDisplayed()
 
@@ -140,12 +140,12 @@ class DownloadScreenSummaryTest {
             }
         }
 
-        // 1 queued/running out of 3 total -> "1/3", remaining 8MB @ 512KB/s = 16s, "2.0 MB/10.0 MB", "512 KB/s"
+        // 1 queued/running out of 3 total -> "1/3", remaining 8MB @ 512KB/s = 16s, "8.0 MB", "512 KB/s"
         composeRule.onNodeWithText("1/3").assertIsDisplayed()
         composeRule.onNode(
             hasText("16s") and hasAnyAncestor(hasTestTag("download_summary_remaining_time"))
         ).assertIsDisplayed()
-        composeRule.onNodeWithText("2.0 MB/10.0 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("8.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText("512 KB/s").assertIsDisplayed()
 
         // Finish all downloads -> shows only all downloaded count "3"
@@ -163,7 +163,7 @@ class DownloadScreenSummaryTest {
         composeRule.onNodeWithText("3").assertIsDisplayed()
         composeRule.onNodeWithText("1/3").assertDoesNotExist()
         composeRule.onNodeWithText("--").assertIsDisplayed()
-        composeRule.onNodeWithText("0 B/0 B").assertIsDisplayed()
+        composeRule.onNodeWithText("0 B").assertIsDisplayed()
         composeRule.onNodeWithText("0 KB/s").assertIsDisplayed()
 
         // Add 1 new queued download -> shows current queue / current total "1/4"
@@ -185,7 +185,7 @@ class DownloadScreenSummaryTest {
         composeRule.onNode(
             hasText("3s") and hasAnyAncestor(hasTestTag("download_summary_remaining_time"))
         ).assertIsDisplayed()
-        composeRule.onNodeWithText("1.0 MB/4.0 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("3.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText("1.0 MB/s").assertIsDisplayed()
     }
 

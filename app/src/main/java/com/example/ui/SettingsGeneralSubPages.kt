@@ -142,9 +142,7 @@ internal fun LazyListScope.settingsSearchSubPage(
 ) {
     item {
         val appTheme = LocalAppTheme.current
-        SettingsOptionCard(
-            title = stringResource(R.string.search_suggestions_title)
-        ) {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = stringResource(R.string.search_suggestions_title),
                 checked = uiState.searchSuggestionsEnabled,
@@ -529,11 +527,7 @@ internal fun LazyListScope.settingsTabsSubPage(
             com.example.webview.TabWebViewPool.MAX_TAB_FREEZE_MINUTES
         )
 
-        SettingsOptionCard(
-            title = stringResource(R.string.settings_tabs),
-            icon = Icons.Filled.Tab,
-            iconTint = Color(0xFF6366F1)
-        ) {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = "Smart tab control",
                 checked = uiState.smartTabControlEnabled,
@@ -779,11 +773,7 @@ internal fun LazyListScope.settingsTabsSubPage(
         )
 
         Spacer(modifier = Modifier.height(10.dp))
-        SettingsOptionCard(
-            title = "Tab animation",
-            icon = Icons.Filled.Speed,
-            iconTint = Color(0xFF8B5CF6)
-        ) {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = "Tab switching animation",
                 checked = isAnimOn,
@@ -870,14 +860,11 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
 ) {
     item {
         SettingsOptionCard(
-            title = stringResource(R.string.download_wifi_only),
-            subtitle = stringResource(R.string.download_wifi_only_desc),
-            icon = Icons.Filled.Wifi,
-            iconTint = Color(0xFF0284C7),
             modifier = Modifier.testTag("download_menu_wifi")
         ) {
             SettingsIconToggleRow(
                 title = stringResource(R.string.download_wifi_only),
+                subtitle = stringResource(R.string.download_wifi_only_desc),
                 checked = uiState.wifiOnlyDownloads,
                 onCheckedChange = onToggleWifiOnlyDownloads,
                 icon = Icons.Filled.Wifi,
@@ -888,14 +875,11 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     }
     item {
         SettingsOptionCard(
-            title = stringResource(R.string.download_show_preview),
-            subtitle = stringResource(R.string.download_show_preview_desc),
-            icon = Icons.Filled.Download,
-            iconTint = Color(0xFF059669),
             modifier = Modifier.testTag("download_menu_preview")
         ) {
             SettingsIconToggleRow(
                 title = stringResource(R.string.download_show_preview),
+                subtitle = stringResource(R.string.download_show_preview_desc),
                 checked = uiState.showDownloadPreview,
                 onCheckedChange = onToggleShowDownloadPreview,
                 icon = Icons.Filled.Download,
@@ -915,10 +899,6 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
         var showConcurrentDropdown by remember { mutableStateOf(false) }
 
         SettingsOptionCard(
-            title = stringResource(R.string.download_concurrent_title),
-            subtitle = stringResource(R.string.download_concurrent_desc),
-            icon = Icons.Filled.Speed,
-            iconTint = Color(0xFF10B981),
             modifier = Modifier.testTag("download_menu_concurrent")
         ) {
             Row(
@@ -1039,10 +1019,6 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
         var showSpeedLimitDropdown by remember { mutableStateOf(false) }
 
         SettingsOptionCard(
-            title = stringResource(R.string.download_speed_limit_title),
-            subtitle = speedLimitSubtitle,
-            icon = if (isTurtleSelected) Icons.Filled.SlowMotionVideo else Icons.Filled.Speed,
-            iconTint = if (isTurtleSelected) Color(0xFF0D9488) else Color(0xFFF59E0B),
             modifier = Modifier.testTag("download_menu_speed_limit")
         ) {
             Row(
@@ -1251,10 +1227,6 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
         val threadCount = BrowserDownloadManager.sanitizeMultiThreadCount(uiState.multiThreadCount)
         val multiEnabled = uiState.multiThreadEnabled
         SettingsOptionCard(
-            title = stringResource(R.string.download_multi_thread_title),
-            subtitle = stringResource(R.string.download_multi_thread_desc),
-            icon = Icons.Filled.Bolt,
-            iconTint = Color(0xFF8B5CF6),
             modifier = Modifier.testTag("download_menu_multi_thread")
         ) {
             SettingsIconToggleRow(
@@ -1422,10 +1394,6 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
             stringResource(R.string.download_background_desc_optimized)
         }
         SettingsOptionCard(
-            title = stringResource(R.string.download_background_title),
-            subtitle = statusText,
-            icon = Icons.Filled.Shield,
-            iconTint = if (isUnrestricted) Color(0xFF10B981) else Color(0xFFF59E0B),
             modifier = Modifier.testTag("download_menu_background_protection")
         ) {
             Row(
@@ -1534,11 +1502,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 else -> "$b B"
             }
         }
-        SettingsOptionCard(
-            title = stringResource(R.string.smart_cache_section_title),
-            icon = Icons.Filled.Bolt,
-            iconTint = Color(0xFF0D9488)
-        ) {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = stringResource(R.string.smart_cache_enabled_title),
                 subtitle = stringResource(R.string.smart_cache_enabled_desc),

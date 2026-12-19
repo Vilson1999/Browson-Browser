@@ -121,7 +121,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onAnimationTypeChange: (AnimationType) -> Unit
 ) {
     item {
-        SettingsOptionCard(title = "UI Style") {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = "Material Design UI",
                 subtitle = if (uiState.materialDesignUi) "Material 3 Expressive" else "Default Compose UI",
@@ -164,7 +164,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
         }
     }
     item {
-        SettingsOptionCard(title = "AMOLED Mode") {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = "AMOLED Pure Black Mode",
                 checked = uiState.amoledMode,
@@ -245,7 +245,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     }
     item {
         val appTheme = LocalAppTheme.current
-        SettingsOptionCard(title = "Animation") {
+        SettingsOptionCard {
             val animationsEnabled = uiState.animationScale > 0f
             SettingsIconToggleRow(
                 title = stringResource(R.string.settings_animation_scale),
@@ -735,7 +735,7 @@ internal fun LazyListScope.settingsWebpageZoomSubPage(
         }
     }
     item {
-        SettingsOptionCard(title = "Pinch & Gesture Zoom") {
+        SettingsOptionCard {
             SettingsIconToggleRow(
                 title = stringResource(R.string.zoom_pinch_title),
                 checked = uiState.pinchToZoomEnabled,

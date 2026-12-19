@@ -157,7 +157,7 @@ fun SettingsMenuCard(
 
 @Composable
 fun SettingsOptionCard(
-    title: String,
+    title: String? = null,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconTint: Color = LocalAppTheme.current.primary,
@@ -175,39 +175,41 @@ fun SettingsOptionCard(
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (icon != null) {
-                    SettingsIconBadge(
-                        icon = icon,
-                        tint = iconTint,
-                        size = 32.dp,
-                        iconSize = 17.dp,
-                        cornerRadius = 10.dp
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appTheme.onSurface
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            fontSize = 11.sp,
-                            color = appTheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            if (!title.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (icon != null) {
+                        SettingsIconBadge(
+                            icon = icon,
+                            tint = iconTint,
+                            size = 32.dp,
+                            iconSize = 17.dp,
+                            cornerRadius = 10.dp
                         )
+                        Spacer(modifier = Modifier.width(10.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.onSurface
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                fontSize = 11.sp,
+                                color = appTheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
-            Spacer(modifier = Modifier.height(10.dp))
             content()
         }
     }
