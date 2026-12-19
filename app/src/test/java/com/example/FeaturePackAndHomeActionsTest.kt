@@ -344,6 +344,52 @@ class FeaturePackAndHomeActionsTest {
     }
 
     @Test
+    fun `floating download progress pill auto hides after 2 seconds even when downloads screen was opened`() {
+        val showPill = MutableStateFlow(true)
+        var openedDownloads = false
+        val activeItems = listOf(
+            DownloadItem(
+                id = "dl-auto-hide",
+                fileName = "movie.mp4",
+                url = "https://example.com/movie.mp4",
+                totalBytes = 10_000_000L,
+                downloadedBytes = 1_000_000L,
+                speedBytesPerSec = 500_000L,
+                isDownloading = true,
+                status = DownloadStatus.RUNNING
+            )
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val isVisible by showPill.collectAsStateWithLifecycle()
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                FloatingDownloadProgressPill(
+                    downloadItems = activeItems,
+                    visible = isVisible,
+                    onPauseOrResume = {},
+                    onOpenDownloads = {
+                        openedDownloads = true
+                        showPill.value = false
+                    }
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onNodeWithTag("inline_download_progress_pill").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("inline_download_progress_pill").performClick()
+        assertTrue(openedDownloads)
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+
+        composeRule.mainClock.advanceTimeBy(2000L)
+        showPill.value = true
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+    }
+
+    @Test
     fun `page media sniffer extracts size quality and audio language from url dom and manifests`() {
         val richVideo = PageMediaSniffer.classifyMediaResource(
             url = "https://cdn.example.com/videos/episode_1080p.mp4?clen=52428800&lang=hi",

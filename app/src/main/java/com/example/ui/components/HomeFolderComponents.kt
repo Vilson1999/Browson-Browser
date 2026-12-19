@@ -88,6 +88,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import com.example.R
@@ -144,10 +145,44 @@ fun HistoryItem.toTileVisual(isDark: Boolean): HomeTileVisualData {
     )
 }
 
+internal fun computeReorderInsertionIndex(
+    fromIndex: Int,
+    targetIndex: Int,
+    placeAfter: Boolean,
+    itemCount: Int
+): Int? {
+    if (fromIndex < 0 || targetIndex < 0 || fromIndex == targetIndex || itemCount <= 1) return null
+    if (fromIndex >= itemCount || targetIndex >= itemCount) return null
+    val rawInsert = if (placeAfter) targetIndex + 1 else targetIndex
+    val adjusted = if (rawInsert > fromIndex) rawInsert - 1 else rawInsert
+    val clamped = adjusted.coerceIn(0, itemCount - 1)
+    return if (clamped == fromIndex) null else clamped
+}
+
+internal fun computeDisplacedSlotOffset(
+    itemIndex: Int,
+    fromIndex: Int,
+    toIndex: Int,
+    slotCenters: List<Offset>
+): Offset {
+    if (itemIndex < 0 || fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return Offset.Zero
+    if (itemIndex == fromIndex) return Offset.Zero
+    val count = slotCenters.size
+    if (itemIndex >= count || fromIndex >= count || toIndex >= count) return Offset.Zero
+    val destSlot = when {
+        fromIndex < toIndex && itemIndex in (fromIndex + 1)..toIndex -> itemIndex - 1
+        fromIndex > toIndex && itemIndex in toIndex until fromIndex -> itemIndex + 1
+        else -> itemIndex
+    }
+    if (destSlot == itemIndex) return Offset.Zero
+    return slotCenters[destSlot] - slotCenters[itemIndex]
+}
+
 @Stable
 class HomeGridDragState {
     var containerRootOrigin by mutableStateOf(Offset.Zero)
     val tileBoundsMap = mutableMapOf<String, Rect>()
+    var orderedIds: List<String> = emptyList()
 
     var draggedItemId by mutableStateOf<String?>(null)
         private set
@@ -163,9 +198,42 @@ class HomeGridDragState {
         private set
     internal var hoverZone by mutableStateOf<DragHoverZone?>(null)
         private set
+    var previewInsertIndex by mutableStateOf<Int?>(null)
+        private set
 
     val isDragging: Boolean
         get() = draggedItemId != null
+
+    internal fun computeSlotShiftOffset(itemId: String): Offset {
+        val sourceId = draggedItemId ?: return Offset.Zero
+        val insertIdx = previewInsertIndex ?: return Offset.Zero
+        val ids = orderedIds
+        if (ids.isEmpty()) return Offset.Zero
+        val fromIdx = ids.indexOf(sourceId)
+        val itemIdx = ids.indexOf(itemId)
+        if (fromIdx == -1 || itemIdx == -1 || itemIdx == fromIdx) return Offset.Zero
+        val centers = ids.map { id -> tileBoundsMap[id]?.center ?: return Offset.Zero }
+        return computeDisplacedSlotOffset(
+            itemIndex = itemIdx,
+            fromIndex = fromIdx,
+            toIndex = insertIdx,
+            slotCenters = centers
+        )
+    }
+
+    private fun updatePreviewInsertIndex(sourceId: String, targetId: String?, zone: DragHoverZone?) {
+        if (targetId == null || (zone != DragHoverZone.LEFT_20 && zone != DragHoverZone.RIGHT_20)) {
+            previewInsertIndex = null
+            return
+        }
+        val ids = orderedIds
+        previewInsertIndex = computeReorderInsertionIndex(
+            fromIndex = ids.indexOf(sourceId),
+            targetIndex = ids.indexOf(targetId),
+            placeAfter = zone == DragHoverZone.RIGHT_20,
+            itemCount = ids.size
+        )
+    }
 
     fun startDrag(
         itemId: String,
@@ -180,6 +248,7 @@ class HomeGridDragState {
         pointerRootPos = rootPos
         hoveredTargetId = null
         hoverZone = null
+        previewInsertIndex = null
     }
 
     fun updateDrag(rootPos: Offset, expandMarginPx: Float) {
@@ -216,12 +285,27 @@ class HomeGridDragState {
             val sameRow = startRect != null && abs(bestRect.center.y - startRect.center.y) < (bestRect.height * 0.65f)
             val isHoveredOnLeft = sameRow && bestRect.center.x < startRect!!.center.x
             val isHoveredOnRight = sameRow && bestRect.center.x > startRect!!.center.x
-            val nextZone = resolveDirectionalDragHoverZone(
+            var nextZone = resolveDirectionalDragHoverZone(
                 relativePos = relativePos,
                 isHoveredOnLeft = isHoveredOnLeft,
                 isHoveredOnRight = isHoveredOnRight,
                 allowCenterGrouping = true
             )
+            if (nextZone == null) {
+                // Keep the open gap steady when crossing onto the inner edge of a non-adjacent
+                // neighbor (e.g., dragging item 0 onto item 2's left edge still inserts at slot 1).
+                val inferredZone = if (relativePos < 0.5f) DragHoverZone.LEFT_20 else DragHoverZone.RIGHT_20
+                val ids = orderedIds
+                val wouldMove = computeReorderInsertionIndex(
+                    fromIndex = ids.indexOf(sourceId),
+                    targetIndex = ids.indexOf(bestTargetId),
+                    placeAfter = inferredZone == DragHoverZone.RIGHT_20,
+                    itemCount = ids.size
+                ) != null
+                if (wouldMove) {
+                    nextZone = inferredZone
+                }
+            }
             if (nextZone != null) {
                 hoveredTargetId = bestTargetId
                 hoverZone = nextZone
@@ -229,6 +313,7 @@ class HomeGridDragState {
                 hoveredTargetId = null
                 hoverZone = null
             }
+            updatePreviewInsertIndex(sourceId, hoveredTargetId, hoverZone)
             return
         }
 
@@ -262,6 +347,7 @@ class HomeGridDragState {
                 hoverZone = null
             }
         }
+        updatePreviewInsertIndex(sourceId, hoveredTargetId, hoverZone)
     }
 
     fun endDrag() {
@@ -271,6 +357,7 @@ class HomeGridDragState {
         draggedStartRect = null
         hoveredTargetId = null
         hoverZone = null
+        previewInsertIndex = null
     }
 }
 
@@ -536,30 +623,36 @@ internal fun HomeGridSlotDropWrapper(
     ) -> Unit
 ) {
     val appTheme = LocalAppTheme.current
-    val density = LocalDensity.current
-    val shiftDistancePx = with(density) { 14.dp.toPx() }
     val isBeingDragged = dragState.draggedItemId == targetId
     val isHoverTarget = !isBeingDragged && dragState.hoveredTargetId == targetId
     val zone = if (isHoverTarget) dragState.hoverZone else null
     val isGroupDropTarget = zone == DragHoverZone.CENTER_60
-    val dropEdgeSide = when (zone) {
-        DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
-        DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
-        else -> null
-    }
-    val targetShiftX = when (zone) {
-        DragHoverZone.LEFT_20 -> shiftDistancePx
-        DragHoverZone.RIGHT_20 -> -shiftDistancePx
-        else -> 0f
-    }
-    val animatedShiftX by animateFloatAsState(
-        targetValue = if (isBeingDragged) 0f else targetShiftX,
+    val previewInsertIdx = dragState.previewInsertIndex
+    val hasActiveReorderGap = dragState.isDragging && previewInsertIdx != null
+    val myIndex = dragState.orderedIds.indexOf(targetId)
+    val isDropSpaceSlot = hasActiveReorderGap && myIndex == previewInsertIdx
+    val targetShift = if (isBeingDragged) Offset.Zero else dragState.computeSlotShiftOffset(targetId)
+    val animatedShift by animateOffsetAsState(
+        targetValue = targetShift,
         animationSpec = if (appTheme.isAnimationEnabled) {
-            spring(dampingRatio = 0.78f, stiffness = 480f)
+            spring(dampingRatio = 0.80f, stiffness = 460f)
         } else {
             snap()
         },
         label = "home_grid_slot_shift"
+    )
+    val animatedAlpha by animateFloatAsState(
+        targetValue = when {
+            isBeingDragged && hasActiveReorderGap -> 0f
+            isBeingDragged -> 0.25f
+            else -> 1f
+        },
+        animationSpec = if (appTheme.isAnimationEnabled) {
+            spring(dampingRatio = 0.88f, stiffness = 600f)
+        } else {
+            snap()
+        },
+        label = "home_grid_slot_alpha"
     )
 
     Box(
@@ -567,17 +660,19 @@ internal fun HomeGridSlotDropWrapper(
             .padding(horizontal = 2.dp)
             .registerHomeDropTarget(targetId, dragState)
     ) {
-        if (dropEdgeSide != null) {
+        if (isDropSpaceSlot) {
             Box(
                 modifier = Modifier
-                    .align(if (dropEdgeSide == DragHoverZone.LEFT_20) Alignment.TopStart else Alignment.TopEnd)
-                    .padding(top = 6.dp)
-                    .width(4.dp)
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(appTheme.primary)
-                    .zIndex(2f)
-                    .testTag("home_drop_edge_${targetId}_${dropEdgeSide.name}")
+                    .align(Alignment.TopCenter)
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.09f))
+                    .border(
+                        width = 1.5.dp,
+                        color = appTheme.primary.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .testTag("home_drop_space_${targetId}")
             )
         }
 
@@ -585,9 +680,10 @@ internal fun HomeGridSlotDropWrapper(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    translationX = if (isBeingDragged) 0f else animatedShiftX
+                    translationX = if (isBeingDragged) 0f else animatedShift.x
+                    translationY = if (isBeingDragged) 0f else animatedShift.y
+                    alpha = animatedAlpha
                 }
-                .alpha(if (isBeingDragged) 0.25f else 1f)
         ) {
             content(isBeingDragged, isGroupDropTarget)
         }

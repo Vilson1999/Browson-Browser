@@ -257,6 +257,7 @@ fun BrowserScreen(
     onOpenPrivacyDashboard: () -> Unit = {},
     bottomOverlayHeightPx: Int = 0,
     targetBottomOverlayHeightPx: Int = bottomOverlayHeightPx,
+    parentBottomInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
     bottomToolbarSlidePx: Int = 0,
     bottomToolbarSlidePxProvider: (() -> Int)? = null,
     externalBarVisibility: Float? = null,
@@ -1914,14 +1915,21 @@ fun BrowserScreen(
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
     val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar
+    val topBarAnimDurationMs = resolveScrollBarAnimationDurationMs(
+        isShowing = showTopAddressBar,
+        isAnimationEnabled = appTheme.isAnimationEnabled,
+        scaledDurationMs = appTheme.scaledDuration(
+            if (showTopAddressBar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS
+        )
+    )
     val rawTopBarVisibilityState = animateFloatAsState(
         targetValue = if (showTopAddressBar) 1f else 0f,
         animationSpec = if (!appTheme.isAnimationEnabled || (pinTopBarImmediately && showTopAddressBar)) {
             snap()
         } else {
             tween(
-                durationMillis = appTheme.scaledDuration(if (showTopAddressBar) 160 else 140),
-                easing = FastOutSlowInEasing
+                durationMillis = topBarAnimDurationMs,
+                easing = ScrollBarVisibilityEasing
             )
         },
         label = "top_address_bar_visibility"
@@ -2055,8 +2063,14 @@ fun BrowserScreen(
                             }
                         }
                         .graphicsLayer {
-                            translationY = (headerTopOffsetPxProvider() - topHeaderHeightPx).toFloat()
-                            alpha = if (isTopBarInteractive) 1f else 0f
+                            val visibility = when {
+                                effectiveFullscreen -> 0f
+                                !hideAddressBarOnScroll -> 1f
+                                pinTopBarImmediately && showTopAddressBar -> 1f
+                                else -> topBarVisibilityProvider().coerceIn(0f, 1f)
+                            }
+                            translationY = -topHeaderHeightPx.toFloat() * (1f - visibility)
+                            alpha = if (isTopBarInteractive) computeScrollBarAlpha(visibility) else 0f
                         }
                         .then(if (!isTopBarInteractive) Modifier.clearAndSetSemantics { } else Modifier)
                 ) {
@@ -2259,13 +2273,13 @@ fun BrowserScreen(
                 bottomOverlayDp
             }
             val isKeyboardOpenForPageInput = !isEditingUrl && imeBottomInsetPx > 0
-            val fixedWebViewBottomPaddingDp = if (isVideoFullscreenActive) {
-                baseWebViewBottomPaddingDp
-            } else if (isKeyboardOpenForPageInput) {
-                maxOf(baseWebViewBottomPaddingDp, imeBottomInsetDp)
-            } else {
-                baseWebViewBottomPaddingDp
-            }
+            val fixedWebViewBottomPaddingDp = computeWebViewBottomPaddingDp(
+                isVideoFullscreenActive = isVideoFullscreenActive,
+                isEditingUrl = isEditingUrl,
+                bottomOverlayDp = baseWebViewBottomPaddingDp,
+                imeBottomInsetDp = imeBottomInsetDp,
+                parentBottomInsetDp = parentBottomInsetDp
+            )
             val overlayTopPaddingDp = with(density) { webViewTopPaddingPx.coerceAtLeast(0).toDp() }
             val webViewTopPaddingDp = overlayTopPaddingDp
 

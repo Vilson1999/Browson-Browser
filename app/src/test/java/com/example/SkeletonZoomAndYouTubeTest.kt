@@ -933,6 +933,20 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
+    fun `video playback observer script filters gifs silent animations and tracks volumechange`() {
+        val script = com.example.webview.WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
+        assertTrue(script.contains("isGifOrAnimationElement"))
+        assertTrue(script.contains("isRealPlayableMedia"))
+        assertTrue(script.contains("hasKnownNoAudio"))
+        assertTrue(script.contains("volumechange"))
+        assertTrue(script.contains("giphy"))
+        assertTrue(script.contains("tenor"))
+        assertTrue(script.contains("aria-hidden"))
+        assertTrue(script.contains("webkitAudioDecodedByteCount"))
+        assertTrue(script.contains("lastReportedPlaying"))
+    }
+
+    @Test
     fun `youtube video id thumbnail and media title or domain fallback resolve cleanly`() {
         assertEquals(
             "dQw4w9WgXcQ",

@@ -73,6 +73,15 @@ fun BookmarkSection(
     val gridEntries = remember(orderedItems, folders) {
         buildHomeGridEntries(items = orderedItems, folders = folders, idSelector = { it.id })
     }
+    val orderedEntryIds = remember(gridEntries) {
+        gridEntries.map { entry ->
+            when (entry) {
+                is HomeGridEntry.Single -> entry.item.id
+                is HomeGridEntry.Folder -> entry.folder.id
+            }
+        }
+    }
+    androidx.compose.runtime.SideEffect { dragState.orderedIds = orderedEntryIds }
     val handleDrop: (String, String, DragHoverZone) -> Unit = { sourceId, targetId, zone ->
         when (zone) {
             DragHoverZone.LEFT_20 -> onReorderItem(sourceId, targetId, false)

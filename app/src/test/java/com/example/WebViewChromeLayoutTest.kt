@@ -165,4 +165,128 @@ class WebViewChromeLayoutTest {
         assertEquals(0, layout.bottomToolbarSlidePx)
         assertEquals(0, layout.overlayToolbarVisiblePx)
     }
+
+    @Test
+    fun `keyboard bottom padding subtracts scaffold parent inset to eliminate blank space above keyboard`() {
+        val parentScaffoldInset = androidx.compose.ui.unit.Dp(114f)
+        val imeHeight = androidx.compose.ui.unit.Dp(300f)
+
+        // With keyboard open above Scaffold bottom bar: total bottom offset = 114 + 186 = 300dp (flush)
+        val openPadding = com.example.ui.computeWebViewBottomPaddingDp(
+            isVideoFullscreenActive = false,
+            isEditingUrl = false,
+            bottomOverlayDp = androidx.compose.ui.unit.Dp(0f),
+            imeBottomInsetDp = imeHeight,
+            parentBottomInsetDp = parentScaffoldInset
+        )
+        assertEquals(186f, openPadding.value, 0.01f)
+        assertEquals(imeHeight.value, parentScaffoldInset.value + openPadding.value, 0.01f)
+
+        // While keyboard is still below the bottom bar height: stay flush against toolbar (0 extra dp)
+        val risingPadding = com.example.ui.computeWebViewBottomPaddingDp(
+            isVideoFullscreenActive = false,
+            isEditingUrl = false,
+            bottomOverlayDp = androidx.compose.ui.unit.Dp(0f),
+            imeBottomInsetDp = androidx.compose.ui.unit.Dp(50f),
+            parentBottomInsetDp = parentScaffoldInset
+        )
+        assertEquals(0f, risingPadding.value, 0.01f)
+    }
+
+    @Test
+    fun `keyboard bottom padding handles overlay toolbar mode url editing and fullscreen cleanly`() {
+        val overlayDp = androidx.compose.ui.unit.Dp(90f)
+
+        assertEquals(
+            300f,
+            com.example.ui.computeWebViewBottomPaddingDp(
+                isVideoFullscreenActive = false,
+                isEditingUrl = false,
+                bottomOverlayDp = overlayDp,
+                imeBottomInsetDp = androidx.compose.ui.unit.Dp(300f),
+                parentBottomInsetDp = androidx.compose.ui.unit.Dp(0f)
+            ).value,
+            0.01f
+        )
+        assertEquals(
+            90f,
+            com.example.ui.computeWebViewBottomPaddingDp(
+                isVideoFullscreenActive = false,
+                isEditingUrl = false,
+                bottomOverlayDp = overlayDp,
+                imeBottomInsetDp = androidx.compose.ui.unit.Dp(50f),
+                parentBottomInsetDp = androidx.compose.ui.unit.Dp(0f)
+            ).value,
+            0.01f
+        )
+        assertEquals(
+            90f,
+            com.example.ui.computeWebViewBottomPaddingDp(
+                isVideoFullscreenActive = false,
+                isEditingUrl = true,
+                bottomOverlayDp = overlayDp,
+                imeBottomInsetDp = androidx.compose.ui.unit.Dp(300f),
+                parentBottomInsetDp = androidx.compose.ui.unit.Dp(0f)
+            ).value,
+            0.01f
+        )
+        assertEquals(
+            0f,
+            com.example.ui.computeWebViewBottomPaddingDp(
+                isVideoFullscreenActive = true,
+                isEditingUrl = false,
+                bottomOverlayDp = overlayDp,
+                imeBottomInsetDp = androidx.compose.ui.unit.Dp(300f),
+                parentBottomInsetDp = androidx.compose.ui.unit.Dp(114f)
+            ).value,
+            0.01f
+        )
+    }
+
+    @Test
+    fun `scroll bar animation duration stays smooth on low animation scales while honoring off`() {
+        assertEquals(
+            0,
+            com.example.ui.resolveScrollBarAnimationDurationMs(
+                isShowing = false,
+                isAnimationEnabled = false,
+                scaledDurationMs = 0
+            )
+        )
+        assertEquals(
+            com.example.ui.SCROLL_BAR_MIN_ANIMATION_MS,
+            com.example.ui.resolveScrollBarAnimationDurationMs(
+                isShowing = false,
+                isAnimationEnabled = true,
+                scaledDurationMs = 65
+            )
+        )
+        assertEquals(
+            com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS,
+            com.example.ui.resolveScrollBarAnimationDurationMs(
+                isShowing = false,
+                isAnimationEnabled = true,
+                scaledDurationMs = com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS
+            )
+        )
+        assertEquals(
+            com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS,
+            com.example.ui.resolveScrollBarAnimationDurationMs(
+                isShowing = true,
+                isAnimationEnabled = true,
+                scaledDurationMs = com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS
+            )
+        )
+    }
+
+    @Test
+    fun `scroll bar alpha fades smoothly between hidden and visible`() {
+        assertEquals(0f, com.example.ui.computeScrollBarAlpha(0f), 0.001f)
+        assertEquals(0f, com.example.ui.computeScrollBarAlpha(0.01f), 0.001f)
+        val mid = com.example.ui.computeScrollBarAlpha(0.5f)
+        assertTrue(mid > 0.45f && mid < 0.65f)
+        assertEquals(1f, com.example.ui.computeScrollBarAlpha(0.9f), 0.001f)
+        assertEquals(1f, com.example.ui.computeScrollBarAlpha(1f), 0.001f)
+    }
 }
+

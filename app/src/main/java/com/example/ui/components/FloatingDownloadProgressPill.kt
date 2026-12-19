@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,10 +75,13 @@ fun FloatingDownloadProgressPill(
         activeDownloads.map { it.id }.toSet()
     }
     var dismissedForIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var autoHideStartedForIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val latestActiveIds by rememberUpdatedState(activeIds)
 
     LaunchedEffect(activeIds) {
         if (activeIds.isEmpty()) {
             dismissedForIds = emptySet()
+            autoHideStartedForIds = emptySet()
         } else {
             dismissedForIds = dismissedForIds.intersect(activeIds)
         }
@@ -93,8 +97,17 @@ fun FloatingDownloadProgressPill(
     LaunchedEffect(shouldShow, activeIds) {
         if (shouldShow) {
             verticalDragOffsetPx = 0f
+            if (activeIds.isNotEmpty() && !activeIds.all { it in autoHideStartedForIds }) {
+                autoHideStartedForIds = activeIds
+            }
+        }
+    }
+
+    LaunchedEffect(autoHideStartedForIds) {
+        val targetIds = autoHideStartedForIds
+        if (targetIds.isNotEmpty()) {
             delay(DOWNLOAD_PREVIEW_AUTO_HIDE_MS)
-            dismissedForIds = activeIds
+            dismissedForIds = dismissedForIds + targetIds.intersect(latestActiveIds)
         }
     }
 
@@ -167,7 +180,12 @@ fun FloatingDownloadProgressPill(
                         )
                     }
                     .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenDownloads)
+                    .clickable {
+                        if (activeIds.isNotEmpty() && !activeIds.all { it in autoHideStartedForIds }) {
+                            autoHideStartedForIds = activeIds
+                        }
+                        onOpenDownloads()
+                    }
                     .testTag("inline_download_progress_pill")
             ) {
                 Row(

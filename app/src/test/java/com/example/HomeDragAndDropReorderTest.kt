@@ -261,6 +261,95 @@ class HomeDragAndDropReorderTest {
         assertEquals(false, vm.uiState.value.isPlayingWebVideo)
     }
 
+    @Test
+    fun `nearby icons move aside by full slot offsets across single and multiple rows to open drop space`() {
+        val centers = listOf(
+            androidx.compose.ui.geometry.Offset(50f, 50f),
+            androidx.compose.ui.geometry.Offset(150f, 50f),
+            androidx.compose.ui.geometry.Offset(250f, 50f),
+            androidx.compose.ui.geometry.Offset(350f, 50f),
+            androidx.compose.ui.geometry.Offset(50f, 170f),
+            androidx.compose.ui.geometry.Offset(150f, 170f)
+        )
+
+        // Dragging item 0 before item 2 -> insertion slot 1; item 1 shifts left to slot 0, others stay
+        val forwardInsert = com.example.ui.components.computeReorderInsertionIndex(
+            fromIndex = 0,
+            targetIndex = 2,
+            placeAfter = false,
+            itemCount = centers.size
+        )
+        assertEquals(1, forwardInsert)
+        assertEquals(
+            androidx.compose.ui.geometry.Offset(-100f, 0f),
+            com.example.ui.components.computeDisplacedSlotOffset(1, 0, 1, centers)
+        )
+        assertEquals(
+            androidx.compose.ui.geometry.Offset.Zero,
+            com.example.ui.components.computeDisplacedSlotOffset(2, 0, 1, centers)
+        )
+
+        // Dragging item 0 before item 5 on row 2 -> insertion slot 4; items 1..3 shift left, item 4 wraps up to row 1 end
+        val crossRowInsert = com.example.ui.components.computeReorderInsertionIndex(
+            fromIndex = 0,
+            targetIndex = 5,
+            placeAfter = false,
+            itemCount = centers.size
+        )
+        assertEquals(4, crossRowInsert)
+        assertEquals(
+            androidx.compose.ui.geometry.Offset(300f, -120f),
+            com.example.ui.components.computeDisplacedSlotOffset(4, 0, 4, centers)
+        )
+        assertEquals(
+            androidx.compose.ui.geometry.Offset.Zero,
+            com.example.ui.components.computeDisplacedSlotOffset(5, 0, 4, centers)
+        )
+
+        // Dragging item 3 backward before item 1 -> insertion slot 1; items 1 and 2 both shift right to open slot 1
+        val backwardInsert = com.example.ui.components.computeReorderInsertionIndex(
+            fromIndex = 3,
+            targetIndex = 1,
+            placeAfter = false,
+            itemCount = centers.size
+        )
+        assertEquals(1, backwardInsert)
+        assertEquals(
+            androidx.compose.ui.geometry.Offset(100f, 0f),
+            com.example.ui.components.computeDisplacedSlotOffset(1, 3, 1, centers)
+        )
+        assertEquals(
+            androidx.compose.ui.geometry.Offset(100f, 0f),
+            com.example.ui.components.computeDisplacedSlotOffset(2, 3, 1, centers)
+        )
+    }
+
+    @Test
+    fun `HomeGridDragState keeps open drop space steady across neighbor edges and clears on center group hover`() {
+        val state = com.example.ui.components.HomeGridDragState()
+        val ids = listOf("a", "b", "c", "d")
+        state.orderedIds = ids
+        ids.forEachIndexed { idx, id ->
+            val left = idx * 100f
+            state.tileBoundsMap[id] = androidx.compose.ui.geometry.Rect(left, 0f, left + 100f, 100f)
+        }
+        val visual = com.example.ui.components.HomeTileVisualData("a", "A", "", "A", 0xFF000000L)
+        state.startDrag("a", visual, androidx.compose.ui.geometry.Offset(50f, 50f))
+
+        // Hovering onto C's left edge (non-adjacent right neighbor) keeps slot 1 open without snapping back
+        state.updateDrag(androidx.compose.ui.geometry.Offset(215f, 50f), expandMarginPx = 6f)
+        assertEquals(1, state.previewInsertIndex)
+        assertEquals(androidx.compose.ui.geometry.Offset(-100f, 0f), state.computeSlotShiftOffset("b"))
+        assertEquals(androidx.compose.ui.geometry.Offset.Zero, state.computeSlotShiftOffset("c"))
+
+        // Hovering onto C's center switches to folder grouping (no reorder gap)
+        state.updateDrag(androidx.compose.ui.geometry.Offset(250f, 50f), expandMarginPx = 6f)
+        assertEquals("c", state.hoveredTargetId)
+        assertEquals(DragHoverZone.CENTER_60, state.hoverZone)
+        assertNull(state.previewInsertIndex)
+        assertEquals(androidx.compose.ui.geometry.Offset.Zero, state.computeSlotShiftOffset("b"))
+    }
+
     private fun BrowserViewModel.addTestHistoryForDragDrop(items: List<HistoryItem>) {
         val method = this::class.java.methods.firstOrNull { it.name == "updateSearchInput" }
         assertNotNull(method)

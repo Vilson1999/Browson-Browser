@@ -66,6 +66,15 @@ fun SpeedDialSection(
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
     }
+    val orderedEntryIds = remember(gridEntries) {
+        gridEntries.map { entry ->
+            when (entry) {
+                is HomeGridEntry.Single -> entry.item.id
+                is HomeGridEntry.Folder -> entry.folder.id
+            }
+        }
+    }
+    androidx.compose.runtime.SideEffect { dragState.orderedIds = orderedEntryIds }
     val handleDrop: (String, String, DragHoverZone) -> Unit = { sourceId, targetId, zone ->
         when (zone) {
             DragHoverZone.LEFT_20 -> onReorderItem(sourceId, targetId, false)

@@ -326,8 +326,32 @@ fun TabsBottomSheet(
             else -> baseSidePadding
         }
 
-        val shiftDistancePx = with(density) { (cardWidth * 0.36f).toPx() }
+        val slotStepPx = with(density) { (cardWidth + spacing).toPx() }
         val spacingPx = with(density) { spacing.toPx() }
+        val activeOrderedKeys = remember(openedFolder, mainEntries) {
+            if (openedFolder != null) {
+                openedFolder.tabs.map { "tab:${it.id}" }
+            } else {
+                mainEntries.map { it.key }
+            }
+        }
+        val activeSlotCenters = remember(activeOrderedKeys.size, slotStepPx) {
+            List(activeOrderedKeys.size) { idx ->
+                androidx.compose.ui.geometry.Offset(idx * slotStepPx, 0f)
+            }
+        }
+        val draggedIndex = draggedKey?.let { activeOrderedKeys.indexOf(it) } ?: -1
+        val previewInsertIndex = run {
+            val tgt = hoverTargetKey ?: return@run null
+            val zone = hoverZone ?: return@run null
+            if (zone != DragHoverZone.LEFT_20 && zone != DragHoverZone.RIGHT_20) return@run null
+            computeReorderInsertionIndex(
+                fromIndex = draggedIndex,
+                targetIndex = activeOrderedKeys.indexOf(tgt),
+                placeAfter = zone == DragHoverZone.RIGHT_20,
+                itemCount = activeOrderedKeys.size
+            )
+        }
 
         fun updateDragHover(
             currentKey: String,
@@ -353,12 +377,25 @@ fun TabsBottomSheet(
             if (hovered != null) {
                 val hoveredKey = hovered.key as? String ?: return
                 val relativePos = ((draggedCenterX - hovered.offset) / hovered.size.toFloat()).coerceIn(0f, 1f)
-                val nextZone = resolveDirectionalDragHoverZone(
+                var nextZone = resolveDirectionalDragHoverZone(
                     relativePos = relativePos,
                     isHoveredOnLeft = hovered.offset < draggedInfo.offset,
                     isHoveredOnRight = hovered.offset > draggedInfo.offset,
                     allowCenterGrouping = allowCenterGrouping
                 )
+                if (nextZone == null) {
+                    // Keep the open gap steady when crossing onto the inner edge of a non-adjacent tab card.
+                    val inferredZone = if (relativePos < 0.5f) DragHoverZone.LEFT_20 else DragHoverZone.RIGHT_20
+                    val wouldMove = computeReorderInsertionIndex(
+                        fromIndex = activeOrderedKeys.indexOf(currentKey),
+                        targetIndex = activeOrderedKeys.indexOf(hoveredKey),
+                        placeAfter = inferredZone == DragHoverZone.RIGHT_20,
+                        itemCount = activeOrderedKeys.size
+                    ) != null
+                    if (wouldMove) {
+                        nextZone = inferredZone
+                    }
+                }
                 if (nextZone != null) {
                     hoverTargetKey = hoveredKey
                     hoverZone = nextZone
@@ -576,26 +613,27 @@ fun TabsBottomSheet(
                             items(openedFolder.tabs, key = { "tab:${it.id}" }) { tab ->
                                 val itemKey = "tab:${tab.id}"
                                 val isBeingDragged = draggedKey == itemKey
-                                val targetShiftX = when {
-                                    isBeingDragged -> 0f
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_20 -> shiftDistancePx
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_20 -> -shiftDistancePx
-                                    else -> 0f
+                                val myIndex = activeOrderedKeys.indexOf(itemKey)
+                                val isDropSpaceSlot = previewInsertIndex != null && myIndex == previewInsertIndex
+                                val targetShiftX = if (!isBeingDragged && previewInsertIndex != null && draggedIndex != -1) {
+                                    computeDisplacedSlotOffset(
+                                        itemIndex = myIndex,
+                                        fromIndex = draggedIndex,
+                                        toIndex = previewInsertIndex,
+                                        slotCenters = activeSlotCenters
+                                    ).x
+                                } else {
+                                    0f
                                 }
                                 val animatedShiftX by animateFloatAsState(
                                     targetValue = targetShiftX,
                                     animationSpec = if (appTheme.isAnimationEnabled) {
-                                        spring(dampingRatio = 0.78f, stiffness = 480f)
+                                        spring(dampingRatio = 0.80f, stiffness = 460f)
                                     } else {
                                         snap()
                                     },
                                     label = "folder_tab_shift"
                                 )
-                                val dropEdgeSide = when {
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
-                                    hoverTargetKey == itemKey && hoverZone == DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
-                                    else -> null
-                                }
 
                                 TabPosterView(
                                     tab = tab,
@@ -613,7 +651,8 @@ fun TabsBottomSheet(
                                     isGroupDropTarget = false,
                                     canGroupDrop = false,
                                     groupDropHint = "",
-                                    dropSpaceEdge = dropEdgeSide,
+                                    dropSpaceEdge = null,
+                                    showDropSpacePlaceholder = isDropSpaceSlot,
                                     onClick = { onSelectTab(tab.id) },
                                     onClose = { onCloseTab(tab.id) },
                                     onTogglePin = { onTogglePinTab(tab.id) },
@@ -666,21 +705,22 @@ fun TabsBottomSheet(
                                 val isHoverTarget = !isBeingDragged && hoverTargetKey == itemKey
                                 val isGroupTarget = isHoverTarget && hoverZone == DragHoverZone.CENTER_60
                                 val canDropGroup = isGroupTarget && draggedKey?.let { canGroupPair(it, itemKey) } == true
-                                val dropEdgeSide = when {
-                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_20 -> DragHoverZone.LEFT_20
-                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_20 -> DragHoverZone.RIGHT_20
-                                    else -> null
-                                }
-                                val targetShiftX = when {
-                                    isBeingDragged -> 0f
-                                    isHoverTarget && hoverZone == DragHoverZone.LEFT_20 -> shiftDistancePx
-                                    isHoverTarget && hoverZone == DragHoverZone.RIGHT_20 -> -shiftDistancePx
-                                    else -> 0f
+                                val myIndex = activeOrderedKeys.indexOf(itemKey)
+                                val isDropSpaceSlot = previewInsertIndex != null && myIndex == previewInsertIndex
+                                val targetShiftX = if (!isBeingDragged && previewInsertIndex != null && draggedIndex != -1) {
+                                    computeDisplacedSlotOffset(
+                                        itemIndex = myIndex,
+                                        fromIndex = draggedIndex,
+                                        toIndex = previewInsertIndex,
+                                        slotCenters = activeSlotCenters
+                                    ).x
+                                } else {
+                                    0f
                                 }
                                 val animatedShiftX by animateFloatAsState(
                                     targetValue = targetShiftX,
                                     animationSpec = if (appTheme.isAnimationEnabled) {
-                                        spring(dampingRatio = 0.78f, stiffness = 480f)
+                                        spring(dampingRatio = 0.80f, stiffness = 460f)
                                     } else {
                                         snap()
                                     },
@@ -710,7 +750,8 @@ fun TabsBottomSheet(
                                             isGroupDropTarget = isGroupTarget,
                                             canGroupDrop = canDropGroup,
                                             groupDropHint = dropHint,
-                                            dropSpaceEdge = dropEdgeSide,
+                                            dropSpaceEdge = null,
+                                            showDropSpacePlaceholder = isDropSpaceSlot,
                                             onClick = { onSelectTab(tab.id) },
                                             onClose = { onCloseTab(tab.id) },
                                             onTogglePin = { onTogglePinTab(tab.id) },
@@ -765,7 +806,8 @@ fun TabsBottomSheet(
                                             isGroupDropTarget = isGroupTarget,
                                             canGroupDrop = canDropGroup,
                                             groupDropHint = dropHint,
-                                            dropSpaceEdge = dropEdgeSide,
+                                            dropSpaceEdge = null,
+                                            showDropSpacePlaceholder = isDropSpaceSlot,
                                             onOpenFolder = { openedGroupName = entry.groupName },
                                             onRenameFolder = { renamingFolder = entry },
                                             onUngroupFolder = { onUngroupTabGroup(entry.groupName) },
@@ -1189,6 +1231,7 @@ private fun TabGroupFolderCard(
     canGroupDrop: Boolean = false,
     groupDropHint: String = "",
     dropSpaceEdge: DragHoverZone? = null,
+    showDropSpacePlaceholder: Boolean = false,
     onOpenFolder: () -> Unit,
     onRenameFolder: () -> Unit,
     onUngroupFolder: () -> Unit,
@@ -1240,7 +1283,17 @@ private fun TabGroupFolderCard(
                 )
             }
     ) {
-        if (dropSpaceEdge != null) {
+        if (showDropSpacePlaceholder) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = verticalInset, bottom = verticalInset)
+                    .clip(cardShape)
+                    .background(appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.09f))
+                    .border(1.5.dp, appTheme.primary.copy(alpha = 0.45f), cardShape)
+                    .testTag("tab_drop_space_folder_${folder.groupName}")
+            )
+        } else if (dropSpaceEdge != null) {
             Box(
                 modifier = Modifier
                     .align(if (dropSpaceEdge == DragHoverZone.LEFT_20) Alignment.CenterStart else Alignment.CenterEnd)
@@ -1702,6 +1755,7 @@ private fun TabPosterView(
     canGroupDrop: Boolean = false,
     groupDropHint: String = "",
     dropSpaceEdge: DragHoverZone? = null,
+    showDropSpacePlaceholder: Boolean = false,
     onClick: () -> Unit,
     onClose: () -> Unit,
     onTogglePin: () -> Unit = {},
@@ -1839,7 +1893,17 @@ private fun TabPosterView(
                 }
             }
     ) {
-        if (dropSpaceEdge != null) {
+        if (showDropSpacePlaceholder) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = verticalInset, bottom = verticalInset)
+                    .clip(cardShape)
+                    .background(appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.09f))
+                    .border(1.5.dp, appTheme.primary.copy(alpha = 0.45f), cardShape)
+                    .testTag("tab_drop_space_${tab.id}")
+            )
+        } else if (dropSpaceEdge != null) {
             Box(
                 modifier = Modifier
                     .align(if (dropSpaceEdge == DragHoverZone.LEFT_20) Alignment.CenterStart else Alignment.CenterEnd)

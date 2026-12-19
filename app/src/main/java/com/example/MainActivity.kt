@@ -138,7 +138,17 @@ import com.example.ui.EncryptedBackupUnlockDialog
 import com.example.ui.HomeScreen
 import com.example.ui.SettingsMenuPage
 import com.example.ui.ThemeMode
+import com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS
+import com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS
+import com.example.ui.ScrollBarVisibilityEasing
+import com.example.ui.computeScrollBarAlpha
+import com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS
+import com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS
+import com.example.ui.ScrollBarVisibilityEasing
+import com.example.ui.computeScrollBarAlpha
 import com.example.ui.computeWebViewBottomChromeLayout
+import com.example.ui.resolveScrollBarAnimationDurationMs
+import com.example.ui.resolveScrollBarAnimationDurationMs
 import com.example.ui.rememberBrowserActivityLaunchers
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
@@ -626,14 +636,21 @@ class MainActivity : FragmentActivity() {
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
+                    val bottomToolbarAnimDurationMs = resolveScrollBarAnimationDurationMs(
+                        isShowing = showBottomToolbar,
+                        isAnimationEnabled = appTheme.isAnimationEnabled,
+                        scaledDurationMs = appTheme.scaledDuration(
+                            if (showBottomToolbar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS
+                        )
+                    )
                     val rawBottomToolbarVisibilityState = animateFloatAsState(
                         targetValue = if (showBottomToolbar) 1f else 0f,
                         animationSpec = if (!appTheme.isAnimationEnabled || (pinToolbarImmediately && showBottomToolbar)) {
                             snap()
                         } else {
                             tween(
-                                durationMillis = appTheme.scaledDuration(if (showBottomToolbar) 160 else 140),
-                                easing = FastOutSlowInEasing
+                                durationMillis = bottomToolbarAnimDurationMs,
+                                easing = ScrollBarVisibilityEasing
                             )
                         },
                         label = "bottom_toolbar_visibility"
@@ -928,6 +945,7 @@ class MainActivity : FragmentActivity() {
                                         onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                                         bottomOverlayHeightPx = bottomOverlayHeightPx,
                                         targetBottomOverlayHeightPx = targetBottomOverlayHeightPx,
+                                        parentBottomInsetDp = innerPadding.calculateBottomPadding(),
                                         bottomToolbarSlidePxProvider = bottomToolbarSlidePxProvider,
                                         externalBarVisibilityProvider = if (
                                             useOverlayBottomToolbar &&
@@ -1333,12 +1351,13 @@ class MainActivity : FragmentActivity() {
                                                 if (it.height > 0) overlayToolbarContentHeightPx = it.height
                                             }
                                             .graphicsLayer {
+                                                val visibility = bottomToolbarVisibilityProvider().coerceIn(0f, 1f)
                                                 translationY = if (overlayToolbarContentHeightPx > 0) {
                                                     bottomChromeLayoutProvider().toolbarTranslationYPx
                                                 } else {
-                                                    defaultToolbarContentPx.toFloat() * (1f - bottomToolbarVisibilityProvider())
+                                                    defaultToolbarContentPx.toFloat() * (1f - visibility)
                                                 }
-                                                alpha = if (isBottomToolbarInteractive) 1f else 0f
+                                                alpha = if (isBottomToolbarInteractive) computeScrollBarAlpha(visibility) else 0f
                                             }
                                     )
                                 }

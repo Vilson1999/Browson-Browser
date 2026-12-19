@@ -1845,7 +1845,21 @@ private fun ReorderableToolGrid(
     var hoverSide by remember { mutableStateOf<ToolDragSide?>(null) }
 
     val expandMarginPx = with(density) { 6.dp.toPx() }
-    val shiftDistancePx = with(density) { 10.dp.toPx() }
+    val slotCenters = toolIds.map { id -> tileBoundsMap[id]?.center }
+    val hasAllCenters = slotCenters.all { it != null }
+    val previewInsertIdx = run {
+        val src = draggedToolId ?: return@run null
+        val tgt = hoveredTargetId ?: return@run null
+        val side = hoverSide ?: return@run null
+        val fromIdx = currentToolIds.indexOf(src)
+        val tgtIdx = currentToolIds.indexOf(tgt)
+        computeToolReorderTargetIndex(
+            fromIndex = fromIdx,
+            targetIndex = tgtIdx,
+            side = side,
+            itemCount = currentToolIds.size
+        )
+    }
 
     fun clearDragState() {
         draggedToolId = null
@@ -1954,17 +1968,23 @@ private fun ReorderableToolGrid(
                 rowIds.forEach { toolId ->
                     val tool = BrowserToolCatalog.getTool(toolId)
                     val isBeingDragged = draggedToolId == toolId
-                    val isHoverTarget = !isBeingDragged && hoveredTargetId == toolId
-                    val activeHoverSide = if (isHoverTarget) hoverSide else null
-                    val targetShiftX = when (activeHoverSide) {
-                        ToolDragSide.LEFT -> shiftDistancePx
-                        ToolDragSide.RIGHT -> -shiftDistancePx
-                        null -> 0f
+                    val fromIdx = if (draggedToolId != null) toolIds.indexOf(draggedToolId) else -1
+                    val myIdx = toolIds.indexOf(toolId)
+                    val isDropSpaceSlot = previewInsertIdx != null && myIdx == previewInsertIdx
+                    val targetShift = if (!isBeingDragged && previewInsertIdx != null && fromIdx != -1 && hasAllCenters) {
+                        com.example.ui.components.computeDisplacedSlotOffset(
+                            itemIndex = myIdx,
+                            fromIndex = fromIdx,
+                            toIndex = previewInsertIdx,
+                            slotCenters = slotCenters.map { it!! }
+                        )
+                    } else {
+                        Offset.Zero
                     }
-                    val animatedShiftX by animateFloatAsState(
-                        targetValue = if (isBeingDragged) 0f else targetShiftX,
+                    val animatedShift by androidx.compose.animation.core.animateOffsetAsState(
+                        targetValue = targetShift,
                         animationSpec = if (appTheme.isAnimationEnabled) {
-                            spring(dampingRatio = 0.78f, stiffness = 480f)
+                            spring(dampingRatio = 0.80f, stiffness = 460f)
                         } else {
                             snap()
                         },
@@ -2035,19 +2055,15 @@ private fun ReorderableToolGrid(
                             )
                             .testTag("${tagPrefix}_${tool.id}")
                     ) {
-                        if (activeHoverSide != null) {
+                        if (isDropSpaceSlot) {
                             Box(
                                 modifier = Modifier
-                                    .align(
-                                        if (activeHoverSide == ToolDragSide.LEFT) Alignment.CenterStart
-                                        else Alignment.CenterEnd
-                                    )
-                                    .width(4.dp)
-                                    .height(56.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(accentTint)
-                                    .zIndex(2f)
-                                    .testTag("tool_drop_edge_${tool.id}_${activeHoverSide.name}")
+                                    .matchParentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(accentTint.copy(alpha = 0.08f))
+                                    .border(1.5.dp, accentTint.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .zIndex(0f)
+                                    .testTag("tool_drop_space_${tool.id}")
                             )
                         }
 
@@ -2055,8 +2071,8 @@ private fun ReorderableToolGrid(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    translationX = if (isBeingDragged) dragOffset.x else animatedShiftX
-                                    translationY = if (isBeingDragged) dragOffset.y else 0f
+                                    translationX = if (isBeingDragged) dragOffset.x else animatedShift.x
+                                    translationY = if (isBeingDragged) dragOffset.y else animatedShift.y
                                     scaleX = if (isBeingDragged) 1.08f else 1f
                                     scaleY = if (isBeingDragged) 1.08f else 1f
                                     shadowElevation = if (isBeingDragged) 12f else 0f

@@ -805,6 +805,15 @@ private fun RecentVisitedIconsSection(
             idSelector = { it.url }
         ).take((resolvedColumns * 3).coerceAtLeast(15))
     }
+    val orderedEntryIds = remember(gridEntries) {
+        gridEntries.map { entry ->
+            when (entry) {
+                is HomeGridEntry.Single -> entry.item.url
+                is HomeGridEntry.Folder -> entry.folder.id
+            }
+        }
+    }
+    androidx.compose.runtime.SideEffect { dragState.orderedIds = orderedEntryIds }
     val handleDrop: (String, String, DragHoverZone) -> Unit = { sourceId, targetId, zone ->
         when (zone) {
             DragHoverZone.LEFT_20 -> onReorderItem(sourceId, targetId, false)
