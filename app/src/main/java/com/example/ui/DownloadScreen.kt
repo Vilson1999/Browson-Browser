@@ -263,7 +263,7 @@ fun DownloadScreen(
         visibleDownloadItems.count { it.isCompleted }
     }
     val queueCountText = if (queuedOrPausedCount > 0) {
-        "$queuedOrPausedCount/${visibleDownloadItems.size}"
+        "$queuedOrPausedCount"
     } else {
         "$completedCount"
     }
