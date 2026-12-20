@@ -53,6 +53,7 @@ class DownloadManagerTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
+        ensureTestNetworkConnected(context)
         database = Room.inMemoryDatabaseBuilder(context, BrowsonDatabase::class.java)
             .allowMainThreadQueries()
             .build()

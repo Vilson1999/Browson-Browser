@@ -194,6 +194,30 @@ internal object WebViewScriptBuilders {
         })();
     """.trimIndent()
 
+    fun buildPrivacyHeaders(antiTrackingStrict: Boolean): Map<String, String> =
+        if (antiTrackingStrict) {
+            mapOf(
+                "Sec-GPC" to "1",
+                "DNT" to "1"
+            )
+        } else {
+            emptyMap()
+        }
+
+    fun loadUrlWithPrivacyHeaders(
+        webView: WebView,
+        url: String,
+        antiTrackingStrict: Boolean
+    ) {
+        val isHttp = url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true)
+        if (antiTrackingStrict && isHttp) {
+            webView.loadUrl(url, buildPrivacyHeaders(true))
+        } else {
+            webView.loadUrl(url)
+        }
+    }
+
     fun buildAntiTrackingFingerprintGuardJs(): String = """
         (function() {
             try {
@@ -215,11 +239,15 @@ internal object WebViewScriptBuilders {
                 };
 
                 var origDnt = navigator ? navigator.doNotTrack : null;
+                var origGpc = navigator ? navigator.globalPrivacyControl : undefined;
                 var origHw = navigator ? navigator.hardwareConcurrency : 4;
                 var origMem = navigator ? navigator.deviceMemory : 4;
                 if (navigator) {
                     defineSafeGetter(Navigator.prototype, 'doNotTrack', function() {
                         return isStrict() ? '1' : origDnt;
+                    });
+                    defineSafeGetter(Navigator.prototype, 'globalPrivacyControl', function() {
+                        return isStrict() ? true : origGpc;
                     });
                     defineSafeGetter(Navigator.prototype, 'hardwareConcurrency', function() {
                         return isStrict() ? 4 : origHw;

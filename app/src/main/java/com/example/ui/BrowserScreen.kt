@@ -331,6 +331,7 @@ fun BrowserScreen(
     val latestDnsProvider by rememberUpdatedState(dnsProvider)
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
+    val latestAntiTrackingStrict by rememberUpdatedState(antiTrackingStrictEnabled)
     val latestSafeBrowsingEnabled by rememberUpdatedState(safeBrowsingEnabled)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestThemeOverride by rememberUpdatedState(effectiveWebpageThemeOverride)
@@ -1630,7 +1631,10 @@ fun BrowserScreen(
             if (YouTubeAdBlocker.isYouTubePage(targetUrl)) {
                 SystemWebViewEngine.warmUpYouTubeHosts()
             }
-            targetView?.loadUrl(targetUrl)
+            session?.antiTrackingStrictEnabled = latestAntiTrackingStrict
+            targetView?.let {
+                SystemWebViewEngine.loadUrlWithPrivacyHeaders(it, targetUrl, latestAntiTrackingStrict)
+            }
         }
     }
 
@@ -1905,6 +1909,7 @@ fun BrowserScreen(
 
     LaunchedEffect(antiTrackingStrictEnabled, saveLoginDetailsEnabled, isIncognitoMode, webViewInstance) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        activeSession?.antiTrackingStrictEnabled = antiTrackingStrictEnabled
         val loginCaptureEnabled = saveLoginDetailsEnabled && !isIncognitoMode
         runCatching {
             wv.evaluateJavascript(
@@ -2803,7 +2808,13 @@ fun BrowserScreen(
                             if (notice.openInNewTab) {
                                 latestOnOpenUrlInNewTab(target, isIncognitoMode)
                             } else {
-                                webViewInstance?.loadUrl(target)
+                                webViewInstance?.let {
+                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                        it,
+                                        target,
+                                        latestAntiTrackingStrict
+                                    )
+                                }
                             }
                         } else {
                             ContentBlockerEngine.allowPopupHostTemporarily(notice.domain)

@@ -923,7 +923,11 @@ object WebViewSessionBinder {
                                             ?: session.currentDisplayUrl
                                         if (!isBlankOrAboutBlank(targetFallback)) {
                                             wv.settings.allowFileAccess = SystemWebViewEngine.isLocalOfflineArchiveUrl(targetFallback)
-                                            wv.loadUrl(targetFallback)
+                                            SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                                wv,
+                                                targetFallback,
+                                                liveCfg?.antiTrackingStrictEnabled == true
+                                            )
                                         }
                                     } else {
                                         wv.reload()
@@ -1161,7 +1165,13 @@ object WebViewSessionBinder {
                                 return true
                             }
                             if (isMainFrame && liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
-                                view?.loadUrl(SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true))
+                                view?.let {
+                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                        it,
+                                        SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true),
+                                        liveCfg?.antiTrackingStrictEnabled == true
+                                    )
+                                }
                                 return true
                             }
                             return false
@@ -1260,13 +1270,25 @@ object WebViewSessionBinder {
                         if (liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
                             val httpsUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true)
                             val upgraded = if (preserveAuthUrl) httpsUrl else ContentBlockerEngine.stripTrackingQueryParams(httpsUrl)
-                            view?.loadUrl(upgraded)
+                            view?.let {
+                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                    it,
+                                    upgraded,
+                                    liveCfg?.antiTrackingStrictEnabled == true
+                                )
+                            }
                             return true
                         }
                         if (!preserveAuthUrl) {
                             val cleanedUrl = ContentBlockerEngine.stripTrackingQueryParams(reqUrl)
                             if (cleanedUrl != reqUrl) {
-                                view?.loadUrl(cleanedUrl)
+                                view?.let {
+                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                        it,
+                                        cleanedUrl,
+                                        liveCfg?.antiTrackingStrictEnabled == true
+                                    )
+                                }
                                 return true
                             }
                         }
@@ -1292,7 +1314,13 @@ object WebViewSessionBinder {
                                         if (!fallbackUrl.isNullOrBlank() &&
                                             (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
                                         ) {
-                                            view?.loadUrl(fallbackUrl)
+                                            view?.let {
+                                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                                    it,
+                                                    fallbackUrl,
+                                                    liveCfg?.antiTrackingStrictEnabled == true
+                                                )
+                                            }
                                         } else {
                                             AppNotificationBus.show("Blocked external app launch", isError = true)
                                         }
@@ -1315,7 +1343,13 @@ object WebViewSessionBinder {
                                 if (!fallbackUrl.isNullOrBlank() &&
                                     (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
                                 ) {
-                                    view?.loadUrl(fallbackUrl)
+                                    view?.let {
+                                        SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                            it,
+                                            fallbackUrl,
+                                            liveCfg?.antiTrackingStrictEnabled == true
+                                        )
+                                    }
                                 }
                                 true
                             }

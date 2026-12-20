@@ -68,6 +68,7 @@ class MultiThreadDownloadTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
+        ensureTestNetworkConnected(context)
         BrowserPreferencesStore.init(context)
         database = Room.inMemoryDatabaseBuilder(context, BrowsonDatabase::class.java)
             .allowMainThreadQueries()

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -1604,8 +1605,8 @@ private fun FolderMiniTabSlot(
             ) {
                 if (tab.isHome || tab.url.isBlank()) {
                     Icon(
-                        imageVector = Icons.Filled.Tab,
-                        contentDescription = null,
+                        imageVector = Icons.Filled.Home,
+                        contentDescription = stringResource(R.string.home_label),
                         tint = appTheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1687,8 +1688,8 @@ private fun ClosedTabRowItem(
             ) {
                 if (tab.isHome || tab.url.isBlank()) {
                     Icon(
-                        imageVector = Icons.Filled.Tab,
-                        contentDescription = null,
+                        imageVector = Icons.Filled.Home,
+                        contentDescription = stringResource(R.string.home_label),
                         tint = appTheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1960,69 +1961,34 @@ private fun TabPosterView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                FaviconImage(
-                                    url = faviconUrl,
-                                    contentDescription = "${tab.title} Icon",
-                                    fallbackText = tab.title,
-                                    fallbackColor = Color.Transparent,
-                                    iconSize = 15.dp,
-                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)),
-                                    fallback = {
-                                        Icon(
-                                            Icons.Filled.Language,
-                                            contentDescription = null,
-                                            tint = appTheme.primary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                val isYouTubeTab = !tab.isHome && SystemWebViewEngine.isYouTubeUrl(tab.url)
-                                if (isYouTubeTab) {
-                                    val bgPlayOn = tab.youtubeBackgroundPlayEnabled
-                                    Box(
+                                if (tab.isHome || tab.url.isBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Home,
+                                        contentDescription = stringResource(R.string.home_label),
+                                        tint = appTheme.primary,
                                         modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (bgPlayOn) {
-                                                    appTheme.primary.copy(alpha = 0.16f)
-                                                } else {
-                                                    appTheme.surface
-                                                }
+                                            .size(15.dp)
+                                            .testTag("tab_poster_home_icon_${tab.id}")
+                                    )
+                                } else {
+                                    FaviconImage(
+                                        url = faviconUrl,
+                                        contentDescription = "${tab.title} Icon",
+                                        fallbackText = tab.title,
+                                        fallbackColor = Color.Transparent,
+                                        iconSize = 15.dp,
+                                        modifier = Modifier.clip(RoundedCornerShape(4.dp)),
+                                        fallback = {
+                                            Icon(
+                                                Icons.Filled.Language,
+                                                contentDescription = null,
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(14.dp)
                                             )
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (bgPlayOn) {
-                                                    appTheme.primary.copy(alpha = 0.65f)
-                                                } else {
-                                                    appTheme.cardBorder
-                                                },
-                                                shape = CircleShape
-                                            )
-                                            .bouncyClickable(pressedScale = 0.84f) {
-                                                onToggleBackgroundPlay()
-                                            }
-                                            .testTag("tab_poster_bg_play_${tab.id}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = if (bgPlayOn) {
-                                                stringResource(R.string.tab_bg_play_on)
-                                            } else {
-                                                stringResource(R.string.tab_bg_play_off)
-                                            },
-                                            tint = if (bgPlayOn) {
-                                                appTheme.primary
-                                            } else {
-                                                appTheme.onSurfaceVariant.copy(alpha = 0.42f)
-                                            },
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                    )
                                 }
+                                Spacer(modifier = Modifier.width(5.dp))
                                 if (tab.isPinned) {
                                     Icon(
                                         imageVector = Icons.Filled.PushPin,
@@ -2375,22 +2341,33 @@ private fun WebsitePreview(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    FaviconImage(
-                        url = faviconForUrl(tab.url),
-                        contentDescription = null,
-                        fallbackText = tab.title,
-                        fallbackColor = Color.Transparent,
-                        iconSize = 26.dp,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)),
-                        fallback = {
-                            Icon(
-                                Icons.Filled.Language,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    )
+                    if (tab.isHome || tab.url.isBlank()) {
+                        Icon(
+                            imageVector = Icons.Filled.Home,
+                            contentDescription = stringResource(R.string.home_label),
+                            tint = appTheme.primary,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("tab_preview_home_icon_${tab.id}")
+                        )
+                    } else {
+                        FaviconImage(
+                            url = faviconForUrl(tab.url),
+                            contentDescription = null,
+                            fallbackText = tab.title,
+                            fallbackColor = Color.Transparent,
+                            iconSize = 26.dp,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)),
+                            fallback = {
+                                Icon(
+                                    Icons.Filled.Language,
+                                    contentDescription = null,
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = tab.title.ifEmpty { domain },

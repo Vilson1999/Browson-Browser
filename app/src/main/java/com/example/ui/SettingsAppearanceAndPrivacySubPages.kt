@@ -624,7 +624,7 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
-                title = "Strict Anti-Tracking & Fingerprint Guard",
+                title = "Strict Anti-Tracking, GPC & Fingerprint Guard",
                 checked = uiState.antiTrackingStrictEnabled,
                 onCheckedChange = onToggleAntiTrackingStrict,
                 icon = Icons.Filled.Security,

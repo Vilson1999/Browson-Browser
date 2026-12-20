@@ -753,7 +753,7 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `tabs sheet renders play button icon on youtube tab before pin icon and hides it on non-youtube tab`() {
+    fun `tabs sheet hides youtube auto play icon and shows home icon on home tab`() {
         val ytTab = BrowserTab(
             id = "tab-yt-1",
             title = "YouTube Video",
@@ -762,19 +762,18 @@ class SkeletonZoomAndYouTubeTest {
             isPinned = true,
             youtubeBackgroundPlayEnabled = true
         )
-        val wikiTab = BrowserTab(
-            id = "tab-wiki-2",
-            title = "Wikipedia",
-            url = "https://en.wikipedia.org",
-            isHome = false,
+        val homeTab = BrowserTab(
+            id = "tab-home-2",
+            title = "New Tab",
+            url = "",
+            isHome = true,
             isPinned = false
         )
-        var toggledTabId: String? = null
 
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK) {
                 TabsBottomSheet(
-                    tabs = listOf(ytTab, wikiTab),
+                    tabs = listOf(ytTab, homeTab),
                     incognitoTabs = emptyList(),
                     isIncognitoMode = false,
                     activeTabId = ytTab.id,
@@ -784,28 +783,36 @@ class SkeletonZoomAndYouTubeTest {
                     onToggleIncognito = {},
                     onUndoCloseTab = {},
                     onDismiss = {},
-                    onToggleTabBackgroundPlay = { toggledTabId = it }
+                    onToggleTabBackgroundPlay = {}
                 )
             }
         }
 
-        val playNode = composeRule.onNodeWithTag("tab_poster_bg_play_${ytTab.id}", useUnmergedTree = true)
-        playNode.assertIsDisplayed()
-        val pinNode = composeRule.onNodeWithContentDescription("Pinned", useUnmergedTree = true)
-        pinNode.assertIsDisplayed()
-
-        // Play button is positioned strictly before the pin icon horizontally
-        val playBounds = playNode.getUnclippedBoundsInRoot()
-        val pinBounds = pinNode.getUnclippedBoundsInRoot()
-        assertTrue(playBounds.left < pinBounds.left)
-
-        // Clicking Play icon triggers toggle callback
-        playNode.performClick()
-        assertEquals(ytTab.id, toggledTabId)
-
-        // Non-YouTube tab must not display the YouTube background play toggle
-        composeRule.onNodeWithTag("tab_poster_bg_play_${wikiTab.id}", useUnmergedTree = true)
+        // Auto-play toggle icon was removed from YouTube tab headers
+        composeRule.onNodeWithTag("tab_poster_bg_play_${ytTab.id}", useUnmergedTree = true)
             .assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_poster_bg_play_${homeTab.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Pinned", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Home tab renders Home icon instead of Google favicon fallback
+        composeRule.onNodeWithTag("tab_poster_home_icon_${homeTab.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `youtube layout fix css prevents player overlap and aligns related videos horizontally`() {
+        val js = requireNotNull(SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/watch?v=abc"))
+        assertFalse(js.contains("transform: scale(0.7) !important"))
+        assertFalse(js.contains("bottom: 18% !important"))
+        assertFalse(js.contains("margin-right: -8px !important"))
+        assertFalse(js.contains(".player-controls-bottom:has("))
+        assertTrue(js.contains("flex-direction: column !important"))
+        assertTrue(js.contains(".ytp-progress-bar-container"))
+        assertTrue(js.contains("flex-direction: row !important; align-items: flex-start !important; gap: 10px !important"))
+        assertTrue(js.contains("width: 138px !important"))
+        assertTrue(js.contains("width: 123px !important"))
     }
 
     @Test

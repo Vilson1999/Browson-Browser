@@ -64,7 +64,13 @@ class BrowserWebViewImprovementsUnitTest {
         val guardJs = WebViewScriptBuilders.buildAntiTrackingFingerprintGuardJs()
         assertTrue(guardJs.contains("__browsonAntiTrackingStrict"))
         assertTrue(guardJs.contains("doNotTrack"))
+        assertTrue(guardJs.contains("globalPrivacyControl"))
         assertTrue(guardJs.contains("toDataURL"))
+
+        val strictHeaders = WebViewScriptBuilders.buildPrivacyHeaders(antiTrackingStrict = true)
+        assertEquals("1", strictHeaders["Sec-GPC"])
+        assertEquals("1", strictHeaders["DNT"])
+        assertTrue(WebViewScriptBuilders.buildPrivacyHeaders(antiTrackingStrict = false).isEmpty())
 
         val syncOn = WebViewScriptBuilders.buildRuntimeFlagsSyncJs(
             antiTrackingStrict = true,
