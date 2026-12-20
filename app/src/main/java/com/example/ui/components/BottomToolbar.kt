@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -51,6 +52,7 @@ import com.example.R
 import com.example.model.BrowserToolCatalog
 import com.example.model.UiDesignTier
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SiteThemeColorExtractor
 import kotlinx.coroutines.delay
 
 @Composable
@@ -75,11 +77,27 @@ fun BottomToolbar(
     swipeToSwitchTabsEnabled: Boolean = true,
     onSwipeTab: (Int) -> Unit = {},
     isFloatingOverride: Boolean? = null,
-    useUiDesignTierStyle: Boolean = false
+    useUiDesignTierStyle: Boolean = false,
+    siteBarColorArgb: Int? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val iconColor = appTheme.onSurface
-    val iconDisabledColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val hasSiteBarColor = siteBarColorArgb != null
+    val isLightSiteBar = siteBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
+    val toolbarSurfaceBg by animateColorAsState(
+        targetValue = siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
+        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
+        label = "bottom_toolbar_bg_color"
+    )
+    val iconColor = when {
+        !hasSiteBarColor -> appTheme.onSurface
+        isLightSiteBar -> Color(0xFF111827)
+        else -> Color.White
+    }
+    val iconDisabledColor = when {
+        !hasSiteBarColor -> appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+        isLightSiteBar -> Color(0xFF111827).copy(alpha = 0.35f)
+        else -> Color.White.copy(alpha = 0.38f)
+    }
     val density = LocalDensity.current
     val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
     var accumulatedDragX by remember { mutableFloatStateOf(0f) }
@@ -159,15 +177,20 @@ fun BottomToolbar(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
 
+        val effectiveBorderColor = when {
+            !hasSiteBarColor -> appTheme.toolbarBorder.copy(alpha = if (isFloating) 0.80f else 0.65f)
+            isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
+            else -> Color.White.copy(alpha = 0.18f)
+        }
         Surface(
             shape = toolbarShape,
-            color = appTheme.toolbarBg,
+            color = toolbarSurfaceBg,
             border = if (isFloating) {
-                BorderStroke(appTheme.cardBorderWidthDp, appTheme.toolbarBorder.copy(alpha = 0.80f))
+                BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
             } else {
-                BorderStroke(0.5.dp, appTheme.toolbarBorder.copy(alpha = 0.65f))
+                BorderStroke(0.5.dp, effectiveBorderColor)
             },
-            tonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
+            tonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
             shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -276,7 +299,9 @@ fun BottomToolbar(
                                 appTheme.isDark -> Icons.Filled.DarkMode
                                 else -> Icons.Filled.LightMode
                             }
-                            val iconTint = when {
+                            val iconTint = if (hasSiteBarColor) {
+                                iconColor
+                            } else when {
                                 appTheme.isAmoled -> Color(0xFF67E8F9)
                                 appTheme.isDark -> Color(0xFF90CAF9)
                                 else -> Color(0xFFF59E0B)

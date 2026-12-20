@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -995,143 +994,192 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     }
     item {
         val appTheme = LocalAppTheme.current
-        val speedLimitKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(uiState.downloadSpeedLimitKbps)
-        val isTurtleSelected = speedLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS
-        val speedLimitLabel = when (speedLimitKbps) {
+        val rawSpeedLimitKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(uiState.downloadSpeedLimitKbps)
+        // Turtle Mode is managed from the Downloads screen, not in Download Settings.
+        val speedLimitKbps = if (rawSpeedLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS) {
+            BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS
+        } else {
+            rawSpeedLimitKbps
+        }
+        val minSliderKbps = BrowserDownloadManager.MIN_SLIDER_SPEED_LIMIT_KBPS
+        val maxSliderKbps = BrowserDownloadManager.MAX_SLIDER_SPEED_LIMIT_KBPS
+        val stepKbps = BrowserDownloadManager.SLIDER_STEP_SPEED_LIMIT_KBPS
+        val sliderSteps = ((maxSliderKbps - minSliderKbps) / stepKbps) - 1
+        var sliderPreviewKbps by remember(speedLimitKbps) {
+            mutableStateOf(
+                if (speedLimitKbps in minSliderKbps..maxSliderKbps) speedLimitKbps else maxSliderKbps
+            )
+        }
+        var isDraggingSlider by remember { mutableStateOf(false) }
+        val activeDisplayKbps = if (isDraggingSlider) sliderPreviewKbps else speedLimitKbps
+        val speedLimitLabel = when (activeDisplayKbps) {
             BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS ->
                 stringResource(R.string.download_speed_limit_unlimited)
-            BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
-                stringResource(R.string.download_turtle_mode_label)
-            else -> BrowserDownloadManager.formatSpeedLimitLabel(speedLimitKbps)
-        }
-        val speedLimitSubtitle = if (isTurtleSelected) {
-            stringResource(R.string.download_turtle_mode_desc)
-        } else {
-            stringResource(R.string.download_speed_limit_desc)
+            else -> BrowserDownloadManager.formatSpeedLimitLabel(activeDisplayKbps)
         }
         var showSpeedLimitDropdown by remember { mutableStateOf(false) }
 
         SettingsOptionCard(
             modifier = Modifier.testTag("download_menu_speed_limit")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SettingsIconBadge(
-                    icon = if (isTurtleSelected) Icons.Filled.SlowMotionVideo else Icons.Filled.Speed,
-                    tint = if (isTurtleSelected) Color(0xFF0D9488) else Color(0xFFF59E0B),
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    cornerRadius = 10.dp
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.download_speed_limit_title),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = appTheme.onSurface
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Speed,
+                        tint = Color(0xFFF59E0B),
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        cornerRadius = 10.dp
                     )
-                    Text(
-                        text = speedLimitSubtitle,
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box {
-                    BouncyOutlinedButton(
-                        onClick = { showSpeedLimitDropdown = true },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_download_speed_limit_btn")
-                    ) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = speedLimitLabel,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = stringResource(R.string.download_speed_limit_title),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
                             color = appTheme.onSurface
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.download_speed_limit_title),
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            text = stringResource(R.string.download_speed_limit_desc),
+                            fontSize = 11.sp,
+                            color = appTheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    DropdownMenu(
-                        expanded = showSpeedLimitDropdown,
-                        onDismissRequest = { showSpeedLimitDropdown = false }
-                    ) {
-                        BrowserDownloadManager.SPEED_LIMIT_OPTIONS_KBPS.forEach { optionKbps ->
-                            val isTurtleOption = optionKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS
-                            val optionLabel = when (optionKbps) {
-                                BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS ->
-                                    stringResource(R.string.download_speed_limit_unlimited)
-                                BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
-                                    stringResource(R.string.download_turtle_mode_label)
-                                else -> BrowserDownloadManager.formatSpeedLimitLabel(optionKbps)
-                            }
-                            val isSelected = speedLimitKbps == optionKbps
-                            BouncyDropdownMenuItem(
-                                leadingIcon = if (isTurtleOption) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.SlowMotionVideo,
-                                            contentDescription = null,
-                                            tint = if (isSelected) appTheme.primary else Color(0xFF0D9488),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                text = {
-                                    Column {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box {
+                        BouncyOutlinedButton(
+                            onClick = { showSpeedLimitDropdown = true },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_download_speed_limit_btn")
+                        ) {
+                            Text(
+                                text = speedLimitLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.download_speed_limit_title),
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSpeedLimitDropdown,
+                            onDismissRequest = { showSpeedLimitDropdown = false }
+                        ) {
+                            BrowserDownloadManager.SETTINGS_SPEED_LIMIT_OPTIONS_KBPS.forEach { optionKbps ->
+                                val optionLabel = when (optionKbps) {
+                                    BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS ->
+                                        stringResource(R.string.download_speed_limit_unlimited)
+                                    else -> BrowserDownloadManager.formatSpeedLimitLabel(optionKbps)
+                                }
+                                val isSelected = speedLimitKbps == optionKbps
+                                BouncyDropdownMenuItem(
+                                    text = {
                                         Text(
                                             text = optionLabel,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             color = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurface
                                         )
-                                        if (isTurtleOption) {
-                                            Text(
-                                                text = stringResource(R.string.download_turtle_mode_desc),
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                    }
-                                },
-                                trailingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = appTheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                onClick = {
-                                    showSpeedLimitDropdown = false
-                                    onDownloadSpeedLimitChange(optionKbps)
-                                },
-                                modifier = Modifier.testTag("speed_limit_option_${optionKbps}")
-                            )
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        showSpeedLimitDropdown = false
+                                        onDownloadSpeedLimitChange(optionKbps)
+                                    },
+                                    modifier = Modifier.testTag("speed_limit_option_${optionKbps}")
+                                )
+                            }
                         }
                     }
                 }
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
+                    color = appTheme.cardBorder
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = BrowserDownloadManager.formatSpeedLimitLabel(minSliderKbps),
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = speedLimitLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (activeDisplayKbps == BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS) {
+                            appTheme.onSurfaceVariant
+                        } else {
+                            appTheme.primary
+                        },
+                        modifier = Modifier.testTag("settings_download_speed_limit_slider_value")
+                    )
+                    Text(
+                        text = BrowserDownloadManager.formatSpeedLimitLabel(maxSliderKbps),
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+                Slider(
+                    value = sliderPreviewKbps.toFloat(),
+                    onValueChange = { rawValue ->
+                        isDraggingSlider = true
+                        val snapped = (((rawValue - minSliderKbps) / stepKbps).roundToInt() * stepKbps + minSliderKbps)
+                            .coerceIn(minSliderKbps, maxSliderKbps)
+                        sliderPreviewKbps = snapped
+                    },
+                    onValueChangeFinished = {
+                        isDraggingSlider = false
+                        onDownloadSpeedLimitChange(sliderPreviewKbps)
+                    },
+                    valueRange = minSliderKbps.toFloat()..maxSliderKbps.toFloat(),
+                    steps = sliderSteps,
+                    colors = SliderDefaults.colors(
+                        thumbColor = if (isDraggingSlider || speedLimitKbps in minSliderKbps..maxSliderKbps) {
+                            appTheme.primary
+                        } else {
+                            appTheme.onSurfaceVariant
+                        },
+                        activeTrackColor = if (isDraggingSlider || speedLimitKbps in minSliderKbps..maxSliderKbps) {
+                            appTheme.primary
+                        } else {
+                            appTheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                        inactiveTrackColor = appTheme.cardBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_download_speed_limit_slider")
+                )
             }
         }
     }
@@ -1516,8 +1564,9 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 modifier = Modifier.testTag("toggle_clear_cache_on_exit")
             )
             Spacer(modifier = Modifier.height(8.dp))
+            val cacheModeLabel = if (uiState.smartCacheEnabled) "Smart Window" else "Basic Cache (1 previous page)"
             Text(
-                text = "Smart Window: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)})",
+                text = "$cacheModeLabel: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)})",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurface,

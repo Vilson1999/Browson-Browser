@@ -177,7 +177,7 @@ interface TabWebViewUiCallbacks {
     fun onTitleChangedUi(title: String)
     fun onPageErrorUi(msg: String, reqUrl: String?)
     fun onSecurityBlockedUi(blockedUrl: String, decision: BlockDecision, host: String?)
-    fun onSiteThemeColorExtractedUi(colorArgb: Int?)
+    fun onSiteThemeColorExtractedUi(colorArgb: Int?, pageBgColorArgb: Int? = null)
     fun onDomVideoFullscreenUi(inFullscreen: Boolean)
     fun onShowCustomViewUi(view: View?, callback: android.webkit.WebChromeClient.CustomViewCallback?)
     fun onHideCustomViewUi()
@@ -381,6 +381,7 @@ class TabWebViewSession(
     @Volatile var wasStoppedBeforeCommit: Boolean = false,
     var lastTouchedAtMs: Long = System.currentTimeMillis(),
     var siteThemeColorArgb: Int? = null,
+    var pageBackgroundColorArgb: Int? = null,
     @Volatile var siteIconBitmap: Bitmap? = null,
     var blockedSecurityTarget: Pair<String, BlockDecision>? = null,
     @Volatile var pendingBackForwardNav: Boolean = false,

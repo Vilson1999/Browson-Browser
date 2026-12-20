@@ -209,6 +209,7 @@ data class BrowserUiState(
     val downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
     val turtleModeDownloadIds: Set<String> = emptySet(),
     val turtleExcludedDownloadIds: Set<String> = emptySet(),
+    val perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     val pendingDuplicateDownloadPrompt: PendingDuplicateDownloadPrompt? = null,
     val downloadNotificationPill: DownloadNotificationPill? = null,
     val saveLoginDetailsEnabled: Boolean = true,
@@ -632,6 +633,13 @@ class BrowserViewModel(
                     .catch { }
                     .collect { excluded ->
                         _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+                    }
+            }
+            launch {
+                dlMgr.perFileSpeedLimitsFlow
+                    .catch { }
+                    .collect { limits ->
+                        _uiState.update { it.copy(perFileSpeedLimitsKbps = limits) }
                     }
             }
         }
@@ -2476,6 +2484,10 @@ class BrowserViewModel(
         downloadManager?.setDownloadTurtleMode(downloadId, enabled)
     }
 
+    fun setDownloadFileSpeedLimitKbps(downloadId: String, kbps: Int) {
+        downloadManager?.setDownloadSpeedLimitForFile(downloadId, kbps)
+    }
+
     fun toggleGlobalTurtleMode() {
         val nextKbps = if (_uiState.value.downloadSpeedLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS) {
             BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS
@@ -3897,7 +3909,7 @@ class BrowserViewModel(
         if (!enabled) {
             appContextRef?.let { ctx ->
                 viewModelScope.launch(Dispatchers.IO) {
-                    com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                    com.example.webview.SmartCacheManager.trimAllTabsToMinimalPreviousCache(ctx)
                     refreshSmartCacheStatsInternal(ctx)
                 }
             }
@@ -3938,19 +3950,26 @@ class BrowserViewModel(
         val ctx = appContextRef ?: return
         val state = _uiState.value
         val activeIds = activeNormalWebTabIds(state)
+        val maxPagesPerTab = if (state.smartCacheEnabled) {
+            com.example.webview.SmartCacheManager.MAX_WINDOW_PAGES
+        } else {
+            com.example.webview.SmartCacheManager.MINIMAL_WINDOW_PAGES
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val report = com.example.webview.SmartCacheManager.cleanUnnecessaryCacheOnExit(
                 context = ctx,
                 activeNormalTabIds = activeIds,
-                retainActiveSmartCache = state.smartCacheEnabled,
-                clearUnnecessarySystemCache = true
+                retainActiveSmartCache = true,
+                clearUnnecessarySystemCache = true,
+                maxPagesPerTab = maxPagesPerTab
             )
             val stats = com.example.webview.SmartCacheManager.inspectStats(ctx, activeIds)
             val freedLabel = formatSmartBytes(report.freedBytes)
+            val pagesLabel = if (state.smartCacheEnabled) "smart pages" else "cached pages"
             val msg = if (report.deletedFiles > 0) {
-                "Cleaned ${report.deletedFiles} cached files ($freedLabel) • Kept ${report.retainedPages} smart pages"
+                "Cleaned ${report.deletedFiles} cached files ($freedLabel) • Kept ${report.retainedPages} $pagesLabel"
             } else {
-                "Cache already clean • Keeping ${report.retainedPages} smart pages"
+                "Cache already clean • Keeping ${report.retainedPages} $pagesLabel"
             }
             _uiState.update {
                 it.copy(
@@ -3967,15 +3986,20 @@ class BrowserViewModel(
         val state = _uiState.value
         if (!state.clearUnnecessaryCacheOnExit && state.smartCacheEnabled) return
         val activeIds = activeNormalWebTabIds(state)
-        val retainSmart = state.smartCacheEnabled &&
-            state.sessionRestoreMode != SessionRestoreMode.START_CLEAN_HOME
+        val retainSmart = state.sessionRestoreMode != SessionRestoreMode.START_CLEAN_HOME
+        val maxPagesPerTab = if (state.smartCacheEnabled) {
+            com.example.webview.SmartCacheManager.MAX_WINDOW_PAGES
+        } else {
+            com.example.webview.SmartCacheManager.MINIMAL_WINDOW_PAGES
+        }
         val action = {
             runCatching {
                 com.example.webview.SmartCacheManager.cleanUnnecessaryCacheOnExit(
                     context = ctx,
                     activeNormalTabIds = activeIds,
                     retainActiveSmartCache = retainSmart,
-                    clearUnnecessarySystemCache = state.clearUnnecessaryCacheOnExit
+                    clearUnnecessarySystemCache = state.clearUnnecessaryCacheOnExit,
+                    maxPagesPerTab = maxPagesPerTab
                 )
                 if (state.sessionRestoreMode == SessionRestoreMode.START_CLEAN_HOME) {
                     com.example.webview.WebViewTabStateStore.clearAllStates(ctx)

@@ -317,8 +317,12 @@ fun BrowserSecondaryDestinationHost(
             isGlobalTurtleMode = uiState.downloadSpeedLimitKbps == com.example.downloads.BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS,
             turtleModeDownloadIds = uiState.turtleModeDownloadIds,
             turtleExcludedDownloadIds = uiState.turtleExcludedDownloadIds,
+            downloadSpeedLimitKbps = uiState.downloadSpeedLimitKbps,
+            perFileSpeedLimitsKbps = uiState.perFileSpeedLimitsKbps,
             onToggleDownloadTurtleMode = { id, enabled -> viewModel.setDownloadTurtleMode(id, enabled) },
             onToggleGlobalTurtleMode = { viewModel.toggleGlobalTurtleMode() },
+            onDownloadSpeedLimitChange = { viewModel.setDownloadSpeedLimitKbps(it) },
+            onFileSpeedLimitChange = { id, kbps -> viewModel.setDownloadFileSpeedLimitKbps(id, kbps) },
             onOpenSettings = {
                 viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
             },

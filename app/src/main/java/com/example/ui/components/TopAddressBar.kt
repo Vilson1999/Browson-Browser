@@ -58,7 +58,11 @@ fun TopAddressBar(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
-    val barShape = RoundedCornerShape(999.dp)
+    val barShape = if (appTheme.usesFloatingAddressBar) {
+        RoundedCornerShape(999.dp)
+    } else {
+        RoundedCornerShape(8.dp)
+    }
     val focusRequester = remember { FocusRequester() }
 
     Surface(

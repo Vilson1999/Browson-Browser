@@ -114,7 +114,9 @@ internal fun BrowserHeaderBar(
     isDesktopMode: Boolean = false,
     onToggleDesktopMode: (() -> Unit)? = null,
     onStartElementZapper: (() -> Unit)? = null,
-    onOpenPageMedia: (() -> Unit)? = null
+    onOpenPageMedia: (() -> Unit)? = null,
+    outerPillBg: Color = Color.Transparent,
+    loadingProgressProvider: () -> Float = { 0f }
 ) {
     val appTheme = LocalAppTheme.current
     val isFloating = appTheme.usesFloatingAddressBar
@@ -123,12 +125,14 @@ internal fun BrowserHeaderBar(
     } else {
         RoundedCornerShape(0.dp)
     }
-    val floatingTonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
+    val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
     val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
     Column(
         modifier = modifier.then(
             if (isFloating) {
-                Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                Modifier
+                    .background(outerPillBg)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             } else {
                 Modifier
             }
@@ -147,11 +151,12 @@ internal fun BrowserHeaderBar(
                     barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
                 )
             } else {
-                BorderStroke(0.5.dp, barBorder.copy(alpha = 0.65f))
+                null
             },
             tonalElevation = floatingTonalElevation,
-            shadowElevation = if (isFloating) floatingShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp
+            shadowElevation = if (isFloating) floatingShadowElevation else 0.dp
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -476,6 +481,19 @@ internal fun BrowserHeaderBar(
                         )
                     }
                 }
+            }
+            if (isLoading) {
+                BrowserLoadingProgressBar(
+                    progressProvider = loadingProgressProvider,
+                    topOffsetPxProvider = { 0 },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (isFloating) 14.dp else 0.dp)
+                        .height(3.dp)
+                        .align(Alignment.BottomCenter)
+                        .clip(RoundedCornerShape(if (isFloating) 999.dp else 0.dp))
+                )
+            }
             }
         }
         if (!isFloating) {

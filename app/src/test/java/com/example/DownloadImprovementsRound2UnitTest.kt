@@ -33,7 +33,7 @@ class DownloadImprovementsRound2UnitTest {
         assertEquals(0, DownloadBandwidthLimiter.sanitizeKbps(0))
         assertEquals(0, DownloadBandwidthLimiter.sanitizeKbps(-256))
         assertEquals(20, DownloadBandwidthLimiter.sanitizeKbps(20))
-        assertEquals(128, DownloadBandwidthLimiter.sanitizeKbps(32))
+        assertEquals(64, DownloadBandwidthLimiter.sanitizeKbps(32))
         assertEquals(1024, DownloadBandwidthLimiter.sanitizeKbps(1024))
         assertEquals(102_400, DownloadBandwidthLimiter.sanitizeKbps(500_000))
 
@@ -47,7 +47,7 @@ class DownloadImprovementsRound2UnitTest {
         assertEquals("1 MB/s", DownloadBandwidthLimiter.formatLimitLabel(1024))
         assertEquals("2 MB/s", DownloadBandwidthLimiter.formatLimitLabel(2048))
         assertEquals("5 MB/s", DownloadBandwidthLimiter.formatLimitLabel(5120))
-        assertEquals("Turtle Mode (20 KB/s)", DownloadBandwidthLimiter.formatLimitLabel(20))
+        assertEquals("Turtle Mode", DownloadBandwidthLimiter.formatLimitLabel(20))
 
         assertEquals(2 * 1024, DownloadBandwidthLimiter.readChunkBytes(turtleEnabled = true))
         assertEquals(64 * 1024, DownloadBandwidthLimiter.readChunkBytes(turtleEnabled = false))

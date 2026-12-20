@@ -63,10 +63,14 @@ class DownloadBandwidthLimiter(
     companion object {
         const val UNLIMITED_KBPS = 0
         const val TURTLE_MODE_KBPS = 20
+        const val MIN_SLIDER_LIMIT_KBPS = 64
+        const val MAX_SLIDER_LIMIT_KBPS = 2048
+        const val SLIDER_STEP_KBPS = 64
         const val DEFAULT_READ_CHUNK_BYTES = 64 * 1024
         const val TURTLE_READ_CHUNK_BYTES = 2 * 1024
         private const val BURST_WINDOW_NANOS = 250_000_000L // 250 ms burst allowance
         val SPEED_LIMIT_OPTIONS_KBPS: List<Int> = listOf(0, 512, 1024, 2048, 5120, TURTLE_MODE_KBPS)
+        val SETTINGS_SPEED_LIMIT_OPTIONS_KBPS: List<Int> = listOf(0, 64, 128, 256, 512, 1024, 2048)
 
         fun isTurtleModeKbps(kbps: Int): Boolean = kbps == TURTLE_MODE_KBPS
 
@@ -76,7 +80,7 @@ class DownloadBandwidthLimiter(
         fun sanitizeKbps(kbps: Int): Int {
             if (kbps <= 0) return UNLIMITED_KBPS
             if (kbps == TURTLE_MODE_KBPS) return TURTLE_MODE_KBPS
-            return kbps.coerceIn(128, 102_400)
+            return kbps.coerceIn(MIN_SLIDER_LIMIT_KBPS, 102_400)
         }
 
         fun kbpsToBytesPerSec(kbps: Int): Long {
@@ -88,7 +92,7 @@ class DownloadBandwidthLimiter(
             val clean = sanitizeKbps(kbps)
             return when {
                 clean <= 0 -> "Unlimited"
-                clean == TURTLE_MODE_KBPS -> "Turtle Mode (20 KB/s)"
+                clean == TURTLE_MODE_KBPS -> "Turtle Mode"
                 clean >= 1024 && clean % 1024 == 0 -> "${clean / 1024} MB/s"
                 clean >= 1024 -> String.format(java.util.Locale.US, "%.1f MB/s", clean / 1024.0)
                 else -> "$clean KB/s"

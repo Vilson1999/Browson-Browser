@@ -131,18 +131,20 @@ object WebViewSessionBinder {
             val config = cfg()
             if (config?.siteThemeColorBarEnabled != true || wv == null || session.isDestroyed) {
                 session.siteThemeColorArgb = null
+                session.pageBackgroundColorArgb = null
                 if (isCurrentTab()) {
-                    ui()?.onSiteThemeColorExtractedUi(null)
+                    ui()?.onSiteThemeColorExtractedUi(null, null)
                 }
                 return
             }
             runCatching {
-                wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractSiteColorJs()) { rawColor ->
+                wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractPageColorsJs()) { rawColors ->
                     if (session.isDestroyed) return@evaluateJavascript
-                    val parsed = SiteThemeColorExtractor.parseCssColorToArgb(rawColor)
-                    session.siteThemeColorArgb = parsed
+                    val (parsedSite, parsedPageBg) = SiteThemeColorExtractor.parseExtractedPageColors(rawColors)
+                    session.siteThemeColorArgb = parsedSite
+                    session.pageBackgroundColorArgb = parsedPageBg
                     if (isCurrentTab()) {
-                        ui()?.onSiteThemeColorExtractedUi(parsed)
+                        ui()?.onSiteThemeColorExtractedUi(parsedSite, parsedPageBg)
                     }
                 }
             }
@@ -1377,7 +1379,6 @@ object WebViewSessionBinder {
                         }
                         if (request.isForMainFrame &&
                             !liveCfg.isIncognitoMode &&
-                            liveCfg.smartCacheEnabled &&
                             session.forceSmartCacheServeOnce
                         ) {
                             SmartCacheManager.openCachedWebResourceResponse(appContext, tabKey, reqUrl)
@@ -1410,7 +1411,6 @@ object WebViewSessionBinder {
                         }
 
                         if (!liveCfg.isIncognitoMode &&
-                            liveCfg.smartCacheEnabled &&
                             (session.pendingBackForwardNav || session.forceSmartCacheServeOnce)
                         ) {
                             val reqKey = SmartCacheManager.normalizeCacheUrlKey(reqUrl)
@@ -1613,6 +1613,7 @@ object WebViewSessionBinder {
                     val hostChanged = startedHost != null && startedHost != previousHost
                     if (hostChanged) {
                         session.siteThemeColorArgb = null
+                        session.pageBackgroundColorArgb = null
                     }
                     if (url != null) {
                         session.pageHostRef.set(runCatching { Uri.parse(url).host }.getOrNull())
@@ -1954,10 +1955,15 @@ object WebViewSessionBinder {
                             injectLoginScriptsAndDetectAutofill(view, targetUrl)
                         }
                         extractAndApplySiteThemeColor(view)
-                        if (liveCfg?.isIncognitoMode != true && liveCfg?.smartCacheEnabled == true && view != null) {
+                        if (liveCfg?.isIncognitoMode != true && view != null) {
+                            val smartEnabled = liveCfg?.smartCacheEnabled == true
                             val (historyUrls, currentIdx) = SmartCacheManager.extractHistoryUrlsAndIndex(view)
                             if (historyUrls.isNotEmpty() && currentIdx in historyUrls.indices) {
-                                val window = SmartCacheManager.computeSmartWindow(historyUrls, currentIdx)
+                                val window = SmartCacheManager.computeSmartWindow(
+                                    historyUrls,
+                                    currentIdx,
+                                    smartCacheEnabled = smartEnabled
+                                )
                                 SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
                                     SmartCacheManager.pruneTabWindow(appContext, tabKey, window)
                                 }
@@ -2107,7 +2113,7 @@ object WebViewSessionBinder {
                         view?.evaluateJavascript(batchedFinishJs, null)
                     }
                     applyCustomHiddenCssNow(view, targetUrl)
-                    if (liveCfg?.siteThemeColorBarEnabled != false) {
+                    if (liveCfg?.siteThemeColorBarEnabled == true) {
                         extractAndApplySiteThemeColor(view)
                     }
                     scanAndApplyWebpageTheme(view, applyCss = false)
@@ -2162,7 +2168,7 @@ object WebViewSessionBinder {
                     view?.postDelayed({
                         if (!session.isDestroyed) {
                             val delayedCfg = cfg()
-                            if (delayedCfg?.siteThemeColorBarEnabled != false) {
+                            if (delayedCfg?.siteThemeColorBarEnabled == true) {
                                 extractAndApplySiteThemeColor(view)
                             }
                             val (delayedCssMode, _) = resolveDesiredCssTheme(delayedCfg)
@@ -2236,10 +2242,14 @@ object WebViewSessionBinder {
                             }
                         }, 120L)
                     }
-                    if (!incog && smartEnabled && view != null) {
+                    if (!incog && view != null) {
                         val (historyUrls, currentIdx) = SmartCacheManager.extractHistoryUrlsAndIndex(view)
                         if (historyUrls.isNotEmpty() && currentIdx in historyUrls.indices) {
-                            val window = SmartCacheManager.computeSmartWindow(historyUrls, currentIdx)
+                            val window = SmartCacheManager.computeSmartWindow(
+                                historyUrls,
+                                currentIdx,
+                                smartCacheEnabled = smartEnabled
+                            )
                             SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
                                 SmartCacheManager.pruneTabWindow(appContext, tabKey, window)
                             }
@@ -2301,10 +2311,8 @@ object WebViewSessionBinder {
                         }
                         val liveCfg = cfg()
                         val incog = liveCfg?.isIncognitoMode == true
-                        val smartEnabled = liveCfg?.smartCacheEnabled == true
                         val reqUrl = request.url?.toString().orEmpty()
                         if (!incog &&
-                            smartEnabled &&
                             session.pendingBackForwardNav &&
                             !session.forceSmartCacheServeOnce &&
                             reqUrl.isNotBlank() &&

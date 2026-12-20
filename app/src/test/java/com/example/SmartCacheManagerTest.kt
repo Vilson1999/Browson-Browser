@@ -166,13 +166,58 @@ class SmartCacheManagerTest {
     }
 
     @Test
-    fun `incognito or disabled smart cache never stores snapshots`() {
-        val url = "https://private.example/secret"
-        saveFakeJsPage("incog-1", url, "Secret", 0, listOf(url), 0, isIncognito = true, enabled = true)
-        saveFakeJsPage("tab-off", url, "Off", 0, listOf(url), 0, isIncognito = false, enabled = false)
+    fun `incognito never stores snapshots and disabled smart cache keeps only 1 previous page`() {
+        val p1 = "https://example.com/one"
+        val p2 = "https://example.com/two"
+        val p3 = "https://example.com/three"
 
+        saveFakeJsPage("incog-1", p1, "Secret", 0, listOf(p1), 0, isIncognito = true, enabled = true)
         assertTrue(SmartCacheManager.getTabEntries(context, "incog-1").isEmpty())
-        assertTrue(SmartCacheManager.getTabEntries(context, "tab-off").isEmpty())
+
+        // Smart cache OFF: keeps Current + 1 Previous only, drops Previous 2 and Forward 1
+        saveFakeJsPage("tab-off", p1, "One", 10, listOf(p1), 0, isIncognito = false, enabled = false)
+        saveFakeJsPage("tab-off", p2, "Two", 20, listOf(p1, p2), 1, isIncognito = false, enabled = false)
+        saveFakeJsPage("tab-off", p3, "Three", 30, listOf(p1, p2, p3), 2, isIncognito = false, enabled = false)
+
+        assertEquals(2, SmartCacheManager.getTabEntries(context, "tab-off").size)
+        assertNull("Previous 2 must not be kept when smart cache is off", SmartCacheManager.getEntryForUrl(context, "tab-off", p1))
+        assertNotNull("Previous 1 must be kept when smart cache is off", SmartCacheManager.getEntryForUrl(context, "tab-off", p2))
+        assertNotNull("Current page must be kept to become Previous 1 on next navigation", SmartCacheManager.getEntryForUrl(context, "tab-off", p3))
+
+        val backWindow = SmartCacheManager.computeSmartWindow(listOf(p1, p2, p3), 1, smartCacheEnabled = false)
+        assertEquals(SmartCacheSlot.CURRENT, backWindow.slotFor(p2))
+        assertEquals(SmartCacheSlot.PREVIOUS_1, backWindow.slotFor(p1))
+        assertNull("Forward page must not be cached when smart cache is off", backWindow.slotFor(p3))
+        SmartCacheManager.pruneTabWindow(context, "tab-off", backWindow)
+        assertNull(SmartCacheManager.getEntryForUrl(context, "tab-off", p3))
+    }
+
+    @Test
+    fun `trimAllTabsToMinimalPreviousCache drops previous 2 and forward 1 entries`() {
+        val tabId = "tab-trim"
+        val p1 = "https://example.com/a"
+        val p2 = "https://example.com/b"
+        val p3 = "https://example.com/c"
+        val p4 = "https://example.com/d"
+        val history = listOf(p1, p2, p3, p4)
+
+        saveFakeJsPage(tabId, p1, "A", 0, history.take(1), 0, enabled = true)
+        saveFakeJsPage(tabId, p2, "B", 0, history.take(2), 1, enabled = true)
+        saveFakeJsPage(tabId, p3, "C", 0, history.take(3), 2, enabled = true)
+        saveFakeJsPage(tabId, p4, "D", 0, history, 3, enabled = true)
+        val fullWindow = SmartCacheManager.computeSmartWindow(history, 2, smartCacheEnabled = true)
+        SmartCacheManager.savePageSnapshot(context, tabId, p1, "A", "<html><body>A</body></html>", window = fullWindow)
+        SmartCacheManager.pruneTabWindow(context, tabId, fullWindow)
+        assertEquals(4, SmartCacheManager.getTabEntries(context, tabId).size)
+
+        SmartCacheManager.trimAllTabsToMinimalPreviousCache(context)
+
+        val remaining = SmartCacheManager.getTabEntries(context, tabId)
+        assertEquals(2, remaining.size)
+        assertNull(SmartCacheManager.getEntryForUrl(context, tabId, p1))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p2))
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, p3))
+        assertNull(SmartCacheManager.getEntryForUrl(context, tabId, p4))
     }
 
     @Test

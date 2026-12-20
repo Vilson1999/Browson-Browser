@@ -15,7 +15,7 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY timestamp DESC")
     suspend fun getAllOnce(): List<DownloadEntity>
 
-    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'RUNNING') ORDER BY timestamp DESC")
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'RUNNING') OR (status = 'PAUSED' AND errorReason = 'Waiting for connection') ORDER BY timestamp DESC")
     suspend fun getActiveOnce(): List<DownloadEntity>
 
     @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")

@@ -261,6 +261,7 @@ fun BrowserScreen(
     onLoginCredentialsSubmitted: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
     siteThemeColorBarEnabled: Boolean = true,
     onSiteThemeColorChange: (Int?) -> Unit = {},
+    onPageBgColorChange: (Int?) -> Unit = {},
     customSearchEngines: List<CustomSearchEngine> = emptyList(),
     onOfflinePageSaved: (OfflinePageItem) -> Unit = {},
     onOpenOfflinePages: () -> Unit = {},
@@ -390,6 +391,9 @@ fun BrowserScreen(
     var extractedDomSiteColorArgb by remember(effectiveTabKey) {
         mutableStateOf(initialSession?.siteThemeColorArgb ?: pool.peek(effectiveTabKey)?.siteThemeColorArgb)
     }
+    var extractedPageBgColorArgb by remember(effectiveTabKey) {
+        mutableStateOf(initialSession?.pageBackgroundColorArgb ?: pool.peek(effectiveTabKey)?.pageBackgroundColorArgb)
+    }
 
     val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
     val latestOnClearSuggestions by rememberUpdatedState(onClearSuggestions)
@@ -415,6 +419,7 @@ fun BrowserScreen(
     val latestSavedLoginsForSite by rememberUpdatedState(savedLoginsForSite)
     val latestOnLoginCredentialsSubmitted by rememberUpdatedState(onLoginCredentialsSubmitted)
     val latestOnSiteThemeColorChange by rememberUpdatedState(onSiteThemeColorChange)
+    val latestOnPageBgColorChange by rememberUpdatedState(onPageBgColorChange)
     val latestExternalAppLinkMode by rememberUpdatedState(externalAppLinkMode)
     val latestPullToRefreshEnabled by rememberUpdatedState(pullToRefreshEnabled)
     val latestSavedScrollY by rememberUpdatedState(savedScrollY)
@@ -813,6 +818,11 @@ fun BrowserScreen(
     } else {
         null
     }
+    val activePageBgColorArgb = if (siteThemeColorBarEnabled && !isVideoFullscreenActive) {
+        extractedPageBgColorArgb
+    } else {
+        null
+    }
 
     val hostConfig = TabWebViewHostConfig(
         activeTabId = activeTabId,
@@ -1056,6 +1066,7 @@ fun BrowserScreen(
                 domVideoFullscreen = false
                 if (hostChanged) {
                     extractedDomSiteColorArgb = null
+                    extractedPageBgColorArgb = null
                 }
                 if (pageChangedFromCommitted) {
                     hasPageCommitted = false
@@ -1124,8 +1135,9 @@ fun BrowserScreen(
                 }
             }
 
-            override fun onSiteThemeColorExtractedUi(colorArgb: Int?) {
+            override fun onSiteThemeColorExtractedUi(colorArgb: Int?, pageBgColorArgb: Int?) {
                 extractedDomSiteColorArgb = colorArgb
+                extractedPageBgColorArgb = pageBgColorArgb
             }
 
             override fun onDomVideoFullscreenUi(inFullscreen: Boolean) {
@@ -1343,8 +1355,31 @@ fun BrowserScreen(
         latestOnVideoFullscreenChange(isVideoFullscreenActive)
     }
 
-    LaunchedEffect(activeSiteColorArgb, isScreenActive) {
+    LaunchedEffect(activeSiteColorArgb, activePageBgColorArgb, isScreenActive) {
         latestOnSiteThemeColorChange(if (isScreenActive) activeSiteColorArgb else null)
+        latestOnPageBgColorChange(if (isScreenActive) activePageBgColorArgb else null)
+    }
+
+    LaunchedEffect(siteThemeColorBarEnabled, webViewInstance, effectiveTabKey) {
+        val activeWv = webViewInstance
+        val session = pool.peek(effectiveTabKey)
+        if (!siteThemeColorBarEnabled) {
+            extractedDomSiteColorArgb = null
+            extractedPageBgColorArgb = null
+            session?.siteThemeColorArgb = null
+            session?.pageBackgroundColorArgb = null
+        } else if (activeWv != null && session != null && !session.isDestroyed && hasPageCommitted) {
+            runCatching {
+                activeWv.evaluateJavascript(SiteThemeColorExtractor.buildExtractPageColorsJs()) { rawColors ->
+                    if (session.isDestroyed || !latestSiteThemeColorBarEnabled) return@evaluateJavascript
+                    val (parsedSite, parsedPageBg) = SiteThemeColorExtractor.parseExtractedPageColors(rawColors)
+                    session.siteThemeColorArgb = parsedSite
+                    session.pageBackgroundColorArgb = parsedPageBg
+                    extractedDomSiteColorArgb = parsedSite
+                    extractedPageBgColorArgb = parsedPageBg
+                }
+            }
+        }
     }
 
     fun captureTopPreviewForPage(
@@ -1510,6 +1545,7 @@ fun BrowserScreen(
             latestOnVideoFullscreenChange(false)
             latestOnVideoPlaybackChanged(false)
             latestOnSiteThemeColorChange(null)
+            latestOnPageBgColorChange(null)
             ownedPool?.destroyAll()
         }
     }
@@ -1570,6 +1606,7 @@ fun BrowserScreen(
                 progress = 0f
                 blockedSecurityTarget = null
                 siteThemeColorArgb = null
+                pageBackgroundColorArgb = null
                 previewCapturedPageKey = null
                 previewLockedForCurrentPage = false
                 pendingBackForwardPreviewUpdate = false
@@ -1619,7 +1656,8 @@ fun BrowserScreen(
     fun prepareSmartBackForward(wv: WebView, session: TabWebViewSession?, delta: Int) {
         val currentPage = session?.pageUrlRef?.get() ?: currentDisplayUrl
         val currentScrollY = wv.scrollY.coerceAtLeast(0)
-        if (!isIncognitoMode && latestSmartCacheEnabled && currentPage.isNotBlank()) {
+        val allowCacheForNav = !isIncognitoMode && (latestSmartCacheEnabled || delta == -1)
+        if (!isIncognitoMode && currentPage.isNotBlank()) {
             val tabIdSnapshot = effectiveTabKey
             val appCtx = context.applicationContext ?: context
             SystemWebViewEngine.engineIoScope.launch(Dispatchers.IO) {
@@ -1627,7 +1665,7 @@ fun BrowserScreen(
             }
         }
         val targetKey = SmartCacheManager.peekBackForwardTargetUrlKey(wv, delta)
-        val cachedEntry = if (!isIncognitoMode && latestSmartCacheEnabled && targetKey != null) {
+        val cachedEntry = if (allowCacheForNav && targetKey != null) {
             SmartCacheManager.getEntryForUrl(context, effectiveTabKey, targetKey)
         } else {
             null
@@ -1636,7 +1674,7 @@ fun BrowserScreen(
             targetUrlKey = targetKey,
             savedScrollY = cachedEntry?.scrollY ?: 0
         )
-        if (!isIncognitoMode && latestSmartCacheEnabled) {
+        if (allowCacheForNav) {
             wv.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
         }
     }
@@ -1942,6 +1980,11 @@ fun BrowserScreen(
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "address_bar_bg_color"
     )
+    val pillBackdropBg by animateColorAsState(
+        targetValue = activePageBgColorArgb?.let { Color(it) } ?: appTheme.background,
+        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
+        label = "address_bar_pill_backdrop_color"
+    )
     val hasSiteBarColor = activeSiteColorArgb != null
     val isLightSiteBar = activeSiteColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
     val barPrimaryContentColor = when {
@@ -2141,7 +2184,7 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(if (appTheme.usesFloatingAddressBar && !hasSiteBarColor) appTheme.background else barBg)
+                    .background(if (appTheme.usesFloatingAddressBar) pillBackdropBg else barBg)
                     .testTag("browser_status_bar_spacer")
             )
         }
@@ -2198,6 +2241,8 @@ fun BrowserScreen(
                         hasSiteBarColor = hasSiteBarColor,
                         isLightSiteBar = isLightSiteBar,
                         barBg = barBg,
+                        outerPillBg = pillBackdropBg,
+                        loadingProgressProvider = { progress },
                         barPrimaryContentColor = barPrimaryContentColor,
                         barSecondaryContentColor = barSecondaryContentColor,
                         barAccentColor = barAccentColor,
@@ -2356,19 +2401,6 @@ fun BrowserScreen(
                 }
             }
 
-            if (!effectiveFullscreen && isLoading) {
-                BrowserLoadingProgressBar(
-                    progressProvider = { progress },
-                    topOffsetPxProvider = headerTopOffsetPxProvider,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = if (appTheme.usesFloatingAddressBar) 24.dp else 0.dp)
-                        .height(3.dp)
-                        .align(Alignment.TopCenter)
-                        .zIndex(5f)
-                )
-            }
-
             val imeBottomInsetPx = WindowInsets.ime.getBottom(density)
             val imeBottomInsetDp = with(density) { imeBottomInsetPx.toDp() }
             val bottomOverlayDp = if (isVideoFullscreenActive) {
@@ -2486,6 +2518,7 @@ fun BrowserScreen(
                                 View.VISIBLE
                             }
                             extractedDomSiteColorArgb = session.siteThemeColorArgb
+                            extractedPageBgColorArgb = session.pageBackgroundColorArgb
                             currentCommittedTabId.set(tabKeyForClient)
                             post {
                                 if (!session.isDestroyed) {

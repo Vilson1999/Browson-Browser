@@ -72,7 +72,6 @@ import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
@@ -86,6 +85,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,8 +102,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -149,8 +152,12 @@ fun DownloadScreen(
     isGlobalTurtleMode: Boolean = false,
     turtleModeDownloadIds: Set<String> = emptySet(),
     turtleExcludedDownloadIds: Set<String> = emptySet(),
+    downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
+    perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     onToggleDownloadTurtleMode: (String, Boolean) -> Unit = { _, _ -> },
-    onToggleGlobalTurtleMode: () -> Unit = {}
+    onToggleGlobalTurtleMode: () -> Unit = {},
+    onDownloadSpeedLimitChange: (Int) -> Unit = {},
+    onFileSpeedLimitChange: (String, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -164,6 +171,8 @@ fun DownloadScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var refreshLinkTarget by remember { mutableStateOf<DownloadItem?>(null) }
     var checksumTarget by remember { mutableStateOf<DownloadItem?>(null) }
+    var showGlobalSpeedLimitDialog by remember { mutableStateOf(false) }
+    var speedLimitTargetItem by remember { mutableStateOf<DownloadItem?>(null) }
 
     val currentOnDeleteDownload by rememberUpdatedState(onDeleteDownload)
     val currentOnDeleteDownloads by rememberUpdatedState(onDeleteDownloads)
@@ -450,6 +459,37 @@ fun DownloadScreen(
                             )
                             BouncyDropdownMenuItem(
                                 text = {
+                                    Column {
+                                        Text(stringResource(R.string.download_speed_limit_title))
+                                        val globalLimitLabel = when (val clean = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(downloadSpeedLimitKbps)) {
+                                            BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
+                                            BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
+                                                stringResource(R.string.download_speed_limit_unlimited)
+                                            else -> BrowserDownloadManager.formatSpeedLimitLabel(clean)
+                                        }
+                                        Text(
+                                            text = globalLimitLabel,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speed,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("download_overflow_speed_limit"),
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showGlobalSpeedLimitDialog = true
+                                }
+                            )
+                            BouncyDropdownMenuItem(
+                                text = {
                                     Text(
                                         text = if (isGlobalTurtleMode) {
                                             stringResource(R.string.download_turtle_mode_all_off)
@@ -461,7 +501,7 @@ fun DownloadScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Filled.SlowMotionVideo,
+                                        painter = painterResource(R.drawable.ic_turtle),
                                         contentDescription = null,
                                         tint = if (isGlobalTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -675,16 +715,26 @@ fun DownloadScreen(
                     val isSelected = item.id in activeSelectedIds
                     val isTurtleEnabled = (isGlobalTurtleMode && item.id !in turtleExcludedDownloadIds) ||
                         item.id in turtleModeDownloadIds
+                    val itemSpeedLimitKbps = perFileSpeedLimitsKbps[item.id] ?: 0
+                    val effectiveSpeedLimitLabel = when {
+                        isTurtleEnabled -> stringResource(R.string.download_turtle_mode_label)
+                        itemSpeedLimitKbps > 0 -> BrowserDownloadManager.formatSpeedLimitLabel(itemSpeedLimitKbps)
+                        downloadSpeedLimitKbps > 0 && downloadSpeedLimitKbps != BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS ->
+                            BrowserDownloadManager.formatSpeedLimitLabel(downloadSpeedLimitKbps)
+                        else -> stringResource(R.string.download_speed_limit_unlimited)
+                    }
                     DownloadItemCard(
                         item = item,
                         isSelected = isSelected,
                         isSelectionMode = isSelectionMode,
                         isTurtleMode = isTurtleEnabled,
+                        speedLimitLabel = effectiveSpeedLimitLabel,
                         onSelectToggle = {
                             selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                         },
                         onTogglePause = { onPauseOrResume(item.id) },
                         onToggleTurtleMode = { onToggleDownloadTurtleMode(item.id, !isTurtleEnabled) },
+                        onOpenSpeedLimit = { speedLimitTargetItem = item },
                         onStartNow = { onStartNow(item.id) },
                         onMoveToTop = { onMoveToTop(item.id) },
                         onRetry = { onRetryDownload(item.id) },
@@ -825,6 +875,34 @@ fun DownloadScreen(
                 onDismiss = { checksumTarget = null }
             )
         }
+        if (showGlobalSpeedLimitDialog) {
+            val currentGlobalKbps = BrowserDownloadManager.sanitizeDownloadSpeedLimitKbps(downloadSpeedLimitKbps).let {
+                if (it == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS) 0 else it
+            }
+            DownloadSpeedLimitDialog(
+                title = stringResource(R.string.download_speed_limit_title),
+                subtitle = null,
+                currentLimitKbps = currentGlobalKbps,
+                onDismiss = { showGlobalSpeedLimitDialog = false },
+                onApply = { newKbps ->
+                    showGlobalSpeedLimitDialog = false
+                    onDownloadSpeedLimitChange(newKbps)
+                }
+            )
+        }
+        speedLimitTargetItem?.let { target ->
+            val currentFileKbps = perFileSpeedLimitsKbps[target.id] ?: 0
+            DownloadSpeedLimitDialog(
+                title = stringResource(R.string.download_speed_limit_title),
+                subtitle = target.fileName,
+                currentLimitKbps = currentFileKbps,
+                onDismiss = { speedLimitTargetItem = null },
+                onApply = { newKbps ->
+                    speedLimitTargetItem = null
+                    onFileSpeedLimitChange(target.id, newKbps)
+                }
+            )
+        }
         }
     }
     }
@@ -893,9 +971,11 @@ private fun DownloadItemCard(
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
     isTurtleMode: Boolean = false,
+    speedLimitLabel: String = "Unlimited",
     onSelectToggle: () -> Unit = {},
     onTogglePause: () -> Unit,
     onToggleTurtleMode: () -> Unit = {},
+    onOpenSpeedLimit: () -> Unit = {},
     onStartNow: () -> Unit,
     onMoveToTop: () -> Unit = {},
     onRetry: () -> Unit,
@@ -1006,10 +1086,19 @@ private fun DownloadItemCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val isWaitingState = item.errorReason == BrowserDownloadManager.CONNECTION_WAIT_REASON ||
+                            item.errorReason == "Waiting for Wi-Fi"
                         Text(
                             text = when {
                                 isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(maxOf(item.totalBytes, item.downloadedBytes))}"
                                 isFailed -> "${item.errorReason ?: "Download failed"} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
+                                item.status == DownloadStatus.PAUSED && !item.errorReason.isNullOrBlank() ->
+                                    if (item.downloadedBytes > 0L) {
+                                        "${item.errorReason} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
+                                            if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
+                                    } else {
+                                        item.errorReason
+                                    }
                                 item.status == DownloadStatus.PAUSED -> "Paused • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
                                     if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
                                 item.status == DownloadStatus.QUEUED && item.downloadedBytes == 0L ->
@@ -1021,7 +1110,7 @@ private fun DownloadItemCard(
                                 else -> "Downloading • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                             },
                             fontSize = 11.sp,
-                            color = if (isFailed || (item.errorReason != null && !isComplete)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isFailed || (item.errorReason != null && !isComplete && !isWaitingState)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -1033,23 +1122,15 @@ private fun DownloadItemCard(
                                 shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier.testTag("download_turtle_badge_${item.id}")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.SlowMotionVideo,
+                                        painter = painterResource(R.drawable.ic_turtle),
                                         contentDescription = stringResource(R.string.download_turtle_mode_label),
                                         tint = Color(0xFF0D9488),
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.download_turtle_mode_badge),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF0D9488),
-                                        maxLines = 1
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -1198,7 +1279,7 @@ private fun DownloadItemCard(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.SlowMotionVideo,
+                                            painter = painterResource(R.drawable.ic_turtle),
                                             contentDescription = null,
                                             tint = if (isTurtleMode) Color(0xFF0D9488) else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
@@ -1218,6 +1299,28 @@ private fun DownloadItemCard(
                                     },
                                     modifier = Modifier.testTag("download_turtle_mode_${item.id}"),
                                     onClick = { showItemMenu = false; onToggleTurtleMode() }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(stringResource(R.string.download_speed_limit_title))
+                                            Text(
+                                                text = speedLimitLabel,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Speed,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("download_speed_limit_${item.id}"),
+                                    onClick = { showItemMenu = false; onOpenSpeedLimit() }
                                 )
                                 BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.download_refresh_link)) },
@@ -1492,3 +1595,123 @@ private fun DownloadChecksumDialog(
     )
 }
 
+@Composable
+private fun DownloadSpeedLimitDialog(
+    title: String,
+    subtitle: String?,
+    currentLimitKbps: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    val minKbps = BrowserDownloadManager.MIN_SLIDER_SPEED_LIMIT_KBPS
+    val maxKbps = BrowserDownloadManager.MAX_SLIDER_SPEED_LIMIT_KBPS
+    val stepKbps = BrowserDownloadManager.SLIDER_STEP_SPEED_LIMIT_KBPS
+    val sliderSteps = ((maxKbps - minKbps) / stepKbps) - 1
+
+    var isUnlimited by remember(currentLimitKbps) {
+        mutableStateOf(currentLimitKbps <= 0 || currentLimitKbps == BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS)
+    }
+    var selectedKbps by remember(currentLimitKbps) {
+        mutableIntStateOf(
+            if (currentLimitKbps in minKbps..maxKbps) currentLimitKbps else 512
+        )
+    }
+    val displayLabel = if (isUnlimited) {
+        stringResource(R.string.download_speed_limit_unlimited)
+    } else {
+        BrowserDownloadManager.formatSpeedLimitLabel(selectedKbps)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = displayLabel,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isUnlimited) MaterialTheme.colorScheme.onSurface else appTheme.primary,
+                        modifier = Modifier.testTag("download_speed_limit_dialog_value")
+                    )
+                    TextButton(
+                        onClick = { isUnlimited = true },
+                        modifier = Modifier.testTag("download_speed_limit_unlimited_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_speed_limit_unlimited),
+                            fontWeight = if (isUnlimited) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isUnlimited) appTheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = BrowserDownloadManager.formatSpeedLimitLabel(minKbps),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = BrowserDownloadManager.formatSpeedLimitLabel(maxKbps),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Slider(
+                    value = selectedKbps.toFloat(),
+                    onValueChange = { raw ->
+                        isUnlimited = false
+                        selectedKbps = (((raw - minKbps) / stepKbps).roundToInt() * stepKbps + minKbps)
+                            .coerceIn(minKbps, maxKbps)
+                    },
+                    valueRange = minKbps.toFloat()..maxKbps.toFloat(),
+                    steps = sliderSteps,
+                    colors = SliderDefaults.colors(
+                        thumbColor = if (isUnlimited) MaterialTheme.colorScheme.onSurfaceVariant else appTheme.primary,
+                        activeTrackColor = if (isUnlimited) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else appTheme.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("download_speed_limit_dialog_slider")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(if (isUnlimited) 0 else selectedKbps) },
+                modifier = Modifier.testTag("download_speed_limit_apply_btn")
+            ) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("download_speed_limit_cancel_btn")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}

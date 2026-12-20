@@ -497,10 +497,12 @@ class MainActivity : FragmentActivity() {
 
             var isVideoFullscreen by remember { mutableStateOf(false) }
             var activeSiteThemeColorArgb by remember { mutableStateOf<Int?>(null) }
+            var activePageBgColorArgb by remember { mutableStateOf<Int?>(null) }
             LaunchedEffect(uiState.isViewingWeb) {
                 if (!uiState.isViewingWeb) {
                     isVideoFullscreen = false
                     activeSiteThemeColorArgb = null
+                    activePageBgColorArgb = null
                 }
             }
             val activeVideoFullscreen = isVideoFullscreen && uiState.isViewingWeb && !isSecondaryScreenOpen
@@ -545,7 +547,17 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen && uiState.siteThemeColorBarEnabled) {
-                activeSiteThemeColorArgb?.let { Color(it) }
+                val chosenArgb = if (uiState.floatingAddressBarEnabled) {
+                    activePageBgColorArgb
+                } else {
+                    activeSiteThemeColorArgb
+                }
+                chosenArgb?.let { Color(it) }
+            } else {
+                null
+            }
+            val activeToolbarSiteColorArgb = if (uiState.isViewingWeb && !activeVideoFullscreen && uiState.siteThemeColorBarEnabled) {
+                activeSiteThemeColorArgb
             } else {
                 null
             }
@@ -653,10 +665,7 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
-                    val tierUsesFloatingToolbar = uiState.uiDesignTier == UiDesignTier.HIGH_BALANCE ||
-                        uiState.uiDesignTier == UiDesignTier.HIGH
-                    val effectiveFloatingToolbar = uiState.floatingToolbarEnabled ||
-                        (!uiState.isViewingWeb && tierUsesFloatingToolbar)
+                    val effectiveFloatingToolbar = uiState.floatingToolbarEnabled
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar) {
                         with(density) { (if (effectiveFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
@@ -729,7 +738,8 @@ class MainActivity : FragmentActivity() {
                                     swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                     isFloatingOverride = effectiveFloatingToolbar,
-                                    useUiDesignTierStyle = !uiState.isViewingWeb,
+                                    useUiDesignTierStyle = false,
+                                    siteBarColorArgb = activeToolbarSiteColorArgb,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -964,6 +974,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         siteThemeColorBarEnabled = uiState.siteThemeColorBarEnabled,
                                         onSiteThemeColorChange = { activeSiteThemeColorArgb = it },
+                                        onPageBgColorChange = { activePageBgColorArgb = it },
                                         customSearchEngines = uiState.customSearchEngines,
                                         onOfflinePageSaved = { viewModel.onOfflinePageSaved(it) },
                                         onOpenOfflinePages = { viewModel.openOfflineReadingScreen() },
@@ -1323,6 +1334,7 @@ class MainActivity : FragmentActivity() {
                                         swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                         onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                         isFloatingOverride = effectiveFloatingToolbar,
+                                        siteBarColorArgb = activeToolbarSiteColorArgb,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1348,7 +1360,7 @@ class MainActivity : FragmentActivity() {
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                        .background(appTheme.toolbarBg)
+                                        .background(activeToolbarSiteColorArgb?.let { Color(it) } ?: appTheme.toolbarBg)
                                         .zIndex(3f)
                                 )
                             }

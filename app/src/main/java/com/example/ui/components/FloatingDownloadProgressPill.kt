@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,7 +69,11 @@ fun FloatingDownloadProgressPill(
     val appTheme = LocalAppTheme.current
     val activeDownloads = remember(downloadItems) {
         downloadItems.filter {
-            !it.isCompleted && (it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED)
+            !it.isCompleted && (
+                it.status == DownloadStatus.RUNNING ||
+                    it.status == DownloadStatus.QUEUED ||
+                    (it.status == DownloadStatus.PAUSED && it.errorReason == BrowserDownloadManager.CONNECTION_WAIT_REASON)
+                )
         }
     }
     val activeIds = remember(activeDownloads) {
@@ -118,8 +123,11 @@ fun FloatingDownloadProgressPill(
         modifier = modifier
     ) {
         primary?.let { item ->
+            val waitingForConnection = item.status == DownloadStatus.PAUSED &&
+                item.errorReason == BrowserDownloadManager.CONNECTION_WAIT_REASON
             val waitingForWifi = item.status == DownloadStatus.QUEUED &&
                 item.errorReason?.contains("Wi-Fi", ignoreCase = true) == true
+            val isWaiting = waitingForConnection || waitingForWifi
             val hasTotal = item.totalBytes > 0L
             val fraction = if (hasTotal) {
                 (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -128,6 +136,9 @@ fun FloatingDownloadProgressPill(
             }
             val pct = (fraction * 100f).toInt().coerceIn(0, 100)
             val statusLine = when {
+                waitingForConnection && item.downloadedBytes > 0L ->
+                    "${BrowserDownloadManager.CONNECTION_WAIT_REASON} · ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
+                waitingForConnection -> BrowserDownloadManager.CONNECTION_WAIT_REASON
                 waitingForWifi -> "Waiting for Wi-Fi · ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                 item.status == DownloadStatus.QUEUED -> "Queued · ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                 hasTotal -> buildString {
@@ -201,8 +212,16 @@ fun FloatingDownloadProgressPill(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (waitingForWifi) Icons.Filled.Wifi else Icons.Filled.Downloading,
-                            contentDescription = if (waitingForWifi) "Waiting for Wi-Fi" else "Downloading",
+                            imageVector = when {
+                                waitingForConnection -> Icons.Filled.WifiOff
+                                waitingForWifi -> Icons.Filled.Wifi
+                                else -> Icons.Filled.Downloading
+                            },
+                            contentDescription = when {
+                                waitingForConnection -> BrowserDownloadManager.CONNECTION_WAIT_REASON
+                                waitingForWifi -> "Waiting for Wi-Fi"
+                                else -> "Downloading"
+                            },
                             tint = appTheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -251,8 +270,8 @@ fun FloatingDownloadProgressPill(
 
                         Spacer(modifier = Modifier.height(5.dp))
 
-                        if (waitingForWifi || !hasTotal) {
-                            if (waitingForWifi) {
+                        if (isWaiting || !hasTotal) {
+                            if (isWaiting) {
                                 LinearProgressIndicator(
                                     progress = { fraction },
                                     color = appTheme.primary.copy(alpha = 0.55f),

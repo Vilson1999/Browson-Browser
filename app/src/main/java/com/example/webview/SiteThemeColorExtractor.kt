@@ -357,10 +357,92 @@ object SiteThemeColorExtractor {
                     if (mt) return toHex(mt);
                 }
 
-                // No header/topbar, logo, or poster color found -> use browser default white/black
+                // No header/topbar, logo, or poster color found -> use browser default
                 return '';
             } catch (e) {
                 return '';
+            }
+        })();
+    """.trimIndent()
+
+    fun parseExtractedPageColors(raw: String?): Pair<Int?, Int?> {
+        var text = raw?.trim().orEmpty()
+        if (text.isEmpty() || text.equals("null", ignoreCase = true) || text.equals("undefined", ignoreCase = true)) {
+            return null to null
+        }
+        if (text.startsWith("\"") && text.endsWith("\"") && text.length >= 2) {
+            text = text.substring(1, text.length - 1).trim()
+        }
+        val sepIndex = text.indexOf('|')
+        if (sepIndex < 0) {
+            return parseCssColorToArgb(text) to null
+        }
+        val sitePart = text.substring(0, sepIndex)
+        val pageBgPart = text.substring(sepIndex + 1)
+        return parseCssColorToArgb(sitePart) to parseCssColorToArgb(pageBgPart)
+    }
+
+    fun buildExtractPageColorsJs(): String = """
+        (function() {
+            try {
+                function toRgb(raw) {
+                    if (!raw || typeof raw !== 'string') return null;
+                    var s = raw.trim();
+                    if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') return null;
+                    var m = s.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i);
+                    if (!m) {
+                        var canvas = window.__browsonColorCanvas || (window.__browsonColorCanvas = document.createElement('canvas'));
+                        canvas.width = 1;
+                        canvas.height = 1;
+                        var ctx = canvas.getContext('2d');
+                        if (!ctx) return null;
+                        ctx.clearRect(0, 0, 1, 1);
+                        ctx.fillStyle = 'rgba(0,0,0,0)';
+                        ctx.fillStyle = s;
+                        var computed = ctx.fillStyle;
+                        if (!computed) return null;
+                        if (computed.charAt(0) === '#') {
+                            var h = computed.slice(1);
+                            if (h.length === 6) {
+                                return {
+                                    r: parseInt(h.slice(0, 2), 16),
+                                    g: parseInt(h.slice(2, 4), 16),
+                                    b: parseInt(h.slice(4, 6), 16),
+                                    a: 1
+                                };
+                            }
+                        }
+                        m = computed.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i);
+                        if (!m) return null;
+                    }
+                    var a = (m[4] !== undefined && m[4] !== '') ? parseFloat(m[4]) : 1;
+                    if (isNaN(a) || a < 0.7) return null;
+                    return {
+                        r: Math.max(0, Math.min(255, Math.round(parseFloat(m[1])))),
+                        g: Math.max(0, Math.min(255, Math.round(parseFloat(m[2])))),
+                        b: Math.max(0, Math.min(255, Math.round(parseFloat(m[3]))))
+                    };
+                }
+                function toHex(rgb) {
+                    if (!rgb) return '';
+                    function p(n) { var h = n.toString(16); return h.length < 2 ? '0' + h : h; }
+                    return '#' + p(rgb.r) + p(rgb.g) + p(rgb.b);
+                }
+                var siteHex = ${buildExtractSiteColorJs()};
+                var pageBgHex = '';
+                var rootNodes = [document.body, document.documentElement];
+                for (var r = 0; r < rootNodes.length; r++) {
+                    var rn = rootNodes[r];
+                    if (!rn) continue;
+                    var rootBg = toRgb(getComputedStyle(rn).backgroundColor);
+                    if (rootBg) {
+                        pageBgHex = toHex(rootBg);
+                        break;
+                    }
+                }
+                return (siteHex || '') + '|' + (pageBgHex || '');
+            } catch (e) {
+                return '|';
             }
         })();
     """.trimIndent()

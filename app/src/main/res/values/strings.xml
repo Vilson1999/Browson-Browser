@@ -170,7 +170,7 @@
     <string name="privacy_warning_open_anyway">Open Anyway</string>
     <string name="smart_cache_section_title">Smart Cache Builder &amp; Cleaner</string>
     <string name="smart_cache_enabled_title">Smart Page Cache (Back &amp; Forward)</string>
-    <string name="smart_cache_enabled_desc">Instant back &amp; forward</string>
+    <string name="smart_cache_enabled_desc">Full back &amp; forward (1 prev when off)</string>
     <string name="smart_cache_exit_clean_title">Clear Unnecessary Cache on Exit</string>
     <string name="smart_cache_exit_clean_desc">Clear temp data on exit</string>
     <string name="smart_cache_clean_now">Clean Unnecessary Cache Now</string>
@@ -243,10 +243,10 @@
     <string name="download_speed_limit_title">Download Speed Limit</string>
     <string name="download_speed_limit_desc">Cap maximum bandwidth</string>
     <string name="download_speed_limit_unlimited">Unlimited</string>
-    <string name="download_turtle_mode_label">Turtle Mode (20 KB/s)</string>
-    <string name="download_turtle_mode_desc">20 KB/s separate limit per download file</string>
-    <string name="download_turtle_mode_badge">20 KB/s</string>
-    <string name="download_turtle_mode_all_on">Turtle Mode (all files • 20 KB/s each)</string>
+    <string name="download_turtle_mode_label">Turtle Mode</string>
+    <string name="download_turtle_mode_desc">Separate low-speed limit per download file</string>
+    <string name="download_turtle_mode_badge">Turtle Mode</string>
+    <string name="download_turtle_mode_all_on">Turtle Mode (all files)</string>
     <string name="download_turtle_mode_all_off">Turn off Turtle Mode (all files)</string>
     <string name="download_background_title">Background Downloads</string>
     <string name="download_background_desc_unrestricted">Unrestricted — downloads keep running when Browson is in the background</string>

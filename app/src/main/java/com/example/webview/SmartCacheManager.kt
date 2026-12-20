@@ -82,7 +82,10 @@ object SmartCacheManager {
     private const val META_FILE_NAME = "meta.json"
     private const val MAX_PREVIOUS_PAGES = 2
     private const val MAX_FORWARD_PAGES = 1
-    private const val MAX_WINDOW_PAGES = 1 + MAX_PREVIOUS_PAGES + MAX_FORWARD_PAGES // 4
+    const val MAX_WINDOW_PAGES = 1 + MAX_PREVIOUS_PAGES + MAX_FORWARD_PAGES // 4
+    private const val MINIMAL_PREVIOUS_PAGES = 1
+    private const val MINIMAL_FORWARD_PAGES = 0
+    const val MINIMAL_WINDOW_PAGES = 1 + MINIMAL_PREVIOUS_PAGES + MINIMAL_FORWARD_PAGES // 2
     private const val MAX_UNCOMPRESSED_HTML_BYTES = 2 * 1024 * 1024 // 2 MB per page safety cap
 
     private val lock = Any()
@@ -129,15 +132,21 @@ object SmartCacheManager {
         return "$scheme://$host$portPart$path$query"
     }
 
-    fun computeSmartWindow(historyUrls: List<String>, currentIndex: Int): SmartNavWindow {
+    fun computeSmartWindow(
+        historyUrls: List<String>,
+        currentIndex: Int,
+        smartCacheEnabled: Boolean = true
+    ): SmartNavWindow {
         if (historyUrls.isEmpty() || currentIndex !in historyUrls.indices) {
             return SmartNavWindow(currentUrl = null, previousUrls = emptyList(), forwardUrl = null)
         }
+        val maxPrev = if (smartCacheEnabled) MAX_PREVIOUS_PAGES else MINIMAL_PREVIOUS_PAGES
+        val maxForward = if (smartCacheEnabled) MAX_FORWARD_PAGES else MINIMAL_FORWARD_PAGES
         val currentKey = normalizeCacheUrlKey(historyUrls[currentIndex])
 
         val previousList = mutableListOf<String>()
         var idx = currentIndex - 1
-        while (idx >= 0 && previousList.size < MAX_PREVIOUS_PAGES) {
+        while (idx >= 0 && previousList.size < maxPrev) {
             val prevKey = normalizeCacheUrlKey(historyUrls[idx])
             if (prevKey != null && prevKey != currentKey && prevKey !in previousList) {
                 previousList.add(prevKey)
@@ -146,13 +155,15 @@ object SmartCacheManager {
         }
 
         var forwardKey: String? = null
-        var fIdx = currentIndex + 1
-        while (fIdx < historyUrls.size && forwardKey == null && fIdx <= currentIndex + MAX_FORWARD_PAGES + 1) {
-            val cand = normalizeCacheUrlKey(historyUrls[fIdx])
-            if (cand != null && cand != currentKey && cand !in previousList) {
-                forwardKey = cand
+        if (maxForward > 0) {
+            var fIdx = currentIndex + 1
+            while (fIdx < historyUrls.size && forwardKey == null && fIdx <= currentIndex + maxForward + 1) {
+                val cand = normalizeCacheUrlKey(historyUrls[fIdx])
+                if (cand != null && cand != currentKey && cand !in previousList) {
+                    forwardKey = cand
+                }
+                fIdx++
             }
-            fIdx++
         }
 
         return SmartNavWindow(
@@ -230,7 +241,7 @@ object SmartCacheManager {
         isIncognito: Boolean,
         smartCacheEnabled: Boolean
     ): SmartCacheEntry? {
-        if (isIncognito || !smartCacheEnabled || tabId.isBlank()) return null
+        if (isIncognito || tabId.isBlank()) return null
         val decoded = SystemWebViewEngine.decodeJsStringResult(jsResult)
         if (decoded.isBlank() || !decoded.startsWith("{")) return null
         val parsed = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
@@ -242,7 +253,7 @@ object SmartCacheManager {
         if (rawUrl.isBlank() || html.isBlank()) return null
 
         val window = if (historyUrls.isNotEmpty() && currentIndex in historyUrls.indices) {
-            computeSmartWindow(historyUrls, currentIndex)
+            computeSmartWindow(historyUrls, currentIndex, smartCacheEnabled = smartCacheEnabled)
         } else {
             val key = normalizeCacheUrlKey(rawUrl) ?: return null
             SmartNavWindow(currentUrl = key, previousUrls = emptyList(), forwardUrl = null)
@@ -462,6 +473,43 @@ object SmartCacheManager {
         }
     }
 
+    /**
+     * When Smart Page Cache is turned off, keep only Current + 1 Previous page per tab
+     * and remove any Previous 2 / Forward 1 / orphaned entries.
+     */
+    fun trimAllTabsToMinimalPreviousCache(context: Context): Int {
+        synchronized(lock) {
+            val root = smartCacheRoot(context)
+            if (!root.isDirectory) return 0
+            var deleted = 0
+            root.listFiles()?.forEach { tabDir ->
+                if (!tabDir.isDirectory) {
+                    if (tabDir.delete()) deleted++
+                    return@forEach
+                }
+                val entries = readMetaLocked(tabDir)
+                val kept = entries
+                    .filter { it.slot == SmartCacheSlot.CURRENT || it.slot == SmartCacheSlot.PREVIOUS_1 }
+                    .filter { File(tabDir, it.fileName).let { f -> f.isFile && f.length() > 0L } }
+                    .sortedBy { if (it.slot == SmartCacheSlot.CURRENT) 0 else 1 }
+                    .take(MINIMAL_WINDOW_PAGES)
+                val keptFileNames = kept.map { it.fileName }.toSet()
+                tabDir.listFiles()?.forEach { f ->
+                    if (f.name == META_FILE_NAME) return@forEach
+                    if (f.name !in keptFileNames) {
+                        if (deleteRecursively(f)) deleted++
+                    }
+                }
+                if (kept.isEmpty()) {
+                    deleteRecursively(tabDir)
+                } else {
+                    writeMetaLocked(tabDir, kept)
+                }
+            }
+            return deleted
+        }
+    }
+
     fun inspectStats(context: Context, activeNormalTabIds: Set<String>): SmartCacheStats {
         synchronized(lock) {
             val root = smartCacheRoot(context)
@@ -516,8 +564,10 @@ object SmartCacheManager {
         context: Context,
         activeNormalTabIds: Set<String>,
         retainActiveSmartCache: Boolean,
-        clearUnnecessarySystemCache: Boolean = true
+        clearUnnecessarySystemCache: Boolean = true,
+        maxPagesPerTab: Int = MAX_WINDOW_PAGES
     ): CacheCleanupReport {
+        val effectivePageCap = maxPagesPerTab.coerceIn(1, MAX_WINDOW_PAGES)
         synchronized(lock) {
             var deletedFiles = 0
             var freedBytes = 0L
@@ -549,10 +599,18 @@ object SmartCacheManager {
                                 freedBytes += bytes
                             }
                         } else {
-                            // Keep only valid entries up to MAX_WINDOW_PAGES
+                            // Keep only valid entries up to effectivePageCap
                             val entries = readMetaLocked(child)
                                 .filter { File(child, it.fileName).let { f -> f.isFile && f.length() > 0L } }
-                                .take(MAX_WINDOW_PAGES)
+                                .sortedBy {
+                                    when (it.slot) {
+                                        SmartCacheSlot.CURRENT -> 0
+                                        SmartCacheSlot.PREVIOUS_1 -> 1
+                                        SmartCacheSlot.PREVIOUS_2 -> 2
+                                        SmartCacheSlot.FORWARD_1 -> 3
+                                    }
+                                }
+                                .take(effectivePageCap)
                             retainedPages += entries.size
                             val validNames = entries.map { it.fileName }.toSet() + META_FILE_NAME
                             child.listFiles()?.forEach { f ->
