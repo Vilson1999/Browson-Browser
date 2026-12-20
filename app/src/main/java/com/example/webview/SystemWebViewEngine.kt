@@ -153,6 +153,8 @@ interface TabWebViewPersistentCallbacks {
     ) {}
     fun onCloseTab()
     fun onBarsVisibilityChange(visible: Boolean)
+    fun onTopBarScrollDelta(scrollDy: Int, scrollY: Int, canScrollDown: Boolean) {}
+    fun onTopBarScrollRelease(scrollY: Int) {}
     fun onTabScrollYChanged(tabId: String, scrollY: Int) {}
 }
 

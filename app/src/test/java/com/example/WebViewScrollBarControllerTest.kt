@@ -3,6 +3,7 @@ package com.example
 import com.example.webview.ScrollBarDecision
 import com.example.webview.WebViewScrollBarController
 import com.example.webview.shouldEmitScrollOffset
+import com.example.webview.shouldKeepTopBarVisibleOnRelease
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -194,5 +195,19 @@ class WebViewScrollBarControllerTest {
         assertTrue(shouldEmitScrollOffset(12f, 0f))
         assertFalse(shouldEmitScrollOffset(10f, 10.3f))
         assertTrue(shouldEmitScrollOffset(10f, 10.6f))
+    }
+
+    @Test
+    fun topBarHidesAtSixtyPercentOrMoreAndReturnsBelowSixtyPercent() {
+        // Hidden 60% (visible 40%) -> auto-hide full
+        assertFalse(shouldKeepTopBarVisibleOnRelease(scrollY = 400, topSnapThresholdPx = 48, visibleFraction = 0.40f))
+        // Hidden 75% (visible 25%) -> auto-hide full
+        assertFalse(shouldKeepTopBarVisibleOnRelease(scrollY = 400, topSnapThresholdPx = 48, visibleFraction = 0.25f))
+        // Hidden 59% (visible 41%) -> comes back full
+        assertTrue(shouldKeepTopBarVisibleOnRelease(scrollY = 400, topSnapThresholdPx = 48, visibleFraction = 0.41f))
+        // Hidden 50% (visible 50%) -> comes back full
+        assertTrue(shouldKeepTopBarVisibleOnRelease(scrollY = 400, topSnapThresholdPx = 48, visibleFraction = 0.50f))
+        // Near top of page always stays visible even if hidden >= 60%
+        assertTrue(shouldKeepTopBarVisibleOnRelease(scrollY = 30, topSnapThresholdPx = 48, visibleFraction = 0.10f))
     }
 }

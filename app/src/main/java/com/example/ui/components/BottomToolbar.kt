@@ -92,7 +92,13 @@ fun BottomToolbar(
     }
 
     val isFloating = appTheme.usesFloatingToolbar
-    val toolbarShape = remember(appTheme.toolbarCornerRadius) { RoundedCornerShape(appTheme.toolbarCornerRadius) }
+    val toolbarShape = remember(isFloating, appTheme.toolbarCornerRadius) {
+        if (isFloating) {
+            RoundedCornerShape(appTheme.toolbarCornerRadius)
+        } else {
+            RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+        }
+    }
     val swipeModifier = if (swipeToSwitchTabsEnabled) {
         Modifier.pointerInput(swipeThresholdPx) {
             detectHorizontalDragGestures(
@@ -149,10 +155,10 @@ fun BottomToolbar(
             border = if (isFloating) {
                 BorderStroke(appTheme.cardBorderWidthDp, appTheme.toolbarBorder.copy(alpha = 0.80f))
             } else {
-                null
+                BorderStroke(0.5.dp, appTheme.toolbarBorder.copy(alpha = 0.65f))
             },
             tonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
-            shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp,
+            shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
@@ -166,9 +172,6 @@ fun BottomToolbar(
                 .testTag("bottom_toolbar")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (!isFloating) {
-                    HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
-                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -283,9 +286,7 @@ fun BottomToolbar(
                     }
                 }
             }
-
                 }
-                    }
             }
         }
     }

@@ -781,6 +781,8 @@ object WebViewSessionBinder {
             var lastTouchCssX = 0f
             var lastTouchCssY = 0f
             var activePointerDown = false
+            var didEmitTopBarDrag = false
+            var lastWebViewResizeMs = 0L
             var lastTouchRawY = 0f
             var netFingerDragY = 0f
             var pullStartRawX = 0f
@@ -805,7 +807,8 @@ object WebViewSessionBinder {
             }
             val layoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                 if (bottom - top != oldBottom - oldTop) {
-                    scrollBarController.onLayoutResized(SystemClock.uptimeMillis())
+                    lastWebViewResizeMs = SystemClock.uptimeMillis()
+                    scrollBarController.onLayoutResized(lastWebViewResizeMs)
                 }
             }
             session.layoutChangeListener = layoutListener
@@ -824,6 +827,7 @@ object WebViewSessionBinder {
                         }
                         scrollBarController.resetAccumulated()
                         activePointerDown = true
+                        didEmitTopBarDrag = false
                         session.isTouchInNestedScroller.set(false)
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                         lastTouchCssX = event.x / d
@@ -927,6 +931,10 @@ object WebViewSessionBinder {
                         }
                         isPullTracking = false
                         emitPullOffset(0f)
+                        if (didEmitTopBarDrag) {
+                            didEmitTopBarDrag = false
+                            persistent()?.onTopBarScrollRelease(v.scrollY.coerceAtLeast(0))
+                        }
                         netFingerDragY = 0f
                         session.isTouchInNestedScroller.set(false)
                     }
@@ -1007,6 +1015,25 @@ object WebViewSessionBinder {
                     scrollBarController.resetAccumulated()
                     return@setOnScrollChangeListener
                 }
+                val scrollDy = scrollY - oldScrollY
+                val withinResizeEchoGuard = nowScrollMs - lastWebViewResizeMs < 220L
+                if (liveCfg.hideAddressBarOnScroll &&
+                    activePointerDown &&
+                    !withinResizeEchoGuard &&
+                    !session.isTouchInNestedScroller.get() &&
+                    scrollDy != 0
+                ) {
+                    val contradictsFinger = (netFingerDragY < -18f && scrollDy < 0) ||
+                        (netFingerDragY > 18f && scrollDy > 0)
+                    if (!contradictsFinger) {
+                        didEmitTopBarDrag = true
+                        persistent()?.onTopBarScrollDelta(
+                            scrollDy = scrollDy,
+                            scrollY = scrollY.coerceAtLeast(0),
+                            canScrollDown = canScrollVertically(1)
+                        )
+                    }
+                }
                 when (
                     scrollBarController.onScroll(
                         scrollY = scrollY,
@@ -1019,8 +1046,16 @@ object WebViewSessionBinder {
                         netFingerDragY = netFingerDragY
                     )
                 ) {
-                    ScrollBarDecision.SHOW -> persistent()?.onBarsVisibilityChange(true)
-                    ScrollBarDecision.HIDE -> persistent()?.onBarsVisibilityChange(false)
+                    ScrollBarDecision.SHOW -> {
+                        if (!didEmitTopBarDrag || !liveCfg.hideAddressBarOnScroll) {
+                            persistent()?.onBarsVisibilityChange(true)
+                        }
+                    }
+                    ScrollBarDecision.HIDE -> {
+                        if (!didEmitTopBarDrag || !liveCfg.hideAddressBarOnScroll) {
+                            persistent()?.onBarsVisibilityChange(false)
+                        }
+                    }
                     ScrollBarDecision.NO_CHANGE -> Unit
                 }
             }

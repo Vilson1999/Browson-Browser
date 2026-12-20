@@ -118,7 +118,11 @@ internal fun BrowserHeaderBar(
 ) {
     val appTheme = LocalAppTheme.current
     val isFloating = appTheme.usesFloatingAddressBar
-    val barShape = RoundedCornerShape(if (isFloating) appTheme.addressBarCornerRadius else 0.dp)
+    val barShape = if (isFloating) {
+        RoundedCornerShape(appTheme.addressBarCornerRadius)
+    } else {
+        RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+    }
     val panelCornerRadius = appTheme.addressBarCornerRadius.coerceAtMost(20.dp)
     val floatingTonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
     val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
@@ -144,10 +148,10 @@ internal fun BrowserHeaderBar(
                     barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
                 )
             } else {
-                null
+                BorderStroke(0.5.dp, barBorder.copy(alpha = 0.65f))
             },
             tonalElevation = floatingTonalElevation,
-            shadowElevation = floatingShadowElevation
+            shadowElevation = if (isFloating) floatingShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp
         ) {
             Row(
                 modifier = Modifier
@@ -547,9 +551,6 @@ internal fun BrowserHeaderBar(
                         }
                     }
                 }
-            }
-            if (!isFloating) {
-                HorizontalDivider(thickness = 1.dp, color = barBorder)
             }
         }
 

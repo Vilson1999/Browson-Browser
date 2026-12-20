@@ -26,8 +26,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -861,6 +860,19 @@ fun BrowserScreen(
             (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled)
     )
 
+    val density = LocalDensity.current
+    val defaultTopHeaderPx = remember(density) { with(density) { 51.dp.toPx() }.toInt() }
+    var topHeaderHeightPx by remember { mutableIntStateOf(defaultTopHeaderPx) }
+    val latestTopHeaderHeightPx by rememberUpdatedState(topHeaderHeightPx)
+    val latestTopBarScrollBlocked by rememberUpdatedState(
+        effectiveFullscreen || isEditingUrl || showFindInPage || showZoomBar
+    )
+    val topBarDragFraction = remember { mutableFloatStateOf(Float.NaN) }
+    val pendingTopBarStartFraction = remember { mutableFloatStateOf(Float.NaN) }
+    val topBarScrollAnim = remember { Animatable(if (!hideAddressBarOnScroll || areBarsVisible) 1f else 0f) }
+    var isFingerDraggingTopBar by remember { mutableStateOf(false) }
+    var frozenTopPaddingDuringDrag by remember { mutableStateOf<Boolean?>(null) }
+
     val persistentCallbacks = remember(pool) {
         object : TabWebViewPersistentCallbacks {
             override fun dispatchNavigationUpdate(
@@ -958,6 +970,51 @@ fun BrowserScreen(
 
             override fun onBarsVisibilityChange(visible: Boolean) {
                 latestOnBarsVisibilityChange(visible)
+            }
+
+            override fun onTopBarScrollDelta(scrollDy: Int, scrollY: Int, canScrollDown: Boolean) {
+                if (!latestHideAddressBarOnScroll || latestTopBarScrollBlocked) return
+                val barH = latestTopHeaderHeightPx.coerceAtLeast(1)
+                val currentFraction = when {
+                    !topBarDragFraction.floatValue.isNaN() -> topBarDragFraction.floatValue
+                    else -> topBarScrollAnim.value.coerceIn(0f, 1f)
+                }
+                if (scrollDy > 0 && !canScrollDown && currentFraction >= 0.99f) return
+                val nextFraction = if (scrollY <= 2) {
+                    1f
+                } else {
+                    ((currentFraction * barH.toFloat() - scrollDy.toFloat()) / barH.toFloat()).coerceIn(0f, 1f)
+                }
+                if (nextFraction != currentFraction) {
+                    if (!isFingerDraggingTopBar) {
+                        frozenTopPaddingDuringDrag = !latestTopBarScrollBlocked &&
+                            latestHideAddressBarOnScroll &&
+                            latestBarsVisible &&
+                            topBarScrollAnim.value >= 0.99f
+                        isFingerDraggingTopBar = true
+                    }
+                    topBarDragFraction.floatValue = nextFraction
+                }
+            }
+
+            override fun onTopBarScrollRelease(scrollY: Int) {
+                val dragFraction = topBarDragFraction.floatValue
+                if (dragFraction.isNaN()) {
+                    isFingerDraggingTopBar = false
+                    frozenTopPaddingDuringDrag = null
+                    return
+                }
+                val topSnapThresholdPx = (16f * density.density).toInt().coerceAtLeast(24)
+                val targetVisible = com.example.webview.shouldKeepTopBarVisibleOnRelease(
+                    scrollY = scrollY,
+                    topSnapThresholdPx = topSnapThresholdPx,
+                    visibleFraction = dragFraction
+                )
+                pendingTopBarStartFraction.floatValue = dragFraction
+                topBarDragFraction.floatValue = Float.NaN
+                isFingerDraggingTopBar = false
+                frozenTopPaddingDuringDrag = null
+                latestOnBarsVisibilityChange(targetVisible)
             }
 
             override fun onTabScrollYChanged(tabId: String, scrollY: Int) {
@@ -1880,9 +1937,6 @@ fun BrowserScreen(
         }
     }
 
-    val density = LocalDensity.current
-    val defaultTopHeaderPx = remember(density) { with(density) { 51.dp.toPx() }.toInt() }
-    var topHeaderHeightPx by remember { mutableIntStateOf(defaultTopHeaderPx) }
     val barBg by animateColorAsState(
         targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
@@ -1921,37 +1975,52 @@ fun BrowserScreen(
         baseMs = if (showTopAddressBar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS,
         minMs = 16
     )
-    val rawTopBarVisibilityState = animateFloatAsState(
-        targetValue = if (showTopAddressBar) 1f else 0f,
-        animationSpec = if (!appTheme.isAnimationEnabled || (pinTopBarImmediately && showTopAddressBar)) {
-            snap()
-        } else {
-            tween(
-                durationMillis = topBarAnimDurationMs,
-                easing = ScrollBarVisibilityEasing
+    LaunchedEffect(
+        showTopAddressBar,
+        effectiveFullscreen,
+        hideAddressBarOnScroll,
+        pinTopBarImmediately,
+        isFingerDraggingTopBar,
+        appTheme.isAnimationEnabled
+    ) {
+        if (isFingerDraggingTopBar) return@LaunchedEffect
+        val target = when {
+            effectiveFullscreen -> 0f
+            !hideAddressBarOnScroll -> 1f
+            showTopAddressBar -> 1f
+            else -> 0f
+        }
+        val startOverride = pendingTopBarStartFraction.floatValue
+        pendingTopBarStartFraction.floatValue = Float.NaN
+        if (!startOverride.isNaN()) {
+            topBarScrollAnim.snapTo(startOverride)
+        }
+        if (!appTheme.isAnimationEnabled || (pinTopBarImmediately && showTopAddressBar) || !hideAddressBarOnScroll) {
+            topBarScrollAnim.snapTo(target)
+        } else if (topBarScrollAnim.value != target) {
+            topBarScrollAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = topBarAnimDurationMs,
+                    easing = ScrollBarVisibilityEasing
+                )
             )
-        },
-        label = "top_address_bar_visibility"
-    )
+        }
+    }
     val topBarVisibilityProvider = remember(
-        rawTopBarVisibilityState,
-        externalBarVisibilityProvider,
-        externalBarVisibility,
+        topBarScrollAnim,
+        topBarDragFraction,
         pinTopBarImmediately,
         effectiveFullscreen,
         hideAddressBarOnScroll
     ) {
         {
             when {
-                externalBarVisibilityProvider != null &&
-                    !pinTopBarImmediately &&
-                    !effectiveFullscreen &&
-                    hideAddressBarOnScroll -> externalBarVisibilityProvider().coerceIn(0f, 1f)
-                externalBarVisibility != null &&
-                    !pinTopBarImmediately &&
-                    !effectiveFullscreen &&
-                    hideAddressBarOnScroll -> externalBarVisibility.coerceIn(0f, 1f)
-                else -> rawTopBarVisibilityState.value.coerceIn(0f, 1f)
+                effectiveFullscreen -> 0f
+                !hideAddressBarOnScroll -> 1f
+                pinTopBarImmediately -> 1f
+                !topBarDragFraction.floatValue.isNaN() -> topBarDragFraction.floatValue.coerceIn(0f, 1f)
+                else -> topBarScrollAnim.value.coerceIn(0f, 1f)
             }
         }
     }
@@ -1972,9 +2041,47 @@ fun BrowserScreen(
             }
         }
     }
+    LaunchedEffect(
+        isScreenActive,
+        effectiveTabKey,
+        hideAddressBarOnScroll,
+        effectiveFullscreen,
+        pinTopBarImmediately
+    ) {
+        if (!isScreenActive || !hideAddressBarOnScroll || effectiveFullscreen || pinTopBarImmediately) {
+            isFingerDraggingTopBar = false
+            frozenTopPaddingDuringDrag = null
+            topBarDragFraction.floatValue = Float.NaN
+            pendingTopBarStartFraction.floatValue = Float.NaN
+        }
+    }
+    LaunchedEffect(effectiveTabKey) {
+        isFingerDraggingTopBar = false
+        frozenTopPaddingDuringDrag = null
+        topBarDragFraction.floatValue = Float.NaN
+        pendingTopBarStartFraction.floatValue = Float.NaN
+    }
+    val settledTopBarVisible by remember(
+        effectiveFullscreen,
+        hideAddressBarOnScroll,
+        showTopAddressBar,
+        pinTopBarImmediately
+    ) {
+        derivedStateOf {
+            !effectiveFullscreen &&
+                hideAddressBarOnScroll &&
+                showTopAddressBar &&
+                !isFingerDraggingTopBar &&
+                topBarDragFraction.floatValue.isNaN() &&
+                (pinTopBarImmediately || topBarScrollAnim.value >= 0.99f)
+        }
+    }
     val webViewTopPaddingPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
+        isFingerDraggingTopBar && frozenTopPaddingDuringDrag != null ->
+            if (frozenTopPaddingDuringDrag == true) topHeaderHeightPx else 0
+        settledTopBarVisible -> topHeaderHeightPx
         else -> 0
     }
 
@@ -2071,7 +2178,7 @@ fun BrowserScreen(
                                 else -> topBarVisibilityProvider().coerceIn(0f, 1f)
                             }
                             translationY = -topHeaderHeightPx.toFloat() * (1f - visibility)
-                            alpha = if (isTopBarInteractive) computeScrollBarAlpha(visibility) else 0f
+                            alpha = if (isTopBarInteractive && visibility > 0.01f) 1f else 0f
                         }
                         .then(if (!isTopBarInteractive) Modifier.clearAndSetSemantics { } else Modifier)
                 ) {
@@ -2298,7 +2405,16 @@ fun BrowserScreen(
                     .background(if (isVideoFullscreenActive) Color.Black else Color(webViewBgArgb))
             ) {
                 Box(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = if (!effectiveFullscreen && hideAddressBarOnScroll) {
+                                val barBottomPx = topHeaderHeightPx.toFloat() * topBarVisibilityProvider().coerceIn(0f, 1f)
+                                barBottomPx - webViewTopPaddingPx.toFloat()
+                            } else {
+                                0f
+                            }
+                        }
                 ) {
                 key(effectiveTabKey, webViewRecreateKey) {
                     AndroidView(

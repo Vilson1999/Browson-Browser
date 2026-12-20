@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,9 +17,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +31,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -53,8 +58,6 @@ data class AppThemeColors(
     val isAmoled: Boolean,
     val isMaterialDesignUi: Boolean = false,
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
-    val floatingToolbarEnabled: Boolean = false,
-    val floatingAddressBarEnabled: Boolean = false,
     val floatingToolbarEnabled: Boolean = false,
     val floatingAddressBarEnabled: Boolean = false,
     val background: Color,
@@ -104,78 +107,114 @@ data class AppThemeColors(
         }
 
     val usesExpressiveTiles: Boolean
-        get() = isMaterialDesignUi || uiDesignTier == UiDesignTier.HIGH_BALANCE || uiDesignTier == UiDesignTier.HIGH
+        get() = isMaterialDesignUi
 
     val cardElevationDp: Dp
         get() = if (isAmoled) {
             0.dp
-        } else when (uiDesignTier) {
-            UiDesignTier.LITE -> 0.dp
-            UiDesignTier.LITE_BALANCE -> 0.dp
-            UiDesignTier.NORMAL -> if (isMaterialDesignUi) 0.5.dp else 0.dp
-            UiDesignTier.HIGH_BALANCE -> if (isMaterialDesignUi) 1.5.dp else 1.dp
-            UiDesignTier.HIGH -> if (isMaterialDesignUi) 2.dp else 1.5.dp
+        } else if (isMaterialDesignUi) {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 0.5.dp
+                UiDesignTier.LITE_BALANCE -> 1.dp
+                UiDesignTier.NORMAL -> 1.5.dp
+                UiDesignTier.HIGH_BALANCE -> 2.dp
+                UiDesignTier.HIGH -> 3.dp
+            }
+        } else {
+            when (uiDesignTier) {
+                UiDesignTier.LITE, UiDesignTier.LITE_BALANCE, UiDesignTier.NORMAL -> 0.dp
+                UiDesignTier.HIGH_BALANCE -> 0.5.dp
+                UiDesignTier.HIGH -> 1.dp
+            }
         }
 
     val cardBorderWidthDp: Dp
-        get() = when (uiDesignTier) {
-            UiDesignTier.LITE -> 1.dp
-            UiDesignTier.LITE_BALANCE -> 0.9.dp
-            UiDesignTier.NORMAL -> 0.8.dp
-            UiDesignTier.HIGH_BALANCE -> 1.dp
-            UiDesignTier.HIGH -> 1.1.dp
+        get() = if (isMaterialDesignUi) {
+            0.5.dp
+        } else {
+            1.dp
         }
 
-    // Distinct geometry tokens across all 5 UI design tiers
+    // Distinct geometry tokens: M3 Expressive rounded pills vs crisp Jetpack Compose geometry
     val cardCornerRadius: Dp
         get() {
             val base = when (uiDesignTier) {
                 UiDesignTier.LITE -> 10.dp
-                UiDesignTier.LITE_BALANCE -> 15.dp
-                UiDesignTier.NORMAL -> 20.dp
-                UiDesignTier.HIGH_BALANCE -> 24.dp
-                UiDesignTier.HIGH -> 30.dp
+                UiDesignTier.LITE_BALANCE -> 14.dp
+                UiDesignTier.NORMAL -> 16.dp
+                UiDesignTier.HIGH_BALANCE -> 20.dp
+                UiDesignTier.HIGH -> 24.dp
             }
-            return if (isMaterialDesignUi && uiDesignTier != UiDesignTier.HIGH) base + 3.dp else base
+            return if (isMaterialDesignUi) base + 8.dp else base
         }
 
     val buttonCornerRadius: Dp
         get() {
             val base = when (uiDesignTier) {
                 UiDesignTier.LITE -> 8.dp
-                UiDesignTier.LITE_BALANCE -> 12.dp
-                UiDesignTier.NORMAL -> 16.dp
-                UiDesignTier.HIGH_BALANCE -> 22.dp
-                UiDesignTier.HIGH -> 30.dp
+                UiDesignTier.LITE_BALANCE -> 10.dp
+                UiDesignTier.NORMAL -> 12.dp
+                UiDesignTier.HIGH_BALANCE -> 16.dp
+                UiDesignTier.HIGH -> 20.dp
             }
-            return if (isMaterialDesignUi && uiDesignTier != UiDesignTier.HIGH) base + 3.dp else base
+            return if (isMaterialDesignUi) base + 12.dp else base
         }
 
     val searchBarCornerRadius: Dp
-        get() = when (uiDesignTier) {
-            UiDesignTier.LITE -> if (isMaterialDesignUi) 14.dp else 10.dp
-            UiDesignTier.LITE_BALANCE -> if (isMaterialDesignUi) 22.dp else 18.dp
-            UiDesignTier.NORMAL -> if (isMaterialDesignUi) 28.dp else 24.dp
-            UiDesignTier.HIGH_BALANCE -> 28.dp
-            UiDesignTier.HIGH -> 32.dp
+        get() = if (isMaterialDesignUi) {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 22.dp
+                UiDesignTier.LITE_BALANCE -> 26.dp
+                UiDesignTier.NORMAL -> 28.dp
+                UiDesignTier.HIGH_BALANCE -> 30.dp
+                UiDesignTier.HIGH -> 34.dp
+            }
+        } else {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 8.dp
+                UiDesignTier.LITE_BALANCE -> 12.dp
+                UiDesignTier.NORMAL -> 14.dp
+                UiDesignTier.HIGH_BALANCE -> 18.dp
+                UiDesignTier.HIGH -> 20.dp
+            }
         }
 
     val iconContainerCornerRadius: Dp
-        get() = when (uiDesignTier) {
-            UiDesignTier.LITE -> if (isMaterialDesignUi) 10.dp else 8.dp
-            UiDesignTier.LITE_BALANCE -> if (isMaterialDesignUi) 13.dp else 11.dp
-            UiDesignTier.NORMAL -> if (isMaterialDesignUi) 16.dp else 14.dp
-            UiDesignTier.HIGH_BALANCE -> 17.dp
-            UiDesignTier.HIGH -> 20.dp
+        get() = if (isMaterialDesignUi) {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 12.dp
+                UiDesignTier.LITE_BALANCE -> 15.dp
+                UiDesignTier.NORMAL -> 18.dp
+                UiDesignTier.HIGH_BALANCE -> 20.dp
+                UiDesignTier.HIGH -> 22.dp
+            }
+        } else {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 6.dp
+                UiDesignTier.LITE_BALANCE -> 8.dp
+                UiDesignTier.NORMAL -> 10.dp
+                UiDesignTier.HIGH_BALANCE -> 12.dp
+                UiDesignTier.HIGH -> 14.dp
+            }
         }
 
     val menuCornerRadius: Dp
-        get() = when (uiDesignTier) {
-            UiDesignTier.LITE -> 10.dp
-            UiDesignTier.LITE_BALANCE -> 14.dp
-            UiDesignTier.NORMAL -> 18.dp
-            UiDesignTier.HIGH_BALANCE -> 22.dp
-            UiDesignTier.HIGH -> 26.dp
+        get() = if (isMaterialDesignUi) {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 18.dp
+                UiDesignTier.LITE_BALANCE -> 22.dp
+                UiDesignTier.NORMAL -> 26.dp
+                UiDesignTier.HIGH_BALANCE -> 28.dp
+                UiDesignTier.HIGH -> 32.dp
+            }
+        } else {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 8.dp
+                UiDesignTier.LITE_BALANCE -> 10.dp
+                UiDesignTier.NORMAL -> 12.dp
+                UiDesignTier.HIGH_BALANCE -> 16.dp
+                UiDesignTier.HIGH -> 18.dp
+            }
         }
 
     val toolbarCornerRadius: Dp
@@ -318,8 +357,6 @@ fun BrowsonTheme(
     uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     floatingToolbarEnabled: Boolean = false,
     floatingAddressBarEnabled: Boolean = false,
-    floatingToolbarEnabled: Boolean = false,
-    floatingAddressBarEnabled: Boolean = false,
     reduceAnimations: Boolean = false,
     animationScale: Float = 1f,
     animationType: AnimationType = AnimationType.NORMAL,
@@ -329,6 +366,7 @@ fun BrowsonTheme(
     statusBarColorOverride: Color? = null,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val systemInDark = isSystemInDarkTheme()
     val resolvedMode = if (themeMode == ThemeMode.SYSTEM) {
         if (systemInDark) ThemeMode.DARK else ThemeMode.LIGHT
@@ -340,102 +378,186 @@ fun BrowsonTheme(
     val isAmoled = isDark && amoledMode
     val tierPalette = paletteForUiDesignTier(uiDesignTier, isDark)
     val explicitGradient = UiGradientPresets.find { it.id == uiGradientId }?.colors
-    val tierAtmosphereGradient = if (!isAmoled && explicitGradient == null && tierPalette.backgroundEnd != null) {
+    val tierAtmosphereGradient = if (!isAmoled && !materialDesignUi && explicitGradient == null && tierPalette.backgroundEnd != null) {
         listOf(tierPalette.background, tierPalette.backgroundEnd)
     } else {
         null
     }
     val resolvedGradient = explicitGradient ?: tierAtmosphereGradient
-
-    val baseBg = if (isAmoled) AmoledBackground else tierPalette.background
-    val baseSurface = if (isAmoled) AmoledSurface else tierPalette.surface
-    val baseSurfaceVariant = if (isAmoled) AmoledSurfaceVariant else tierPalette.surfaceVariant
-    val baseOutline = if (isAmoled) tierPalette.cardBorder.copy(alpha = 0.65f) else tierPalette.cardBorder
-    val baseIconBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.14f) else tierPalette.iconBg
-    val baseIconBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.28f) else tierPalette.iconBorder
-
     val customPrimary = customPrimaryHex?.let { Color(it) }
-    val effectivePrimary = customPrimary ?: tierPalette.primary
-    val effectiveSecondary = tierPalette.secondary
 
-    val cardBgResolved = if (isAmoled) SectionCardBgAmoled else tierPalette.cardBg
-    val onPrimaryResolved = if (ColorUtils.calculateLuminance(effectivePrimary.toArgb()) > 0.55) {
-        Color(0xFF0B1115)
+    val expressiveScheme: ColorScheme? = if (materialDesignUi) {
+        val baseScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }.getOrElse {
+                materialExpressiveFallbackScheme(isDark)
+            }
+        } else {
+            materialExpressiveFallbackScheme(isDark)
+        }
+        val withAccent = if (customPrimary != null) {
+            val onCustomPrimary = if (ColorUtils.calculateLuminance(customPrimary.toArgb()) > 0.55) {
+                Color(0xFF0B1115)
+            } else {
+                Color.White
+            }
+            baseScheme.copy(
+                primary = customPrimary,
+                onPrimary = onCustomPrimary,
+                primaryContainer = customPrimary.copy(alpha = if (isDark) 0.28f else 0.16f),
+                onPrimaryContainer = baseScheme.onSurface
+            )
+        } else {
+            baseScheme
+        }
+        if (isAmoled) {
+            withAccent.copy(
+                background = AmoledBackground,
+                surface = AmoledBackground,
+                surfaceContainerLowest = AmoledBackground,
+                surfaceContainerLow = SectionCardBgAmoled,
+                surfaceContainer = AmoledSurface,
+                surfaceContainerHigh = SearchBarBgAmoled,
+                surfaceContainerHighest = AmoledSurfaceVariant,
+                surfaceVariant = AmoledSurfaceVariant,
+                onSurface = AmoledOnSurface,
+                onSurfaceVariant = AmoledOnSurfaceVariant
+            )
+        } else {
+            withAccent
+        }
     } else {
-        Color.White
+        null
     }
 
-    val appThemeColors = AppThemeColors(
-        mode = resolvedMode,
-        isDark = isDark,
-        isAmoled = isAmoled,
-        isMaterialDesignUi = materialDesignUi,
-        uiDesignTier = uiDesignTier,
-        floatingToolbarEnabled = floatingToolbarEnabled,
-        floatingAddressBarEnabled = floatingAddressBarEnabled,
-        floatingToolbarEnabled = floatingToolbarEnabled,
-        floatingAddressBarEnabled = floatingAddressBarEnabled,
-        background = explicitGradient?.first() ?: baseBg,
-        surface = baseSurface,
-        surfaceVariant = baseSurfaceVariant,
-        topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else baseSurface,
-        topBarBorder = baseOutline,
-        cardBg = cardBgResolved,
-        cardBorder = baseOutline,
-        searchBarBg = if (isAmoled) SearchBarBgAmoled else tierPalette.searchBarBg,
-        searchBarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.26f) else tierPalette.searchBarBorder,
-        iconBg = baseIconBg,
-        iconBorder = baseIconBorder,
-        speedDialAddBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.16f) else tierPalette.speedDialAddBg,
-        bookmarkAddBg = if (isAmoled) tierPalette.secondary.copy(alpha = 0.16f) else tierPalette.bookmarkAddBg,
-        toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else tierPalette.toolbarBg,
-        toolbarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.24f) else tierPalette.toolbarBorder,
-        primary = effectivePrimary,
-        secondary = effectiveSecondary,
-        onSurface = if (isAmoled) AmoledOnSurface else tierPalette.onSurface,
-        onSurfaceVariant = if (isAmoled) AmoledOnSurfaceVariant else tierPalette.onSurfaceVariant,
-        reduceAnimations = reduceAnimations,
-        animationScale = animationScale.coerceIn(0f, 1f),
-        animationType = animationType,
-        uiGradientId = uiGradientId,
-        uiGradientColors = resolvedGradient,
-        customPrimaryColor = customPrimary
-    )
+    val colorScheme: ColorScheme
+    val appThemeColors: AppThemeColors
 
-    val colorScheme = if (isDark) {
-        darkColorScheme(
-            primary = effectivePrimary,
-            onPrimary = onPrimaryResolved,
-            primaryContainer = effectivePrimary.copy(alpha = 0.22f),
-            onPrimaryContainer = appThemeColors.onSurface,
-            secondary = effectiveSecondary,
-            secondaryContainer = effectiveSecondary.copy(alpha = 0.2f),
-            onSecondaryContainer = appThemeColors.onSurface,
-            background = baseBg,
-            surface = baseSurface,
-            onSurface = appThemeColors.onSurface,
-            onSurfaceVariant = appThemeColors.onSurfaceVariant,
-            surfaceVariant = baseSurfaceVariant,
-            outline = baseOutline,
-            outlineVariant = baseOutline
+    if (expressiveScheme != null) {
+        colorScheme = expressiveScheme
+        val expressiveOutline = expressiveScheme.outlineVariant.copy(alpha = if (isDark) 0.50f else 0.55f)
+        appThemeColors = AppThemeColors(
+            mode = resolvedMode,
+            isDark = isDark,
+            isAmoled = isAmoled,
+            isMaterialDesignUi = true,
+            uiDesignTier = uiDesignTier,
+            floatingToolbarEnabled = floatingToolbarEnabled,
+            floatingAddressBarEnabled = floatingAddressBarEnabled,
+            background = explicitGradient?.first() ?: expressiveScheme.background,
+            surface = expressiveScheme.surface,
+            surfaceVariant = expressiveScheme.surfaceContainerHighest,
+            topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else expressiveScheme.surfaceContainerLow,
+            topBarBorder = expressiveOutline,
+            cardBg = if (isAmoled) SectionCardBgAmoled else expressiveScheme.surfaceContainerLow,
+            cardBorder = expressiveOutline,
+            searchBarBg = if (isAmoled) SearchBarBgAmoled else expressiveScheme.surfaceContainerHigh,
+            searchBarBorder = expressiveScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.48f),
+            iconBg = if (isAmoled) expressiveScheme.primary.copy(alpha = 0.16f) else expressiveScheme.secondaryContainer,
+            iconBorder = if (isAmoled) expressiveScheme.primary.copy(alpha = 0.30f) else expressiveOutline,
+            speedDialAddBg = if (isAmoled) expressiveScheme.primary.copy(alpha = 0.18f) else expressiveScheme.primaryContainer,
+            bookmarkAddBg = if (isAmoled) expressiveScheme.tertiary.copy(alpha = 0.18f) else expressiveScheme.tertiaryContainer,
+            toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else expressiveScheme.surfaceContainer,
+            toolbarBorder = expressiveOutline,
+            primary = expressiveScheme.primary,
+            secondary = expressiveScheme.tertiary,
+            onSurface = expressiveScheme.onSurface,
+            onSurfaceVariant = expressiveScheme.onSurfaceVariant,
+            reduceAnimations = reduceAnimations,
+            animationScale = animationScale.coerceIn(0f, 1f),
+            animationType = animationType,
+            uiGradientId = uiGradientId,
+            uiGradientColors = resolvedGradient,
+            customPrimaryColor = customPrimary
         )
     } else {
-        lightColorScheme(
-            primary = effectivePrimary,
-            onPrimary = onPrimaryResolved,
-            primaryContainer = effectivePrimary.copy(alpha = 0.14f),
-            onPrimaryContainer = appThemeColors.onSurface,
-            secondary = effectiveSecondary,
-            secondaryContainer = effectiveSecondary.copy(alpha = 0.14f),
-            onSecondaryContainer = appThemeColors.onSurface,
-            background = baseBg,
+        // Pure Jetpack Compose UI, theme & colors only (no M3 dynamic/tonal expressive palette)
+        val baseBg = if (isAmoled) AmoledBackground else tierPalette.background
+        val baseSurface = if (isAmoled) AmoledSurface else tierPalette.surface
+        val baseSurfaceVariant = if (isAmoled) AmoledSurfaceVariant else tierPalette.surfaceVariant
+        val baseOutline = if (isAmoled) tierPalette.cardBorder.copy(alpha = 0.65f) else tierPalette.cardBorder
+        val baseIconBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.14f) else tierPalette.iconBg
+        val baseIconBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.28f) else tierPalette.iconBorder
+        val effectivePrimary = customPrimary ?: tierPalette.primary
+        val effectiveSecondary = tierPalette.secondary
+        val cardBgResolved = if (isAmoled) SectionCardBgAmoled else tierPalette.cardBg
+        val onPrimaryResolved = if (ColorUtils.calculateLuminance(effectivePrimary.toArgb()) > 0.55) {
+            Color(0xFF0B1115)
+        } else {
+            Color.White
+        }
+
+        appThemeColors = AppThemeColors(
+            mode = resolvedMode,
+            isDark = isDark,
+            isAmoled = isAmoled,
+            isMaterialDesignUi = false,
+            uiDesignTier = uiDesignTier,
+            floatingToolbarEnabled = floatingToolbarEnabled,
+            floatingAddressBarEnabled = floatingAddressBarEnabled,
+            background = explicitGradient?.first() ?: baseBg,
             surface = baseSurface,
-            onSurface = appThemeColors.onSurface,
-            onSurfaceVariant = appThemeColors.onSurfaceVariant,
             surfaceVariant = baseSurfaceVariant,
-            outline = baseOutline,
-            outlineVariant = baseOutline
+            topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else baseSurface,
+            topBarBorder = baseOutline,
+            cardBg = cardBgResolved,
+            cardBorder = baseOutline,
+            searchBarBg = if (isAmoled) SearchBarBgAmoled else tierPalette.searchBarBg,
+            searchBarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.26f) else tierPalette.searchBarBorder,
+            iconBg = baseIconBg,
+            iconBorder = baseIconBorder,
+            speedDialAddBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.16f) else tierPalette.speedDialAddBg,
+            bookmarkAddBg = if (isAmoled) tierPalette.secondary.copy(alpha = 0.16f) else tierPalette.bookmarkAddBg,
+            toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else tierPalette.toolbarBg,
+            toolbarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.24f) else tierPalette.toolbarBorder,
+            primary = effectivePrimary,
+            secondary = effectiveSecondary,
+            onSurface = if (isAmoled) AmoledOnSurface else tierPalette.onSurface,
+            onSurfaceVariant = if (isAmoled) AmoledOnSurfaceVariant else tierPalette.onSurfaceVariant,
+            reduceAnimations = reduceAnimations,
+            animationScale = animationScale.coerceIn(0f, 1f),
+            animationType = animationType,
+            uiGradientId = uiGradientId,
+            uiGradientColors = resolvedGradient,
+            customPrimaryColor = customPrimary
         )
+
+        colorScheme = if (isDark) {
+            darkColorScheme(
+                primary = effectivePrimary,
+                onPrimary = onPrimaryResolved,
+                primaryContainer = effectivePrimary.copy(alpha = 0.22f),
+                onPrimaryContainer = appThemeColors.onSurface,
+                secondary = effectiveSecondary,
+                secondaryContainer = effectiveSecondary.copy(alpha = 0.2f),
+                onSecondaryContainer = appThemeColors.onSurface,
+                background = baseBg,
+                surface = baseSurface,
+                onSurface = appThemeColors.onSurface,
+                onSurfaceVariant = appThemeColors.onSurfaceVariant,
+                surfaceVariant = baseSurfaceVariant,
+                outline = baseOutline,
+                outlineVariant = baseOutline
+            )
+        } else {
+            lightColorScheme(
+                primary = effectivePrimary,
+                onPrimary = onPrimaryResolved,
+                primaryContainer = effectivePrimary.copy(alpha = 0.14f),
+                onPrimaryContainer = appThemeColors.onSurface,
+                secondary = effectiveSecondary,
+                secondaryContainer = effectiveSecondary.copy(alpha = 0.14f),
+                onSecondaryContainer = appThemeColors.onSurface,
+                background = baseBg,
+                surface = baseSurface,
+                onSurface = appThemeColors.onSurface,
+                onSurfaceVariant = appThemeColors.onSurfaceVariant,
+                surfaceVariant = baseSurfaceVariant,
+                outline = baseOutline,
+                outlineVariant = baseOutline
+            )
+        }
     }
 
     val view = LocalView.current
@@ -452,87 +574,133 @@ fun BrowsonTheme(
         }
     }
 
-    val expressiveShapes = when (uiDesignTier) {
-        UiDesignTier.LITE -> Shapes(
-            extraSmall = RoundedCornerShape(4.dp),
-            small = RoundedCornerShape(6.dp),
-            medium = RoundedCornerShape(8.dp),
-            large = RoundedCornerShape(10.dp),
-            extraLarge = RoundedCornerShape(14.dp)
-        )
-        UiDesignTier.LITE_BALANCE -> Shapes(
-            extraSmall = RoundedCornerShape(6.dp),
-            small = RoundedCornerShape(9.dp),
-            medium = RoundedCornerShape(12.dp),
-            large = RoundedCornerShape(15.dp),
-            extraLarge = RoundedCornerShape(20.dp)
-        )
-        UiDesignTier.NORMAL -> Shapes(
-            extraSmall = RoundedCornerShape(6.dp),
-            small = RoundedCornerShape(10.dp),
-            medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(20.dp),
-            extraLarge = RoundedCornerShape(26.dp)
-        )
-        UiDesignTier.HIGH_BALANCE -> Shapes(
+    val effectiveShapes = if (materialDesignUi) {
+        Shapes(
             extraSmall = RoundedCornerShape(8.dp),
             small = RoundedCornerShape(14.dp),
-            medium = RoundedCornerShape(20.dp),
-            large = RoundedCornerShape(24.dp),
-            extraLarge = RoundedCornerShape(30.dp)
+            medium = RoundedCornerShape(22.dp),
+            large = RoundedCornerShape(28.dp),
+            extraLarge = RoundedCornerShape(36.dp)
         )
-        UiDesignTier.HIGH -> Shapes(
-            extraSmall = RoundedCornerShape(10.dp),
-            small = RoundedCornerShape(16.dp),
-            medium = RoundedCornerShape(24.dp),
-            large = RoundedCornerShape(30.dp),
-            extraLarge = RoundedCornerShape(34.dp)
-        )
+    } else {
+        when (uiDesignTier) {
+            UiDesignTier.LITE -> Shapes(
+                extraSmall = RoundedCornerShape(4.dp),
+                small = RoundedCornerShape(6.dp),
+                medium = RoundedCornerShape(8.dp),
+                large = RoundedCornerShape(10.dp),
+                extraLarge = RoundedCornerShape(14.dp)
+            )
+            UiDesignTier.LITE_BALANCE -> Shapes(
+                extraSmall = RoundedCornerShape(5.dp),
+                small = RoundedCornerShape(8.dp),
+                medium = RoundedCornerShape(10.dp),
+                large = RoundedCornerShape(14.dp),
+                extraLarge = RoundedCornerShape(16.dp)
+            )
+            UiDesignTier.NORMAL -> Shapes(
+                extraSmall = RoundedCornerShape(6.dp),
+                small = RoundedCornerShape(8.dp),
+                medium = RoundedCornerShape(12.dp),
+                large = RoundedCornerShape(16.dp),
+                extraLarge = RoundedCornerShape(20.dp)
+            )
+            UiDesignTier.HIGH_BALANCE -> Shapes(
+                extraSmall = RoundedCornerShape(6.dp),
+                small = RoundedCornerShape(10.dp),
+                medium = RoundedCornerShape(14.dp),
+                large = RoundedCornerShape(20.dp),
+                extraLarge = RoundedCornerShape(24.dp)
+            )
+            UiDesignTier.HIGH -> Shapes(
+                extraSmall = RoundedCornerShape(8.dp),
+                small = RoundedCornerShape(12.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(24.dp),
+                extraLarge = RoundedCornerShape(28.dp)
+            )
+        }
     }
 
-    val effectiveTypography = when (uiDesignTier) {
-        UiDesignTier.LITE -> Typography.copy(
-            titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
-            titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-            labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp)
+    val effectiveTypography = if (materialDesignUi) {
+        Typography.copy(
+            displayLarge = Typography.displayLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.0).sp),
+            headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+            headlineSmall = Typography.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+            titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
+            titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.05).sp),
+            titleSmall = Typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+            labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.15.sp),
+            labelMedium = Typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.25.sp)
         )
-        UiDesignTier.LITE_BALANCE -> Typography.copy(
-            titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
-            titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-            labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.05.sp)
-        )
-        UiDesignTier.NORMAL -> if (materialDesignUi) {
-            Typography.copy(
-                headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-                titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-                titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
-                labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.1.sp)
-            )
-        } else {
-            Typography
-        }
-        UiDesignTier.HIGH_BALANCE -> Typography.copy(
-            headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.45).sp),
-            headlineSmall = Typography.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
-            titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-            titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
-            labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.15.sp)
-        )
-        UiDesignTier.HIGH -> Typography.copy(
-            headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp),
-            headlineSmall = Typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.35).sp),
-            titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp),
-            titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.1).sp),
-            labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp)
-        )
+    } else {
+        Typography
     }
 
     CompositionLocalProvider(LocalAppTheme provides appThemeColors) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = effectiveTypography,
-            shapes = expressiveShapes,
+            shapes = effectiveShapes,
             content = content
         )
     }
+}
+
+private fun materialExpressiveFallbackScheme(isDark: Boolean): ColorScheme = if (isDark) {
+    darkColorScheme(
+        primary = Color(0xFFB7C4FF),
+        onPrimary = Color(0xFF152A7A),
+        primaryContainer = Color(0xFF2D4396),
+        onPrimaryContainer = Color(0xFFDDE1FF),
+        secondary = Color(0xFFC3C5DD),
+        onSecondary = Color(0xFF2C2F42),
+        secondaryContainer = Color(0xFF424659),
+        onSecondaryContainer = Color(0xFFDFE1F9),
+        tertiary = Color(0xFFFFB0C9),
+        onTertiary = Color(0xFF561D35),
+        tertiaryContainer = Color(0xFF71334C),
+        onTertiaryContainer = Color(0xFFFFD9E3),
+        background = Color(0xFF121318),
+        onBackground = Color(0xFFE3E2E9),
+        surface = Color(0xFF121318),
+        onSurface = Color(0xFFE3E2E9),
+        surfaceVariant = Color(0xFF45464F),
+        onSurfaceVariant = Color(0xFFC6C5D0),
+        surfaceContainerLowest = Color(0xFF0D0E13),
+        surfaceContainerLow = Color(0xFF1A1B21),
+        surfaceContainer = Color(0xFF1E1F25),
+        surfaceContainerHigh = Color(0xFF292A2F),
+        surfaceContainerHighest = Color(0xFF34343A),
+        outline = Color(0xFF90909A),
+        outlineVariant = Color(0xFF45464F)
+    )
+} else {
+    lightColorScheme(
+        primary = Color(0xFF4355B9),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFDEE0FF),
+        onPrimaryContainer = Color(0xFF00105C),
+        secondary = Color(0xFF5B5D72),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE0E1F9),
+        onSecondaryContainer = Color(0xFF181A2C),
+        tertiary = Color(0xFF8C4A63),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFFFD9E3),
+        onTertiaryContainer = Color(0xFF3A071F),
+        background = Color(0xFFFAF8FF),
+        onBackground = Color(0xFF1A1B21),
+        surface = Color(0xFFFAF8FF),
+        onSurface = Color(0xFF1A1B21),
+        surfaceVariant = Color(0xFFE3E1EC),
+        onSurfaceVariant = Color(0xFF45464F),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFF4F2FA),
+        surfaceContainer = Color(0xFFEEEDF4),
+        surfaceContainerHigh = Color(0xFFE8E7EF),
+        surfaceContainerHighest = Color(0xFFE2E2E9),
+        outline = Color(0xFF767680),
+        outlineVariant = Color(0xFFC6C5D0)
+    )
 }

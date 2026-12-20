@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -48,18 +49,16 @@ fun SettingsIconBadge(
     contentDescription: String? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val expressive = appTheme.usesExpressiveTiles
+    val expressive = appTheme.isMaterialDesignUi
     val effectiveRadius = appTheme.iconContainerCornerRadius
-    val bgAlpha = when (appTheme.uiDesignTier) {
-        com.example.model.UiDesignTier.LITE -> if (appTheme.isDark) 0.15f else 0.09f
-        com.example.model.UiDesignTier.LITE_BALANCE -> if (appTheme.isDark) 0.18f else 0.11f
-        com.example.model.UiDesignTier.NORMAL -> if (appTheme.isDark) 0.20f else 0.12f
-        com.example.model.UiDesignTier.HIGH_BALANCE -> if (appTheme.isDark) 0.24f else 0.14f
-        com.example.model.UiDesignTier.HIGH -> if (appTheme.isDark) 0.28f else 0.17f
+    val bgAlpha = if (expressive) {
+        if (appTheme.isDark) 0.26f else 0.16f
+    } else {
+        if (appTheme.isDark) 0.16f else 0.10f
     }
     Box(
         modifier = modifier
-            .size(if (expressive) size + 2.dp else size)
+            .size(if (expressive) size + 4.dp else size)
             .clip(RoundedCornerShape(effectiveRadius))
             .background(tint.copy(alpha = bgAlpha)),
         contentAlignment = Alignment.Center
@@ -121,8 +120,8 @@ fun SettingsMenuCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (appTheme.isMaterialDesignUi) 15.5.sp else 15.sp,
+                    fontWeight = if (appTheme.isMaterialDesignUi) FontWeight.Bold else FontWeight.SemiBold,
                     color = appTheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -195,8 +194,8 @@ fun SettingsOptionCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (appTheme.isMaterialDesignUi) 14.5.sp else 14.sp,
+                            fontWeight = if (appTheme.isMaterialDesignUi) FontWeight.Bold else FontWeight.SemiBold,
                             color = appTheme.onSurface
                         )
                         if (!subtitle.isNullOrBlank()) {
@@ -258,7 +257,7 @@ fun SettingsIconToggleRow(
             Text(
                 text = title,
                 fontSize = 14.sp,
-                fontWeight = if (appTheme.usesExpressiveTiles) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (appTheme.isMaterialDesignUi) FontWeight.Bold else FontWeight.Medium,
                 color = appTheme.onSurface
             )
             if (!subtitle.isNullOrBlank()) {
@@ -275,11 +274,21 @@ fun SettingsIconToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = appTheme.primary,
-                uncheckedTrackColor = if (appTheme.usesExpressiveTiles) appTheme.surfaceVariant else Color.Unspecified
-            )
+            colors = if (appTheme.isMaterialDesignUi) {
+                SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                )
+            } else {
+                SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = appTheme.primary,
+                    uncheckedTrackColor = appTheme.surfaceVariant
+                )
+            }
         )
     }
 }

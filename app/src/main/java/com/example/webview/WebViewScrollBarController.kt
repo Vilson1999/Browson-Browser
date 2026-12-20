@@ -116,3 +116,15 @@ internal fun shouldEmitScrollOffset(previousPx: Float, nextPx: Float): Boolean {
     if (nextPx == 0f) return previousPx != 0f
     return abs(previousPx - nextPx) >= 0.5f
 }
+
+internal const val TOP_BAR_HIDE_SNAP_RATIO = 0.60f
+
+internal fun shouldKeepTopBarVisibleOnRelease(
+    scrollY: Int,
+    topSnapThresholdPx: Int,
+    visibleFraction: Float
+): Boolean {
+    if (scrollY <= topSnapThresholdPx) return true
+    val hiddenFraction = 1f - visibleFraction.coerceIn(0f, 1f)
+    return hiddenFraction < TOP_BAR_HIDE_SNAP_RATIO - 1e-4f
+}

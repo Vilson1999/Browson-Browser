@@ -135,36 +135,12 @@ internal fun LazyListScope.settingsAppearanceSubPage(
         SettingsOptionCard {
             SettingsIconToggleRow(
                 title = "Material Design UI",
-                subtitle = if (uiState.materialDesignUi) "Material 3 Expressive" else "Default Compose UI",
+                subtitle = if (uiState.materialDesignUi) "Material 3 Expressive UI, theme & colors" else "Jetpack Compose UI, theme & colors only",
                 checked = uiState.materialDesignUi,
                 onCheckedChange = onToggleMaterialDesignUi,
                 icon = Icons.Filled.Palette,
                 iconTint = Color(0xFF7C3AED),
                 modifier = Modifier.testTag("switch_material_design_ui")
-            )
-        }
-    }
-    item {
-        val appTheme = LocalAppTheme.current
-        SettingsOptionCard(title = "Bars & Navigation") {
-            SettingsIconToggleRow(
-                title = "Floating Toolbar",
-                subtitle = if (uiState.floatingToolbarEnabled) "Floating rounded bottom pill" else "Docked full-width bottom bar",
-                checked = uiState.floatingToolbarEnabled,
-                onCheckedChange = onToggleFloatingToolbar,
-                icon = Icons.Filled.ViewStream,
-                iconTint = Color(0xFF0EA5E9),
-                modifier = Modifier.testTag("toggle_floating_toolbar")
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
-            SettingsIconToggleRow(
-                title = "Floating Address Bar",
-                subtitle = if (uiState.floatingAddressBarEnabled) "Floating rounded top pill" else "Docked full-width top bar",
-                checked = uiState.floatingAddressBarEnabled,
-                onCheckedChange = onToggleFloatingAddressBar,
-                icon = Icons.Filled.Search,
-                iconTint = Color(0xFF10B981),
-                modifier = Modifier.testTag("toggle_floating_address_bar")
             )
         }
     }

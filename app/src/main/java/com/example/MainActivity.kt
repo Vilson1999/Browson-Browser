@@ -552,8 +552,6 @@ class MainActivity : FragmentActivity() {
                 uiDesignTier = uiState.uiDesignTier,
                 floatingToolbarEnabled = uiState.floatingToolbarEnabled,
                 floatingAddressBarEnabled = uiState.floatingAddressBarEnabled,
-                floatingToolbarEnabled = uiState.floatingToolbarEnabled,
-                floatingAddressBarEnabled = uiState.floatingAddressBarEnabled,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 animationType = uiState.animationType,

@@ -224,7 +224,7 @@ class HomeAndBrowserBarsTest {
     }
 
     @Test
-    fun `hiding and showing address bar animates smoothly without resizing webview`() {
+    fun `hiding and showing address bar animates smoothly without hiding webpage below bar`() {
         var barsVisible by mutableStateOf(true)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -242,8 +242,12 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
 
         val initialWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val initialBarBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         val initialHeight = initialWebViewBounds.bottom.value - initialWebViewBounds.top.value
-        assertTrue("Expected steady WebView top (${initialWebViewBounds.top.value}) <= 1f in overlay auto-hide mode", initialWebViewBounds.top.value <= 1f)
+        assertTrue(
+            "Expected WebView top (${initialWebViewBounds.top.value}) below visible address bar bottom (${initialBarBounds.bottom.value})",
+            initialWebViewBounds.top.value >= initialBarBounds.bottom.value - 1.5f
+        )
         assertTrue("Expected WebView bottom (${initialWebViewBounds.bottom.value}) inside viewport", initialWebViewBounds.bottom.value <= 640.5f)
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
@@ -254,8 +258,8 @@ class HomeAndBrowserBarsTest {
         val hiddenWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val hiddenHeight = hiddenWebViewBounds.bottom.value - hiddenWebViewBounds.top.value
         assertTrue(
-            "Expected WebView to stay steady without resizing when overlay top bar hides ($initialHeight -> $hiddenHeight)",
-            abs(hiddenHeight - initialHeight) < 1f && hiddenWebViewBounds.top.value <= 1f
+            "Expected WebView to expand to top edge when address bar hides (top=${hiddenWebViewBounds.top.value}, height $initialHeight -> $hiddenHeight)",
+            hiddenWebViewBounds.top.value <= 1f && hiddenHeight > initialHeight + 10f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
 
@@ -264,16 +268,17 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
 
         val restoredWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val restoredBarBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         val restoredHeight = restoredWebViewBounds.bottom.value - restoredWebViewBounds.top.value
         assertTrue(
-            "Expected WebView height to stay steady after bar reappears ($initialHeight vs $restoredHeight)",
-            abs(initialHeight - restoredHeight) < 1f
+            "Expected WebView height and top below bar to restore cleanly ($initialHeight vs $restoredHeight)",
+            abs(initialHeight - restoredHeight) < 1f && restoredWebViewBounds.top.value >= restoredBarBounds.bottom.value - 1.5f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
     }
 
     @Test
-    fun `address bar show animation keeps webview steady mid-animation without shaking or overlapping bottom toolbar`() {
+    fun `address bar show animation moves webpage in lockstep without shaking or overlapping bottom toolbar`() {
         var barsVisible by mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -309,24 +314,24 @@ class HomeAndBrowserBarsTest {
             barBounds.bottom.value > 2f && barBounds.bottom.value < 51f
         )
         assertTrue(
-            "Expected WebView top to stay steady at 0 during slide-in to avoid shaking (top=${midBounds.top.value})",
-            midBounds.top.value <= 1f
-        )
-        assertTrue(
-            "Expected WebView bottom (${midBounds.bottom.value}) never pushed past bottom toolbar bounds mid-animation",
-            midBounds.bottom.value <= 640.5f
+            "Expected WebView top (${midBounds.top.value}) locked to sliding address bar bottom (${barBounds.bottom.value})",
+            abs(midBounds.top.value - barBounds.bottom.value) <= 1.5f
         )
 
         composeRule.mainClock.autoAdvance = true
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
         val settledBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        assertTrue("Expected settled WebView top <= 1f in steady overlay mode", settledBounds.top.value <= 1f)
+        val settledBarBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected settled WebView top (${settledBounds.top.value}) right below bar bottom (${settledBarBounds.bottom.value})",
+            abs(settledBounds.top.value - settledBarBounds.bottom.value) <= 1.5f
+        )
         assertTrue("Expected settled WebView bottom <= 640.5f", settledBounds.bottom.value <= 640.5f)
     }
 
     @Test
-    fun `fast scroll address bar hide expands webview cleanly without overhanging below toolbar`() {
+    fun `fast scroll address bar hide scrolls webpage up in lockstep with bar`() {
         var barsVisible by mutableStateOf(true)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK) {
@@ -345,9 +350,12 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
 
         val initialBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        val initialHeight = initialBounds.bottom.value - initialBounds.top.value
+        val initialBarBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         val expectedFullHeight = initialBounds.bottom.value
-        assertTrue("Expected steady initial WebView top <= 1f (${initialBounds.top.value})", initialBounds.top.value <= 1f)
+        assertTrue(
+            "Expected initial WebView top (${initialBounds.top.value}) below address bar bottom (${initialBarBounds.bottom.value})",
+            initialBounds.top.value >= initialBarBounds.bottom.value - 1.5f
+        )
 
         composeRule.mainClock.autoAdvance = false
         barsVisible = false
@@ -355,17 +363,20 @@ class HomeAndBrowserBarsTest {
         composeRule.mainClock.advanceTimeBy(48L)
         composeRule.waitForIdle()
 
-        // WebView stays steady at full viewport height without resizing/flashing blank bars
-        // while the address bar slides out smoothly via GPU translation.
         val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
+        val midBarBounds = composeRule.onNodeWithTag("classic_top_address_bar").getUnclippedBoundsInRoot()
         val midHeight = midBounds.bottom.value - midBounds.top.value
         assertTrue(
-            "Expected WebView to remain at full height without resizing ($initialHeight -> $midHeight, expected ~$expectedFullHeight)",
+            "Expected WebView to expand immediately to full height without per-frame resize ($midHeight vs $expectedFullHeight)",
             abs(midHeight - expectedFullHeight) <= 1.5f
         )
         assertTrue(
-            "Expected WebView bottom flush at viewport bottom (${midBounds.bottom.value} vs $expectedFullHeight)",
-            abs(midBounds.bottom.value - expectedFullHeight) <= 1.5f
+            "Expected WebView top (${midBounds.top.value}) locked to retracting address bar bottom (${midBarBounds.bottom.value})",
+            abs(midBounds.top.value - midBarBounds.bottom.value) <= 1.5f
+        )
+        assertTrue(
+            "Expected address bar to still be sliding up mid-animation (barBottom=${midBarBounds.bottom.value})",
+            midBarBounds.bottom.value > 2f && midBarBounds.bottom.value < initialBarBounds.bottom.value
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
