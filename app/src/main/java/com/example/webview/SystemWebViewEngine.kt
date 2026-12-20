@@ -46,7 +46,6 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewStartUpConfig
-import androidx.webkit.WebViewStartUpResult
 import com.example.blocker.BlockDecision
 import com.example.blocker.ContentBlockerEngine
 import com.example.blocker.YouTubeAdBlocker
@@ -63,7 +62,6 @@ import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.InetAddress
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.UUID

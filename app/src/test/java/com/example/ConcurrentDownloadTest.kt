@@ -182,7 +182,11 @@ class ConcurrentDownloadTest {
             }
 
             assertTrue(firstBatchReached.await(5, TimeUnit.SECONDS))
-            kotlinx.coroutines.delay(250L)
+            withTimeout(5_000L) {
+                while (manager.activeExecutionCount() != 2 || manager.waitingQueueCount() != 2) {
+                    kotlinx.coroutines.delay(15L)
+                }
+            }
 
             // Only 2 should be actively executing while the remaining 2 stay queued
             assertEquals(2, manager.activeExecutionCount())
@@ -374,7 +378,11 @@ class ConcurrentDownloadTest {
             ).also { createdFiles.add(it.fileName) }
 
             assertTrue(firstReached.await(5, TimeUnit.SECONDS))
-            kotlinx.coroutines.delay(200L)
+            withTimeout(5_000L) {
+                while (repository.getById(second.id)?.status != DownloadStatus.QUEUED) {
+                    kotlinx.coroutines.delay(15L)
+                }
+            }
             assertEquals(DownloadStatus.QUEUED, repository.getById(second.id)!!.status)
 
             // Trigger Start Now while first download is still holding the single slot
@@ -682,7 +690,15 @@ class ConcurrentDownloadTest {
 
             // Resume paused item while blocker is running -> must stay QUEUED
             manager.pauseOrResumeById(pausedItem.id)
-            kotlinx.coroutines.delay(200L)
+            withTimeout(5_000L) {
+                while (
+                    manager.activeExecutionCount() != 1 ||
+                    manager.waitingQueueCount() != 1 ||
+                    repository.getById(pausedItem.id)?.status != DownloadStatus.QUEUED
+                ) {
+                    kotlinx.coroutines.delay(15L)
+                }
+            }
             assertEquals(1, manager.activeExecutionCount())
             assertEquals(1, manager.waitingQueueCount())
             assertEquals(DownloadStatus.QUEUED, repository.getById(pausedItem.id)!!.status)
@@ -697,6 +713,11 @@ class ConcurrentDownloadTest {
             }
 
             // Now no download is running -> starting failed item must begin and finish right away
+            withTimeout(5_000L) {
+                while (manager.activeExecutionCount() != 0) {
+                    kotlinx.coroutines.delay(15L)
+                }
+            }
             assertEquals(0, manager.activeExecutionCount())
             manager.retryOrResume(failedItem)
             withTimeout(5_000L) {

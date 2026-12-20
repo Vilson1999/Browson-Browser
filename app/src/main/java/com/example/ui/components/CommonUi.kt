@@ -1,8 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
@@ -26,7 +24,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -86,7 +83,6 @@ import coil.request.ImageRequest
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 fun normalizeUrl(raw: String): String {
@@ -575,84 +571,6 @@ fun LiteTopAppBar(
             )
         }
         HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
-    }
-}
-
-@Composable
-fun HomeSectionHeader(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    title: String,
-    count: Int,
-    trailingActionText: String? = null,
-    onTrailingClick: (() -> Unit)? = null
-) {
-    val appTheme = LocalAppTheme.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = appTheme.onSurface
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(appTheme.surfaceVariant)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "$count",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appTheme.onSurfaceVariant
-                )
-            }
-        }
-        if (trailingActionText != null && onTrailingClick != null) {
-            val actionBounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
-            Box(
-                modifier = Modifier
-                    .bouncyScale(actionBounce)
-                    .heightIn(min = 32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(appTheme.primary.copy(alpha = 0.1f))
-                    .clickable(
-                        interactionSource = actionBounce.interactionSource,
-                        indication = LocalIndication.current,
-                        onClick = actionBounce.wrap(onTrailingClick)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = trailingActionText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appTheme.primary
-                )
-            }
-        }
     }
 }
 

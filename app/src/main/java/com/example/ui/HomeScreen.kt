@@ -106,7 +106,6 @@ import com.example.ui.components.TopAddressBar
 import com.example.ui.components.adaptiveHomeGridColumns
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
-import com.example.ui.components.bouncyScale
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
@@ -117,7 +116,6 @@ import com.example.ui.components.rememberHomeGridDragState
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import kotlinx.coroutines.launch
 

@@ -2547,11 +2547,9 @@ object WebViewSessionBinder {
                     }
                 }
 
-                override fun onJsAlert(
-                    view: WebView?,
-                    url: String?,
-                    message: String?,
-                    result: JsResult?
+                private fun dispatchJsDialog(
+                    result: JsResult?,
+                    buildRequest: () -> WebJsDialogRequest
                 ): Boolean {
                     if (session.isDestroyed || result == null || !isCurrentTab()) {
                         result?.cancel()
@@ -2567,16 +2565,23 @@ object WebViewSessionBinder {
                             if (session.pendingJsResult === result) session.pendingJsResult = null
                             runCatching { result.cancel() }
                         } else {
-                            liveUi.onJsDialogRequestUi(
-                                WebJsDialogRequest.Alert(
-                                    pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                                    message = message?.trim().orEmpty(),
-                                    result = result
-                                )
-                            )
+                            liveUi.onJsDialogRequestUi(buildRequest())
                         }
                     }
                     return true
+                }
+
+                override fun onJsAlert(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    result: JsResult?
+                ): Boolean = dispatchJsDialog(result) {
+                    WebJsDialogRequest.Alert(
+                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                        message = message?.trim().orEmpty(),
+                        result = result!!
+                    )
                 }
 
                 override fun onJsConfirm(
@@ -2584,31 +2589,12 @@ object WebViewSessionBinder {
                     url: String?,
                     message: String?,
                     result: JsResult?
-                ): Boolean {
-                    if (session.isDestroyed || result == null || !isCurrentTab()) {
-                        result?.cancel()
-                        return true
-                    }
-                    session.pendingJsResult?.let { prev ->
-                        if (prev !== result) runCatching { prev.cancel() }
-                    }
-                    session.pendingJsResult = result
-                    post {
-                        val liveUi = ui()
-                        if (session.isDestroyed || liveUi == null || !isCurrentTab()) {
-                            if (session.pendingJsResult === result) session.pendingJsResult = null
-                            runCatching { result.cancel() }
-                        } else {
-                            liveUi.onJsDialogRequestUi(
-                                WebJsDialogRequest.Confirm(
-                                    pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                                    message = message?.trim().orEmpty(),
-                                    result = result
-                                )
-                            )
-                        }
-                    }
-                    return true
+                ): Boolean = dispatchJsDialog(result) {
+                    WebJsDialogRequest.Confirm(
+                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                        message = message?.trim().orEmpty(),
+                        result = result!!
+                    )
                 }
 
                 override fun onJsBeforeUnload(
@@ -2616,33 +2602,14 @@ object WebViewSessionBinder {
                     url: String?,
                     message: String?,
                     result: JsResult?
-                ): Boolean {
-                    if (session.isDestroyed || result == null || !isCurrentTab()) {
-                        result?.cancel()
-                        return true
-                    }
-                    session.pendingJsResult?.let { prev ->
-                        if (prev !== result) runCatching { prev.cancel() }
-                    }
-                    session.pendingJsResult = result
-                    post {
-                        val liveUi = ui()
-                        if (session.isDestroyed || liveUi == null || !isCurrentTab()) {
-                            if (session.pendingJsResult === result) session.pendingJsResult = null
-                            runCatching { result.cancel() }
-                        } else {
-                            liveUi.onJsDialogRequestUi(
-                                WebJsDialogRequest.BeforeUnload(
-                                    pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                                    message = message?.trim().orEmpty().ifBlank {
-                                        "Leave this page? Changes you made may not be saved."
-                                    },
-                                    result = result
-                                )
-                            )
-                        }
-                    }
-                    return true
+                ): Boolean = dispatchJsDialog(result) {
+                    WebJsDialogRequest.BeforeUnload(
+                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                        message = message?.trim().orEmpty().ifBlank {
+                            "Leave this page? Changes you made may not be saved."
+                        },
+                        result = result!!
+                    )
                 }
 
                 override fun onJsPrompt(
@@ -2651,32 +2618,13 @@ object WebViewSessionBinder {
                     message: String?,
                     defaultValue: String?,
                     result: JsPromptResult?
-                ): Boolean {
-                    if (session.isDestroyed || result == null || !isCurrentTab()) {
-                        result?.cancel()
-                        return true
-                    }
-                    session.pendingJsResult?.let { prev ->
-                        if (prev !== result) runCatching { prev.cancel() }
-                    }
-                    session.pendingJsResult = result
-                    post {
-                        val liveUi = ui()
-                        if (session.isDestroyed || liveUi == null || !isCurrentTab()) {
-                            if (session.pendingJsResult === result) session.pendingJsResult = null
-                            runCatching { result.cancel() }
-                        } else {
-                            liveUi.onJsDialogRequestUi(
-                                WebJsDialogRequest.Prompt(
-                                    pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                                    message = message?.trim().orEmpty(),
-                                    defaultValue = defaultValue.orEmpty(),
-                                    promptResult = result
-                                )
-                            )
-                        }
-                    }
-                    return true
+                ): Boolean = dispatchJsDialog(result) {
+                    WebJsDialogRequest.Prompt(
+                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                        message = message?.trim().orEmpty(),
+                        defaultValue = defaultValue.orEmpty(),
+                        promptResult = result!!
+                    )
                 }
 
                 override fun onGeolocationPermissionsShowPrompt(

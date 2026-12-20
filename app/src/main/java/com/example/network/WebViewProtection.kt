@@ -947,31 +947,6 @@ object WebViewDnsResolver {
         }
     }
 
-    private fun resolveWithCustomDns(
-        host: String,
-        fallbackProvider: DnsProvider,
-        customDns: CustomDnsServer,
-        startMs: Long
-    ): DnsLookupResult {
-        val effectiveProvider = normalizeBrowserProvider(fallbackProvider)
-        val resolved = if (customDns.isDoh) {
-            queryCustomDoh(host, customDns, effectiveProvider, startMs)
-        } else {
-            queryUdpDns(host, customDns, effectiveProvider, startMs)
-        }
-        // System DNS is fully blocked; never fall back to OS DNS.
-        return resolved ?: DnsLookupResult(
-            host = host,
-            ips = emptyList(),
-            isBlocked = false,
-            provider = effectiveProvider,
-            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-            viaDoh = customDns.isDoh,
-            customDnsName = customDns.name,
-            ttlSeconds = 15L
-        )
-    }
-
     private fun queryCustomDoh(
         host: String,
         customDns: CustomDnsServer,

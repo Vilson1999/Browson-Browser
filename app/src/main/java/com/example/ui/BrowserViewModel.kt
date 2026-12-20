@@ -57,7 +57,6 @@ import com.example.network.SearchSuggestionService
 import com.example.network.WebViewDnsResolver
 import com.example.ui.components.extractDomain
 import com.example.ui.components.normalizeUrl
-import com.example.ui.components.resolveSearchOrUrl
 import com.example.webview.OfflinePageItem
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
@@ -67,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -528,30 +528,36 @@ class BrowserViewModel(
         val defaultBookmarks = _uiState.value.bookmarks
 
         viewModelScope.launch {
-            val startupData = withContext(Dispatchers.IO) {
-                if (shouldClearTabStatesOnStart) {
-                    runCatching { com.example.webview.WebViewTabStateStore.clearAllStates(appContext) }
+            val startupData = try {
+                withContext(Dispatchers.IO) {
+                    if (shouldClearTabStatesOnStart) {
+                        runCatching { com.example.webview.WebViewTabStateStore.clearAllStates(appContext) }
+                    }
+                    val loadedLogins = runCatching { SavedLoginStore.getAllLogins() }.getOrDefault(emptyList())
+                    val loadedNeverSave = runCatching { SavedLoginStore.getNeverSaveDomains() }.getOrDefault(emptySet())
+                    com.example.data.AutoBackupManager.init(appContext)
+                    val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
+                    runCatching { com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup) }
+                    val db = BrowsonDatabase.getInstance(appContext)
+                    val bm = BookmarkRepository(db.bookmarkDao())
+                    val hist = HistoryRepository(db.historyDao())
+                    val dl = DownloadRepository(db.downloadDao())
+                    bm.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
+                    val offline = SystemWebViewEngine.loadOfflinePages(appContext)
+                    StartupIoPayload(
+                        savedLogins = loadedLogins,
+                        neverSaveDomains = loadedNeverSave,
+                        autoBackupConfig = loadedAutoBackup,
+                        bmRepo = bm,
+                        histRepo = hist,
+                        dlRepo = dl,
+                        offlinePages = offline
+                    )
                 }
-                val loadedLogins = runCatching { SavedLoginStore.getAllLogins() }.getOrDefault(emptyList())
-                val loadedNeverSave = runCatching { SavedLoginStore.getNeverSaveDomains() }.getOrDefault(emptySet())
-                com.example.data.AutoBackupManager.init(appContext)
-                val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
-                runCatching { com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup) }
-                val db = BrowsonDatabase.getInstance(appContext)
-                val bm = BookmarkRepository(db.bookmarkDao())
-                val hist = HistoryRepository(db.historyDao())
-                val dl = DownloadRepository(db.downloadDao())
-                bm.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
-                val offline = SystemWebViewEngine.loadOfflinePages(appContext)
-                StartupIoPayload(
-                    savedLogins = loadedLogins,
-                    neverSaveDomains = loadedNeverSave,
-                    autoBackupConfig = loadedAutoBackup,
-                    bmRepo = bm,
-                    histRepo = hist,
-                    dlRepo = dl,
-                    offlinePages = offline
-                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return@launch
             }
             bookmarkRepository = startupData.bmRepo
             historyRepository = startupData.histRepo
@@ -568,21 +574,27 @@ class BrowserViewModel(
             val histRepo = startupData.histRepo
             val dlRepo = startupData.dlRepo
             launch {
-                bmRepo.allFolders.collect { folders ->
-                    if (folders.isNotEmpty()) {
-                        _uiState.update { it.copy(bookmarkFolders = folders) }
+                bmRepo.allFolders
+                    .catch { }
+                    .collect { folders ->
+                        if (folders.isNotEmpty()) {
+                            _uiState.update { it.copy(bookmarkFolders = folders) }
+                        }
                     }
-                }
             }
             launch {
-                bmRepo.allBookmarks.collect { items ->
-                    _uiState.update { it.copy(bookmarks = items) }
-                }
+                bmRepo.allBookmarks
+                    .catch { }
+                    .collect { items ->
+                        _uiState.update { it.copy(bookmarks = items) }
+                    }
             }
             launch {
-                histRepo.allHistory.collect { items ->
-                    _uiState.update { it.copy(historyItems = items) }
-                }
+                histRepo.allHistory
+                    .catch { }
+                    .collect { items ->
+                        _uiState.update { it.copy(historyItems = items) }
+                    }
             }
 
             val dlMgr = BrowserDownloadManager(
@@ -599,19 +611,25 @@ class BrowserViewModel(
             downloadManager = dlMgr
 
             launch {
-                dlRepo.allDownloads.collect { items ->
-                    _uiState.update { it.copy(downloadItems = items) }
-                }
+                dlRepo.allDownloads
+                    .catch { }
+                    .collect { items ->
+                        _uiState.update { it.copy(downloadItems = items) }
+                    }
             }
             launch {
-                dlMgr.turtleModeDownloadIdsFlow.collect { ids ->
-                    _uiState.update { it.copy(turtleModeDownloadIds = ids) }
-                }
+                dlMgr.turtleModeDownloadIdsFlow
+                    .catch { }
+                    .collect { ids ->
+                        _uiState.update { it.copy(turtleModeDownloadIds = ids) }
+                    }
             }
             launch {
-                dlMgr.turtleExcludedDownloadIdsFlow.collect { excluded ->
-                    _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
-                }
+                dlMgr.turtleExcludedDownloadIdsFlow
+                    .catch { }
+                    .collect { excluded ->
+                        _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+                    }
             }
         }
     }

@@ -7,7 +7,6 @@ import org.json.JSONArray
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 enum class SniffedMediaKind(val label: String) {
     VIDEO("Video"),

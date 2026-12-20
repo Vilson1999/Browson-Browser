@@ -26,16 +26,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,13 +70,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -467,20 +455,6 @@ fun BrowserScreen(
     var blockedPopupNotice by remember(effectiveTabKey) { mutableStateOf<BlockedPopupNotice?>(null) }
     var blockedPopupNoticeSeq by remember { mutableLongStateOf(0L) }
 
-    fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String {
-        val raw = urlOrHost?.trim().orEmpty()
-        val extracted = if (raw.contains("://")) {
-            runCatching { Uri.parse(raw).host }.getOrNull().orEmpty()
-        } else {
-            raw
-        }
-        return extracted
-            .trim()
-            .removePrefix("www.")
-            .ifBlank { fallbackHost?.trim()?.removePrefix("www.").orEmpty() }
-            .ifBlank { "popup" }
-    }
-
     fun showBlockedPopupNotice(
         urlOrHost: String?,
         targetUrl: String?,
@@ -488,7 +462,10 @@ fun BrowserScreen(
         fallbackHost: String? = activeSession?.pageHostRef?.get()
     ): Long {
         val nextId = ++blockedPopupNoticeSeq
-        val displayDomain = resolvePopupDisplayDomain(targetUrl ?: urlOrHost, fallbackHost)
+        val displayDomain = com.example.webview.WebViewBinderHelpers.resolvePopupDisplayDomain(
+            targetUrl ?: urlOrHost,
+            fallbackHost
+        )
         blockedPopupNotice = BlockedPopupNotice(
             id = nextId,
             domain = displayDomain,

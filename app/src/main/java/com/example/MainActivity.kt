@@ -1,12 +1,10 @@
 package com.example
 
-import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +15,6 @@ import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.CookieManager
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,18 +23,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -123,7 +113,6 @@ import com.example.network.SearchSettingsStore
 import com.example.model.AnimationType
 import com.example.model.BookmarkItem
 import com.example.model.BrowserToolCatalog
-import com.example.model.DownloadFolderPreset
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.DuplicateResolutionMode
@@ -142,13 +131,7 @@ import com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS
 import com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS
 import com.example.ui.ScrollBarVisibilityEasing
 import com.example.ui.computeScrollBarAlpha
-import com.example.ui.SCROLL_BAR_HIDE_ANIMATION_MS
-import com.example.ui.SCROLL_BAR_SHOW_ANIMATION_MS
-import com.example.ui.ScrollBarVisibilityEasing
-import com.example.ui.computeScrollBarAlpha
 import com.example.ui.computeWebViewBottomChromeLayout
-import com.example.ui.resolveScrollBarAnimationDurationMs
-import com.example.ui.resolveScrollBarAnimationDurationMs
 import com.example.ui.rememberBrowserActivityLaunchers
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog

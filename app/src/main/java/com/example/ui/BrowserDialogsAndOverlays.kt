@@ -80,8 +80,6 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.PendingDuplicateDownloadPrompt
 import com.example.security.AppSecurityGuard
 import com.example.ui.components.BouncyButton
-import com.example.ui.components.BouncyOutlinedButton
-import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.extractDomain
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.WebHttpAuthRequest

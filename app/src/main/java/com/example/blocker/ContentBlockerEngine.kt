@@ -22,7 +22,6 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileReader
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -1600,14 +1599,5 @@ object ContentBlockerEngine {
             arr.put(obj)
         }
         p.edit().putString(KEY_CUSTOM_LISTS_JSON, arr.toString()).apply()
-    }
-
-    private fun cacheFileForUrl(dir: File, url: String): File {
-        return File(dir, "filter_${urlKey(url)}.txt")
-    }
-
-    private fun urlKey(url: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-        return digest.take(8).joinToString("") { "%02x".format(it) }
     }
 }

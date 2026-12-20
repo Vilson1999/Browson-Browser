@@ -43,9 +43,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
@@ -82,7 +80,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.spring
 import com.example.R
 import com.example.blocker.BlockerSettingsState
 import com.example.blocker.ContentBlockerEngine
@@ -94,7 +91,6 @@ import com.example.model.UiDesignTier
 import com.example.network.DnsProvider
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
-import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.PerSiteSettingsStorageCard
 import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsIconToggleRow
