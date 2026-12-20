@@ -116,6 +116,7 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.DuplicateResolutionMode
+import com.example.model.UiDesignTier
 import com.example.model.WebpageThemeOverride
 import com.example.security.BiometricAuthHelper
 import com.example.ui.BrowserScreen
@@ -652,7 +653,10 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
-                    val effectiveFloatingToolbar = !uiState.isViewingWeb
+                    val tierUsesFloatingToolbar = uiState.uiDesignTier == UiDesignTier.HIGH_BALANCE ||
+                        uiState.uiDesignTier == UiDesignTier.HIGH
+                    val effectiveFloatingToolbar = uiState.floatingToolbarEnabled ||
+                        (!uiState.isViewingWeb && tierUsesFloatingToolbar)
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar) {
                         with(density) { (if (effectiveFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
@@ -725,6 +729,7 @@ class MainActivity : FragmentActivity() {
                                     swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                     isFloatingOverride = effectiveFloatingToolbar,
+                                    useUiDesignTierStyle = !uiState.isViewingWeb,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {

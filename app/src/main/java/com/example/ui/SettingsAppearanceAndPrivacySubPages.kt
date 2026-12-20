@@ -148,8 +148,8 @@ internal fun LazyListScope.settingsAppearanceSubPage(
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(title = "Bars & Navigation") {
             SettingsIconToggleRow(
-                title = "Floating Toolbar",
-                subtitle = if (uiState.floatingToolbarEnabled) "Floating rounded bottom pill" else "Docked full-width bottom bar",
+                title = "Pill Toolbar",
+                subtitle = if (uiState.floatingToolbarEnabled) "Floating pill bottom bar" else "Docked full-width bottom bar",
                 checked = uiState.floatingToolbarEnabled,
                 onCheckedChange = onToggleFloatingToolbar,
                 icon = Icons.Filled.ViewStream,
@@ -158,8 +158,8 @@ internal fun LazyListScope.settingsAppearanceSubPage(
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
-                title = "Floating Address Bar",
-                subtitle = if (uiState.floatingAddressBarEnabled) "Floating rounded top pill" else "Docked full-width top bar",
+                title = "Pill Address Bar",
+                subtitle = if (uiState.floatingAddressBarEnabled) "Floating pill top bar" else "Docked full-width top bar",
                 checked = uiState.floatingAddressBarEnabled,
                 onCheckedChange = onToggleFloatingAddressBar,
                 icon = Icons.Filled.Search,

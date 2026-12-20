@@ -119,17 +119,16 @@ internal fun BrowserHeaderBar(
     val appTheme = LocalAppTheme.current
     val isFloating = appTheme.usesFloatingAddressBar
     val barShape = if (isFloating) {
-        RoundedCornerShape(appTheme.addressBarCornerRadius)
+        RoundedCornerShape(999.dp)
     } else {
-        RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+        RoundedCornerShape(0.dp)
     }
-    val panelCornerRadius = appTheme.addressBarCornerRadius.coerceAtMost(20.dp)
     val floatingTonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
     val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
     Column(
         modifier = modifier.then(
             if (isFloating) {
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             } else {
                 Modifier
             }
@@ -498,14 +497,15 @@ internal fun BrowserHeaderBar(
                     )
                     .testTag("browser_paste_and_go_bar")
             ) {
+                val pasteShape = RoundedCornerShape(if (isFloating) 999.dp else 14.dp)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = pasteShape,
                     color = appTheme.searchBarBg,
                     border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(pasteShape)
                         .bouncyClickable(pressedScale = 0.96f) { onPasteAndGo(clipPasteTarget) }
                         .testTag("browser_paste_and_go_btn")
                 ) {
@@ -565,7 +565,7 @@ internal fun BrowserHeaderBar(
                     .then(if (isFloating) Modifier.padding(top = 6.dp) else Modifier)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(if (isFloating) panelCornerRadius else 0.dp),
+                    shape = RoundedCornerShape(if (isFloating) 999.dp else 0.dp),
                     color = barBg,
                     border = if (isFloating) BorderStroke(appTheme.cardBorderWidthDp, barBorder.copy(alpha = 0.85f)) else null,
                     tonalElevation = floatingTonalElevation,
