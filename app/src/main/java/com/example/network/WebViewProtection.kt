@@ -136,17 +136,18 @@ object WebViewAdBlocker {
                 var s = document.createElement('style');
                 s.id = 'browson-adblock-css';
                 s.textContent = AD_SEL +
-                    ',:has(> ins.adsbygoogle:only-child),:has(> [id^="div-gpt-ad"]:only-child),:has(> [id^="google_ads_iframe"]:only-child),:has(> [data-ad-slot]:only-child)' +
                     '{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;}';
                 (document.head || document.documentElement).appendChild(s);
             }
             function collapseEmptyAdWrappers() {
                 try {
+                    if (document.hidden) return;
                     var ads = document.querySelectorAll(AD_SEL);
                     if (!ads || ads.length === 0) return;
+                    var maxAds = Math.min(ads.length, 40);
                     var toCollapse = [];
                     var seen = typeof Set === 'function' ? new Set() : null;
-                    for (var i = 0; i < ads.length; i++) {
+                    for (var i = 0; i < maxAds; i++) {
                         var parent = ads[i].parentElement;
                         for (var depth = 0; depth < 2 && parent; depth++) {
                             if (parent.dataset && parent.dataset.browsonAdCollapsed === '1') break;
@@ -193,21 +194,25 @@ object WebViewAdBlocker {
                 var adTimer = null;
                 var adScrolling = false;
                 var adScrollTimer = null;
-                window.addEventListener('scroll', function() {
+                var markAdScrolling = function() {
                     adScrolling = true;
                     if (adScrollTimer) clearTimeout(adScrollTimer);
-                    adScrollTimer = setTimeout(function() { adScrolling = false; }, 250);
-                }, { passive: true });
+                    adScrollTimer = setTimeout(function() { adScrolling = false; }, 500);
+                };
+                window.addEventListener('scroll', markAdScrolling, { passive: true });
+                window.addEventListener('touchstart', markAdScrolling, { passive: true });
+                window.addEventListener('touchmove', markAdScrolling, { passive: true });
                 var scheduleCollapse = function() {
-                    if (adTimer) return;
+                    if (adTimer || document.hidden) return;
                     adTimer = setTimeout(function() {
                         adTimer = null;
+                        if (document.hidden) return;
                         if (adScrolling) {
                             scheduleCollapse();
                             return;
                         }
                         collapseEmptyAdWrappers();
-                    }, 320);
+                    }, 480);
                 };
                 var mo = new MutationObserver(scheduleCollapse);
                 mo.observe(document.documentElement, { childList: true, subtree: true });

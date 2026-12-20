@@ -78,6 +78,7 @@ import com.example.dns.CustomDnsValidator
 import com.example.model.AnimationType
 import com.example.model.DownloadFolderPreset
 import com.example.model.ExternalAppLinkMode
+import com.example.model.UiDesignTier
 import com.example.network.DnsProvider
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyIconButton
@@ -121,6 +122,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onToggleMaterialDesignUi: (Boolean) -> Unit,
+    onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleReduceAnimations: (Boolean) -> Unit = {},
     onAnimationScaleChange: (Float) -> Unit,
     onToggleAnimationsEnabled: (Boolean) -> Unit = {},
@@ -335,6 +337,7 @@ fun SettingsScreen(
                 uiState = uiState,
                 badgeBgColor = badgeBgColor,
                 onToggleMaterialDesignUi = onToggleMaterialDesignUi,
+                onUiDesignTierChange = onUiDesignTierChange,
                 onThemeModeChange = onThemeModeChange,
                 onToggleAmoledMode = onToggleAmoledMode,
                 onSelectNormalColor = onSelectNormalColor,

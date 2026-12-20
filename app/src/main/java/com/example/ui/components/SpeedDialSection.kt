@@ -161,12 +161,12 @@ internal fun SquareRoundedSpeedDialItem(
     ) { _, isDropTarget ->
         val tileBg = when {
             isDropTarget -> appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
-            appTheme.isMaterialDesignUi -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
+            appTheme.usesExpressiveTiles -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
             else -> appTheme.surfaceVariant
         }
         val tileBorder = when {
             isDropTarget -> appTheme.primary
-            appTheme.isMaterialDesignUi -> itemColor.copy(alpha = 0.28f)
+            appTheme.usesExpressiveTiles -> itemColor.copy(alpha = 0.28f)
             else -> appTheme.cardBorder
         }
         val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp

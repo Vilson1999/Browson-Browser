@@ -425,13 +425,13 @@ fun HomeUrlIconSuggestionsRow(
                         HomeUrlSuggestionSource.BOOKMARK -> "Bookmark"
                         HomeUrlSuggestionSource.RECENT -> "Recent"
                     }
-                    val tileShape = RoundedCornerShape(13.dp)
-                    val tileBg = if (appTheme.isMaterialDesignUi) {
+                    val tileShape = RoundedCornerShape(appTheme.iconContainerCornerRadius)
+                    val tileBg = if (appTheme.usesExpressiveTiles) {
                         itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
                     } else {
                         appTheme.surfaceVariant
                     }
-                    val tileBorder = if (appTheme.isMaterialDesignUi) {
+                    val tileBorder = if (appTheme.usesExpressiveTiles) {
                         itemColor.copy(alpha = 0.28f)
                     } else {
                         appTheme.cardBorder

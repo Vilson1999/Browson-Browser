@@ -83,6 +83,7 @@ class DynamicThemePickerTest {
         composeRule.onNodeWithTag("settings_subpage_appearance").assertIsDisplayed()
         composeRule.onNodeWithText("UI Background").assertDoesNotExist()
         composeRule.onNodeWithText("AMOLED").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_amoled_mode"))
         composeRule.onNodeWithTag("toggle_amoled_mode").assertIsDisplayed().performClick()
         assertTrue(amoledEnabled)
     }

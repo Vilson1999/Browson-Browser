@@ -215,7 +215,7 @@ class PerformanceOptimizationUnitTest {
         assertTrue(js.contains("collapseEmptyAdWrappers"))
         assertTrue(js.contains("browsonAdCollapsed"))
         assertTrue(js.contains("adScrolling"))
-        assertTrue(js.contains(":has(> ins.adsbygoogle:only-child)"))
+        assertFalse(js.contains(":has(> ins.adsbygoogle:only-child)"))
     }
 
     @Test

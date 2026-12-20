@@ -1983,11 +1983,11 @@ private fun ReorderableToolGrid(
                     }
                     val animatedShift by androidx.compose.animation.core.animateOffsetAsState(
                         targetValue = targetShift,
-                        animationSpec = if (appTheme.isAnimationEnabled) {
-                            spring(dampingRatio = 0.80f, stiffness = 460f)
-                        } else {
-                            snap()
-                        },
+                        animationSpec = appTheme.motionSpec(
+                            baseMs = 180,
+                            dampingRatio = 0.80f,
+                            baseStiffness = 460f
+                        ),
                         label = "tool_grid_slot_shift"
                     )
                     var slotRootOrigin by remember(toolId) { mutableStateOf(Offset.Zero) }

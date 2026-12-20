@@ -96,6 +96,7 @@ fun BrowserSecondaryDestinationHost(
             onThemeModeChange = { viewModel.setThemeMode(it) },
             onToggleAmoledMode = { viewModel.setAmoledMode(it) },
             onToggleMaterialDesignUi = { viewModel.setMaterialDesignUi(it) },
+            onUiDesignTierChange = { viewModel.setUiDesignTier(it) },
             onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
             onAnimationScaleChange = { viewModel.setAnimationScale(it) },
             onToggleAnimationsEnabled = { viewModel.setAnimationsEnabled(it) },

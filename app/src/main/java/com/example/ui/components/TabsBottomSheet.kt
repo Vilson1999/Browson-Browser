@@ -627,11 +627,11 @@ fun TabsBottomSheet(
                                 }
                                 val animatedShiftX by animateFloatAsState(
                                     targetValue = targetShiftX,
-                                    animationSpec = if (appTheme.isAnimationEnabled) {
-                                        spring(dampingRatio = 0.80f, stiffness = 460f)
-                                    } else {
-                                        snap()
-                                    },
+                                    animationSpec = appTheme.motionSpec(
+                                        baseMs = 180,
+                                        dampingRatio = 0.80f,
+                                        baseStiffness = 460f
+                                    ),
                                     label = "folder_tab_shift"
                                 )
 
@@ -719,11 +719,11 @@ fun TabsBottomSheet(
                                 }
                                 val animatedShiftX by animateFloatAsState(
                                     targetValue = targetShiftX,
-                                    animationSpec = if (appTheme.isAnimationEnabled) {
-                                        spring(dampingRatio = 0.80f, stiffness = 460f)
-                                    } else {
-                                        snap()
-                                    },
+                                    animationSpec = appTheme.motionSpec(
+                                        baseMs = 180,
+                                        dampingRatio = 0.80f,
+                                        baseStiffness = 460f
+                                    ),
                                     label = "main_tab_shift"
                                 )
 
@@ -1840,7 +1840,7 @@ private fun TabPosterView(
                                         swipeOffsetY.animateTo(
                                             targetValue = -dismissTargetPx,
                                             animationSpec = tween(
-                                                durationMillis = 190,
+                                                durationMillis = appTheme.scaledDuration(190, minMs = 16),
                                                 easing = FastOutLinearInEasing
                                             )
                                         )

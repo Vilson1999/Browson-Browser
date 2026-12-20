@@ -233,6 +233,44 @@ enum class AnimationType(val label: String, val summary: String) {
     NORMAL("Normal Mode", "Smooth and bouncy animation for high-end devices")
 }
 
+enum class UiDesignTier(
+    val label: String,
+    val ramBadge: String,
+    val summary: String,
+    val testTagSuffix: String
+) {
+    LITE(
+        label = "Lite",
+        ramBadge = "2 GB",
+        summary = "Fastest & lightest for 2 GB RAM",
+        testTagSuffix = "lite"
+    ),
+    LITE_BALANCE(
+        label = "Balance",
+        ramBadge = "2 GB",
+        summary = "Smooth middle of Lite & Normal",
+        testTagSuffix = "lite_balance"
+    ),
+    NORMAL(
+        label = "Normal",
+        ramBadge = "2 GB+",
+        summary = "Modern look, smooth on 2 GB+ RAM",
+        testTagSuffix = "normal"
+    ),
+    HIGH_BALANCE(
+        label = "Balance",
+        ramBadge = "3 GB",
+        summary = "Middle of Normal & High · 3 GB+",
+        testTagSuffix = "high_balance"
+    ),
+    HIGH(
+        label = "High",
+        ramBadge = "3 GB+",
+        summary = "New flagship look · smooth on 3 GB+",
+        testTagSuffix = "high"
+    )
+}
+
 enum class WebpageThemeOverride {
     AUTO,
     FORCE_DARK,

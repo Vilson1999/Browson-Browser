@@ -48,12 +48,14 @@ fun SettingsIconBadge(
     contentDescription: String? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val expressive = appTheme.isMaterialDesignUi
-    val effectiveRadius = if (expressive) (cornerRadius + 4.dp) else cornerRadius
-    val bgAlpha = if (expressive) {
-        if (appTheme.isAmoled) 0.28f else if (appTheme.isDark) 0.26f else 0.16f
-    } else {
-        if (appTheme.isAmoled) 0.20f else if (appTheme.isDark) 0.18f else 0.11f
+    val expressive = appTheme.usesExpressiveTiles
+    val effectiveRadius = appTheme.iconContainerCornerRadius
+    val bgAlpha = when (appTheme.uiDesignTier) {
+        com.example.model.UiDesignTier.LITE -> if (appTheme.isDark) 0.15f else 0.09f
+        com.example.model.UiDesignTier.LITE_BALANCE -> if (appTheme.isDark) 0.18f else 0.11f
+        com.example.model.UiDesignTier.NORMAL -> if (appTheme.isDark) 0.20f else 0.12f
+        com.example.model.UiDesignTier.HIGH_BALANCE -> if (appTheme.isDark) 0.24f else 0.14f
+        com.example.model.UiDesignTier.HIGH -> if (appTheme.isDark) 0.28f else 0.17f
     }
     Box(
         modifier = modifier
@@ -83,7 +85,7 @@ fun SettingsMenuCard(
 ) {
     val appTheme = LocalAppTheme.current
     val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
-    val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
+    val cardElevation = appTheme.cardElevationDp
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.96f)
     Card(
         modifier = Modifier
@@ -98,7 +100,7 @@ fun SettingsMenuCard(
             .testTag(testTag),
         shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
-        border = BorderStroke(0.8.dp, appTheme.cardBorder),
+        border = BorderStroke(appTheme.cardBorderWidthDp, appTheme.cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Row(
@@ -166,12 +168,12 @@ fun SettingsOptionCard(
 ) {
     val appTheme = LocalAppTheme.current
     val cardShape = RoundedCornerShape(appTheme.cardCornerRadius)
-    val cardElevation = if (appTheme.isMaterialDesignUi && !appTheme.isAmoled) 2.dp else 0.dp
+    val cardElevation = appTheme.cardElevationDp
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
-        border = BorderStroke(0.8.dp, appTheme.cardBorder),
+        border = BorderStroke(appTheme.cardBorderWidthDp, appTheme.cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -226,7 +228,7 @@ fun SettingsIconToggleRow(
     subtitle: String? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val rowRadius = if (appTheme.isMaterialDesignUi) 16.dp else 10.dp
+    val rowRadius = appTheme.iconContainerCornerRadius
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.97f)
     Row(
         modifier = modifier
@@ -256,7 +258,7 @@ fun SettingsIconToggleRow(
             Text(
                 text = title,
                 fontSize = 14.sp,
-                fontWeight = if (appTheme.isMaterialDesignUi) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (appTheme.usesExpressiveTiles) FontWeight.SemiBold else FontWeight.Medium,
                 color = appTheme.onSurface
             )
             if (!subtitle.isNullOrBlank()) {
@@ -276,7 +278,7 @@ fun SettingsIconToggleRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = appTheme.primary,
-                uncheckedTrackColor = if (appTheme.isMaterialDesignUi) appTheme.surfaceVariant else Color.Unspecified
+                uncheckedTrackColor = if (appTheme.usesExpressiveTiles) appTheme.surfaceVariant else Color.Unspecified
             )
         )
     }

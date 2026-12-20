@@ -424,7 +424,7 @@ class SkeletonZoomAndYouTubeTest {
 
         // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))
-        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains(":has(> ins.adsbygoogle:only-child)"))
+        assertFalse(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains(":has(> ins.adsbygoogle:only-child)"))
         val ytAdJs = com.example.blocker.YouTubeAdBlocker.buildYouTubeAdBlockJs("https://m.youtube.com/results?search_query=music").orEmpty()
         assertTrue(ytAdJs.contains("ytm-in-feed-ad-layout-renderer"))
         assertTrue(ytAdJs.contains("ytm-rich-section-renderer:has(> ytm-ad-slot-renderer:only-child)"))

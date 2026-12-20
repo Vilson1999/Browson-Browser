@@ -47,6 +47,7 @@ import com.example.model.PendingSaveLoginPrompt
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
 import com.example.model.StreamQualityOption
+import com.example.model.UiDesignTier
 import com.example.model.WebpageThemeOverride
 import com.example.model.applyCustomItemOrder
 import com.example.model.reorderHomeGridItems
@@ -135,6 +136,7 @@ data class BrowserUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoledMode: Boolean = false,
     val materialDesignUi: Boolean = false,
+    val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,
@@ -305,6 +307,16 @@ data class BrowserUiState(
         }
 }
 
+private data class StartupIoPayload(
+    val savedLogins: List<SavedLoginEntry>,
+    val neverSaveDomains: Set<String>,
+    val autoBackupConfig: com.example.data.AutoBackupConfig,
+    val bmRepo: BookmarkRepository,
+    val histRepo: HistoryRepository,
+    val dlRepo: DownloadRepository,
+    val offlinePages: List<OfflinePageItem>
+)
+
 class BrowserViewModel(
     private val suggestionService: SearchSuggestionService,
     private val suggestionDebounceMs: Long = 220L
@@ -405,9 +417,10 @@ class BrowserViewModel(
         SearchSettingsStore.init(appContext)
         SavedLoginStore.init(appContext)
         SiteSettingsStore.init(appContext)
-        SystemWebViewEngine.ensurePersistentCookiesEnabled(acceptCookies = true)
+        SystemWebViewEngine.schedulePersistentCookiesEnabled(acceptCookies = true)
 
         val restoreMode = SiteSettingsStore.getSessionRestoreMode()
+        val shouldClearTabStatesOnStart = restoreMode == SessionRestoreMode.START_CLEAN_HOME
 
         _uiState.update { state ->
             val appliedBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
@@ -415,8 +428,6 @@ class BrowserViewModel(
                 BrowserPreferencesStore.applyToState(state)
             )
             val applied = appliedBase.copy(
-                savedLogins = SavedLoginStore.getAllLogins(),
-                neverSaveDomains = SavedLoginStore.getNeverSaveDomains(),
                 customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
                 visitedDomains = SiteSettingsStore.getVisitedDomains(),
                 sessionRestoreMode = restoreMode,
@@ -437,7 +448,6 @@ class BrowserViewModel(
             val restoredWebTabs = applied.tabs.filter { !it.isHome && it.url.isNotBlank() }
             val restoredState = when (restoreMode) {
                 SessionRestoreMode.START_CLEAN_HOME -> {
-                    com.example.webview.WebViewTabStateStore.clearAllStates(appContext)
                     val freshHome = BrowserTab("tab-1", "Home", "", isHome = true)
                     stashedRestoreTabs = emptyList()
                     stashedRestoreActiveTabId = null
@@ -512,28 +522,51 @@ class BrowserViewModel(
             recomputeTabPolicy(syncedState, bumpedTabId = syncedState.activeTabId)
         }
         syncTabFreezeTicker()
-        com.example.data.AutoBackupManager.init(appContext)
-        val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
-        _uiState.update { it.copy(autoBackupConfig = loadedAutoBackup) }
-        com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup)
         BackgroundYouTubeMediaHost.setHostListener(backgroundMediaHostListener)
         syncBackgroundMediaHost()
-
-        val db = BrowsonDatabase.getInstance(appContext)
-        val bmRepo = BookmarkRepository(db.bookmarkDao()).also { bookmarkRepository = it }
-        val histRepo = HistoryRepository(db.historyDao()).also { historyRepository = it }
-        val dlRepo = DownloadRepository(db.downloadDao()).also { downloadRepository = it }
 
         val defaultBookmarks = _uiState.value.bookmarks
 
         viewModelScope.launch {
-            val loadedOfflinePages = withContext(Dispatchers.IO) {
-                bmRepo.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
-                SystemWebViewEngine.loadOfflinePages(appContext)
+            val startupData = withContext(Dispatchers.IO) {
+                if (shouldClearTabStatesOnStart) {
+                    runCatching { com.example.webview.WebViewTabStateStore.clearAllStates(appContext) }
+                }
+                val loadedLogins = runCatching { SavedLoginStore.getAllLogins() }.getOrDefault(emptyList())
+                val loadedNeverSave = runCatching { SavedLoginStore.getNeverSaveDomains() }.getOrDefault(emptySet())
+                com.example.data.AutoBackupManager.init(appContext)
+                val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
+                runCatching { com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup) }
+                val db = BrowsonDatabase.getInstance(appContext)
+                val bm = BookmarkRepository(db.bookmarkDao())
+                val hist = HistoryRepository(db.historyDao())
+                val dl = DownloadRepository(db.downloadDao())
+                bm.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
+                val offline = SystemWebViewEngine.loadOfflinePages(appContext)
+                StartupIoPayload(
+                    savedLogins = loadedLogins,
+                    neverSaveDomains = loadedNeverSave,
+                    autoBackupConfig = loadedAutoBackup,
+                    bmRepo = bm,
+                    histRepo = hist,
+                    dlRepo = dl,
+                    offlinePages = offline
+                )
             }
-            if (loadedOfflinePages.isNotEmpty()) {
-                _uiState.update { it.copy(offlinePages = loadedOfflinePages) }
+            bookmarkRepository = startupData.bmRepo
+            historyRepository = startupData.histRepo
+            downloadRepository = startupData.dlRepo
+            _uiState.update { cur ->
+                cur.copy(
+                    savedLogins = startupData.savedLogins,
+                    neverSaveDomains = startupData.neverSaveDomains,
+                    autoBackupConfig = startupData.autoBackupConfig,
+                    offlinePages = if (startupData.offlinePages.isNotEmpty()) startupData.offlinePages else cur.offlinePages
+                )
             }
+            val bmRepo = startupData.bmRepo
+            val histRepo = startupData.histRepo
+            val dlRepo = startupData.dlRepo
             launch {
                 bmRepo.allFolders.collect { folders ->
                     if (folders.isNotEmpty()) {
@@ -546,40 +579,39 @@ class BrowserViewModel(
                     _uiState.update { it.copy(bookmarks = items) }
                 }
             }
-        }
-
-        viewModelScope.launch {
-            histRepo.allHistory.collect { items ->
-                _uiState.update { it.copy(historyItems = items) }
+            launch {
+                histRepo.allHistory.collect { items ->
+                    _uiState.update { it.copy(historyItems = items) }
+                }
             }
-        }
 
-        val dlMgr = BrowserDownloadManager(
-            context = appContext,
-            repository = dlRepo,
-            onStatusNotice = { notice -> handleDownloadStatusNotice(notice) }
-        ).apply {
-            wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
-            setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
-            multiThreadEnabled = _uiState.value.multiThreadEnabled
-            setMultiThreadCount(_uiState.value.multiThreadCount)
-            setDownloadSpeedLimitKbps(_uiState.value.downloadSpeedLimitKbps)
-        }
-        downloadManager = dlMgr
+            val dlMgr = BrowserDownloadManager(
+                context = appContext,
+                repository = dlRepo,
+                onStatusNotice = { notice -> handleDownloadStatusNotice(notice) }
+            ).apply {
+                wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
+                setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
+                multiThreadEnabled = _uiState.value.multiThreadEnabled
+                setMultiThreadCount(_uiState.value.multiThreadCount)
+                setDownloadSpeedLimitKbps(_uiState.value.downloadSpeedLimitKbps)
+            }
+            downloadManager = dlMgr
 
-        viewModelScope.launch {
-            dlRepo.allDownloads.collect { items ->
-                _uiState.update { it.copy(downloadItems = items) }
+            launch {
+                dlRepo.allDownloads.collect { items ->
+                    _uiState.update { it.copy(downloadItems = items) }
+                }
             }
-        }
-        viewModelScope.launch {
-            dlMgr.turtleModeDownloadIdsFlow.collect { ids ->
-                _uiState.update { it.copy(turtleModeDownloadIds = ids) }
+            launch {
+                dlMgr.turtleModeDownloadIdsFlow.collect { ids ->
+                    _uiState.update { it.copy(turtleModeDownloadIds = ids) }
+                }
             }
-        }
-        viewModelScope.launch {
-            dlMgr.turtleExcludedDownloadIdsFlow.collect { excluded ->
-                _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+            launch {
+                dlMgr.turtleExcludedDownloadIdsFlow.collect { excluded ->
+                    _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+                }
             }
         }
     }
@@ -3355,6 +3387,11 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setUiDesignTier(tier: UiDesignTier) {
+        _uiState.update { it.copy(uiDesignTier = tier) }
+        persistSettings()
+    }
+
     fun setReduceAnimations(reduce: Boolean) {
         _uiState.update { it.copy(reduceAnimations = reduce) }
         persistSettings()
@@ -4219,6 +4256,7 @@ class BrowserViewModel(
                 themeMode = ThemeMode.SYSTEM,
                 amoledMode = false,
                 materialDesignUi = false,
+                uiDesignTier = UiDesignTier.NORMAL,
                 reduceAnimations = false,
                 animationScale = 1f,
                 lastActiveAnimationScale = 1f,

@@ -185,6 +185,7 @@ interface TabWebViewUiCallbacks {
     fun onPullRefreshOffsetUi(offsetPx: Float)
     fun onPullRefreshTriggeredUi()
     fun onDismissZoomBarUi()
+    fun onDismissEditingUrlUi() {}
     fun onLongPressResolvedUi(target: WebLongPressTarget)
     fun onAutofillSuggestionsUi(logins: List<com.example.model.SavedLoginEntry>)
     fun onAutofillBarDismissedUi(dismissed: Boolean)
@@ -601,7 +602,7 @@ class TabWebViewPool(
         session.lastTouchedAtMs = System.currentTimeMillis()
         session.lastAppliedPowerState = POWER_STATE_ACTIVE_FOREGROUND
         runCatching {
-            session.webView.settings.offscreenPreRaster = true
+            session.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
             session.webView.onResume()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -730,7 +731,7 @@ class TabWebViewPool(
             if (id == activeTabId) {
                 session.isFrozen = false
                 runCatching {
-                    session.webView.settings.offscreenPreRaster = true
+                    session.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
                     session.webView.onResume()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -791,7 +792,7 @@ class TabWebViewPool(
                 if (needsResume || needsReload) {
                     runCatching {
                         if (needsResume) {
-                            session.webView.settings.offscreenPreRaster = true
+                            session.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
                             session.webView.onResume()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -989,7 +990,7 @@ class TabWebViewPool(
         val activeSession = activeTabId?.let { sessions[it] }?.takeIf { !it.isDestroyed && !it.isFrozen }
         if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
             runCatching {
-                activeSession.webView.settings.offscreenPreRaster = true
+                activeSession.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
                 activeSession.webView.onResume()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -1209,6 +1210,8 @@ class TabWebViewPool(
 
         @Volatile
         var detectedDeviceRamGib: Float = 4.0f
+
+        fun shouldUseOffscreenPreRaster(): Boolean = detectedDeviceRamGib > 3.5f
 
         fun initDeviceRam(context: Context) {
             val totalBytes = runCatching {
@@ -1734,11 +1737,15 @@ object SystemWebViewEngine {
             settings.javaScriptEnabled = config.javaScriptEnabled
         }
         applyPrivateBrowsingFlags(webView, settings, isPrivate)
-        settings.useWideViewPort = true
-        settings.loadWithOverviewMode = true
-        settings.setSupportZoom(config.forceEnableZoom)
-        settings.builtInZoomControls = config.forceEnableZoom
-        settings.displayZoomControls = false
+        if (!settings.useWideViewPort) settings.useWideViewPort = true
+        if (!settings.loadWithOverviewMode) settings.loadWithOverviewMode = true
+        if (settings.supportZoom() != config.forceEnableZoom) {
+            settings.setSupportZoom(config.forceEnableZoom)
+        }
+        if (settings.builtInZoomControls != config.forceEnableZoom) {
+            settings.builtInZoomControls = config.forceEnableZoom
+        }
+        if (settings.displayZoomControls) settings.displayZoomControls = false
         val desiredTextZoom = config.textZoomPercent.coerceIn(70, 150)
         if (settings.textZoom != desiredTextZoom) {
             settings.textZoom = desiredTextZoom
@@ -1751,20 +1758,25 @@ object SystemWebViewEngine {
         if (settings.mixedContentMode != desiredMixedContent) {
             settings.mixedContentMode = desiredMixedContent
         }
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.javaScriptCanOpenWindowsAutomatically = false
+        if (settings.mediaPlaybackRequiresUserGesture) settings.mediaPlaybackRequiresUserGesture = false
+        if (settings.javaScriptCanOpenWindowsAutomatically) settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setNeedInitialFocus(false)
-        settings.allowFileAccess = config.allowFileAccess
-        settings.allowContentAccess = true
+        if (settings.allowFileAccess != config.allowFileAccess) {
+            settings.allowFileAccess = config.allowFileAccess
+        }
+        if (!settings.allowContentAccess) settings.allowContentAccess = true
         @Suppress("DEPRECATION")
         run {
-            settings.allowFileAccessFromFileURLs = false
-            settings.allowUniversalAccessFromFileURLs = false
+            if (settings.allowFileAccessFromFileURLs) settings.allowFileAccessFromFileURLs = false
+            if (settings.allowUniversalAccessFromFileURLs) settings.allowUniversalAccessFromFileURLs = false
         }
-        settings.loadsImagesAutomatically = true
-        settings.blockNetworkImage = false
+        if (!settings.loadsImagesAutomatically) settings.loadsImagesAutomatically = true
+        if (settings.blockNetworkImage) settings.blockNetworkImage = false
         runCatching {
-            settings.offscreenPreRaster = true
+            val wantPreRaster = TabWebViewPool.shouldUseOffscreenPreRaster()
+            if (settings.offscreenPreRaster != wantPreRaster) {
+                settings.offscreenPreRaster = wantPreRaster
+            }
         }
 
         val desiredUa = if (config.isDesktopSite) {
@@ -1776,7 +1788,9 @@ object SystemWebViewEngine {
             settings.userAgentString = desiredUa
             runCatching { webView.setInitialScale(0) }
         }
-        settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+        if (settings.layoutAlgorithm != WebSettings.LayoutAlgorithm.NORMAL) {
+            settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+        }
 
         // Keep WebView default LAYER_TYPE_NONE so hardware-accelerated <video> and WebGL/WebGPU surfaces compose cleanly
         if (webView.layerType != View.LAYER_TYPE_NONE) {
@@ -2466,6 +2480,10 @@ object SystemWebViewEngine {
     fun getCookiesForUrl(url: String): String {
         if (url.isBlank()) return ""
         return runCatching { CookieManager.getInstance().getCookie(url) ?: "" }.getOrDefault("")
+    }
+
+    fun schedulePersistentCookiesEnabled(acceptCookies: Boolean = true) {
+        pendingPersistentCookiesAccept = acceptCookies
     }
 
     fun ensurePersistentCookiesEnabled(acceptCookies: Boolean = true) {

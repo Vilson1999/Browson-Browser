@@ -69,6 +69,236 @@ val BookmarkAddBgLight = Color(0xFFD1FAE5)
 val BookmarkAddBgDark = Color(0xFF1B2D24)
 val BookmarkAddBgAmoled = Color(0xFF082215)
 
+data class UiTierPalette(
+    val background: Color,
+    val backgroundEnd: Color? = null,
+    val surface: Color,
+    val surfaceVariant: Color,
+    val cardBg: Color,
+    val cardBorder: Color,
+    val searchBarBg: Color,
+    val searchBarBorder: Color,
+    val iconBg: Color,
+    val iconBorder: Color,
+    val toolbarBg: Color,
+    val toolbarBorder: Color,
+    val primary: Color,
+    val secondary: Color,
+    val onSurface: Color,
+    val onSurfaceVariant: Color,
+    val speedDialAddBg: Color,
+    val bookmarkAddBg: Color
+)
+
+// 1. LITE — Cool Slate & Crisp Teal (2 GB RAM: clean, sharp, flat, super fast)
+val LiteLightPalette = UiTierPalette(
+    background = Color(0xFFF2F5F7),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFE6EDF1),
+    cardBg = Color(0xFFFFFFFF),
+    cardBorder = Color(0xFFD6E0E7),
+    searchBarBg = Color(0xFFFFFFFF),
+    searchBarBorder = Color(0xFFCCD8E0),
+    iconBg = Color(0xFFEAF1F4),
+    iconBorder = Color(0xFFD4E0E7),
+    toolbarBg = Color(0xFFF9FBFC),
+    toolbarBorder = Color(0xFFD4DFE6),
+    primary = Color(0xFF00796B),
+    secondary = Color(0xFF0284C7),
+    onSurface = Color(0xFF0F1D24),
+    onSurfaceVariant = Color(0xFF475B66),
+    speedDialAddBg = Color(0xFFDFF4F2),
+    bookmarkAddBg = Color(0xFFE0F2FE)
+)
+
+val LiteDarkPalette = UiTierPalette(
+    background = Color(0xFF10161B),
+    surface = Color(0xFF161E26),
+    surfaceVariant = Color(0xFF1F2A35),
+    cardBg = Color(0xFF161E26),
+    cardBorder = Color(0xFF25323E),
+    searchBarBg = Color(0xFF1B242E),
+    searchBarBorder = Color(0xFF2B3A47),
+    iconBg = Color(0xFF1F2B36),
+    iconBorder = Color(0xFF2E3E4C),
+    toolbarBg = Color(0xFF141C23),
+    toolbarBorder = Color(0xFF25323E),
+    primary = Color(0xFF2DD4BF),
+    secondary = Color(0xFF38BDF8),
+    onSurface = Color(0xFFE8F1F5),
+    onSurfaceVariant = Color(0xFF93A8B5),
+    speedDialAddBg = Color(0xFF142E2B),
+    bookmarkAddBg = Color(0xFF142938)
+)
+
+// 2. BALANCE (Lite ↔ Normal) — Nordic Sage-Linen & Emerald-Amber (2 GB+ RAM)
+val LiteBalanceLightPalette = UiTierPalette(
+    background = Color(0xFFEFF5F1),
+    surface = Color(0xFFFAFDFB),
+    surfaceVariant = Color(0xFFE0ECE5),
+    cardBg = Color(0xFFFAFDFB),
+    cardBorder = Color(0xFFD0E1D7),
+    searchBarBg = Color(0xFFFFFFFF),
+    searchBarBorder = Color(0xFFC5DACD),
+    iconBg = Color(0xFFE4F1EA),
+    iconBorder = Color(0xFFC9DFD3),
+    toolbarBg = Color(0xFFF6FBF8),
+    toolbarBorder = Color(0xFFCEE0D6),
+    primary = Color(0xFF047857),
+    secondary = Color(0xFFD97706),
+    onSurface = Color(0xFF10221A),
+    onSurfaceVariant = Color(0xFF435D52),
+    speedDialAddBg = Color(0xFFDCF5E9),
+    bookmarkAddBg = Color(0xFFFEF3C7)
+)
+
+val LiteBalanceDarkPalette = UiTierPalette(
+    background = Color(0xFF0F1714),
+    surface = Color(0xFF15211C),
+    surfaceVariant = Color(0xFF1E2F28),
+    cardBg = Color(0xFF15211C),
+    cardBorder = Color(0xFF253A31),
+    searchBarBg = Color(0xFF192822),
+    searchBarBorder = Color(0xFF2B4238),
+    iconBg = Color(0xFF1D2F27),
+    iconBorder = Color(0xFF2C453B),
+    toolbarBg = Color(0xFF131E19),
+    toolbarBorder = Color(0xFF253A31),
+    primary = Color(0xFF34D399),
+    secondary = Color(0xFFFBBF24),
+    onSurface = Color(0xFFEAF5F0),
+    onSurfaceVariant = Color(0xFF93AFA3),
+    speedDialAddBg = Color(0xFF153226),
+    bookmarkAddBg = Color(0xFF312814)
+)
+
+// 3. NORMAL — Modern Pearl-Indigo & Royal Blue (3 GB+ RAM)
+val NormalLightPalette = UiTierPalette(
+    background = Color(0xFFF4F6FB),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFE8EDF7),
+    cardBg = Color(0xFFFFFFFF),
+    cardBorder = Color(0xFFDCE3F0),
+    searchBarBg = Color(0xFFFFFFFF),
+    searchBarBorder = Color(0xFFD0D9EC),
+    iconBg = Color(0xFFEEF2FA),
+    iconBorder = Color(0xFFD5DDF0),
+    toolbarBg = Color(0xFFFAFBFD),
+    toolbarBorder = Color(0xFFDCE3F0),
+    primary = Color(0xFF2563EB),
+    secondary = Color(0xFF0D9488),
+    onSurface = Color(0xFF0F172A),
+    onSurfaceVariant = Color(0xFF475569),
+    speedDialAddBg = Color(0xFFDBEAFE),
+    bookmarkAddBg = Color(0xFFCCFBF1)
+)
+
+val NormalDarkPalette = UiTierPalette(
+    background = Color(0xFF0D111A),
+    surface = Color(0xFF141B29),
+    surfaceVariant = Color(0xFF1E273B),
+    cardBg = Color(0xFF141B29),
+    cardBorder = Color(0xFF243047),
+    searchBarBg = Color(0xFF182032),
+    searchBarBorder = Color(0xFF2A3854),
+    iconBg = Color(0xFF1C263B),
+    iconBorder = Color(0xFF2C3B58),
+    toolbarBg = Color(0xFF121825),
+    toolbarBorder = Color(0xFF243047),
+    primary = Color(0xFF60A5FA),
+    secondary = Color(0xFF2DD4BF),
+    onSurface = Color(0xFFF1F5F9),
+    onSurfaceVariant = Color(0xFF9AA7BC),
+    speedDialAddBg = Color(0xFF182842),
+    bookmarkAddBg = Color(0xFF132E30)
+)
+
+// 4. BALANCE (Normal ↔ High) — Iris-Lavender Mist & Vivid Violet (3 GB+ RAM)
+val HighBalanceLightPalette = UiTierPalette(
+    background = Color(0xFFF3F0FA),
+    backgroundEnd = Color(0xFFEBE6F7),
+    surface = Color(0xFFFCFAFF),
+    surfaceVariant = Color(0xFFE7E0F6),
+    cardBg = Color(0xFFFCFAFF),
+    cardBorder = Color(0xFFDAD0F0),
+    searchBarBg = Color(0xFFFFFFFF),
+    searchBarBorder = Color(0xFFCFC3EA),
+    iconBg = Color(0xFFEDE6FA),
+    iconBorder = Color(0xFFD4C8EE),
+    toolbarBg = Color(0xFFFAF7FF),
+    toolbarBorder = Color(0xFFD4C8EE),
+    primary = Color(0xFF7C3AED),
+    secondary = Color(0xFF0284C7),
+    onSurface = Color(0xFF1B1433),
+    onSurfaceVariant = Color(0xFF564A73),
+    speedDialAddBg = Color(0xFFEDE9FE),
+    bookmarkAddBg = Color(0xFFE0F2FE)
+)
+
+val HighBalanceDarkPalette = UiTierPalette(
+    background = Color(0xFF110E1D),
+    backgroundEnd = Color(0xFF181229),
+    surface = Color(0xFF1A152C),
+    surfaceVariant = Color(0xFF251E3E),
+    cardBg = Color(0xFF1A152C),
+    cardBorder = Color(0xFF332952),
+    searchBarBg = Color(0xFF211A37),
+    searchBarBorder = Color(0xFF3B305E),
+    iconBg = Color(0xFF261E41),
+    iconBorder = Color(0xFF3E3363),
+    toolbarBg = Color(0xFF1D1731),
+    toolbarBorder = Color(0xFF3B305E),
+    primary = Color(0xFFA78BFA),
+    secondary = Color(0xFF38BDF8),
+    onSurface = Color(0xFFF3EEFF),
+    onSurfaceVariant = Color(0xFFA89CC4),
+    speedDialAddBg = Color(0xFF2D1F4D),
+    bookmarkAddBg = Color(0xFF142A40)
+)
+
+// 5. HIGH — Warm Ivory-Champagne / Velvet Espresso & Crimson-Gold (Flagship)
+val HighLightPalette = UiTierPalette(
+    background = Color(0xFFFAF4EE),
+    backgroundEnd = Color(0xFFF1E5DC),
+    surface = Color(0xFFFFFDFB),
+    surfaceVariant = Color(0xFFF4E6DF),
+    cardBg = Color(0xFFFFFDFB),
+    cardBorder = Color(0xFFE8D3CA),
+    searchBarBg = Color(0xFFFFFFFF),
+    searchBarBorder = Color(0xFFE3C8BD),
+    iconBg = Color(0xFFFCEAE6),
+    iconBorder = Color(0xFFEACFC5),
+    toolbarBg = Color(0xFFFFFBF8),
+    toolbarBorder = Color(0xFFE3C8BD),
+    primary = Color(0xFFE11D48),
+    secondary = Color(0xFFB45309),
+    onSurface = Color(0xFF231214),
+    onSurfaceVariant = Color(0xFF6B4D50),
+    speedDialAddBg = Color(0xFFFFE4E6),
+    bookmarkAddBg = Color(0xFFFEF3C7)
+)
+
+val HighDarkPalette = UiTierPalette(
+    background = Color(0xFF140B10),
+    backgroundEnd = Color(0xFF1F1119),
+    surface = Color(0xFF21131B),
+    surfaceVariant = Color(0xFF2F1B27),
+    cardBg = Color(0xFF21131B),
+    cardBorder = Color(0xFF432836),
+    searchBarBg = Color(0xFF281721),
+    searchBarBorder = Color(0xFF4F2F40),
+    iconBg = Color(0xFF331C28),
+    iconBorder = Color(0xFF533142),
+    toolbarBg = Color(0xFF261620),
+    toolbarBorder = Color(0xFF4E2F3F),
+    primary = Color(0xFFFB7185),
+    secondary = Color(0xFFFBBF24),
+    onSurface = Color(0xFFFFF1F2),
+    onSurfaceVariant = Color(0xFFC4A0AC),
+    speedDialAddBg = Color(0xFF3F1725),
+    bookmarkAddBg = Color(0xFF382714)
+)
+
 data class UiGradientPreset(val id: String, val name: String, val colors: List<Color>)
 
 val UiGradientPresets = listOf(

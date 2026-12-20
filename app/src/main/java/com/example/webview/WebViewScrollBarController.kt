@@ -71,7 +71,7 @@ internal class WebViewScrollBarController(
         // Ignore scroll deltas that directly contradict the user's active finger drag
         // (e.g., Chromium rubber-band bounce or anchor adjustments).
         if (activePointerDown &&
-            ((netFingerDragY < -14f && dy < 0) || (netFingerDragY > 14f && dy > 0))
+            ((netFingerDragY < -18f && dy < 0) || (netFingerDragY > 18f && dy > 0))
         ) {
             accumulatedScrollDy = 0
             return ScrollBarDecision.NO_CHANGE

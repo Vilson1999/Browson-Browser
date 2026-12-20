@@ -252,8 +252,12 @@ class MainActivity : FragmentActivity() {
         viewModel.attachPersistence(appCtx)
         handleIncomingIntent(intent)
 
-        // Stage 2: Defer non-critical engines to background after first frame draws
+        // Stage 2: Kick off WebView warmup immediately in parallel with background store initialization
         window.decorView.post {
+            runCatching {
+                SystemWebViewEngine.warmUpSystemWebView(appCtx)
+                tabWebViewPool.scheduleSparePrewarm(appCtx, delayMs = 0L)
+            }
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { AppUpgradeManager.runIfNeeded(appCtx) }
                 runCatching { CustomDnsStore.init(appCtx) }
@@ -263,14 +267,6 @@ class MainActivity : FragmentActivity() {
                     viewModel.loadPersistedDnsSettings()
                     viewModel.loadPersistedSearchSettings()
                     viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
-                }
-                // Warm up WebView inside the splash window without delaying first frame
-                delay(250L)
-                withContext(Dispatchers.Main) {
-                    runCatching {
-                        SystemWebViewEngine.warmUpSystemWebView(appCtx)
-                        tabWebViewPool.scheduleSparePrewarm(appCtx, delayMs = 450L)
-                    }
                 }
             }
         }
@@ -505,7 +501,7 @@ class MainActivity : FragmentActivity() {
                     isSecondaryScreenOpen = isSecondaryScreenOpen,
                     forcedFrozenTabIds = forcedFrozen,
                     allowFreezeActiveTab = uiState.showTabsSheet,
-                    deferBackgroundPause = !uiState.isViewingWeb || uiState.showTabsSheet,
+                    deferBackgroundPause = true,
                     keepAliveTabIds = keepAliveTabIds
                 )
                 viewModel.updateFrozenTabIds(frozenIds)
@@ -570,6 +566,7 @@ class MainActivity : FragmentActivity() {
                 themeMode = uiState.themeMode,
                 amoledMode = uiState.amoledMode,
                 materialDesignUi = uiState.materialDesignUi,
+                uiDesignTier = uiState.uiDesignTier,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 animationType = uiState.animationType,
@@ -636,12 +633,9 @@ class MainActivity : FragmentActivity() {
                         (!uiState.isFullscreen && !activeVideoFullscreen && (!uiState.hideToolbarOnScroll || uiState.areWebBarsVisible)))
                     val useOverlayBottomToolbar = uiState.isViewingWeb && uiState.hideToolbarOnScroll
                     val pinToolbarImmediately = uiState.showTabsSheet || uiState.showMenuSheet || uiState.showClosedTabPopup
-                    val bottomToolbarAnimDurationMs = resolveScrollBarAnimationDurationMs(
-                        isShowing = showBottomToolbar,
-                        isAnimationEnabled = appTheme.isAnimationEnabled,
-                        scaledDurationMs = appTheme.scaledDuration(
-                            if (showBottomToolbar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS
-                        )
+                    val bottomToolbarAnimDurationMs = appTheme.scaledDuration(
+                        baseMs = if (showBottomToolbar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS,
+                        minMs = 16
                     )
                     val rawBottomToolbarVisibilityState = animateFloatAsState(
                         targetValue = if (showBottomToolbar) 1f else 0f,
@@ -669,15 +663,15 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
-                    val defaultToolbarContentPx = remember(density, appTheme.isMaterialDesignUi) {
-                        with(density) { (if (appTheme.isMaterialDesignUi) 66.dp else 49.dp).toPx() }.roundToInt()
+                    val defaultToolbarContentPx = remember(density, appTheme.usesFloatingToolbar) {
+                        with(density) { (if (appTheme.usesFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
                     }
-                    var overlayToolbarContentHeightPx by remember(appTheme.isMaterialDesignUi, density) {
+                    var overlayToolbarContentHeightPx by remember(appTheme.usesFloatingToolbar, density) {
                         mutableIntStateOf(defaultToolbarContentPx)
                     }
                     var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
-                    val expressiveTopMarginPx = if (appTheme.isMaterialDesignUi) {
+                    val expressiveTopMarginPx = if (appTheme.usesFloatingToolbar) {
                         with(density) { 6.dp.toPx() }.roundToInt()
                     } else {
                         0
@@ -704,12 +698,12 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     }
-                    val bottomOverlayHeightPx by remember(bottomChromeLayoutProvider) {
-                        derivedStateOf { bottomChromeLayoutProvider().bottomOverlayHeightPx }
+                    val bottomOverlayHeightPx = if (useOverlayBottomToolbar) {
+                        navBarBottomPx
+                    } else {
+                        0
                     }
-                    val bottomToolbarSlidePxProvider = remember(bottomChromeLayoutProvider) {
-                        { bottomChromeLayoutProvider().bottomToolbarSlidePx }
-                    }
+                    val bottomToolbarSlidePxProvider = remember { { 0 } }
                     val targetBottomOverlayHeightPx = bottomOverlayHeightPx
 
                     var zoomPillDismissNonce by remember { mutableIntStateOf(0) }
@@ -1151,34 +1145,20 @@ class MainActivity : FragmentActivity() {
                                     if (animateTabTransitions) {
                                         val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
                                         val inMs = if (appTheme.animationType == AnimationType.LITE) {
-                                            (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
+                                            (appTheme.scaledDuration(60) * tabScale).toInt().coerceIn(16, 60)
                                         } else {
-                                            (appTheme.scaledDuration(160) * tabScale).toInt().coerceAtLeast(35)
+                                            (appTheme.scaledDuration(85) * tabScale).toInt().coerceIn(16, 85)
                                         }
                                         val outMs = if (appTheme.animationType == AnimationType.LITE) {
-                                            (appTheme.scaledDuration(110) * tabScale).toInt().coerceAtLeast(25)
+                                            (appTheme.scaledDuration(50) * tabScale).toInt().coerceIn(16, 50)
                                         } else {
-                                            (appTheme.scaledDuration(120) * tabScale).toInt().coerceAtLeast(25)
+                                            (appTheme.scaledDuration(70) * tabScale).toInt().coerceIn(16, 70)
                                         }
                                         androidx.compose.animation.AnimatedVisibility(
                                             visible = uiState.isViewingWeb,
                                             modifier = Modifier.fillMaxSize().zIndex(2f),
-                                            enter = if (appTheme.animationType == AnimationType.LITE) {
-                                                fadeIn(tween(inMs))
-                                            } else {
-                                                fadeIn(tween(inMs)) + scaleIn(
-                                                    initialScale = 0.96f,
-                                                    animationSpec = tween(inMs)
-                                                )
-                                            },
-                                            exit = if (appTheme.animationType == AnimationType.LITE) {
-                                                fadeOut(tween(outMs))
-                                            } else {
-                                                fadeOut(tween(outMs)) + scaleOut(
-                                                    targetScale = 0.98f,
-                                                    animationSpec = tween(outMs)
-                                                )
-                                            }
+                                            enter = fadeIn(tween(inMs)),
+                                            exit = fadeOut(tween(outMs))
                                         ) {
                                             renderWebTabContent()
                                         }
@@ -1673,7 +1653,7 @@ class MainActivity : FragmentActivity() {
                         hasScaffoldBottomBar,
                         scaffoldToolbarTotalHeightPx,
                         navBarBottomPx,
-                        appTheme.isMaterialDesignUi,
+                        appTheme.usesFloatingToolbar,
                         defaultToolbarContentPx,
                         expressiveTopMarginPx,
                         useOverlayBottomToolbar,
@@ -1686,7 +1666,7 @@ class MainActivity : FragmentActivity() {
                                 hasScaffoldBottomBar -> {
                                     val basePx = if (scaffoldToolbarTotalHeightPx > 0) {
                                         (scaffoldToolbarTotalHeightPx - navBarBottomPx).coerceAtLeast(0)
-                                    } else if (appTheme.isMaterialDesignUi) {
+                                    } else if (appTheme.usesFloatingToolbar) {
                                         with(density) { 66.dp.toPx() }.roundToInt()
                                     } else {
                                         defaultToolbarContentPx

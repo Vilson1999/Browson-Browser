@@ -150,6 +150,12 @@ class SavedLoginAndPersistenceTest {
         SavedLoginStore.clearInMemoryCacheForTest()
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
+        val deadlineMs = System.currentTimeMillis() + 3000L
+        while (vm2.uiState.value.savedLogins.isEmpty() && System.currentTimeMillis() < deadlineMs) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(15L)
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(vm2.uiState.value.keepWebsitesLoggedIn)
         assertEquals(1, vm2.uiState.value.savedLogins.size)
         assertEquals("alice", vm2.uiState.value.savedLogins[0].username)

@@ -792,7 +792,7 @@ object WebViewSessionBinder {
             // Keep above combined top + bottom chrome height (~117dp) so hiding bars cannot clamp
             // scrollY back to 0 and trigger an immediate hide/show oscillation loop.
             val minScrollYToHidePx = (160f * resources.displayMetrics.density).toInt().coerceAtLeast(240)
-            val pullTriggerPx = (88f * resources.displayMetrics.density).coerceAtLeast(132f)
+            val pullTriggerPx = (105.6f * resources.displayMetrics.density).coerceAtLeast(158.4f)
             val scrollBarController = WebViewScrollBarController(
                 hideThresholdPx = hideThresholdPx,
                 showThresholdPx = showThresholdPx,
@@ -818,6 +818,9 @@ object WebViewSessionBinder {
                     MotionEvent.ACTION_DOWN -> {
                         if (liveCfg?.showZoomBar == true) {
                             liveUi?.onDismissZoomBarUi()
+                        }
+                        if (liveCfg?.isEditingUrl == true) {
+                            liveUi?.onDismissEditingUrlUi()
                         }
                         scrollBarController.resetAccumulated()
                         activePointerDown = true
@@ -845,6 +848,19 @@ object WebViewSessionBinder {
                         lastTouchCssX = event.x / d
                         lastTouchCssY = event.y / d
                         lastTouchRawY = event.rawY
+                        isPullTracking = false
+                        emitPullOffset(0f)
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        val liftedIdx = event.actionIndex
+                        val remainingIdx = if (liftedIdx == 0 && event.pointerCount > 1) 1 else 0
+                        if (remainingIdx < event.pointerCount) {
+                            val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
+                            lastTouchCssX = event.getX(remainingIdx) / d
+                            lastTouchCssY = event.getY(remainingIdx) / d
+                            val rawOffsetY = event.rawY - event.y
+                            lastTouchRawY = event.getY(remainingIdx) + rawOffsetY
+                        }
                         isPullTracking = false
                         emitPullOffset(0f)
                     }
@@ -953,6 +969,8 @@ object WebViewSessionBinder {
                     hitType == WebView.HitTestResult.IMAGE_TYPE
             }
 
+            var cachedScrollUrl: String? = null
+            var cachedIsPureBenchmark = false
             setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
                 if (session.isDestroyed) return@setOnScrollChangeListener
                 val nowScrollMs = SystemClock.uptimeMillis()
@@ -973,13 +991,18 @@ object WebViewSessionBinder {
                     }
                 }
                 val liveCfg = cfg() ?: return@setOnScrollChangeListener
+                val curPageUrl = session.pageUrlRef.get()
+                if (curPageUrl !== cachedScrollUrl && curPageUrl != cachedScrollUrl) {
+                    cachedScrollUrl = curPageUrl
+                    cachedIsPureBenchmark = SystemWebViewEngine.isPureBenchmarkHost(curPageUrl)
+                }
                 if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) ||
                     liveCfg.capturePreviewSignal ||
                     !liveCfg.isScreenActive ||
                     liveCfg.isEditingUrl ||
                     liveCfg.showFindInPage ||
                     liveCfg.showZoomBar ||
-                    SystemWebViewEngine.isPureBenchmarkHost(session.pageUrlRef.get())
+                    cachedIsPureBenchmark
                 ) {
                     scrollBarController.resetAccumulated()
                     return@setOnScrollChangeListener
@@ -2172,7 +2195,7 @@ object WebViewSessionBinder {
                     if (restoreScrollY > 0 && view != null) {
                         val restoreJs = SmartCacheManager.buildRestoreScrollJs(restoreScrollY)
                         view.postDelayed({
-                            if (!session.isDestroyed) {
+                            if (!session.isDestroyed && view.scrollY < 4) {
                                 view.scrollTo(0, restoreScrollY)
                                 runCatching { view.evaluateJavascript(restoreJs, null) }
                             }

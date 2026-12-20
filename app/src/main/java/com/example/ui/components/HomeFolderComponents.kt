@@ -531,8 +531,8 @@ fun BoxScope.FloatingHomeDragOverlay(dragState: HomeGridDragState) {
     val tileSizePx = with(density) { 50.dp.toPx() }
     val localOffset = dragState.pointerRootPos - dragState.containerRootOrigin
     val itemColor = Color(visual.colorHex)
-    val tileShape = RoundedCornerShape(14.dp)
-    val tileBg = if (folderVisuals.isEmpty() && visual.useAccentTileBackground && appTheme.isMaterialDesignUi) {
+    val tileShape = RoundedCornerShape(appTheme.iconContainerCornerRadius)
+    val tileBg = if (folderVisuals.isEmpty() && visual.useAccentTileBackground && appTheme.usesExpressiveTiles) {
         itemColor.copy(alpha = if (appTheme.isDark) 0.24f else 0.14f)
     } else {
         appTheme.surfaceVariant
@@ -634,11 +634,11 @@ internal fun HomeGridSlotDropWrapper(
     val targetShift = if (isBeingDragged) Offset.Zero else dragState.computeSlotShiftOffset(targetId)
     val animatedShift by animateOffsetAsState(
         targetValue = targetShift,
-        animationSpec = if (appTheme.isAnimationEnabled) {
-            spring(dampingRatio = 0.80f, stiffness = 460f)
-        } else {
-            snap()
-        },
+        animationSpec = appTheme.motionSpec(
+            baseMs = 180,
+            dampingRatio = 0.80f,
+            baseStiffness = 460f
+        ),
         label = "home_grid_slot_shift"
     )
     val animatedAlpha by animateFloatAsState(
@@ -647,11 +647,11 @@ internal fun HomeGridSlotDropWrapper(
             isBeingDragged -> 0.25f
             else -> 1f
         },
-        animationSpec = if (appTheme.isAnimationEnabled) {
-            spring(dampingRatio = 0.88f, stiffness = 600f)
-        } else {
-            snap()
-        },
+        animationSpec = appTheme.motionSpec(
+            baseMs = 150,
+            dampingRatio = 0.88f,
+            baseStiffness = 600f
+        ),
         label = "home_grid_slot_alpha"
     )
 
@@ -1021,13 +1021,13 @@ fun HomeFolderPopupDialog(
                         ) {
                             rowItems.forEach { item ->
                                 val itemColor = Color(item.colorHex)
-                                val tileShape = RoundedCornerShape(14.dp)
-                                val tileBg = if (item.useAccentTileBackground && appTheme.isMaterialDesignUi) {
+                                val tileShape = RoundedCornerShape(appTheme.iconContainerCornerRadius)
+                                val tileBg = if (item.useAccentTileBackground && appTheme.usesExpressiveTiles) {
                                     itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
                                 } else {
                                     appTheme.surfaceVariant
                                 }
-                                val tileBorder = if (item.useAccentTileBackground && appTheme.isMaterialDesignUi) {
+                                val tileBorder = if (item.useAccentTileBackground && appTheme.usesExpressiveTiles) {
                                     itemColor.copy(alpha = 0.28f)
                                 } else {
                                     appTheme.cardBorder

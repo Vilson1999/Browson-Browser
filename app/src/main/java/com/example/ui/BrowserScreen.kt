@@ -87,6 +87,7 @@ import kotlin.coroutines.resume
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -307,6 +308,7 @@ fun BrowserScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
     val popupBlockerEnabled by remember {
@@ -392,6 +394,8 @@ fun BrowserScreen(
     var editedUrlText by remember(effectiveTabKey) { mutableStateOf(initialUrl) }
     var clipboardPasteUrl by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
     var zoomPillBoundsInWindow by remember(effectiveTabKey) { mutableStateOf<Rect?>(null) }
+    var addressHeaderBoundsInWindow by remember(effectiveTabKey) { mutableStateOf<Rect?>(null) }
+    var suggestionsBoundsInWindow by remember(effectiveTabKey) { mutableStateOf<Rect?>(null) }
     var screenRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var customFullscreenView by remember(effectiveTabKey) { mutableStateOf<View?>(null) }
     var customViewCallback by remember(effectiveTabKey) { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -401,6 +405,7 @@ fun BrowserScreen(
     }
 
     val latestIsEditingUrl by rememberUpdatedState(isEditingUrl)
+    val latestOnClearSuggestions by rememberUpdatedState(onClearSuggestions)
     val latestShowFindInPage by rememberUpdatedState(showFindInPage)
     val latestShowZoomBar by rememberUpdatedState(showZoomBar)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
@@ -1125,6 +1130,15 @@ fun BrowserScreen(
                 showZoomBar = false
             }
 
+            override fun onDismissEditingUrlUi() {
+                if (latestIsEditingUrl) {
+                    isEditingUrl = false
+                    latestOnClearSuggestions()
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            }
+
             override fun onLongPressResolvedUi(target: WebLongPressTarget) {
                 longPressTarget = target
             }
@@ -1613,6 +1627,9 @@ fun BrowserScreen(
             runCatching { addressFocusRequester.requestFocus() }
         } else {
             clipboardPasteUrl = null
+            suggestionsBoundsInWindow = null
+            focusManager.clearFocus()
+            keyboardController?.hide()
         }
     }
 
@@ -1751,8 +1768,16 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(dismissZoomSignal) {
-        if (dismissZoomSignal > 0 && showZoomBar) {
-            showZoomBar = false
+        if (dismissZoomSignal > 0) {
+            if (showZoomBar) {
+                showZoomBar = false
+            }
+            if (isEditingUrl) {
+                isEditingUrl = false
+                onClearSuggestions()
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            }
         }
     }
 
@@ -1915,12 +1940,9 @@ fun BrowserScreen(
     }
     val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
     val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar
-    val topBarAnimDurationMs = resolveScrollBarAnimationDurationMs(
-        isShowing = showTopAddressBar,
-        isAnimationEnabled = appTheme.isAnimationEnabled,
-        scaledDurationMs = appTheme.scaledDuration(
-            if (showTopAddressBar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS
-        )
+    val topBarAnimDurationMs = appTheme.scaledDuration(
+        baseMs = if (showTopAddressBar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS,
+        minMs = 16
     )
     val rawTopBarVisibilityState = animateFloatAsState(
         targetValue = if (showTopAddressBar) 1f else 0f,
@@ -1973,24 +1995,9 @@ fun BrowserScreen(
             }
         }
     }
-    // Keep WebView top padding fixed while the address bar glides in/out so the webpage never
-    // shifts or resizes frame-by-frame during scroll-up (eliminating shaking and blank-bar lag).
-    val topBarSettledVisible by remember(
-        showTopAddressBar,
-        hideAddressBarOnScroll,
-        pinTopBarImmediately,
-        topBarVisibilityProvider
-    ) {
-        derivedStateOf {
-            showTopAddressBar && (
-                !hideAddressBarOnScroll || pinTopBarImmediately || topBarVisibilityProvider() >= 0.99f
-            )
-        }
-    }
     val webViewTopPaddingPx = when {
         effectiveFullscreen -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
-        topBarSettledVisible -> topHeaderHeightPx
         else -> 0
     }
 
@@ -2013,17 +2020,31 @@ fun BrowserScreen(
             .fillMaxSize()
             .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
             .onGloballyPositioned { screenRootCoords = it }
-            .pointerInput(showZoomBar) {
-                if (showZoomBar) {
+            .pointerInput(showZoomBar, isEditingUrl) {
+                if (showZoomBar || isEditingUrl) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
                             if (down != null) {
                                 val touchInWindow = screenRootCoords?.localToWindow(down.position)
-                                val pillBounds = zoomPillBoundsInWindow
-                                if (pillBounds == null || touchInWindow == null || !pillBounds.contains(touchInWindow)) {
-                                    showZoomBar = false
+                                if (showZoomBar) {
+                                    val pillBounds = zoomPillBoundsInWindow
+                                    if (pillBounds == null || touchInWindow == null || !pillBounds.contains(touchInWindow)) {
+                                        showZoomBar = false
+                                    }
+                                }
+                                if (isEditingUrl) {
+                                    val headerBounds = addressHeaderBoundsInWindow
+                                    val dropdownBounds = suggestionsBoundsInWindow
+                                    val insideHeader = headerBounds != null && touchInWindow != null && headerBounds.contains(touchInWindow)
+                                    val insideSuggestions = dropdownBounds != null && touchInWindow != null && dropdownBounds.contains(touchInWindow)
+                                    if (headerBounds != null && touchInWindow != null && !insideHeader && !insideSuggestions) {
+                                        isEditingUrl = false
+                                        latestOnClearSuggestions()
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    }
                                 }
                             }
                         }
@@ -2061,6 +2082,9 @@ fun BrowserScreen(
                             if (size.height > 0) {
                                 topHeaderHeightPx = size.height
                             }
+                        }
+                        .onGloballyPositioned { coords ->
+                            addressHeaderBoundsInWindow = coords.boundsInWindow()
                         }
                         .graphicsLayer {
                             val visibility = when {
@@ -2296,16 +2320,7 @@ fun BrowserScreen(
                     .background(if (isVideoFullscreenActive) Color.Black else Color(webViewBgArgb))
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val slidePx = if (currentIsVideoFullscreen || currentIsKeyboardOpenForPageInput) {
-                                0
-                            } else {
-                                (currentBottomToolbarSlidePxProvider?.invoke() ?: currentBottomToolbarSlidePx).coerceAtLeast(0)
-                            }
-                            translationY = -slidePx.toFloat()
-                        }
+                    modifier = Modifier.fillMaxSize()
                 ) {
                 key(effectiveTabKey, webViewRecreateKey) {
                     AndroidView(
@@ -2491,7 +2506,7 @@ fun BrowserScreen(
                 BrowserPullRefreshIndicator(
                     pullRefreshOffsetPx = pullRefreshOffsetPx,
                     isPullRefreshing = isPullRefreshing,
-                    readyThresholdPx = (88f * density.density).coerceAtLeast(132f),
+                    readyThresholdPx = (105.6f * density.density).coerceAtLeast(158.4f),
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
             }
@@ -2831,6 +2846,13 @@ fun BrowserScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = topHeaderHeightDp + 6.dp, start = 12.dp, end = 12.dp)
                     .zIndex(20f)
+                    .onGloballyPositioned { coords ->
+                        suggestionsBoundsInWindow = if (visibleBrowserSuggestions.isNotEmpty()) {
+                            coords.boundsInWindow()
+                        } else {
+                            null
+                        }
+                    }
             )
         }
     }

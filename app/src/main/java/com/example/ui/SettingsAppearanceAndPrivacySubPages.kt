@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +90,7 @@ import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
 import com.example.model.AnimationType
+import com.example.model.UiDesignTier
 import com.example.network.DnsProvider
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
@@ -102,6 +105,7 @@ import com.example.ui.components.dnsSettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
+import com.example.ui.theme.paletteForUiDesignTier
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -118,8 +122,15 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleAnimationsEnabled: (Boolean) -> Unit,
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
-    onAnimationTypeChange: (AnimationType) -> Unit
+    onAnimationTypeChange: (AnimationType) -> Unit,
+    onUiDesignTierChange: (UiDesignTier) -> Unit = {}
 ) {
+    item {
+        UiDesignTierSelectorCard(
+            selectedTier = uiState.uiDesignTier,
+            onSelectTier = onUiDesignTierChange
+        )
+    }
     item {
         SettingsOptionCard {
             SettingsIconToggleRow(
@@ -819,9 +830,10 @@ private fun ZoomPercentSliderControl(
                 .roundToInt()
             val animatedOffsetX by animateIntAsState(
                 targetValue = targetOffsetX,
-                animationSpec = spring(
-                    stiffness = Spring.StiffnessMedium,
-                    dampingRatio = Spring.DampingRatioNoBouncy
+                animationSpec = appTheme.motionSpec(
+                    baseMs = 160,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    baseStiffness = Spring.StiffnessMedium
                 ),
                 label = "${sliderTag}_badge_offset"
             )
@@ -888,3 +900,226 @@ private fun ZoomPercentSliderControl(
         }
     }
 }
+
+@Composable
+private fun UiDesignTierSelectorCard(
+    selectedTier: UiDesignTier,
+    onSelectTier: (UiDesignTier) -> Unit
+) {
+    val appTheme = LocalAppTheme.current
+    SettingsOptionCard(
+        title = "UI Design",
+        subtitle = "${selectedTier.label} · ${selectedTier.ramBadge}",
+        icon = Icons.Filled.AutoAwesome,
+        iconTint = appTheme.primary,
+        modifier = Modifier.testTag("ui_design_card")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            UiDesignTier.entries.forEach { tier ->
+                val isSelected = tier == selectedTier
+                val tierPalette = remember(tier, appTheme.isDark) {
+                    paletteForUiDesignTier(tier, appTheme.isDark)
+                }
+                val itemCorner = when (tier) {
+                    UiDesignTier.LITE -> 10.dp
+                    UiDesignTier.LITE_BALANCE -> 13.dp
+                    UiDesignTier.NORMAL -> 16.dp
+                    UiDesignTier.HIGH_BALANCE -> 18.dp
+                    UiDesignTier.HIGH -> 22.dp
+                }
+                val itemShape = RoundedCornerShape(itemCorner)
+                val rowBg = if (isSelected) {
+                    tierPalette.primary.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
+                } else {
+                    appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.42f else 0.52f)
+                }
+                val rowBorderColor = if (isSelected) {
+                    tierPalette.primary
+                } else {
+                    appTheme.cardBorder
+                }
+                val rowBorderWidth = if (isSelected) 1.5.dp else 0.8.dp
+
+                Surface(
+                    shape = itemShape,
+                    color = rowBg,
+                    border = BorderStroke(rowBorderWidth, rowBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clip(itemShape)
+                        .bouncyClickable(pressedScale = 0.98f) { onSelectTier(tier) }
+                        .testTag("ui_design_option_${tier.testTagSuffix}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UiDesignMiniPreview(
+                            tier = tier,
+                            isDark = appTheme.isDark,
+                            isAmoled = appTheme.isAmoled
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = tier.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = tierPalette.primary.copy(alpha = if (appTheme.isDark) 0.24f else 0.14f)
+                                ) {
+                                    Text(
+                                        text = tier.ramBadge,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tierPalette.primary,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tier.summary,
+                                fontSize = 11.5.sp,
+                                color = appTheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "${tier.label} ${tier.ramBadge} selected",
+                                tint = tierPalette.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, appTheme.onSurfaceVariant.copy(alpha = 0.35f), CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UiDesignMiniPreview(
+    tier: UiDesignTier,
+    isDark: Boolean,
+    isAmoled: Boolean
+) {
+    val palette = remember(tier, isDark) { paletteForUiDesignTier(tier, isDark) }
+    val outerCorner = when (tier) {
+        UiDesignTier.LITE -> 5.dp
+        UiDesignTier.LITE_BALANCE -> 7.dp
+        UiDesignTier.NORMAL -> 9.dp
+        UiDesignTier.HIGH_BALANCE -> 11.dp
+        UiDesignTier.HIGH -> 13.dp
+    }
+    val barCorner = when (tier) {
+        UiDesignTier.LITE -> 2.dp
+        UiDesignTier.LITE_BALANCE -> 4.dp
+        UiDesignTier.NORMAL -> 6.dp
+        UiDesignTier.HIGH_BALANCE -> 8.dp
+        UiDesignTier.HIGH -> 999.dp
+    }
+    val floatingBar = tier == UiDesignTier.HIGH_BALANCE || tier == UiDesignTier.HIGH
+    val bgModifier = if (!isAmoled && palette.backgroundEnd != null) {
+        Modifier.background(Brush.verticalGradient(listOf(palette.background, palette.backgroundEnd)))
+    } else {
+        Modifier.background(if (isAmoled) Color(0xFF000000) else palette.background)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(width = 58.dp, height = 42.dp)
+            .clip(RoundedCornerShape(outerCorner))
+            .then(bgModifier)
+            .border(1.dp, palette.cardBorder, RoundedCornerShape(outerCorner))
+            .padding(4.dp)
+    ) {
+        // Mini search/address bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(RoundedCornerShape(barCorner))
+                .background(if (isAmoled) Color(0xFF0B0B0D) else palette.searchBarBg)
+                .border(0.6.dp, palette.searchBarBorder, RoundedCornerShape(barCorner))
+                .padding(horizontal = 3.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(palette.primary)
+            )
+        }
+
+        // Mini speed-dial tile trio
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val tileCorner = if (tier == UiDesignTier.LITE) 2.dp else if (tier == UiDesignTier.HIGH) 5.dp else 3.dp
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(RoundedCornerShape(tileCorner))
+                    .background(palette.primary.copy(alpha = if (isDark) 0.45f else 0.35f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(RoundedCornerShape(tileCorner))
+                    .background(palette.secondary.copy(alpha = if (isDark) 0.45f else 0.35f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(RoundedCornerShape(tileCorner))
+                    .background(palette.cardBg)
+                    .border(0.6.dp, palette.cardBorder, RoundedCornerShape(tileCorner))
+            )
+        }
+
+        // Mini bottom toolbar (docked vs floating pill)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(if (floatingBar) 0.86f else 1f)
+                .height(if (floatingBar) 6.dp else 5.dp)
+                .clip(RoundedCornerShape(if (floatingBar) 999.dp else 2.dp))
+                .background(if (isAmoled) Color(0xFF121215) else palette.toolbarBg)
+                .border(0.5.dp, palette.toolbarBorder, RoundedCornerShape(if (floatingBar) 999.dp else 2.dp))
+        )
+    }
+}
+

@@ -10,6 +10,7 @@ import com.example.model.ExternalAppLinkMode
 import com.example.model.HomeFolderSection
 import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
+import com.example.model.UiDesignTier
 import com.example.ui.BrowserUiState
 import com.example.ui.ThemeMode
 import org.json.JSONArray
@@ -23,6 +24,7 @@ object BrowserPreferencesStore {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_AMOLED_MODE = "amoled_mode"
     private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
+    private const val KEY_UI_DESIGN_TIER = "ui_design_tier"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
     private const val KEY_LAST_ACTIVE_ANIMATION_SCALE = "last_active_animation_scale"
@@ -267,6 +269,9 @@ object BrowserPreferencesStore {
             themeMode = themeMode,
             amoledMode = amoledMode,
             materialDesignUi = safeBoolean(p, KEY_MATERIAL_DESIGN_UI, current.materialDesignUi),
+            uiDesignTier = safeString(p, KEY_UI_DESIGN_TIER, current.uiDesignTier.name)
+                ?.let { raw -> runCatching { UiDesignTier.valueOf(raw) }.getOrNull() }
+                ?: current.uiDesignTier,
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
             animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).coerceIn(0f, 1f),
             lastActiveAnimationScale = safeFloat(
@@ -493,6 +498,7 @@ object BrowserPreferencesStore {
             putString(KEY_THEME_MODE, state.themeMode.name)
             putBoolean(KEY_AMOLED_MODE, state.amoledMode)
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
+            putString(KEY_UI_DESIGN_TIER, state.uiDesignTier.name)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
             putFloat(KEY_LAST_ACTIVE_ANIMATION_SCALE, state.lastActiveAnimationScale)

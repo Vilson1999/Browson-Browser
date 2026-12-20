@@ -55,11 +55,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -172,11 +179,17 @@ fun HomeScreen(
     val isMaterialUi = appTheme.isMaterialDesignUi
     val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var clipboardUrlHint by remember { mutableStateOf<String?>(null) }
     var isDraggingHomeIcon by remember { mutableStateOf(false) }
     var openedFolderRef by remember { mutableStateOf<Pair<HomeFolderSection, String>?>(null) }
+    var homeRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var homeAddressBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var homePasteHintBounds by remember { mutableStateOf<Rect?>(null) }
+    var homeRecentSearchesBounds by remember { mutableStateOf<Rect?>(null) }
+    var homeSuggestionsBounds by remember { mutableStateOf<Rect?>(null) }
 
     LaunchedEffect(isActive) {
         if (!isActive) {
@@ -190,6 +203,10 @@ fun HomeScreen(
         clipboardUrlHint = if (isAddressBarFocused) {
             extractClipboardNavigableUrl(clipboardManager.getText()?.text)
         } else {
+            homePasteHintBounds = null
+            homeRecentSearchesBounds = null
+            homeSuggestionsBounds = null
+            keyboardController?.hide()
             null
         }
     }
@@ -225,7 +242,35 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().then(homeBgModifier)) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(homeBgModifier)
+            .onGloballyPositioned { homeRootCoords = it }
+            .pointerInput(isAddressBarFocused) {
+                if (isAddressBarFocused) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                            if (down != null) {
+                                val touchInWindow = homeRootCoords?.localToWindow(down.position)
+                                val insideAddress = homeAddressBarBounds != null && touchInWindow != null && homeAddressBarBounds!!.contains(touchInWindow)
+                                val insidePaste = homePasteHintBounds != null && touchInWindow != null && homePasteHintBounds!!.contains(touchInWindow)
+                                val insideRecent = homeRecentSearchesBounds != null && touchInWindow != null && homeRecentSearchesBounds!!.contains(touchInWindow)
+                                val insideSuggestions = homeSuggestionsBounds != null && touchInWindow != null && homeSuggestionsBounds!!.contains(touchInWindow)
+                                if (!insideAddress && !insidePaste && !insideRecent && !insideSuggestions) {
+                                    isAddressBarFocused = false
+                                    onClearSuggestions()
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
         if (showStatusBarSpacer) {
             Box(
                 modifier = Modifier
@@ -274,7 +319,11 @@ fun HomeScreen(
                     },
                     onQrScanClick = onQrScanClick,
                     onVoiceSearchClick = onVoiceSearchClick,
-                    modifier = Modifier.testTag("home_top_address_bar")
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            homeAddressBarBounds = coords.boundsInWindow()
+                        }
+                        .testTag("home_top_address_bar")
                 )
 
                 val clipHint = clipboardUrlHint
@@ -293,6 +342,9 @@ fun HomeScreen(
                                 focusManager.clearFocus()
                                 onClearSuggestions()
                                 onSearchSubmit(clipHint)
+                            }
+                            .onGloballyPositioned { coords ->
+                                homePasteHintBounds = coords.boundsInWindow()
                             }
                             .testTag("home_paste_and_go_btn")
                     ) {
@@ -507,6 +559,13 @@ fun HomeScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 6.dp)
                             .zIndex(10f)
+                            .onGloballyPositioned { coords ->
+                                homeRecentSearchesBounds = if (showRecentSearchesList) {
+                                    coords.boundsInWindow()
+                                } else {
+                                    null
+                                }
+                            }
                     )
 
                     Column(
@@ -514,7 +573,14 @@ fun HomeScreen(
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .zIndex(10f),
+                            .zIndex(10f)
+                            .onGloballyPositioned { coords ->
+                                homeSuggestionsBounds = if (visibleSuggestions.isNotEmpty() || urlIconSuggestions.isNotEmpty()) {
+                                    coords.boundsInWindow()
+                                } else {
+                                    null
+                                }
+                            },
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HomeUrlIconSuggestionsRow(

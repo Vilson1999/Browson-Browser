@@ -243,7 +243,7 @@ class HomeAndBrowserBarsTest {
 
         val initialWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val initialHeight = initialWebViewBounds.bottom.value - initialWebViewBounds.top.value
-        assertTrue("Expected WebView top (${initialWebViewBounds.top.value}) below top bar", initialWebViewBounds.top.value >= 45f)
+        assertTrue("Expected steady WebView top (${initialWebViewBounds.top.value}) <= 1f in overlay auto-hide mode", initialWebViewBounds.top.value <= 1f)
         assertTrue("Expected WebView bottom (${initialWebViewBounds.bottom.value}) inside viewport", initialWebViewBounds.bottom.value <= 640.5f)
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
 
@@ -254,8 +254,8 @@ class HomeAndBrowserBarsTest {
         val hiddenWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val hiddenHeight = hiddenWebViewBounds.bottom.value - hiddenWebViewBounds.top.value
         assertTrue(
-            "Expected WebView to expand smoothly when top bar hides ($initialHeight -> $hiddenHeight)",
-            hiddenHeight > initialHeight && hiddenWebViewBounds.top.value <= 1f
+            "Expected WebView to stay steady without resizing when overlay top bar hides ($initialHeight -> $hiddenHeight)",
+            abs(hiddenHeight - initialHeight) < 1f && hiddenWebViewBounds.top.value <= 1f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertDoesNotExist()
 
@@ -266,7 +266,7 @@ class HomeAndBrowserBarsTest {
         val restoredWebViewBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val restoredHeight = restoredWebViewBounds.bottom.value - restoredWebViewBounds.top.value
         assertTrue(
-            "Expected WebView height to restore cleanly after bar reappears ($initialHeight vs $restoredHeight)",
+            "Expected WebView height to stay steady after bar reappears ($initialHeight vs $restoredHeight)",
             abs(initialHeight - restoredHeight) < 1f
         )
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
@@ -321,7 +321,7 @@ class HomeAndBrowserBarsTest {
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
         val settledBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
-        assertTrue("Expected settled WebView top >= 45f", settledBounds.top.value >= 45f)
+        assertTrue("Expected settled WebView top <= 1f in steady overlay mode", settledBounds.top.value <= 1f)
         assertTrue("Expected settled WebView bottom <= 640.5f", settledBounds.bottom.value <= 640.5f)
     }
 
@@ -347,7 +347,7 @@ class HomeAndBrowserBarsTest {
         val initialBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val initialHeight = initialBounds.bottom.value - initialBounds.top.value
         val expectedFullHeight = initialBounds.bottom.value
-        assertTrue("Expected initial WebView top >= 45f (${initialBounds.top.value})", initialBounds.top.value >= 45f)
+        assertTrue("Expected steady initial WebView top <= 1f (${initialBounds.top.value})", initialBounds.top.value <= 1f)
 
         composeRule.mainClock.autoAdvance = false
         barsVisible = false
@@ -355,13 +355,13 @@ class HomeAndBrowserBarsTest {
         composeRule.mainClock.advanceTimeBy(48L)
         composeRule.waitForIdle()
 
-        // WebView expands in one clean step flush to viewport bottom (never overhanging below the toolbar)
+        // WebView stays steady at full viewport height without resizing/flashing blank bars
         // while the address bar slides out smoothly via GPU translation.
         val midBounds = composeRule.onNodeWithTag("system_webview_engine").getUnclippedBoundsInRoot()
         val midHeight = midBounds.bottom.value - midBounds.top.value
         assertTrue(
-            "Expected WebView to expand immediately to full height in one step ($initialHeight -> $midHeight, expected ~$expectedFullHeight)",
-            midHeight > initialHeight && abs(midHeight - expectedFullHeight) <= 1.5f
+            "Expected WebView to remain at full height without resizing ($initialHeight -> $midHeight, expected ~$expectedFullHeight)",
+            abs(midHeight - expectedFullHeight) <= 1.5f
         )
         assertTrue(
             "Expected WebView bottom flush at viewport bottom (${midBounds.bottom.value} vs $expectedFullHeight)",

@@ -83,11 +83,15 @@ internal object WebViewScriptBuilders {
                     }
                 }
                 document.addEventListener('touchstart', function(ev) {
+                    if (ev && ev.touches && ev.touches.length > 1) {
+                        notifyNested(false);
+                        return;
+                    }
                     var tgt = ev && ev.target;
                     var cur = (tgt && tgt.nodeType === 1) ? tgt : (tgt ? tgt.parentElement : null);
                     var nested = false;
                     var steps = 0;
-                    while (cur && steps < 14 && cur !== document.body && cur !== document.documentElement) {
+                    while (cur && steps < 10 && cur !== document.body && cur !== document.documentElement) {
                         if (isScrollableContainer(cur)) {
                             nested = true;
                             break;
@@ -97,8 +101,14 @@ internal object WebViewScriptBuilders {
                     }
                     notifyNested(nested);
                 }, { passive: true, capture: true });
-                document.addEventListener('touchend', function() { notifyNested(false); }, { passive: true, capture: true });
+                document.addEventListener('touchend', function(ev) {
+                    if (!ev || !ev.touches || ev.touches.length === 0) notifyNested(false);
+                }, { passive: true, capture: true });
                 document.addEventListener('touchcancel', function() { notifyNested(false); }, { passive: true, capture: true });
+                document.addEventListener('pointercancel', function() { notifyNested(false); }, { passive: true, capture: true });
+                document.addEventListener('visibilitychange', function() { if (document.hidden) notifyNested(false); }, { passive: true });
+                window.addEventListener('pagehide', function() { notifyNested(false); }, { passive: true });
+                window.addEventListener('blur', function() { notifyNested(false); }, { passive: true });
             } catch (e) {}
         })();
     """.trimIndent()

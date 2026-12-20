@@ -124,36 +124,3 @@ internal fun computeScrollBarAlpha(visibility: Float): Float {
     if (clamped <= 0.01f) return 0f
     return ((clamped - 0.01f) / 0.89f).coerceIn(0f, 1f)
 }
-
-
-internal const val SCROLL_BAR_SHOW_ANIMATION_MS = 280
-internal const val SCROLL_BAR_HIDE_ANIMATION_MS = 260
-internal const val SCROLL_BAR_MIN_ANIMATION_MS = 180
-
-internal val ScrollBarVisibilityEasing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.2f, 1f)
-
-/**
- * Ensures scroll-driven address bar / toolbar hide-show animations stay silky smooth even on
- * lower RAM presets (where global animationScale may be 0.25x), while still honoring an explicit
- * animations-off setting (isAnimationEnabled == false).
- */
-internal fun resolveScrollBarAnimationDurationMs(
-    isShowing: Boolean,
-    isAnimationEnabled: Boolean,
-    scaledDurationMs: Int
-): Int {
-    if (!isAnimationEnabled) return 0
-    val baseMs = if (isShowing) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS
-    return scaledDurationMs.coerceIn(SCROLL_BAR_MIN_ANIMATION_MS, baseMs)
-}
-
-/**
- * Maps bar visibility (0f..1f) to a smooth fade curve that stays crisp near fully visible and
- * dissolves softly as the bar glides off screen.
- */
-internal fun computeScrollBarAlpha(visibility: Float): Float {
-    val clamped = visibility.coerceIn(0f, 1f)
-    if (clamped <= 0.01f) return 0f
-    return ((clamped - 0.01f) / 0.89f).coerceIn(0f, 1f)
-}
-

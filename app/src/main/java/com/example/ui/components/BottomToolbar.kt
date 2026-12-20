@@ -93,7 +93,7 @@ fun BottomToolbar(
         }
     }
 
-    val isExpressive = appTheme.isMaterialDesignUi
+    val isExpressive = appTheme.usesFloatingToolbar
     val toolbarShape = remember(appTheme.toolbarCornerRadius) { RoundedCornerShape(appTheme.toolbarCornerRadius) }
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -116,7 +116,7 @@ fun BottomToolbar(
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                             .clip(toolbarShape)
                             .background(appTheme.toolbarBg)
-                            .border(1.dp, appTheme.toolbarBorder.copy(alpha = 0.6f), toolbarShape)
+                            .border(appTheme.cardBorderWidthDp, appTheme.toolbarBorder.copy(alpha = 0.72f), toolbarShape)
                     } else {
                         Modifier.background(appTheme.toolbarBg)
                     }
