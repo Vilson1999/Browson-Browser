@@ -137,6 +137,10 @@ data class BrowserUiState(
     val amoledMode: Boolean = false,
     val materialDesignUi: Boolean = false,
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+    val floatingToolbarEnabled: Boolean = false,
+    val floatingAddressBarEnabled: Boolean = false,
+    val floatingToolbarEnabled: Boolean = false,
+    val floatingAddressBarEnabled: Boolean = false,
     val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,
@@ -3410,6 +3414,26 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setFloatingToolbarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(floatingToolbarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setFloatingAddressBarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(floatingAddressBarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setFloatingToolbarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(floatingToolbarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setFloatingAddressBarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(floatingAddressBarEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setReduceAnimations(reduce: Boolean) {
         _uiState.update { it.copy(reduceAnimations = reduce) }
         persistSettings()
@@ -4275,6 +4299,10 @@ class BrowserViewModel(
                 amoledMode = false,
                 materialDesignUi = false,
                 uiDesignTier = UiDesignTier.NORMAL,
+                floatingToolbarEnabled = false,
+                floatingAddressBarEnabled = false,
+                floatingToolbarEnabled = false,
+                floatingAddressBarEnabled = false,
                 reduceAnimations = false,
                 animationScale = 1f,
                 lastActiveAnimationScale = 1f,

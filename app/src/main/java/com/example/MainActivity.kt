@@ -550,6 +550,10 @@ class MainActivity : FragmentActivity() {
                 amoledMode = uiState.amoledMode,
                 materialDesignUi = uiState.materialDesignUi,
                 uiDesignTier = uiState.uiDesignTier,
+                floatingToolbarEnabled = uiState.floatingToolbarEnabled,
+                floatingAddressBarEnabled = uiState.floatingAddressBarEnabled,
+                floatingToolbarEnabled = uiState.floatingToolbarEnabled,
+                floatingAddressBarEnabled = uiState.floatingAddressBarEnabled,
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 animationType = uiState.animationType,
@@ -1327,7 +1331,7 @@ class MainActivity : FragmentActivity() {
                             }
 
                             val imeVisible = WindowInsets.ime.getBottom(density) > 0
-                            if (!hasScaffoldBottomBar && !imeVisible) {
+                            if (!hasScaffoldBottomBar && !imeVisible && !appTheme.usesFloatingToolbar) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)

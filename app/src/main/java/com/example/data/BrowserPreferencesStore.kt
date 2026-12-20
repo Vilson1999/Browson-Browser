@@ -25,6 +25,10 @@ object BrowserPreferencesStore {
     private const val KEY_AMOLED_MODE = "amoled_mode"
     private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
     private const val KEY_UI_DESIGN_TIER = "ui_design_tier"
+    private const val KEY_FLOATING_TOOLBAR_ENABLED = "floating_toolbar_enabled"
+    private const val KEY_FLOATING_ADDRESS_BAR_ENABLED = "floating_address_bar_enabled"
+    private const val KEY_FLOATING_TOOLBAR_ENABLED = "floating_toolbar_enabled"
+    private const val KEY_FLOATING_ADDRESS_BAR_ENABLED = "floating_address_bar_enabled"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
     private const val KEY_LAST_ACTIVE_ANIMATION_SCALE = "last_active_animation_scale"
@@ -272,6 +276,10 @@ object BrowserPreferencesStore {
             uiDesignTier = safeString(p, KEY_UI_DESIGN_TIER, current.uiDesignTier.name)
                 ?.let { raw -> runCatching { UiDesignTier.valueOf(raw) }.getOrNull() }
                 ?: current.uiDesignTier,
+            floatingToolbarEnabled = safeBoolean(p, KEY_FLOATING_TOOLBAR_ENABLED, current.floatingToolbarEnabled),
+            floatingAddressBarEnabled = safeBoolean(p, KEY_FLOATING_ADDRESS_BAR_ENABLED, current.floatingAddressBarEnabled),
+            floatingToolbarEnabled = safeBoolean(p, KEY_FLOATING_TOOLBAR_ENABLED, current.floatingToolbarEnabled),
+            floatingAddressBarEnabled = safeBoolean(p, KEY_FLOATING_ADDRESS_BAR_ENABLED, current.floatingAddressBarEnabled),
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
             animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).coerceIn(0f, 1f),
             lastActiveAnimationScale = safeFloat(
@@ -499,6 +507,10 @@ object BrowserPreferencesStore {
             putBoolean(KEY_AMOLED_MODE, state.amoledMode)
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
             putString(KEY_UI_DESIGN_TIER, state.uiDesignTier.name)
+            putBoolean(KEY_FLOATING_TOOLBAR_ENABLED, state.floatingToolbarEnabled)
+            putBoolean(KEY_FLOATING_ADDRESS_BAR_ENABLED, state.floatingAddressBarEnabled)
+            putBoolean(KEY_FLOATING_TOOLBAR_ENABLED, state.floatingToolbarEnabled)
+            putBoolean(KEY_FLOATING_ADDRESS_BAR_ENABLED, state.floatingAddressBarEnabled)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
             putFloat(KEY_LAST_ACTIVE_ANIMATION_SCALE, state.lastActiveAnimationScale)

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BrowserToolCatalog
+import com.example.model.UiDesignTier
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.delay
 
@@ -90,10 +91,50 @@ fun BottomToolbar(
         }
     }
 
-    val isExpressive = appTheme.usesFloatingToolbar
+    val isFloating = appTheme.usesFloatingToolbar
     val toolbarShape = remember(appTheme.toolbarCornerRadius) { RoundedCornerShape(appTheme.toolbarCornerRadius) }
+    val swipeModifier = if (swipeToSwitchTabsEnabled) {
+        Modifier.pointerInput(swipeThresholdPx) {
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    accumulatedDragX = 0f
+                    swipeTriggered = false
+                },
+                onDragCancel = {
+                    accumulatedDragX = 0f
+                    swipeTriggered = false
+                },
+                onDragEnd = {
+                    accumulatedDragX = 0f
+                    swipeTriggered = false
+                },
+                onHorizontalDrag = { _, dragAmount ->
+                    if (swipeTriggered) return@detectHorizontalDragGestures
+                    accumulatedDragX += dragAmount
+                    if (accumulatedDragX <= -swipeThresholdPx) {
+                        swipeTriggered = true
+                        onSwipeTab(1)
+                    } else if (accumulatedDragX >= swipeThresholdPx) {
+                        swipeTriggered = true
+                        onSwipeTab(-1)
+                    }
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isFloating && includeNavigationBarsPadding) {
+                    Modifier.navigationBarsPadding()
+                } else {
+                    Modifier
+                }
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         ClosedTabUndoPill(
@@ -102,66 +143,38 @@ fun BottomToolbar(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
 
-        Column(
+        Surface(
+            shape = toolbarShape,
+            color = appTheme.toolbarBg,
+            border = if (isFloating) {
+                BorderStroke(appTheme.cardBorderWidthDp, appTheme.toolbarBorder.copy(alpha = 0.80f))
+            } else {
+                null
+            },
+            tonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
+            shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (isExpressive) {
-                        Modifier
-                            .background(Color.Transparent)
-                            .then(if (includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .clip(toolbarShape)
-                            .background(appTheme.toolbarBg)
-                            .border(appTheme.cardBorderWidthDp, appTheme.toolbarBorder.copy(alpha = 0.72f), toolbarShape)
+                    if (isFloating) {
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     } else {
-                        Modifier.background(appTheme.toolbarBg)
+                        Modifier
                     }
                 )
-            .then(
-                if (swipeToSwitchTabsEnabled) {
-                    Modifier.pointerInput(swipeThresholdPx) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                accumulatedDragX = 0f
-                                swipeTriggered = false
-                            },
-                            onDragCancel = {
-                                accumulatedDragX = 0f
-                                swipeTriggered = false
-                            },
-                            onDragEnd = {
-                                accumulatedDragX = 0f
-                                swipeTriggered = false
-                            },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (swipeTriggered) return@detectHorizontalDragGestures
-                                accumulatedDragX += dragAmount
-                                if (accumulatedDragX <= -swipeThresholdPx) {
-                                    swipeTriggered = true
-                                    onSwipeTab(1)
-                                } else if (accumulatedDragX >= swipeThresholdPx) {
-                                    swipeTriggered = true
-                                    onSwipeTab(-1)
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            )
-            .testTag("bottom_toolbar")
-    ) {
-        if (!isExpressive) {
-            HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (!isExpressive && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                .height(if (isExpressive) 54.dp else 48.dp)
+                .then(swipeModifier)
+                .testTag("bottom_toolbar")
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!isFloating) {
+                    HorizontalDivider(thickness = 1.dp, color = appTheme.toolbarBorder)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!isFloating && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+                        .height(if (isFloating) 54.dp else 48.dp)
+                ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -271,7 +284,9 @@ fun BottomToolbar(
                 }
             }
 
-        }
+                }
+                    }
+            }
         }
     }
 }

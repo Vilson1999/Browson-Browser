@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.UiDesignTier
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.bouncyClickable
@@ -116,15 +117,37 @@ internal fun BrowserHeaderBar(
     onOpenPageMedia: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
-    Column(modifier = modifier) {
+    val isFloating = appTheme.usesFloatingAddressBar
+    val barShape = RoundedCornerShape(if (isFloating) appTheme.addressBarCornerRadius else 0.dp)
+    val panelCornerRadius = appTheme.addressBarCornerRadius.coerceAtMost(20.dp)
+    val floatingTonalElevation = if (isFloating && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
+    val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
+    Column(
+        modifier = modifier.then(
+            if (isFloating) {
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            } else {
+                Modifier
+            }
+        )
+    ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .height(if (isFloating) 48.dp else 50.dp)
                 .testTag("classic_top_address_bar"),
+            shape = barShape,
             color = barBg,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp
+            border = if (isFloating) {
+                BorderStroke(
+                    appTheme.cardBorderWidthDp,
+                    barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
+                )
+            } else {
+                null
+            },
+            tonalElevation = floatingTonalElevation,
+            shadowElevation = floatingShadowElevation
         ) {
             Row(
                 modifier = Modifier
@@ -452,15 +475,23 @@ internal fun BrowserHeaderBar(
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = barBorder)
+        if (!isFloating) {
+            HorizontalDivider(thickness = 1.dp, color = barBorder)
+        }
 
         val clipPasteTarget = clipboardPasteUrl
         if (isEditingUrl && !clipPasteTarget.isNullOrBlank()) {
+            if (isFloating) Spacer(modifier = Modifier.height(6.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(barBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .then(
+                        if (isFloating) {
+                            Modifier
+                        } else {
+                            Modifier.background(barBg).padding(horizontal = 10.dp, vertical = 6.dp)
+                        }
+                    )
                     .testTag("browser_paste_and_go_bar")
             ) {
                 Surface(
@@ -517,7 +548,9 @@ internal fun BrowserHeaderBar(
                     }
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = barBorder)
+            if (!isFloating) {
+                HorizontalDivider(thickness = 1.dp, color = barBorder)
+            }
         }
 
         AnimatedVisibility(
@@ -525,14 +558,26 @@ internal fun BrowserHeaderBar(
             enter = appTheme.panelEnterTransition(160),
             exit = appTheme.panelExitTransition(120)
         ) {
-            Column(modifier = Modifier.fillMaxWidth().background(barBg)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isFloating) Modifier.padding(top = 6.dp) else Modifier)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(if (isFloating) panelCornerRadius else 0.dp),
+                    color = barBg,
+                    border = if (isFloating) BorderStroke(appTheme.cardBorderWidthDp, barBorder.copy(alpha = 0.85f)) else null,
+                    tonalElevation = floatingTonalElevation,
+                    shadowElevation = floatingShadowElevation,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     Icon(
                         Icons.Filled.FindInPage,
                         contentDescription = null,
@@ -601,8 +646,11 @@ internal fun BrowserHeaderBar(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                    }
                 }
-                HorizontalDivider(thickness = 1.dp, color = barBorder)
+                if (!isFloating) {
+                    HorizontalDivider(thickness = 1.dp, color = barBorder)
+                }
             }
         }
     }

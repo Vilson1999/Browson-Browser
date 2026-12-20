@@ -1,0 +1,248 @@
+package com.example
+
+import android.content.Context
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.BrowserPreferencesStore
+import com.example.model.UiDesignTier
+import com.example.ui.BrowserHeaderBar
+import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.SettingsMenuPage
+import com.example.ui.SettingsScreen
+import com.example.ui.components.BottomToolbar
+import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class FloatingBarsSettingsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.getSharedPreferences("browson_app_preferences", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        BrowserPreferencesStore.init(context)
+    }
+
+    @Test
+    fun appearanceSettingsShowsSeparateFloatingToolbarAndAddressBarToggles() {
+        var floatingToolbarState by mutableStateOf(false)
+        var floatingAddressBarState by mutableStateOf(false)
+
+        composeRule.setContent {
+            BrowsonTheme {
+                SettingsScreen(
+                    uiState = BrowserUiState(
+                        floatingToolbarEnabled = floatingToolbarState,
+                        floatingAddressBarEnabled = floatingAddressBarState
+                    ),
+                    initialSubPage = SettingsMenuPage.APPEARANCE,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleFloatingToolbar = { floatingToolbarState = it },
+                    onToggleFloatingAddressBar = { floatingAddressBarState = it },
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        val toolbarSwitch = hasAnyAncestor(hasTestTag("toggle_floating_toolbar")) and isToggleable()
+        val addressBarSwitch = hasAnyAncestor(hasTestTag("toggle_floating_address_bar")) and isToggleable()
+
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("toggle_floating_toolbar"))
+        composeRule.onNodeWithTag("toggle_floating_toolbar").assertIsDisplayed()
+        composeRule.onNode(toolbarSwitch).assertIsOff()
+
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("toggle_floating_address_bar"))
+        composeRule.onNodeWithTag("toggle_floating_address_bar").assertIsDisplayed()
+        composeRule.onNode(addressBarSwitch).assertIsOff()
+
+        composeRule.onNodeWithTag("toggle_floating_toolbar").performClick()
+        assertTrue(floatingToolbarState)
+        assertFalse(floatingAddressBarState)
+        composeRule.onNode(toolbarSwitch).assertIsOn()
+        composeRule.onNode(addressBarSwitch).assertIsOff()
+
+        composeRule.onNodeWithTag("toggle_floating_address_bar").performClick()
+        assertTrue(floatingToolbarState)
+        assertTrue(floatingAddressBarState)
+        composeRule.onNode(toolbarSwitch).assertIsOn()
+        composeRule.onNode(addressBarSwitch).assertIsOn()
+    }
+
+    @Test
+    fun floatingToolbarAndAddressBarPersistIndependentlyAndReset() {
+        val vm1 = BrowserViewModel()
+        vm1.attachPersistence(context)
+        Thread.sleep(150L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(vm1.uiState.value.floatingToolbarEnabled)
+        assertFalse(vm1.uiState.value.floatingAddressBarEnabled)
+
+        vm1.setFloatingToolbarEnabled(true)
+        BrowserPreferencesStore.flushPendingWrites()
+        assertTrue(vm1.uiState.value.floatingToolbarEnabled)
+        assertFalse(vm1.uiState.value.floatingAddressBarEnabled)
+
+        val vm2 = BrowserViewModel()
+        vm2.attachPersistence(context)
+        Thread.sleep(150L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm2.uiState.value.floatingToolbarEnabled)
+        assertFalse(vm2.uiState.value.floatingAddressBarEnabled)
+
+        vm2.setFloatingToolbarEnabled(false)
+        vm2.setFloatingAddressBarEnabled(true)
+        BrowserPreferencesStore.flushPendingWrites()
+
+        val vm3 = BrowserViewModel()
+        vm3.attachPersistence(context)
+        Thread.sleep(150L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(vm3.uiState.value.floatingToolbarEnabled)
+        assertTrue(vm3.uiState.value.floatingAddressBarEnabled)
+
+        vm3.resetAllSettings()
+        assertFalse(vm3.uiState.value.floatingToolbarEnabled)
+        assertFalse(vm3.uiState.value.floatingAddressBarEnabled)
+    }
+
+    @Test
+    fun floatingBarsRenderCleanlyAcrossThemeTiers() {
+        val focusRequester = FocusRequester()
+        composeRule.setContent {
+            BrowsonTheme(
+                uiDesignTier = UiDesignTier.NORMAL,
+                floatingToolbarEnabled = true,
+                floatingAddressBarEnabled = true
+            ) {
+                val theme = com.example.ui.theme.LocalAppTheme.current
+                assertTrue(theme.usesFloatingToolbar)
+                assertTrue(theme.usesFloatingAddressBar)
+                assertEquals(26f, theme.toolbarCornerRadius.value, 0.01f)
+                assertEquals(24f, theme.addressBarCornerRadius.value, 0.01f)
+
+                androidx.compose.foundation.layout.Column {
+                    BrowserHeaderBar(
+                        currentDisplayUrl = "https://example.com",
+                        isEditingUrl = false,
+                        editedUrlText = "",
+                        isLoading = false,
+                        showMenu = false,
+                        showFindInPage = false,
+                        findQuery = "",
+                        clipboardPasteUrl = null,
+                        adBlockEnabled = true,
+                        dnsBlocksAds = false,
+                        hasSiteBarColor = false,
+                        isLightSiteBar = true,
+                        barBg = theme.surface,
+                        barPrimaryContentColor = theme.onSurface,
+                        barSecondaryContentColor = theme.onSurfaceVariant,
+                        barAccentColor = theme.primary,
+                        barBorder = theme.topBarBorder,
+                        addressFocusRequester = focusRequester,
+                        onShowProtectionDialog = {},
+                        onEditedUrlChange = {},
+                        onStartEditingUrl = {},
+                        onClearEditingUrl = {},
+                        onSubmitAddress = {},
+                        onReloadOrStop = {},
+                        onMenuExpandedChange = {},
+                        onSharePage = {},
+                        onAddToBookmarks = {},
+                        onAddToSpeedDial = {},
+                        onOpenFindInPage = {},
+                        onToggleZoomBar = {},
+                        onSaveOffline = {},
+                        onCopyLink = {},
+                        onPasteAndGo = {},
+                        onInsertClipPaste = {},
+                        onFindQueryChange = {},
+                        onFindNext = {},
+                        onCloseFind = {}
+                    )
+                    BottomToolbar(
+                        canGoBack = true,
+                        canGoForward = false,
+                        tabsCount = 2,
+                        onBackClick = {},
+                        onForwardClick = {},
+                        onHomeClick = {},
+                        onTabsClick = {},
+                        onMenuClick = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_toolbar").assertIsDisplayed()
+    }
+}

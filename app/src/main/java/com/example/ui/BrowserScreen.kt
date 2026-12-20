@@ -2034,7 +2034,7 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(barBg)
+                    .background(if (appTheme.usesFloatingAddressBar && !hasSiteBarColor) appTheme.background else barBg)
                     .testTag("browser_status_bar_spacer")
             )
         }
@@ -2255,6 +2255,7 @@ fun BrowserScreen(
                     topOffsetPxProvider = headerTopOffsetPxProvider,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = if (appTheme.usesFloatingAddressBar) 24.dp else 0.dp)
                         .height(3.dp)
                         .align(Alignment.TopCenter)
                         .zIndex(5f)

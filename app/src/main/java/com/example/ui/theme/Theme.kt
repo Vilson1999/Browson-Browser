@@ -53,6 +53,10 @@ data class AppThemeColors(
     val isAmoled: Boolean,
     val isMaterialDesignUi: Boolean = false,
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+    val floatingToolbarEnabled: Boolean = false,
+    val floatingAddressBarEnabled: Boolean = false,
+    val floatingToolbarEnabled: Boolean = false,
+    val floatingAddressBarEnabled: Boolean = false,
     val background: Color,
     val surface: Color,
     val surfaceVariant: Color,
@@ -83,7 +87,21 @@ data class AppThemeColors(
         get() = uiGradientColors?.let { Brush.verticalGradient(it) }
 
     val usesFloatingToolbar: Boolean
-        get() = isMaterialDesignUi || uiDesignTier == UiDesignTier.HIGH_BALANCE || uiDesignTier == UiDesignTier.HIGH
+        get() = floatingToolbarEnabled
+
+    val usesFloatingAddressBar: Boolean
+        get() = floatingAddressBarEnabled
+
+    val floatingBarShadowElevation: Dp
+        get() = if (isAmoled || uiDesignTier == UiDesignTier.LITE) {
+            0.dp
+        } else when (uiDesignTier) {
+            UiDesignTier.LITE_BALANCE -> 1.dp
+            UiDesignTier.NORMAL -> 2.dp
+            UiDesignTier.HIGH_BALANCE -> 3.dp
+            UiDesignTier.HIGH -> 4.dp
+            UiDesignTier.LITE -> 0.dp
+        }
 
     val usesExpressiveTiles: Boolean
         get() = isMaterialDesignUi || uiDesignTier == UiDesignTier.HIGH_BALANCE || uiDesignTier == UiDesignTier.HIGH
@@ -161,10 +179,25 @@ data class AppThemeColors(
         }
 
     val toolbarCornerRadius: Dp
+        get() = if (floatingToolbarEnabled) {
+            when (uiDesignTier) {
+                UiDesignTier.LITE -> 18.dp
+                UiDesignTier.LITE_BALANCE -> 22.dp
+                UiDesignTier.NORMAL -> 26.dp
+                UiDesignTier.HIGH_BALANCE -> 28.dp
+                UiDesignTier.HIGH -> 32.dp
+            }
+        } else {
+            0.dp
+        }
+
+    val addressBarCornerRadius: Dp
         get() = when (uiDesignTier) {
-            UiDesignTier.HIGH -> 32.dp
-            UiDesignTier.HIGH_BALANCE -> 24.dp
-            else -> if (isMaterialDesignUi) 28.dp else 0.dp
+            UiDesignTier.LITE -> 16.dp
+            UiDesignTier.LITE_BALANCE -> 20.dp
+            UiDesignTier.NORMAL -> 24.dp
+            UiDesignTier.HIGH_BALANCE -> 26.dp
+            UiDesignTier.HIGH -> 28.dp
         }
 
     val isAnimationEnabled: Boolean
@@ -283,6 +316,10 @@ fun BrowsonTheme(
     amoledMode: Boolean = false,
     materialDesignUi: Boolean = false,
     uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+    floatingToolbarEnabled: Boolean = false,
+    floatingAddressBarEnabled: Boolean = false,
+    floatingToolbarEnabled: Boolean = false,
+    floatingAddressBarEnabled: Boolean = false,
     reduceAnimations: Boolean = false,
     animationScale: Float = 1f,
     animationType: AnimationType = AnimationType.NORMAL,
@@ -334,6 +371,10 @@ fun BrowsonTheme(
         isAmoled = isAmoled,
         isMaterialDesignUi = materialDesignUi,
         uiDesignTier = uiDesignTier,
+        floatingToolbarEnabled = floatingToolbarEnabled,
+        floatingAddressBarEnabled = floatingAddressBarEnabled,
+        floatingToolbarEnabled = floatingToolbarEnabled,
+        floatingAddressBarEnabled = floatingAddressBarEnabled,
         background = explicitGradient?.first() ?: baseBg,
         surface = baseSurface,
         surfaceVariant = baseSurfaceVariant,

@@ -41,9 +41,11 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
@@ -119,7 +121,9 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
     onAnimationTypeChange: (AnimationType) -> Unit,
-    onUiDesignTierChange: (UiDesignTier) -> Unit = {}
+    onUiDesignTierChange: (UiDesignTier) -> Unit = {},
+    onToggleFloatingToolbar: (Boolean) -> Unit = {},
+    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
 ) {
     item {
         UiDesignTierSelectorCard(
@@ -137,6 +141,54 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                 icon = Icons.Filled.Palette,
                 iconTint = Color(0xFF7C3AED),
                 modifier = Modifier.testTag("switch_material_design_ui")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Bars & Navigation") {
+            SettingsIconToggleRow(
+                title = "Floating Toolbar",
+                subtitle = if (uiState.floatingToolbarEnabled) "Floating rounded bottom pill" else "Docked full-width bottom bar",
+                checked = uiState.floatingToolbarEnabled,
+                onCheckedChange = onToggleFloatingToolbar,
+                icon = Icons.Filled.ViewStream,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_floating_toolbar")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Floating Address Bar",
+                subtitle = if (uiState.floatingAddressBarEnabled) "Floating rounded top pill" else "Docked full-width top bar",
+                checked = uiState.floatingAddressBarEnabled,
+                onCheckedChange = onToggleFloatingAddressBar,
+                icon = Icons.Filled.Search,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("toggle_floating_address_bar")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Bars & Navigation") {
+            SettingsIconToggleRow(
+                title = "Floating Toolbar",
+                subtitle = if (uiState.floatingToolbarEnabled) "Floating rounded bottom pill" else "Docked full-width bottom bar",
+                checked = uiState.floatingToolbarEnabled,
+                onCheckedChange = onToggleFloatingToolbar,
+                icon = Icons.Filled.ViewStream,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_floating_toolbar")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Floating Address Bar",
+                subtitle = if (uiState.floatingAddressBarEnabled) "Floating rounded top pill" else "Docked full-width top bar",
+                checked = uiState.floatingAddressBarEnabled,
+                onCheckedChange = onToggleFloatingAddressBar,
+                icon = Icons.Filled.Search,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("toggle_floating_address_bar")
             )
         }
     }
