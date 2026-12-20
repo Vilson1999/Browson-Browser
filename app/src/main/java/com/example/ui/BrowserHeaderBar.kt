@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -48,9 +49,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -127,35 +131,58 @@ internal fun BrowserHeaderBar(
     }
     val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
     val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
-    Column(
-        modifier = modifier.then(
-            if (isFloating) {
-                Modifier
-                    .background(outerPillBg)
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            } else {
-                Modifier
-            }
-        )
-    ) {
-        Surface(
+    Box(modifier = modifier.fillMaxWidth()) {
+        if (isFloating) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                outerPillBg.copy(alpha = 0.90f),
+                                outerPillBg.copy(alpha = 0.55f),
+                                outerPillBg.copy(alpha = 0.20f)
+                            )
+                        )
+                    )
+            )
+        }
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isFloating) 48.dp else 50.dp)
-                .testTag("classic_top_address_bar"),
-            shape = barShape,
-            color = barBg,
-            border = if (isFloating) {
-                BorderStroke(
-                    appTheme.cardBorderWidthDp,
-                    barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
+                .then(
+                    if (isFloating) {
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 2.dp)
+                    } else {
+                        Modifier
+                    }
                 )
-            } else {
-                null
-            },
-            tonalElevation = floatingTonalElevation,
-            shadowElevation = if (isFloating) floatingShadowElevation else 0.dp
         ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .testTag("classic_top_address_bar"),
+                shape = barShape,
+                color = if (isFloating) barBg.copy(alpha = 0.90f) else barBg,
+                border = if (isFloating) {
+                    BorderStroke(
+                        appTheme.cardBorderWidthDp,
+                        barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
+                    )
+                } else {
+                    null
+                },
+                tonalElevation = floatingTonalElevation,
+                shadowElevation = if (isFloating) floatingShadowElevation else 0.dp
+            ) {
             Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -496,9 +523,6 @@ internal fun BrowserHeaderBar(
             }
             }
         }
-        if (!isFloating) {
-            HorizontalDivider(thickness = 1.dp, color = barBorder)
-        }
 
         val clipPasteTarget = clipboardPasteUrl
         if (isEditingUrl && !clipPasteTarget.isNullOrBlank()) {
@@ -672,5 +696,6 @@ internal fun BrowserHeaderBar(
                 }
             }
         }
+    }
     }
 }

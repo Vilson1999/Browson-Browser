@@ -556,11 +556,6 @@ class MainActivity : FragmentActivity() {
             } else {
                 null
             }
-            val activeToolbarSiteColorArgb = if (uiState.isViewingWeb && !activeVideoFullscreen && uiState.siteThemeColorBarEnabled) {
-                activeSiteThemeColorArgb
-            } else {
-                null
-            }
 
             BrowsonTheme(
                 themeMode = uiState.themeMode,
@@ -739,7 +734,7 @@ class MainActivity : FragmentActivity() {
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                     isFloatingOverride = effectiveFloatingToolbar,
                                     useUiDesignTierStyle = false,
-                                    siteBarColorArgb = activeToolbarSiteColorArgb,
+                                    siteBarColorArgb = null,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -1334,7 +1329,7 @@ class MainActivity : FragmentActivity() {
                                         swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                         onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                         isFloatingOverride = effectiveFloatingToolbar,
-                                        siteBarColorArgb = activeToolbarSiteColorArgb,
+                                        siteBarColorArgb = null,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1360,7 +1355,7 @@ class MainActivity : FragmentActivity() {
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                        .background(activeToolbarSiteColorArgb?.let { Color(it) } ?: appTheme.toolbarBg)
+                                        .background(appTheme.toolbarBg)
                                         .zIndex(3f)
                                 )
                             }

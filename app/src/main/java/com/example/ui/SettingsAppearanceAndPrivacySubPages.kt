@@ -421,7 +421,9 @@ internal fun LazyListScope.settingsAdsBlockerSubPage(
     primaryTextColor: Color,
     secondaryTextColor: Color,
     onToggleAdBlock: (Boolean) -> Unit,
-    onResetPrivacyStats: () -> Unit
+    onResetPrivacyStats: () -> Unit,
+    antiTrackingStrictEnabled: Boolean = false,
+    onToggleAntiTrackingStrict: (Boolean) -> Unit = {}
 ) {
     adBlockerSettingsItems(
         blockerState = blockerState,
@@ -447,7 +449,9 @@ internal fun LazyListScope.settingsAdsBlockerSubPage(
         secondaryTextColor = secondaryTextColor,
         onToggleAdultBlocker = { enabled ->
             ContentBlockerEngine.setAdultBlockerEnabled(enabled)
-        }
+        },
+        antiTrackingStrictEnabled = antiTrackingStrictEnabled,
+        onToggleAntiTrackingStrict = onToggleAntiTrackingStrict
     )
 }
 

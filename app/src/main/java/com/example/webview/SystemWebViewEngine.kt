@@ -2975,9 +2975,9 @@ object SystemWebViewEngine {
                         'ytm-reel-shelf-renderer .reel-shelf-items, [data-browson-shorts-track="1"], ytm-feed-filter-chip-bar-renderer .chip-bar-contents, .chip-bar-contents { scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; }',
                         'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, [data-browson-shorts-track="1"]::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-shelf="1"] { height: auto !important; max-height: none !important; overflow: visible !important; }',
-                        'html:not(.browson-yt-shorts) [data-browson-shorts-flatten="1"] { display: contents !important; }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; touch-action: pan-x !important; transform: translateZ(0); }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; }',
+                        'html:not(.browson-yt-shorts) [data-browson-shorts-flatten="1"] { display: contents !important; visibility: visible !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; touch-action: pan-x pan-y !important; transform: translateZ(0); }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; touch-action: pan-x pan-y !important; }',
                         'html:not(.browson-yt-shorts) [data-browson-shorts-overflow="1"] { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-reel-item-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none !important; height: auto !important; display: block !important; margin: 0 !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .yt-thumbnail-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
@@ -3693,7 +3693,7 @@ object SystemWebViewEngine {
                         try {
                             var docEl = document.documentElement;
                             if (!docEl || docEl.classList.contains('browson-yt-shorts')) return;
-                            var MAX_SHORTS_PER_SHELF = 10;
+                            var MAX_SHORTS_PER_SHELF = 24;
                             var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
                             for (var s = 0; s < shelves.length; s++) {
                                 var shelf = shelves[s];
@@ -3733,14 +3733,18 @@ object SystemWebViewEngine {
                                 }
                                 if (cards.length < 2) continue;
 
-                                if (cards.length <= 6 && !shelf.dataset.browsonShortsExpandTried) {
-                                    var btns = shelf.querySelectorAll('button, [role="button"]');
+                                var expandTries = parseInt(shelf.dataset.browsonShortsExpandTries || '0', 10) || 0;
+                                var lastExpandMs = parseInt(shelf.dataset.browsonShortsExpandAt || '0', 10) || 0;
+                                var nowExpandMs = Date.now();
+                                if (cards.length <= 6 && expandTries < 3 && (nowExpandMs - lastExpandMs) > 1200) {
+                                    var btns = shelf.querySelectorAll('button, [role="button"], yt-button-view-model button');
                                     for (var bIdx = 0; bIdx < btns.length; bIdx++) {
                                         var expBtn = btns[bIdx];
                                         if (!expBtn || (expBtn.closest && expBtn.closest('a[href]'))) continue;
                                         var expTxt = ((expBtn.textContent || '') + ' ' + (expBtn.getAttribute('aria-label') || '')).trim();
-                                        if (/^(show\s*more|more\s*shorts|more)$/i.test(expTxt) || /show\s*more/i.test(expTxt)) {
-                                            shelf.dataset.browsonShortsExpandTried = '1';
+                                        if (/^(show\s*more|more\s*shorts|see\s*more|view\s*all|more)$/i.test(expTxt) || /show\s*more|more\s*shorts/i.test(expTxt)) {
+                                            shelf.dataset.browsonShortsExpandTries = String(expandTries + 1);
+                                            shelf.dataset.browsonShortsExpandAt = String(nowExpandMs);
                                             try { expBtn.click(); } catch (ignored) {}
                                             break;
                                         }
@@ -3838,6 +3842,10 @@ object SystemWebViewEngine {
                                         card.dataset.browsonShortsCard = '1';
                                         if (m < MAX_SHORTS_PER_SHELF) {
                                             card.removeAttribute('hidden');
+                                            card.style.removeProperty('display');
+                                            card.style.removeProperty('visibility');
+                                            card.style.removeProperty('max-height');
+                                            card.style.setProperty('opacity', '1', 'important');
                                             if (card.getAttribute('aria-hidden') === 'true') {
                                                 card.removeAttribute('aria-hidden');
                                             }
@@ -3851,6 +3859,9 @@ object SystemWebViewEngine {
                                             p.dataset.browsonShortsFlatten = '1';
                                             if (m < MAX_SHORTS_PER_SHELF) {
                                                 p.removeAttribute('hidden');
+                                                p.style.removeProperty('display');
+                                                p.style.removeProperty('visibility');
+                                                p.style.removeProperty('max-height');
                                             }
                                             p = p.parentElement;
                                             hops++;

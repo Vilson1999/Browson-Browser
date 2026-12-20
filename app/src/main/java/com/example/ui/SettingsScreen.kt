@@ -439,7 +439,9 @@ fun SettingsScreen(
                 primaryTextColor = appTheme.onSurface,
                 secondaryTextColor = appTheme.onSurfaceVariant,
                 onToggleAdBlock = onToggleAdBlock,
-                onResetPrivacyStats = onResetPrivacyStats
+                onResetPrivacyStats = onResetPrivacyStats,
+                antiTrackingStrictEnabled = uiState.antiTrackingStrictEnabled,
+                onToggleAntiTrackingStrict = onToggleAntiTrackingStrict
             )
             SettingsMenuPage.DNS -> settingsDnsSubPage(
                 uiState = uiState,

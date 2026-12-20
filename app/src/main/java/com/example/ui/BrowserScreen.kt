@@ -781,7 +781,7 @@ fun BrowserScreen(
     }
 
     val webViewBgArgb = when (effectiveWebpageThemeOverride) {
-        WebpageThemeOverride.FORCE_DARK -> android.graphics.Color.parseColor("#141414")
+        WebpageThemeOverride.FORCE_DARK -> android.graphics.Color.BLACK
         WebpageThemeOverride.FORCE_LIGHT -> android.graphics.Color.WHITE
         WebpageThemeOverride.AUTO -> {
             if (appTheme.isDark || appTheme.isAmoled || forceDarkWeb) {

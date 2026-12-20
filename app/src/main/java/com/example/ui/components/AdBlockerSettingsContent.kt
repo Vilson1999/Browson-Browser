@@ -63,7 +63,9 @@ fun LazyListScope.adBlockerSettingsItems(
     accentTint: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
-    onToggleAdultBlocker: (Boolean) -> Unit = {}
+    onToggleAdultBlocker: (Boolean) -> Unit = {},
+    antiTrackingStrictEnabled: Boolean = false,
+    onToggleAntiTrackingStrict: (Boolean) -> Unit = {}
 ) {
     // 0. Shield Overview Card
     item {
@@ -166,6 +168,23 @@ fun LazyListScope.adBlockerSettingsItems(
             accentTint = Color(0xFFE11D48),
             primaryTextColor = primaryTextColor,
             secondaryTextColor = secondaryTextColor
+        )
+    }
+
+    // 6. Strict Anti-Tracking, GPC & Fingerprint Guard
+    item {
+        BlockerOptionCard(
+            title = stringResource(R.string.settings_anti_tracking_strict),
+            icon = Icons.Filled.Security,
+            enabled = antiTrackingStrictEnabled,
+            cardTestTag = "blocker_card_anti_tracking_strict",
+            toggleTestTag = "blocker_toggle_anti_tracking_strict",
+            onToggle = onToggleAntiTrackingStrict,
+            cardBgColor = cardBgColor,
+            cardBorderColor = cardBorderColor,
+            badgeBgColor = badgeBgColor,
+            accentTint = Color(0xFF7C3AED),
+            primaryTextColor = primaryTextColor
         )
     }
 }

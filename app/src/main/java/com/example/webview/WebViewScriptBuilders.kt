@@ -31,7 +31,7 @@ internal object WebViewScriptBuilders {
                         tag === 'TP-YT-PAPER-DIALOG') {
                         return true;
                     }
-                    if (el.dataset && (el.dataset.browsonPanelOffset === '1' || el.dataset.browsonShortsTrack === '1')) {
+                    if (el.dataset && el.dataset.browsonPanelOffset === '1') {
                         return true;
                     }
                     var cl = el.classList;
@@ -41,9 +41,7 @@ internal object WebViewScriptBuilders {
                         cl.contains('playlist-panel-content') ||
                         cl.contains('engagement-panel-content') ||
                         cl.contains('engagement-panel-section-list-content') ||
-                        cl.contains('bottom-sheet-layout') ||
-                        cl.contains('reel-shelf-items') ||
-                        cl.contains('chip-bar-contents')
+                        cl.contains('bottom-sheet-layout')
                     )) {
                         return true;
                     }
@@ -51,21 +49,12 @@ internal object WebViewScriptBuilders {
                         return true;
                     }
                     var canScrollY = el.scrollHeight > el.clientHeight + 2;
-                    var canScrollX = !canScrollY && el.scrollWidth > el.clientWidth + 2;
-                    if (!canScrollY && !canScrollX) return false;
+                    if (!canScrollY) return false;
                     var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
                     if (!st) return false;
-                    if (canScrollY) {
-                        var oy = st.overflowY;
-                        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
-                            return true;
-                        }
-                    }
-                    if (canScrollX) {
-                        var ox = st.overflowX;
-                        if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
-                            return true;
-                        }
+                    var oy = st.overflowY;
+                    if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+                        return true;
                     }
                     return false;
                 }
@@ -547,73 +536,236 @@ internal object WebViewScriptBuilders {
             return """
                 (function() {
                     try {
+                        if (window.__browsonThemeTimer) {
+                            clearTimeout(window.__browsonThemeTimer);
+                            window.__browsonThemeTimer = null;
+                        }
                         var s = document.getElementById('browson-force-dark-style');
                         if (s) s.remove();
-                        if (document.documentElement) document.documentElement.style.filter = '';
+                        var htmlEl = document.documentElement;
+                        if (htmlEl) {
+                            htmlEl.style.filter = '';
+                            htmlEl.style.colorScheme = '';
+                            var origThemeAttr = htmlEl.getAttribute('data-browson-orig-theme');
+                            if (origThemeAttr !== null) {
+                                htmlEl.setAttribute('data-theme', origThemeAttr);
+                                htmlEl.removeAttribute('data-browson-orig-theme');
+                            }
+                            var origClassAdded = htmlEl.getAttribute('data-browson-class-toggled');
+                            if (origClassAdded === 'dark-to-light') {
+                                htmlEl.classList.remove('light');
+                                htmlEl.classList.add('dark');
+                                htmlEl.removeAttribute('data-browson-class-toggled');
+                            } else if (origClassAdded === 'light-to-dark') {
+                                htmlEl.classList.remove('dark');
+                                htmlEl.classList.add('light');
+                                htmlEl.removeAttribute('data-browson-class-toggled');
+                            }
+                        }
+                        var meta = document.querySelector('meta[name="color-scheme"]');
+                        if (meta && meta.hasAttribute('data-browson-orig-scheme')) {
+                            var prev = meta.getAttribute('data-browson-orig-scheme') || '';
+                            if (prev) meta.setAttribute('content', prev);
+                            else meta.remove();
+                            meta.removeAttribute('data-browson-orig-scheme');
+                        }
+                        if (window.__browsonForcedColorScheme !== null && typeof window.__browsonNotifySchemeListeners === 'function') {
+                            window.__browsonForcedColorScheme = null;
+                            window.__browsonNotifySchemeListeners();
+                        } else {
+                            window.__browsonForcedColorScheme = null;
+                        }
                     } catch (e) {}
                 })();
             """.trimIndent()
         }
         val isForceDark = mode == WebpageCssThemeMode.FORCE_DARK
+        val targetScheme = if (isForceDark) "dark" else "light"
         return """
             (function() {
                 try {
+                    if (window.__browsonThemeTimer) {
+                        clearTimeout(window.__browsonThemeTimer);
+                        window.__browsonThemeTimer = null;
+                    }
                     var host = (location && location.hostname ? location.hostname : '').toLowerCase();
                     if (host === 'browserbench.org' || host.endsWith('.browserbench.org') ||
                         host === 'gpuscore.com' || host.endsWith('.gpuscore.com')) {
                         var existing = document.getElementById('browson-force-dark-style');
                         if (existing) existing.remove();
-                        if (document.documentElement) document.documentElement.style.filter = '';
+                        if (document.documentElement) {
+                            document.documentElement.style.filter = '';
+                            document.documentElement.style.colorScheme = '';
+                        }
                         return;
                     }
-                    function isTransparent(bg) {
-                        return !bg || bg === 'transparent' || /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(bg);
+
+                    // Stage 1: Switch the website's own native light/dark theme first
+                    var targetScheme = '$targetScheme';
+                    if (!window.__browsonOrigMatchMedia && typeof window.matchMedia === 'function') {
+                        window.__browsonOrigMatchMedia = window.matchMedia.bind(window);
+                        window.__browsonSchemeListeners = [];
+                        window.__browsonNotifySchemeListeners = function() {
+                            var list = window.__browsonSchemeListeners || [];
+                            for (var i = 0; i < list.length; i++) {
+                                try { list[i](); } catch (e) {}
+                            }
+                        };
+                        window.matchMedia = function(query) {
+                            var mq = window.__browsonOrigMatchMedia(query);
+                            var q = String(query || '').toLowerCase().replace(/\s+/g, '');
+                            var isDarkQ = q.indexOf('(prefers-color-scheme:dark)') !== -1;
+                            var isLightQ = q.indexOf('(prefers-color-scheme:light)') !== -1;
+                            if (!isDarkQ && !isLightQ) return mq;
+                            var computeMatch = function() {
+                                var forced = window.__browsonForcedColorScheme;
+                                if (forced === 'dark') return isDarkQ;
+                                if (forced === 'light') return isLightQ;
+                                return mq.matches;
+                            };
+                            var wrapped = Object.create(mq);
+                            var localListeners = [];
+                            Object.defineProperty(wrapped, 'matches', { get: computeMatch });
+                            var fire = function() {
+                                var ev = { matches: computeMatch(), media: mq.media };
+                                for (var j = 0; j < localListeners.length; j++) {
+                                    try { localListeners[j].call(wrapped, ev); } catch (e) {}
+                                }
+                                if (typeof wrapped.onchange === 'function') {
+                                    try { wrapped.onchange(ev); } catch (e) {}
+                                }
+                            };
+                            window.__browsonSchemeListeners.push(fire);
+                            wrapped.addEventListener = function(type, fn, opts) {
+                                if (type === 'change' && typeof fn === 'function') localListeners.push(fn);
+                                return mq.addEventListener(type, fn, opts);
+                            };
+                            wrapped.removeEventListener = function(type, fn, opts) {
+                                if (type === 'change') {
+                                    var idx = localListeners.indexOf(fn);
+                                    if (idx >= 0) localListeners.splice(idx, 1);
+                                }
+                                return mq.removeEventListener(type, fn, opts);
+                            };
+                            wrapped.addListener = function(fn) {
+                                if (typeof fn === 'function') localListeners.push(fn);
+                                return mq.addListener ? mq.addListener(fn) : undefined;
+                            };
+                            wrapped.removeListener = function(fn) {
+                                var idx = localListeners.indexOf(fn);
+                                if (idx >= 0) localListeners.splice(idx, 1);
+                                return mq.removeListener ? mq.removeListener(fn) : undefined;
+                            };
+                            return wrapped;
+                        };
                     }
+                    var schemeChanged = window.__browsonForcedColorScheme !== targetScheme;
+                    window.__browsonForcedColorScheme = targetScheme;
+                    if (schemeChanged && typeof window.__browsonNotifySchemeListeners === 'function') {
+                        window.__browsonNotifySchemeListeners();
+                    }
+
                     var htmlEl = document.documentElement;
-                    var htmlBg = htmlEl ? (window.getComputedStyle(htmlEl).backgroundColor || '') : '';
-                    if (${if (isForceDark && skipDarkIfAlreadyDark) "true" else "false"}) {
-                        var prevSt = document.getElementById('browson-force-dark-style');
-                        var prevDis = prevSt ? prevSt.disabled : false;
-                        if (prevSt) prevSt.disabled = true;
-                        var targetBgEl = document.body || htmlEl;
-                        var bodyBg = targetBgEl ? (window.getComputedStyle(targetBgEl).backgroundColor || '') : '';
-                        if (isTransparent(bodyBg)) bodyBg = htmlBg;
-                        if (prevSt) prevSt.disabled = prevDis;
-                        var m = bodyBg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/);
-                        var alreadyDark = false;
-                        if (m) {
-                            var alpha = m[4] !== undefined ? Number(m[4]) : 1;
-                            var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
-                            alreadyDark = alpha > 0.15 && lum < 0.42;
+                    if (htmlEl) {
+                        htmlEl.style.colorScheme = targetScheme;
+                        var curDataTheme = htmlEl.getAttribute('data-theme');
+                        if (curDataTheme) {
+                            var lowerAttr = curDataTheme.toLowerCase();
+                            if ((targetScheme === 'dark' && lowerAttr === 'light') ||
+                                (targetScheme === 'light' && lowerAttr === 'dark')) {
+                                if (!htmlEl.hasAttribute('data-browson-orig-theme')) {
+                                    htmlEl.setAttribute('data-browson-orig-theme', curDataTheme);
+                                }
+                                htmlEl.setAttribute('data-theme', targetScheme);
+                            }
                         }
-                        if (alreadyDark) {
-                            if (prevSt) prevSt.remove();
-                            if (htmlEl) htmlEl.style.filter = '';
-                            return;
+                        if (targetScheme === 'dark' && htmlEl.classList.contains('light') && !htmlEl.classList.contains('dark')) {
+                            htmlEl.setAttribute('data-browson-class-toggled', 'light-to-dark');
+                            htmlEl.classList.remove('light');
+                            htmlEl.classList.add('dark');
+                        } else if (targetScheme === 'light' && htmlEl.classList.contains('dark') && !htmlEl.classList.contains('light')) {
+                            htmlEl.setAttribute('data-browson-class-toggled', 'dark-to-light');
+                            htmlEl.classList.remove('dark');
+                            htmlEl.classList.add('light');
                         }
                     }
+                    var head = document.head || htmlEl;
+                    if (head) {
+                        var meta = document.querySelector('meta[name="color-scheme"]');
+                        if (!meta) {
+                            meta = document.createElement('meta');
+                            meta.setAttribute('name', 'color-scheme');
+                            meta.setAttribute('data-browson-orig-scheme', '');
+                            head.appendChild(meta);
+                        } else if (!meta.hasAttribute('data-browson-orig-scheme')) {
+                            meta.setAttribute('data-browson-orig-scheme', meta.getAttribute('content') || '');
+                        }
+                        meta.setAttribute('content', targetScheme);
+                    }
+
                     var st = document.getElementById('browson-force-dark-style');
                     if (!st) {
                         st = document.createElement('style');
                         st.id = 'browson-force-dark-style';
                         (document.head || document.documentElement).appendChild(st);
                     }
+                    // Start with native color-scheme hint only (no invert wrapper)
                     st.disabled = false;
-                    var bodyBgNow = document.body ? (window.getComputedStyle(document.body).backgroundColor || '') : '';
-                    var htmlBgNeedsFallback = isTransparent(htmlBg) && isTransparent(bodyBgNow);
-                    if (${if (isForceDark) "true" else "false"}) {
-                        var bgRule = htmlBgNeedsFallback ? 'background-color: #ffffff !important; ' : '';
-                        st.textContent =
-                            'html { color-scheme: dark !important; filter: invert(0.92) hue-rotate(180deg) !important; ' + bgRule + '} ' +
-                            'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
-                            'picture img, [style*="background-image"] img { filter: none !important; }';
-                    } else {
-                        var lightBgRule = htmlBgNeedsFallback ? 'background-color: #000000 !important; ' : '';
-                        st.textContent =
-                            'html { color-scheme: light !important; filter: invert(0.94) hue-rotate(180deg) !important; ' + lightBgRule + '} ' +
-                            'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
-                            'picture img, [style*="background-image"] img { filter: none !important; }';
+                    st.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
+
+                    function isTransparent(bg) {
+                        return !bg || bg === 'transparent' || /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(bg);
                     }
+                    function getEffectiveLuminance() {
+                        var elList = [document.body, document.querySelector('main'), htmlEl];
+                        for (var i = 0; i < elList.length; i++) {
+                            var el = elList[i];
+                            if (!el) continue;
+                            var bg = window.getComputedStyle(el).backgroundColor || '';
+                            if (isTransparent(bg)) continue;
+                            var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/);
+                            if (m) {
+                                var alpha = m[4] !== undefined ? Number(m[4]) : 1;
+                                if (alpha > 0.15) {
+                                    return (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+                                }
+                            }
+                        }
+                        return null;
+                    }
+                    function applyFallbackIfNeeded() {
+                        if (window.__browsonForcedColorScheme !== targetScheme) return;
+                        var liveSt = document.getElementById('browson-force-dark-style');
+                        if (!liveSt) return;
+                        liveSt.disabled = false;
+                        liveSt.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
+                        var lum = getEffectiveLuminance();
+                        var adaptedNatively = targetScheme === 'dark'
+                            ? (lum !== null && lum < 0.42)
+                            : (lum !== null && lum > 0.62);
+                        if (adaptedNatively) {
+                            if (htmlEl) htmlEl.style.filter = '';
+                            return;
+                        }
+                        if (${if (isForceDark && skipDarkIfAlreadyDark) "true" else "false"} && lum !== null && lum < 0.42) {
+                            if (htmlEl) htmlEl.style.filter = '';
+                            return;
+                        }
+                        // Stage 2: Site does not support this theme natively -> use pure dark/pure light fallback
+                        if (targetScheme === 'dark') {
+                            liveSt.textContent =
+                                'html { color-scheme: dark !important; background-color: #ffffff !important; filter: invert(1) hue-rotate(180deg) !important; } ' +
+                                'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
+                                'picture img, [style*="background-image"] img { filter: none !important; }';
+                        } else {
+                            liveSt.textContent =
+                                'html { color-scheme: light !important; background-color: #000000 !important; filter: invert(1) hue-rotate(180deg) !important; } ' +
+                                'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
+                                'picture img, [style*="background-image"] img { filter: none !important; }';
+                        }
+                    }
+                    applyFallbackIfNeeded();
+                    window.__browsonThemeTimer = setTimeout(applyFallbackIfNeeded, 140);
                 } catch (e) {}
             })();
         """.trimIndent()

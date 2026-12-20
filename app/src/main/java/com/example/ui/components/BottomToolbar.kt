@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -182,35 +187,58 @@ fun BottomToolbar(
             isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
             else -> Color.White.copy(alpha = 0.18f)
         }
-        Surface(
-            shape = toolbarShape,
-            color = toolbarSurfaceBg,
-            border = if (isFloating) {
-                BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
-            } else {
-                BorderStroke(0.5.dp, effectiveBorderColor)
-            },
-            tonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
-            shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isFloating) {
-                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    } else {
-                        Modifier
-                    }
-                )
-                .then(swipeModifier)
-                .testTag("bottom_toolbar")
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (isFloating) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (!isFloating && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                        .height(if (isFloating) 54.dp else 48.dp)
-                ) {
+                        .matchParentSize()
+                        .then(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    toolbarSurfaceBg.copy(alpha = 0.18f),
+                                    toolbarSurfaceBg.copy(alpha = 0.55f),
+                                    toolbarSurfaceBg.copy(alpha = 0.85f)
+                                )
+                            )
+                        )
+                )
+            }
+            Surface(
+                shape = toolbarShape,
+                color = if (isFloating) toolbarSurfaceBg.copy(alpha = 0.90f) else toolbarSurfaceBg,
+                border = if (isFloating) {
+                    BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
+                } else {
+                    BorderStroke(0.5.dp, effectiveBorderColor)
+                },
+                tonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
+                shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isFloating) {
+                            Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(swipeModifier)
+                    .testTag("bottom_toolbar")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (!isFloating && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+                            .height(if (isFloating) 44.dp else 38.4.dp)
+                    ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -322,6 +350,7 @@ fun BottomToolbar(
                 }
             }
                 }
+            }
             }
         }
     }

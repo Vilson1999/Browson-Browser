@@ -196,8 +196,10 @@ class ExampleUnitTest {
     val forceLightJs = com.example.webview.SystemWebViewEngine.buildWebpageThemeCssJs(
       com.example.webview.WebpageCssThemeMode.FORCE_LIGHT
     )
-    assertTrue(forceLightJs.contains("color-scheme: light !important"))
-    assertTrue(forceLightJs.contains("invert(0.94)"))
+    assertTrue(forceLightJs.contains("color-scheme: ' + targetScheme + ' !important"))
+    assertTrue(forceLightJs.contains("prefers-color-scheme:light"))
+    assertTrue(forceLightJs.contains("background-color: #000000 !important"))
+    assertTrue(forceLightJs.contains("invert(1) hue-rotate(180deg)"))
 
     val viewModel = com.example.ui.BrowserViewModel()
     val tabId = viewModel.uiState.value.activeTabId

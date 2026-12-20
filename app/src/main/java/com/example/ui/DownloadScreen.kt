@@ -1194,12 +1194,6 @@ private fun DownloadItemCard(
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                     onClick = { showItemMenu = false; onOpenFile() }
                                 )
-                                BouncyDropdownMenuItem(
-                                    text = { Text(stringResource(R.string.download_verify_sha256)) },
-                                    leadingIcon = { Icon(Icons.Filled.Shield, null, Modifier.size(18.dp)) },
-                                    modifier = Modifier.testTag("download_verify_sha256_${item.id}"),
-                                    onClick = { showItemMenu = false; onVerifyChecksum() }
-                                )
                             } else {
                                 val isQueued = item.status == DownloadStatus.QUEUED
                                 val isPaused = item.status == DownloadStatus.PAUSED
