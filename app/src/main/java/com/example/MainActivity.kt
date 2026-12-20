@@ -308,6 +308,7 @@ class MainActivity : FragmentActivity() {
             }
 
             fun handleToolAction(toolId: String) {
+                val openedFromMenuSheet = uiState.showMenuSheet
                 val keepMenuOpen = toolId in setOf(
                     "desktop",
                     "ad_block",
@@ -388,7 +389,10 @@ class MainActivity : FragmentActivity() {
                         if (uiState.isViewingWeb) {
                             viewModel.requestZoomControls(true)
                         } else {
-                            viewModel.openSettingsScreen(SettingsMenuPage.WEBPAGE_ZOOM)
+                            viewModel.openSettingsScreen(
+                                SettingsMenuPage.WEBPAGE_ZOOM,
+                                returnToMenuSheet = openedFromMenuSheet
+                            )
                         }
                     }
                     "cookie" -> {
@@ -558,6 +562,7 @@ class MainActivity : FragmentActivity() {
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
+                useToolbarForNavigationBar = uiState.isViewingWeb,
                 statusBarColorOverride = statusBarSiteColor
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -647,16 +652,17 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
+                    val effectiveFloatingToolbar = !uiState.isViewingWeb
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
-                    val defaultToolbarContentPx = remember(density, appTheme.usesFloatingToolbar) {
-                        with(density) { (if (appTheme.usesFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
+                    val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar) {
+                        with(density) { (if (effectiveFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
                     }
-                    var overlayToolbarContentHeightPx by remember(appTheme.usesFloatingToolbar, density) {
+                    var overlayToolbarContentHeightPx by remember(effectiveFloatingToolbar, density) {
                         mutableIntStateOf(defaultToolbarContentPx)
                     }
                     var scaffoldToolbarTotalHeightPx by remember { mutableIntStateOf(0) }
                     val hasScaffoldBottomBar = !useOverlayBottomToolbar && showBottomToolbar
-                    val expressiveTopMarginPx = if (appTheme.usesFloatingToolbar) {
+                    val expressiveTopMarginPx = if (effectiveFloatingToolbar) {
                         with(density) { 6.dp.toPx() }.roundToInt()
                     } else {
                         0
@@ -718,6 +724,7 @@ class MainActivity : FragmentActivity() {
                                     onDismissClosedTabPopup = { viewModel.dismissClosedTabPopup() },
                                     swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
+                                    isFloatingOverride = effectiveFloatingToolbar,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -1310,6 +1317,7 @@ class MainActivity : FragmentActivity() {
                                         includeNavigationBarsPadding = false,
                                         swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                         onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
+                                        isFloatingOverride = effectiveFloatingToolbar,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1329,7 +1337,7 @@ class MainActivity : FragmentActivity() {
                             }
 
                             val imeVisible = WindowInsets.ime.getBottom(density) > 0
-                            if (!hasScaffoldBottomBar && !imeVisible && !appTheme.usesFloatingToolbar) {
+                            if (!hasScaffoldBottomBar && !imeVisible && !effectiveFloatingToolbar) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1409,8 +1417,7 @@ class MainActivity : FragmentActivity() {
                             onToolSelected = ::handleToolAction,
                             onToolLongPress = { toolId ->
                                 BrowserToolCatalog.settingsPageForTool(toolId)?.let { page ->
-                                    viewModel.closeMenuSheet()
-                                    viewModel.openSettingsScreen(page)
+                                    viewModel.openSettingsScreen(page, returnToMenuSheet = true)
                                 }
                             },
                             activeToolIds = uiState.activeToolMenuIds,
@@ -1638,7 +1645,7 @@ class MainActivity : FragmentActivity() {
                         hasScaffoldBottomBar,
                         scaffoldToolbarTotalHeightPx,
                         navBarBottomPx,
-                        appTheme.usesFloatingToolbar,
+                        effectiveFloatingToolbar,
                         defaultToolbarContentPx,
                         expressiveTopMarginPx,
                         useOverlayBottomToolbar,
@@ -1651,7 +1658,7 @@ class MainActivity : FragmentActivity() {
                                 hasScaffoldBottomBar -> {
                                     val basePx = if (scaffoldToolbarTotalHeightPx > 0) {
                                         (scaffoldToolbarTotalHeightPx - navBarBottomPx).coerceAtLeast(0)
-                                    } else if (appTheme.usesFloatingToolbar) {
+                                    } else if (effectiveFloatingToolbar) {
                                         with(density) { 66.dp.toPx() }.roundToInt()
                                     } else {
                                         defaultToolbarContentPx

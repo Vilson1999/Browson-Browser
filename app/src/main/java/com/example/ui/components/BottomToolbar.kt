@@ -74,7 +74,8 @@ fun BottomToolbar(
     modifier: Modifier = Modifier,
     includeNavigationBarsPadding: Boolean = true,
     swipeToSwitchTabsEnabled: Boolean = true,
-    onSwipeTab: (Int) -> Unit = {}
+    onSwipeTab: (Int) -> Unit = {},
+    isFloatingOverride: Boolean? = null
 ) {
     val appTheme = LocalAppTheme.current
     val iconColor = appTheme.onSurface
@@ -91,12 +92,17 @@ fun BottomToolbar(
         }
     }
 
-    val isFloating = appTheme.usesFloatingToolbar
-    val toolbarShape = remember(isFloating, appTheme.toolbarCornerRadius) {
+    val isFloating = isFloatingOverride ?: appTheme.usesFloatingToolbar
+    val classicTopCorner = when (appTheme.uiDesignTier) {
+        UiDesignTier.LITE -> 14.dp
+        UiDesignTier.LITE_BALANCE -> 16.dp
+        else -> 8.dp
+    }
+    val toolbarShape = remember(isFloating, isFloatingOverride, appTheme.toolbarCornerRadius, classicTopCorner) {
         if (isFloating) {
-            RoundedCornerShape(appTheme.toolbarCornerRadius)
+            RoundedCornerShape(if (isFloatingOverride == true) 999.dp else appTheme.toolbarCornerRadius)
         } else {
-            RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+            RoundedCornerShape(topStart = classicTopCorner, topEnd = classicTopCorner)
         }
     }
     val swipeModifier = if (swipeToSwitchTabsEnabled) {
@@ -134,6 +140,14 @@ fun BottomToolbar(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isFloating) {
+                    val containerBg = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background
+                    Modifier.background(containerBg)
+                } else {
+                    Modifier
+                }
+            )
             .then(
                 if (isFloating && includeNavigationBarsPadding) {
                     Modifier.navigationBarsPadding()

@@ -84,7 +84,7 @@ fun BrowserSecondaryDestinationHost(
     val destination = uiState.resolvedDestination
     if (destination == BrowserDestination.NONE) return
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = destination != BrowserDestination.SETTINGS) {
         viewModel.closeSecondaryDestination()
     }
 
@@ -153,6 +153,7 @@ fun BrowserSecondaryDestinationHost(
             onSelectCustomDns = { viewModel.selectCustomDns(it) },
             onRemoveCustomDns = { viewModel.removeCustomDns(it) },
             initialSubPage = uiState.initialSettingsSubPage,
+            closeOnBackFromInitialSubPage = uiState.returnToMenuSheetOnSettingsClose,
             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
             onResetPrivacyStats = { viewModel.resetPrivacyStats() },
             onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },

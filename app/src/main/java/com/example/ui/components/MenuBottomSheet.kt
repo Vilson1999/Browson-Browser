@@ -347,7 +347,7 @@ fun MenuBottomSheet(
                                 backgroundColor = tileBg,
                                 borderColor = tileBorder,
                                 textColor = appTheme.onSurface,
-                                inactiveIconTint = appTheme.onSurfaceVariant,
+                                inactiveIconTint = appTheme.onSurface,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onToolSelected(id) },
                                 onLongClick = if (hasRelatedSettings) {
@@ -367,11 +367,12 @@ fun MenuBottomSheet(
             HorizontalDivider(color = tileBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            val (themeIcon, themeTint) = when (themeMode) {
-                ThemeMode.DARK -> Icons.Filled.DarkMode to Color(0xFF90CAF9)
-                ThemeMode.LIGHT -> Icons.Filled.LightMode to Color(0xFFF59E0B)
-                ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode to Color(0xFF90CAF9) else Icons.Filled.LightMode to Color(0xFFF59E0B)
+            val themeIcon = when (themeMode) {
+                ThemeMode.DARK -> Icons.Filled.DarkMode
+                ThemeMode.LIGHT -> Icons.Filled.LightMode
+                ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode else Icons.Filled.LightMode
             }
+            val defaultIconTint = appTheme.onSurface
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
@@ -383,7 +384,7 @@ fun MenuBottomSheet(
                     contentDescription = stringResource(R.string.add_bookmark),
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
-                    iconTint = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669),
+                    iconTint = defaultIconTint,
                     highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_bookmark",
                     modifier = Modifier.weight(1f),
@@ -394,7 +395,7 @@ fun MenuBottomSheet(
                     contentDescription = stringResource(R.string.tool_add_speed_dial),
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
-                    iconTint = if (appTheme.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                    iconTint = defaultIconTint,
                     highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_speed_dial",
                     modifier = Modifier.weight(1f),
@@ -405,8 +406,8 @@ fun MenuBottomSheet(
                     contentDescription = "Switch Theme (Light, Dark)",
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
-                    iconTint = themeTint,
-                    highlightIconOnClick = false,
+                    iconTint = defaultIconTint,
+                    highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_theme_icon",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -424,7 +425,7 @@ fun MenuBottomSheet(
                     contentDescription = stringResource(R.string.tool_settings),
                     backgroundColor = tileBg,
                     borderColor = tileBorder,
-                    iconTint = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                    iconTint = defaultIconTint,
                     highlightIconOnClick = true,
                     testTag = "tool_menu_bottom_settings",
                     modifier = Modifier.weight(1f),

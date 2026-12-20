@@ -933,7 +933,7 @@ private fun UiDesignTierSelectorCard(
     val appTheme = LocalAppTheme.current
     SettingsOptionCard(
         title = "UI Design",
-        subtitle = "${selectedTier.label} · ${selectedTier.ramBadge}",
+        subtitle = selectedTier.label,
         icon = Icons.Filled.AutoAwesome,
         iconTint = appTheme.primary,
         modifier = Modifier.testTag("ui_design_card")
@@ -991,32 +991,14 @@ private fun UiDesignTierSelectorCard(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = tier.label,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = appTheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = tierPalette.primary.copy(alpha = if (appTheme.isDark) 0.24f else 0.14f)
-                                ) {
-                                    Text(
-                                        text = tier.ramBadge,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = tierPalette.primary,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = tier.label,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = tier.summary,
@@ -1030,7 +1012,7 @@ private fun UiDesignTierSelectorCard(
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "${tier.label} ${tier.ramBadge} selected",
+                                contentDescription = "${tier.label} selected",
                                 tint = tierPalette.primary,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1134,15 +1116,21 @@ private fun UiDesignMiniPreview(
             )
         }
 
-        // Mini bottom toolbar (docked vs floating pill)
+        // Mini bottom toolbar (docked rounded classic vs floating pill)
+        val miniToolbarShape = when {
+            floatingBar -> RoundedCornerShape(999.dp)
+            tier == UiDesignTier.LITE -> RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
+            tier == UiDesignTier.LITE_BALANCE -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
+            else -> RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(if (floatingBar) 0.86f else 1f)
                 .height(if (floatingBar) 6.dp else 5.dp)
-                .clip(RoundedCornerShape(if (floatingBar) 999.dp else 2.dp))
+                .clip(miniToolbarShape)
                 .background(if (isAmoled) Color(0xFF121215) else palette.toolbarBg)
-                .border(0.5.dp, palette.toolbarBorder, RoundedCornerShape(if (floatingBar) 999.dp else 2.dp))
+                .border(0.5.dp, palette.toolbarBorder, miniToolbarShape)
         )
     }
 }

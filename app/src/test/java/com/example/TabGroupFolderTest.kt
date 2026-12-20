@@ -20,6 +20,7 @@ import com.example.model.buildTabMenuEntries
 import com.example.ui.BrowserViewModel
 import com.example.ui.ThemeMode
 import com.example.ui.components.DragHoverZone
+import com.example.ui.components.TAB_DRAG_EDGE_ZONE_RATIO
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.resolveDirectionalDragHoverZone
 import com.example.ui.theme.BrowsonTheme
@@ -271,6 +272,45 @@ class TabGroupFolderTest {
         assertEquals(
             DragHoverZone.RIGHT_20,
             resolveDirectionalDragHoverZone(0.50f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = false)
+        )
+    }
+
+    @Test
+    fun `tab drag hover uses 35-30-35 zones when using TAB_DRAG_EDGE_ZONE_RATIO`() {
+        // Grabbed tab moved LEFT onto a tab on its left:
+        // left 35% works (LEFT_20), center 30% works (CENTER_60), right 35% is turned off (null).
+        assertEquals(
+            DragHoverZone.LEFT_20,
+            resolveDirectionalDragHoverZone(0.34f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertEquals(
+            DragHoverZone.CENTER_60,
+            resolveDirectionalDragHoverZone(0.35f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertEquals(
+            DragHoverZone.CENTER_60,
+            resolveDirectionalDragHoverZone(0.65f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertNull(
+            resolveDirectionalDragHoverZone(0.66f, isHoveredOnLeft = true, isHoveredOnRight = false, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+
+        // Grabbed tab moved RIGHT onto a tab on its right:
+        // left 35% is turned off (null), center 30% works (CENTER_60), right 35% works (RIGHT_20).
+        assertNull(
+            resolveDirectionalDragHoverZone(0.34f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertEquals(
+            DragHoverZone.CENTER_60,
+            resolveDirectionalDragHoverZone(0.35f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertEquals(
+            DragHoverZone.CENTER_60,
+            resolveDirectionalDragHoverZone(0.65f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
+        )
+        assertEquals(
+            DragHoverZone.RIGHT_20,
+            resolveDirectionalDragHoverZone(0.66f, isHoveredOnLeft = false, isHoveredOnRight = true, allowCenterGrouping = true, edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO)
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -7,9 +8,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.example.ui.BrowserUiState
+import com.example.ui.BrowserViewModel
+import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -128,6 +132,171 @@ class SettingsRedesignTest {
 
         // Back exits Settings
         composeRule.onNodeWithTag("settings_back_button").performClick()
+        assertTrue(backCalled)
+    }
+
+    @Test
+    fun `returning from subpage preserves root scroll position and system back does not close settings`() {
+        var backCalled = false
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BrowsonTheme(themeMode = ThemeMode.LIGHT, materialDesignUi = false) {
+                SettingsScreen(
+                    uiState = BrowserUiState(),
+                    onBack = { backCalled = true },
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Scroll down to About near the bottom and open it
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_about"))
+        composeRule.onNodeWithTag("settings_menu_about").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_developer_about").assertIsDisplayed()
+
+        // System back should return to Settings root without closing Settings
+        composeRule.runOnIdle { dispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
+        assertFalse(backCalled)
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        // Root list must still be scrolled near About (not reset to top)
+        composeRule.onNodeWithTag("settings_menu_about").assertIsDisplayed()
+
+        // Re-open About and return via top bar back button
+        composeRule.onNodeWithTag("settings_menu_about").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_developer_about").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        assertFalse(backCalled)
+        composeRule.onNodeWithTag("settings_menu_about").assertIsDisplayed()
+
+        // System back on Settings root closes Settings
+        composeRule.runOnIdle { dispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
+        assertTrue(backCalled)
+    }
+
+    @Test
+    fun `submenu opened from tool menu closes directly back to tool menu on back`() {
+        val viewModel = BrowserViewModel()
+        viewModel.openMenuSheet()
+        assertTrue(viewModel.uiState.value.showMenuSheet)
+
+        viewModel.openSettingsScreen(SettingsMenuPage.ADS_BLOCKER, returnToMenuSheet = true)
+        assertTrue(viewModel.uiState.value.showSettingsScreen)
+        assertFalse(viewModel.uiState.value.showMenuSheet)
+        assertTrue(viewModel.uiState.value.returnToMenuSheetOnSettingsClose)
+
+        viewModel.closeSettingsScreen()
+        assertFalse(viewModel.uiState.value.showSettingsScreen)
+        assertTrue(viewModel.uiState.value.showMenuSheet)
+        assertFalse(viewModel.uiState.value.returnToMenuSheetOnSettingsClose)
+
+        // Nested subpage opened from tool menu: Back pops child -> initial subpage -> closes directly
+        var backCalled = false
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BrowsonTheme(themeMode = ThemeMode.LIGHT, materialDesignUi = false) {
+                SettingsScreen(
+                    uiState = BrowserUiState(),
+                    initialSubPage = SettingsMenuPage.MEDIA_VIDEOS,
+                    closeOnBackFromInitialSubPage = true,
+                    onBack = { backCalled = true },
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_media_videos").assertIsDisplayed()
+
+        // Navigate into child folder (Wish list)
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("media_grabber_wishlist_folder_card"))
+        composeRule.onNodeWithTag("media_grabber_wishlist_folder_card").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_media_grabber_wishlist").assertIsDisplayed()
+
+        // Back from child returns to MEDIA_VIDEOS without exiting yet
+        composeRule.runOnIdle { dispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
+        assertFalse(backCalled)
+        composeRule.onNodeWithTag("settings_subpage_media_videos").assertIsDisplayed()
+
+        // Back from initial subpage closes directly back to caller (Tool Menu)
+        composeRule.runOnIdle { dispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
         assertTrue(backCalled)
     }
 }

@@ -142,6 +142,7 @@ data class BrowserUiState(
     val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,
+    val returnToMenuSheetOnSettingsClose: Boolean = false,
     val showPrivacyDashboardScreen: Boolean = false,
     val showHistoryScreen: Boolean = false,
     val showDownloadScreen: Boolean = false,
@@ -1242,17 +1243,24 @@ class BrowserViewModel(
     private fun applySecondaryDestination(
         state: BrowserUiState,
         destination: BrowserDestination,
-        settingsSubPage: SettingsMenuPage? = null
+        settingsSubPage: SettingsMenuPage? = null,
+        returnToMenuSheetOnClose: Boolean = false,
+        reopenMenuSheet: Boolean = false
     ): BrowserUiState = state.copy(
         activeDestination = destination,
         showSettingsScreen = destination == BrowserDestination.SETTINGS,
         initialSettingsSubPage = if (destination == BrowserDestination.SETTINGS) settingsSubPage else null,
+        returnToMenuSheetOnSettingsClose = if (destination == BrowserDestination.SETTINGS) returnToMenuSheetOnClose else false,
         showPrivacyDashboardScreen = destination == BrowserDestination.PRIVACY_DASHBOARD,
         showHistoryScreen = destination == BrowserDestination.HISTORY,
         showDownloadScreen = destination == BrowserDestination.DOWNLOADS,
         showBookmarkScreen = destination == BrowserDestination.BOOKMARKS,
         showOfflineReadingScreen = destination == BrowserDestination.OFFLINE_READING,
-        showMenuSheet = if (destination != BrowserDestination.NONE) false else state.showMenuSheet,
+        showMenuSheet = when {
+            destination != BrowserDestination.NONE -> false
+            reopenMenuSheet -> true
+            else -> state.showMenuSheet
+        },
         showTabsSheet = if (destination != BrowserDestination.NONE) false else state.showTabsSheet
     )
 
@@ -1940,15 +1948,30 @@ class BrowserViewModel(
     }
     fun closeMenuSheet() = _uiState.update { it.copy(showMenuSheet = false) }
 
-    fun openSettingsScreen(subPage: SettingsMenuPage? = null) = _uiState.update {
-        applySecondaryDestination(it, BrowserDestination.SETTINGS, subPage)
+    fun openSettingsScreen(
+        subPage: SettingsMenuPage? = null,
+        returnToMenuSheet: Boolean = false
+    ) = _uiState.update {
+        applySecondaryDestination(
+            state = it,
+            destination = BrowserDestination.SETTINGS,
+            settingsSubPage = subPage,
+            returnToMenuSheetOnClose = returnToMenuSheet
+        )
     }
 
     fun closeSettingsScreen() = _uiState.update {
         if (it.resolvedDestination == BrowserDestination.SETTINGS || it.showSettingsScreen) {
-            applySecondaryDestination(it, BrowserDestination.NONE)
+            applySecondaryDestination(
+                state = it,
+                destination = BrowserDestination.NONE,
+                reopenMenuSheet = it.returnToMenuSheetOnSettingsClose
+            )
         } else {
-            it.copy(initialSettingsSubPage = null)
+            it.copy(
+                initialSettingsSubPage = null,
+                returnToMenuSheetOnSettingsClose = false
+            )
         }
     }
 

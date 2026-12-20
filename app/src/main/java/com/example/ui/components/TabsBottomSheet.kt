@@ -60,7 +60,6 @@ import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -111,16 +110,22 @@ internal enum class DragHoverZone {
     RIGHT_20
 }
 
+internal const val DEFAULT_DRAG_EDGE_ZONE_RATIO = 0.30f
+internal const val TAB_DRAG_EDGE_ZONE_RATIO = 0.35f
+
 internal fun resolveDirectionalDragHoverZone(
     relativePos: Float,
     isHoveredOnLeft: Boolean,
     isHoveredOnRight: Boolean,
-    allowCenterGrouping: Boolean
+    allowCenterGrouping: Boolean,
+    edgeZoneRatio: Float = DEFAULT_DRAG_EDGE_ZONE_RATIO
 ): DragHoverZone? {
     val pos = relativePos.coerceIn(0f, 1f)
+    val leftBoundary = edgeZoneRatio.coerceIn(0f, 0.5f)
+    val rightBoundary = 1f - leftBoundary
     return when {
-        pos < 0.30f -> if (isHoveredOnRight) null else DragHoverZone.LEFT_20
-        pos > 0.70f -> if (isHoveredOnLeft) null else DragHoverZone.RIGHT_20
+        pos < leftBoundary -> if (isHoveredOnRight) null else DragHoverZone.LEFT_20
+        pos > rightBoundary -> if (isHoveredOnLeft) null else DragHoverZone.RIGHT_20
         allowCenterGrouping -> DragHoverZone.CENTER_60
         isHoveredOnLeft -> DragHoverZone.LEFT_20
         isHoveredOnRight -> DragHoverZone.RIGHT_20
@@ -379,7 +384,8 @@ fun TabsBottomSheet(
                     relativePos = relativePos,
                     isHoveredOnLeft = hovered.offset < draggedInfo.offset,
                     isHoveredOnRight = hovered.offset > draggedInfo.offset,
-                    allowCenterGrouping = allowCenterGrouping
+                    allowCenterGrouping = allowCenterGrouping,
+                    edgeZoneRatio = TAB_DRAG_EDGE_ZONE_RATIO
                 )
                 if (nextZone == null) {
                     // Keep the open gap steady when crossing onto the inner edge of a non-adjacent tab card.
@@ -842,7 +848,6 @@ fun TabsBottomSheet(
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
-                HorizontalDivider(color = panelBorderColor)
 
                 Row(
                     modifier = Modifier
@@ -1014,7 +1019,6 @@ fun TabsBottomSheet(
                                         onFreezeTabsMenuAction()
                                     }
                                 )
-                                HorizontalDivider(color = panelBorderColor)
                                 BouncyDropdownMenuItem(
                                     text = {
                                         Text(
@@ -1119,7 +1123,6 @@ fun TabsBottomSheet(
                             }
                         }
                     }
-                    HorizontalDivider(color = panelBorderColor)
 
                     if (sortedClosedTabs.isEmpty()) {
                         Box(
@@ -1433,7 +1436,6 @@ private fun TabGroupFolderCard(
                                             onUngroupFolder()
                                         }
                                     )
-                                    HorizontalDivider(color = appTheme.cardBorder)
                                     BouncyDropdownMenuItem(
                                         text = {
                                             Text(
@@ -2140,7 +2142,6 @@ private fun TabPosterView(
                                             }
                                         )
                                     }
-                                    HorizontalDivider(color = appTheme.cardBorder)
                                     BouncyDropdownMenuItem(
                                         text = {
                                             Text(

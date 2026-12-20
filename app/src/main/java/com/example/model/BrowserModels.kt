@@ -235,38 +235,32 @@ enum class AnimationType(val label: String, val summary: String) {
 
 enum class UiDesignTier(
     val label: String,
-    val ramBadge: String,
     val summary: String,
     val testTagSuffix: String
 ) {
     LITE(
-        label = "Lite",
-        ramBadge = "2 GB",
-        summary = "Fastest & lightest for 2 GB RAM",
+        label = "Smooth",
+        summary = "Fastest & lightest UI",
         testTagSuffix = "lite"
     ),
     LITE_BALANCE(
-        label = "Balance",
-        ramBadge = "2 GB",
-        summary = "Smooth middle of Lite & Normal",
+        label = "Lite",
+        summary = "Middle of Smooth & Normal",
         testTagSuffix = "lite_balance"
     ),
     NORMAL(
         label = "Normal",
-        ramBadge = "2 GB+",
-        summary = "Modern look, smooth on 2 GB+ RAM",
+        summary = "Modern balanced look",
         testTagSuffix = "normal"
     ),
     HIGH_BALANCE(
         label = "Balance",
-        ramBadge = "3 GB",
-        summary = "Middle of Normal & High · 3 GB+",
+        summary = "Middle of Normal & High",
         testTagSuffix = "high_balance"
     ),
     HIGH(
         label = "High",
-        ramBadge = "3 GB+",
-        summary = "New flagship look · smooth on 3 GB+",
+        summary = "New flagship look",
         testTagSuffix = "high"
     )
 }

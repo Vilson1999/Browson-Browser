@@ -1722,7 +1722,11 @@ private fun ToolCustomizationBox(
     emptyMessage: String = "No tools configured."
 ) {
     val appTheme = LocalAppTheme.current
-    val itemCardBg = if (appTheme.isDark || appTheme.isAmoled) Color(0xFF233027) else Color(0xFFEAF4EE)
+    val itemCardBg = when {
+        appTheme.isAmoled -> Color(0xFF141418)
+        appTheme.isDark -> appTheme.surfaceVariant
+        else -> appTheme.surfaceVariant
+    }
     Card(
         modifier = Modifier.fillMaxWidth().testTag(boxTag),
         shape = RoundedCornerShape(16.dp),
@@ -2077,7 +2081,7 @@ private fun ReorderableToolGrid(
                                     .clip(RoundedCornerShape(14.dp))
                                     .border(
                                         if (isBeingDragged) 2.dp else 1.dp,
-                                        if (isBeingDragged) accentTint else accentTint.copy(alpha = 0.28f),
+                                        if (isBeingDragged) accentTint else appTheme.cardBorder,
                                         RoundedCornerShape(14.dp)
                                     )
                                     .let { if (onCardClick != null) it.bouncyClickable { onCardClick(toolId) } else it },
@@ -2086,17 +2090,29 @@ private fun ReorderableToolGrid(
                                 tonalElevation = 0.dp,
                                 shadowElevation = 0.dp
                             ) {
+                                val iconBadgeBg = when {
+                                    appTheme.isAmoled -> Color(0xFF202026)
+                                    appTheme.isDark -> appTheme.surface
+                                    else -> appTheme.surface
+                                }
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    SettingsIconBadge(
-                                        icon = tool.icon,
-                                        tint = accentTint,
-                                        size = 38.dp,
-                                        iconSize = 20.dp,
-                                        cornerRadius = 11.dp
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(iconBadgeBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = tool.icon,
+                                            contentDescription = null,
+                                            tint = primaryTextColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         tool.label,

@@ -363,6 +363,7 @@ fun BrowsonTheme(
     uiGradientId: String? = null,
     customPrimaryHex: Long? = null,
     useTopBarForStatusBar: Boolean = false,
+    useToolbarForNavigationBar: Boolean = true,
     statusBarColorOverride: Color? = null,
     content: @Composable () -> Unit
 ) {
@@ -567,16 +568,28 @@ fun BrowsonTheme(
             if (window != null) {
                 val activeStatusColor = statusBarColorOverride
                     ?: if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
+                val activeNavColor = if (useToolbarForNavigationBar) appThemeColors.toolbarBg else appThemeColors.background
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = ColorUtils.calculateLuminance(activeStatusColor.toArgb()) > 0.45
-                insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(appThemeColors.toolbarBg.toArgb()) > 0.45
+                insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(activeNavColor.toArgb()) > 0.45
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
             }
         }
     }
 
+    val popupMenuCorner = when (uiDesignTier) {
+        UiDesignTier.LITE -> 4.dp
+        UiDesignTier.LITE_BALANCE -> 5.dp
+        UiDesignTier.NORMAL -> if (materialDesignUi) 18.dp else 16.dp
+        UiDesignTier.HIGH_BALANCE -> 18.dp
+        UiDesignTier.HIGH -> 20.dp
+    }
+
     val effectiveShapes = if (materialDesignUi) {
         Shapes(
-            extraSmall = RoundedCornerShape(8.dp),
+            extraSmall = RoundedCornerShape(popupMenuCorner),
             small = RoundedCornerShape(14.dp),
             medium = RoundedCornerShape(22.dp),
             large = RoundedCornerShape(28.dp),
@@ -585,35 +598,35 @@ fun BrowsonTheme(
     } else {
         when (uiDesignTier) {
             UiDesignTier.LITE -> Shapes(
-                extraSmall = RoundedCornerShape(4.dp),
+                extraSmall = RoundedCornerShape(popupMenuCorner),
                 small = RoundedCornerShape(6.dp),
                 medium = RoundedCornerShape(8.dp),
                 large = RoundedCornerShape(10.dp),
                 extraLarge = RoundedCornerShape(14.dp)
             )
             UiDesignTier.LITE_BALANCE -> Shapes(
-                extraSmall = RoundedCornerShape(5.dp),
+                extraSmall = RoundedCornerShape(popupMenuCorner),
                 small = RoundedCornerShape(8.dp),
                 medium = RoundedCornerShape(10.dp),
                 large = RoundedCornerShape(14.dp),
                 extraLarge = RoundedCornerShape(16.dp)
             )
             UiDesignTier.NORMAL -> Shapes(
-                extraSmall = RoundedCornerShape(6.dp),
+                extraSmall = RoundedCornerShape(popupMenuCorner),
                 small = RoundedCornerShape(8.dp),
                 medium = RoundedCornerShape(12.dp),
                 large = RoundedCornerShape(16.dp),
                 extraLarge = RoundedCornerShape(20.dp)
             )
             UiDesignTier.HIGH_BALANCE -> Shapes(
-                extraSmall = RoundedCornerShape(6.dp),
+                extraSmall = RoundedCornerShape(popupMenuCorner),
                 small = RoundedCornerShape(10.dp),
                 medium = RoundedCornerShape(14.dp),
                 large = RoundedCornerShape(20.dp),
                 extraLarge = RoundedCornerShape(24.dp)
             )
             UiDesignTier.HIGH -> Shapes(
-                extraSmall = RoundedCornerShape(8.dp),
+                extraSmall = RoundedCornerShape(popupMenuCorner),
                 small = RoundedCornerShape(12.dp),
                 medium = RoundedCornerShape(16.dp),
                 large = RoundedCornerShape(24.dp),

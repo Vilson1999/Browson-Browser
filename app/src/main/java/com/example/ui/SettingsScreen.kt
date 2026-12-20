@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,6 +180,7 @@ fun SettingsScreen(
     onSelectCustomDns: (String) -> Unit = {},
     onRemoveCustomDns: (String) -> Unit = {},
     initialSubPage: SettingsMenuPage? = null,
+    closeOnBackFromInitialSubPage: Boolean = false,
     onOpenPrivacyDashboard: () -> Unit = {},
     onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
     onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
@@ -265,7 +268,11 @@ fun SettingsScreen(
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || (uiState.themeMode == ThemeMode.SYSTEM && isSystemInDarkTheme())
-    var currentSubPage by remember(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
+    var currentSubPage by rememberSaveable(initialSubPage) { mutableStateOf<SettingsMenuPage?>(initialSubPage) }
+    val rootListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val subPageListStates = remember { mutableMapOf<SettingsMenuPage, LazyListState>() }
+    fun listStateFor(page: SettingsMenuPage): LazyListState =
+        subPageListStates.getOrPut(page) { LazyListState() }
     var showEncryptedLoginDialogMode by remember { mutableStateOf<String?>(null) }
     var encryptedLoginPassphrase by remember { mutableStateOf("") }
     var showEncryptedBackupDialogMode by remember { mutableStateOf<String?>(null) }
@@ -280,6 +287,39 @@ fun SettingsScreen(
         SettingsMenuPage.MEDIA_GRABBER_WISHLIST,
         SettingsMenuPage.MEDIA_GRABBER_BLACKLIST -> SettingsMenuPage.MEDIA_VIDEOS
         else -> null
+    }
+
+    fun handleSubPageBack(page: SettingsMenuPage?) {
+        if (page == null) {
+            onBack()
+            return
+        }
+        if (closeOnBackFromInitialSubPage && initialSubPage != null && page == initialSubPage) {
+            onBack()
+        } else {
+            currentSubPage = parentSubPageFor(page)
+        }
+    }
+
+    fun navigateBack() {
+        when {
+            showMediaFolderAddDialogFor != null -> showMediaFolderAddDialogFor = null
+            showMasterBackupExportDialog -> showMasterBackupExportDialog = false
+            showAutoBackupPassphraseDialog -> {
+                showAutoBackupPassphraseDialog = false
+                autoBackupPassphraseInput = ""
+            }
+            showEncryptedBackupDialogMode != null -> {
+                showEncryptedBackupDialogMode = null
+                encryptedBackupPassphrase = ""
+            }
+            showEncryptedLoginDialogMode != null -> {
+                showEncryptedLoginDialogMode = null
+                encryptedLoginPassphrase = ""
+            }
+            currentSubPage != null -> handleSubPageBack(currentSubPage)
+            else -> onBack()
+        }
     }
 
     @Composable
@@ -611,20 +651,17 @@ fun SettingsScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val widthClass = computeWindowWidthClass(maxWidth)
-        if (widthClass == BrowserWindowWidthClass.EXPANDED) {
-            val detailPage = currentSubPage ?: SettingsMenuPage.HOME_SCREEN
-            val detailParent = parentSubPageFor(detailPage)
-            val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
-            PredictiveBackSurface(
-                enabled = true,
-                onBack = {
-                    val parent = parentSubPageFor(currentSubPage)
-                    if (parent != null) currentSubPage = parent else onBack()
-                },
-                modifier = Modifier.fillMaxSize()
-            ) {
+    PredictiveBackSurface(
+        enabled = true,
+        onBack = ::navigateBack,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val widthClass = computeWindowWidthClass(maxWidth)
+            if (widthClass == BrowserWindowWidthClass.EXPANDED) {
+                val detailPage = currentSubPage ?: SettingsMenuPage.HOME_SCREEN
+                val detailParent = parentSubPageFor(detailPage)
+                val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -644,6 +681,7 @@ fun SettingsScreen(
                             backButtonTestTag = "settings_back_button"
                         )
                         LazyColumn(
+                            state = rootListState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("settings_list"),
@@ -688,9 +726,11 @@ fun SettingsScreen(
                                     .padding(horizontal = if (detailParent != null) 8.dp else 20.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (detailParent != null) {
+                                val showDetailBack = detailParent != null ||
+                                    (closeOnBackFromInitialSubPage && initialSubPage != null && detailPage == initialSubPage)
+                                if (showDetailBack) {
                                     BouncyIconButton(
-                                        onClick = { currentSubPage = detailParent },
+                                        onClick = { handleSubPageBack(detailPage) },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .testTag("settings_subpage_back_button")
@@ -719,6 +759,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.TopCenter
                         ) {
                             LazyColumn(
+                                state = listStateFor(detailPage),
                                 modifier = Modifier
                                     .widthIn(max = detailContentMaxWidth)
                                     .fillMaxSize()
@@ -738,17 +779,8 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-        } else {
-            val contentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = maxWidth)
-            PredictiveBackSurface(
-                enabled = true,
-                onBack = {
-                    val sub = currentSubPage
-                    if (sub != null) currentSubPage = parentSubPageFor(sub) else onBack()
-                },
-                modifier = Modifier.fillMaxSize()
-            ) {
+            } else {
+                val contentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = maxWidth)
                 AnimatedContent(
                     targetState = currentSubPage,
                     transitionSpec = {
@@ -787,7 +819,15 @@ fun SettingsScreen(
                         topBar = {
                             LiteTopAppBar(
                                 title = topBarTitle,
-                                onBack = { if (targetPage != null) currentSubPage = parentSubPageFor(targetPage) else onBack() },
+                                onBack = {
+                                    if (targetPage != null) {
+                                        if (currentSubPage == targetPage) {
+                                            handleSubPageBack(targetPage)
+                                        }
+                                    } else if (currentSubPage == null) {
+                                        onBack()
+                                    }
+                                },
                                 backContentDescription = backDesc,
                                 backButtonTestTag = backTag
                             )
@@ -807,6 +847,7 @@ fun SettingsScreen(
                         ) {
                             if (targetPage == null) {
                                 LazyColumn(
+                                    state = rootListState,
                                     modifier = Modifier
                                         .widthIn(max = contentMaxWidth)
                                         .fillMaxSize()
@@ -825,6 +866,7 @@ fun SettingsScreen(
                                 }
                             } else {
                                 LazyColumn(
+                                    state = listStateFor(targetPage),
                                     modifier = Modifier
                                         .widthIn(max = contentMaxWidth)
                                         .fillMaxSize()
