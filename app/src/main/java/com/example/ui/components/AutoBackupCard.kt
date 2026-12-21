@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -27,14 +28,13 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -66,10 +66,12 @@ internal fun LazyListScope.settingsAutoBackupSection(
     onToggleSettings: (Boolean) -> Unit,
     onToggleSpeedDials: (Boolean) -> Unit,
     onToggleBookmarks: (Boolean) -> Unit,
+    onToggleHomeBookmarks: (Boolean) -> Unit = {},
     onTogglePasswords: (Boolean) -> Unit,
     onChooseFolder: () -> Unit,
     onResetDefaultFolder: () -> Unit,
     onSetPassphrase: () -> Unit,
+    onClearPassphrase: () -> Unit = {},
     onBackupNow: () -> Unit,
     onRestoreLatest: () -> Unit
 ) {
@@ -77,12 +79,13 @@ internal fun LazyListScope.settingsAutoBackupSection(
     val hasAnyCategory = config.includeSettings ||
         config.includeSpeedDials ||
         config.includeBookmarks ||
+        config.includeHomeBookmarks ||
         config.includePasswords
 
     item {
         SettingsSectionHeader(
             title = "Auto Backup",
-            subtitle = "Local device backup & schedule",
+            subtitle = "Local backup on exit",
             topPadding = 12
         )
     }
@@ -134,9 +137,9 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 )
                 Text(
                     text = if (config.enabled) {
-                        "${config.frequency.label} · ${config.folderLabel}"
+                        "On Exit · ${config.folderLabel}"
                     } else {
-                        "Saves encrypted backups to ${config.folderLabel}"
+                        "Saves to ${config.folderLabel}"
                     },
                     fontSize = 12.5.sp,
                     color = appTheme.onSurfaceVariant,
@@ -166,22 +169,6 @@ internal fun LazyListScope.settingsAutoBackupSection(
                             fontSize = 11.5.sp,
                             color = appTheme.onSurfaceVariant,
                             modifier = Modifier.testTag("auto_backup_status_text")
-                        )
-                    }
-                }
-
-                if (config.includePasswords && !config.hasPassphrase) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFEF4444).copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Set a backup passphrase below to enable encrypted password backups.",
-                            fontSize = 12.sp,
-                            color = Color(0xFFEF4444),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
@@ -248,15 +235,9 @@ internal fun LazyListScope.settingsAutoBackupSection(
         ) {
             SettingsIconToggleRow(
                 title = "Enable Auto Backup",
-                subtitle = "Run local backups automatically on schedule",
+                subtitle = "Save on app exit",
                 checked = config.enabled,
-                onCheckedChange = { wantEnable ->
-                    if (wantEnable && config.includePasswords && !config.hasPassphrase) {
-                        onSetPassphrase()
-                    } else {
-                        onToggleEnabled(wantEnable)
-                    }
-                },
+                onCheckedChange = onToggleEnabled,
                 icon = Icons.Filled.Autorenew,
                 iconTint = Color(0xFF10B981),
                 modifier = Modifier.testTag("auto_backup_enabled_switch")
@@ -264,7 +245,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Bookmarks",
-                subtitle = "Bookmarks & folders",
+                subtitle = "Saved bookmarks",
                 checked = config.includeBookmarks,
                 onCheckedChange = onToggleBookmarks,
                 icon = Icons.Filled.Bookmark,
@@ -273,8 +254,18 @@ internal fun LazyListScope.settingsAutoBackupSection(
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
+                title = "Home Bookmarks",
+                subtitle = "Home screen bookmarks",
+                checked = config.includeHomeBookmarks,
+                onCheckedChange = onToggleHomeBookmarks,
+                icon = Icons.Filled.Bookmarks,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("auto_backup_cat_home_bookmarks")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
                 title = "Speed Dials",
-                subtitle = "Home shortcuts & folders",
+                subtitle = "Home shortcuts",
                 checked = config.includeSpeedDials,
                 onCheckedChange = onToggleSpeedDials,
                 icon = Icons.Filled.Dashboard,
@@ -284,7 +275,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Settings",
-                subtitle = "Theme, search, DNS & browser controls",
+                subtitle = "Theme, DNS & controls",
                 checked = config.includeSettings,
                 onCheckedChange = onToggleSettings,
                 icon = Icons.Filled.Tune,
@@ -294,11 +285,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Accounts & Passwords",
-                subtitle = if (config.hasPassphrase) {
-                    "Encrypted with your backup passphrase"
-                } else {
-                    "Set a passphrase below to encrypt passwords"
-                },
+                subtitle = if (config.hasPassphrase) "Encrypted" else "Optional password",
                 checked = config.includePasswords,
                 onCheckedChange = onTogglePasswords,
                 icon = Icons.Filled.Key,
@@ -316,30 +303,33 @@ internal fun LazyListScope.settingsAutoBackupSection(
             icon = Icons.Filled.FolderOpen,
             iconTint = statusAccent
         ) {
-            Text(
-                text = "Backup Schedule",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = appTheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(statusAccent.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AutoBackupFrequency.entries.forEach { freq ->
-                    val selected = config.frequency == freq
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectFrequency(freq) },
-                        label = { Text(freq.label, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = statusAccent.copy(alpha = 0.16f),
-                            selectedLabelColor = statusAccent
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("auto_backup_freq_${freq.name.lowercase()}")
+                Icon(
+                    imageVector = Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = statusAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = AutoBackupFrequency.ON_EXIT.label,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface,
+                        modifier = Modifier.testTag("auto_backup_freq_on_exit")
+                    )
+                    Text(
+                        text = "Runs when leaving app",
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
                     )
                 }
             }
@@ -375,9 +365,9 @@ internal fun LazyListScope.settingsAutoBackupSection(
                     )
                     Text(
                         text = if (config.folderTreeUri.isNullOrBlank()) {
-                            "Default folder (Downloads > Browson > backup)"
+                            "Downloads/Browson/backup"
                         } else {
-                            "Custom selected folder"
+                            "Custom folder"
                         },
                         fontSize = 11.sp,
                         color = appTheme.onSurfaceVariant
@@ -426,9 +416,9 @@ internal fun LazyListScope.settingsAutoBackupSection(
         ) {
             Text(
                 text = if (config.hasPassphrase) {
-                    "Local backups containing accounts and passwords are protected with AES-GCM encryption using your backup passphrase."
+                    "Protected with your password."
                 } else {
-                    "Choose a passphrase to encrypt local auto backups containing your accounts, logins, and passwords."
+                    "Optional AES-GCM encryption."
                 },
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant
@@ -444,7 +434,22 @@ internal fun LazyListScope.settingsAutoBackupSection(
             ) {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (config.hasPassphrase) "Change Backup Passphrase" else "Set Backup Passphrase")
+                Text(if (config.hasPassphrase) "Change Backup Password" else "Set Backup Password")
+            }
+            if (config.hasPassphrase) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onClearPassphrase,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("auto_backup_clear_password_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Remove Backup Password")
+                }
             }
         }
     }

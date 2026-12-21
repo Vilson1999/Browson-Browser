@@ -73,7 +73,27 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BrowserToolCatalog
 import com.example.ui.ThemeMode
+import com.example.ui.theme.BookmarkAddBgAmoled
+import com.example.ui.theme.BookmarkAddBgDark
+import com.example.ui.theme.BookmarkAddBgLight
+import com.example.ui.theme.BookmarkAddIconDark
+import com.example.ui.theme.BrowsonGreen
+import com.example.ui.theme.BrowsonRed
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.SettingsIconBgAmoled
+import com.example.ui.theme.SettingsIconBgDark
+import com.example.ui.theme.SettingsIconBgLight
+import com.example.ui.theme.SettingsIconDark
+import com.example.ui.theme.SettingsIconLight
+import com.example.ui.theme.SpeedDialAddBgAmoled
+import com.example.ui.theme.SpeedDialAddBgDark
+import com.example.ui.theme.SpeedDialAddBgLight
+import com.example.ui.theme.SpeedDialAddIconDark
+import com.example.ui.theme.ThemeMoonBgAmoled
+import com.example.ui.theme.ThemeMoonBgDark
+import com.example.ui.theme.ThemeMoonIconDark
+import com.example.ui.theme.ThemeSunBgLight
+import com.example.ui.theme.ThemeSunIconLight
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -367,12 +387,44 @@ fun MenuBottomSheet(
             HorizontalDivider(color = tileBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            val themeIcon = when (themeMode) {
-                ThemeMode.DARK -> Icons.Filled.DarkMode
-                ThemeMode.LIGHT -> Icons.Filled.LightMode
-                ThemeMode.SYSTEM -> if (appTheme.isDark) Icons.Filled.DarkMode else Icons.Filled.LightMode
+            val isMoonThemeIcon = when (themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> appTheme.isDark
             }
-            val defaultIconTint = appTheme.onSurface
+            val themeIcon = if (isMoonThemeIcon) Icons.Filled.DarkMode else Icons.Filled.LightMode
+
+            val bookmarkIconTint = if (appTheme.isDark) BookmarkAddIconDark else BrowsonGreen
+            val bookmarkBg = when {
+                appTheme.isAmoled -> BookmarkAddBgAmoled
+                appTheme.isDark -> BookmarkAddBgDark
+                else -> BookmarkAddBgLight
+            }
+            val bookmarkBorder = bookmarkIconTint.copy(alpha = if (appTheme.isAmoled) 0.30f else 0.28f)
+
+            val speedDialIconTint = if (appTheme.isDark) SpeedDialAddIconDark else BrowsonRed
+            val speedDialBg = when {
+                appTheme.isAmoled -> SpeedDialAddBgAmoled
+                appTheme.isDark -> SpeedDialAddBgDark
+                else -> SpeedDialAddBgLight
+            }
+            val speedDialBorder = speedDialIconTint.copy(alpha = if (appTheme.isAmoled) 0.30f else 0.28f)
+
+            val themeIconTint = if (isMoonThemeIcon) ThemeMoonIconDark else ThemeSunIconLight
+            val themeBg = when {
+                isMoonThemeIcon && appTheme.isAmoled -> ThemeMoonBgAmoled
+                isMoonThemeIcon -> ThemeMoonBgDark
+                else -> ThemeSunBgLight
+            }
+            val themeBorder = themeIconTint.copy(alpha = if (isMoonThemeIcon) 0.28f else 0.32f)
+
+            val settingsIconTint = if (appTheme.isDark) SettingsIconDark else SettingsIconLight
+            val settingsBg = when {
+                appTheme.isAmoled -> SettingsIconBgAmoled
+                appTheme.isDark -> SettingsIconBgDark
+                else -> SettingsIconBgLight
+            }
+            val settingsBorder = settingsIconTint.copy(alpha = 0.24f)
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
@@ -382,10 +434,10 @@ fun MenuBottomSheet(
                 BottomActionPill(
                     icon = Icons.Filled.BookmarkAdd,
                     contentDescription = stringResource(R.string.add_bookmark),
-                    backgroundColor = tileBg,
-                    borderColor = tileBorder,
-                    iconTint = defaultIconTint,
-                    highlightIconOnClick = true,
+                    backgroundColor = bookmarkBg,
+                    borderColor = bookmarkBorder,
+                    iconTint = bookmarkIconTint,
+                    highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_bookmark",
                     modifier = Modifier.weight(1f),
                     onClick = onAddBookmark
@@ -393,10 +445,10 @@ fun MenuBottomSheet(
                 BottomActionPill(
                     icon = Icons.Filled.AddCircleOutline,
                     contentDescription = stringResource(R.string.tool_add_speed_dial),
-                    backgroundColor = tileBg,
-                    borderColor = tileBorder,
-                    iconTint = defaultIconTint,
-                    highlightIconOnClick = true,
+                    backgroundColor = speedDialBg,
+                    borderColor = speedDialBorder,
+                    iconTint = speedDialIconTint,
+                    highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_speed_dial",
                     modifier = Modifier.weight(1f),
                     onClick = onAddSpeedDial
@@ -404,10 +456,10 @@ fun MenuBottomSheet(
                 BottomActionPill(
                     icon = themeIcon,
                     contentDescription = "Switch Theme (Light, Dark)",
-                    backgroundColor = tileBg,
-                    borderColor = tileBorder,
-                    iconTint = defaultIconTint,
-                    highlightIconOnClick = true,
+                    backgroundColor = themeBg,
+                    borderColor = themeBorder,
+                    iconTint = themeIconTint,
+                    highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_theme_icon",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -423,10 +475,10 @@ fun MenuBottomSheet(
                 BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
-                    backgroundColor = tileBg,
-                    borderColor = tileBorder,
-                    iconTint = defaultIconTint,
-                    highlightIconOnClick = true,
+                    backgroundColor = settingsBg,
+                    borderColor = settingsBorder,
+                    iconTint = settingsIconTint,
+                    highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_settings",
                     modifier = Modifier.weight(1f),
                     onClick = onOpenSettings
@@ -600,6 +652,16 @@ private fun BottomActionPill(
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.88f, pulseDurationMs = 150L)
+    val animatedBg by animateColorAsState(
+        targetValue = backgroundColor,
+        animationSpec = appTheme.colorMotionSpec(160),
+        label = "bottom_action_pill_bg"
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = appTheme.colorMotionSpec(160),
+        label = "bottom_action_pill_border"
+    )
     val animatedIconTint by animateColorAsState(
         targetValue = if (highlightIconOnClick && bounce.isPressedOrPulsing) appTheme.primary else iconTint,
         animationSpec = appTheme.colorMotionSpec(130),
@@ -610,8 +672,8 @@ private fun BottomActionPill(
             .bouncyScale(bounce)
             .height(48.dp)
             .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, borderColor, shape)
+            .background(animatedBg)
+            .border(1.dp, animatedBorder, shape)
             .clickable(
                 interactionSource = bounce.interactionSource,
                 indication = LocalIndication.current,

@@ -227,6 +227,7 @@ internal object BrowserBackupDelegate {
         val restoreBrowser = MasterBackupSection.BROWSER in effectiveSections && payload.browserPayload != null
         val restoreSpeedDials = MasterBackupSection.SPEED_DIALS in effectiveSections
         val restoreBookmarks = MasterBackupSection.BOOKMARKS in effectiveSections
+        val restoreHomeBookmarks = MasterBackupSection.HOME_BOOKMARKS in effectiveSections
         val restorePasswords = MasterBackupSection.PASSWORDS in effectiveSections
         val restoreHistory = MasterBackupSection.HISTORY in effectiveSections
 
@@ -251,6 +252,8 @@ internal object BrowserBackupDelegate {
         } else {
             0
         }
+
+        var mergedHomeBookmarksToPersist: List<com.example.model.BookmarkItem> = emptyList()
 
         uiState.update { state ->
             var next = state
@@ -365,6 +368,39 @@ internal object BrowserBackupDelegate {
                 )
             }
 
+            if (restoreHomeBookmarks) {
+                val incomingHomeBookmarks = payload.homeBookmarks
+                val updatedBookmarks = if (incomingHomeBookmarks != null) {
+                    val map = LinkedHashMap<String, com.example.model.BookmarkItem>()
+                    next.bookmarks.forEach { item ->
+                        val key = item.url.trim().lowercase(java.util.Locale.US).ifBlank { item.id }
+                        if (!map.containsKey(key)) map[key] = item
+                    }
+                    val upserted = mutableListOf<com.example.model.BookmarkItem>()
+                    incomingHomeBookmarks.forEach { item ->
+                        val key = item.url.trim().lowercase(java.util.Locale.US).ifBlank { item.id }
+                        val existing = map[key]
+                        val pinned = if (existing == null) {
+                            item.copy(showOnHomeScreen = true)
+                        } else {
+                            existing.copy(showOnHomeScreen = true)
+                        }
+                        map[key] = pinned
+                        upserted.add(pinned)
+                    }
+                    mergedHomeBookmarksToPersist = upserted
+                    map.values.toList()
+                } else {
+                    next.bookmarks
+                }
+                next = next.copy(
+                    bookmarks = updatedBookmarks,
+                    homeBookmarkFolders = payload.homeBookmarkFolders ?: next.homeBookmarkFolders,
+                    homeBookmarkOrder = payload.homeBookmarkOrder ?: next.homeBookmarkOrder,
+                    showBookmarksOnHome = payload.showBookmarksOnHome ?: next.showBookmarksOnHome
+                )
+            }
+
             if (restorePasswords) {
                 next = next.copy(
                     savedLogins = SavedLoginStore.getAllLogins(),
@@ -393,14 +429,14 @@ internal object BrowserBackupDelegate {
             downloadManager?.setMultiThreadCount(current.multiThreadCount)
             downloadManager?.setDownloadSpeedLimitKbps(current.downloadSpeedLimitKbps)
         }
-        if (restoreBrowser || restoreSpeedDials || restoreBookmarks || restoreHistory) {
+        if (restoreBrowser || restoreSpeedDials || restoreBookmarks || restoreHomeBookmarks || restoreHistory) {
             BrowserPreferencesStore.saveSettings(current, sync = true)
         }
         if (restoreSpeedDials) {
             BrowserPreferencesStore.saveSpeedDials(current.speedDials, sync = true)
             BrowserPreferencesStore.saveHomeRecentOrder(current.homeRecentOrder, sync = true)
         }
-        if (restoreSpeedDials || restoreBookmarks) {
+        if (restoreSpeedDials || restoreBookmarks || restoreHomeBookmarks) {
             BrowserPreferencesStore.saveHomeFolders(
                 speedDialFolders = current.speedDialFolders,
                 homeBookmarkFolders = current.homeBookmarkFolders,
@@ -410,7 +446,7 @@ internal object BrowserBackupDelegate {
             BrowserPreferencesStore.saveHomeBookmarkOrder(current.homeBookmarkOrder, sync = true)
         }
         if (restoreBookmarks && bookmarkRepository != null) {
-            val restoredBookmarks = payload.bookmarks.orEmpty()
+            val restoredBookmarks = current.bookmarks
             val restoredFolders = payload.bookmarkFolders.orEmpty()
             scope.launch(Dispatchers.IO) {
                 bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
@@ -419,6 +455,12 @@ internal object BrowserBackupDelegate {
                 if (restoredBookmarks.isNotEmpty()) {
                     bookmarkRepository.saveBookmarks(restoredBookmarks)
                 }
+            }
+        } else if (restoreHomeBookmarks && mergedHomeBookmarksToPersist.isNotEmpty() && bookmarkRepository != null) {
+            val toSave = mergedHomeBookmarksToPersist
+            scope.launch(Dispatchers.IO) {
+                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                bookmarkRepository.saveBookmarks(toSave)
             }
         }
         if (restoreHistory && payload.historyItems != null && historyRepository != null) {
@@ -432,7 +474,11 @@ internal object BrowserBackupDelegate {
             restoredSections = effectiveSections,
             browserRestored = restoreBrowser,
             speedDialsCount = if (restoreSpeedDials) current.speedDials.size else 0,
-            bookmarksCount = if (restoreBookmarks) current.bookmarks.size else 0,
+            bookmarksCount = when {
+                restoreBookmarks -> current.bookmarks.size
+                restoreHomeBookmarks -> payload.homeBookmarks?.size ?: 0
+                else -> 0
+            },
             passwordsCount = importedPasswordsCount,
             historyCount = if (restoreHistory) (payload.historyItems?.size ?: 0) else 0
         )

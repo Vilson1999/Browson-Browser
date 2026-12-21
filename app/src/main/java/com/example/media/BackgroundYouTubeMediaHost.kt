@@ -39,6 +39,8 @@ data class TabMediaPlaybackState(
  */
 object BackgroundYouTubeMediaHost {
 
+    const val KEEP_ALIVE_HOST_TAG = "browson_keep_alive_host"
+
     val webViewPool: TabWebViewPool = TabWebViewPool()
 
     private val playingTabs = ConcurrentHashMap<String, TabMediaPlaybackState>()
@@ -335,7 +337,9 @@ object BackgroundYouTubeMediaHost {
                 onTogglePlayPause = { dispatchTogglePlayPause() },
                 onDismiss = { dispatchDismiss() },
                 onPrevious = { dispatchPrevious() },
-                onNext = { dispatchNext() }
+                onNext = { dispatchNext() },
+                onPlayExplicit = { dispatchPlay() },
+                onPauseExplicit = { dispatchPause() }
             ).also { mediaSessionController = it }
         }
     }
@@ -360,6 +364,22 @@ object BackgroundYouTubeMediaHost {
         return webViewPool.evaluateJavascriptOnTab(
             targetId,
             SystemWebViewEngine.buildTogglePlayPauseMediaJs()
+        )
+    }
+
+    fun dispatchPlay(): Boolean {
+        val targetId = resolveControlTargetTabId() ?: return false
+        return webViewPool.evaluateJavascriptOnTab(
+            targetId,
+            SystemWebViewEngine.buildPlayMediaJs()
+        )
+    }
+
+    fun dispatchPause(): Boolean {
+        val targetId = resolveControlTargetTabId() ?: return false
+        return webViewPool.evaluateJavascriptOnTab(
+            targetId,
+            SystemWebViewEngine.buildForcePauseMediaJs()
         )
     }
 

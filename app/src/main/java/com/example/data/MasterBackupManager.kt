@@ -32,6 +32,11 @@ enum class MasterBackupSection(
         label = "Bookmarks & Folders",
         description = "Bookmarks, bookmark folders & home bookmark folders"
     ),
+    HOME_BOOKMARKS(
+        key = "home_bookmarks",
+        label = "Home Bookmarks & Folders",
+        description = "Home screen bookmarks, home bookmark folders & order"
+    ),
     PASSWORDS(
         key = "passwords",
         label = "Saved Passwords & Logins",
@@ -71,6 +76,7 @@ data class MasterBackupPayload(
     val showRecentOnHome: Boolean? = null,
     val bookmarks: List<BookmarkItem>? = null,
     val bookmarkFolders: List<BookmarkFolder>? = null,
+    val homeBookmarks: List<BookmarkItem>? = null,
     val homeBookmarkFolders: List<HomeIconFolder>? = null,
     val savedLogins: List<SavedLoginEntry>? = null,
     val neverSaveDomains: Set<String>? = null,
@@ -116,10 +122,10 @@ object MasterBackupManager {
         passphrase: String? = null
     ): Result<Pair<String, Boolean>> = runCatching {
         require(sections.isNotEmpty()) { "Select at least one category to back up" }
-        val requiresEncryption = MasterBackupSection.PASSWORDS in sections || !passphrase.isNullOrBlank()
+        val requiresEncryption = !passphrase.isNullOrBlank()
         if (requiresEncryption) {
-            require(!passphrase.isNullOrBlank() && passphrase.trim().length >= 4) {
-                "Enter a passphrase (minimum 4 characters) to protect your backup"
+            require(passphrase!!.trim().length >= 4) {
+                "Enter a password (minimum 4 characters) to protect your backup"
             }
         }
         val plainJson = buildMasterBackupJson(
@@ -197,6 +203,20 @@ object MasterBackupManager {
             )
         }
 
+        if (MasterBackupSection.HOME_BOOKMARKS in sections) {
+            val pinnedHomeBookmarks = uiState.bookmarks
+                .filter { it.showOnHomeScreen }
+                .map { it.copy(showOnHomeScreen = true) }
+            root.put(
+                "homeBookmarks",
+                JSONObject()
+                    .put("items", BackupRestoreManager.encodeBookmarks(pinnedHomeBookmarks))
+                    .put("homeBookmarkFolders", BackupRestoreManager.encodeHomeFolders(uiState.homeBookmarkFolders))
+                    .put("homeBookmarkOrder", JSONArray(uiState.homeBookmarkOrder))
+                    .put("showBookmarksOnHome", uiState.showBookmarksOnHome)
+            )
+        }
+
         if (MasterBackupSection.PASSWORDS in sections) {
             root.put(
                 "passwords",
@@ -261,7 +281,7 @@ object MasterBackupManager {
         val root = JSONObject(trimmed)
         val format = root.optString("format")
         if (format == ENCRYPTED_MASTER_BACKUP_FORMAT_V1) {
-            throw IllegalArgumentException("This Master Backup is encrypted. Enter your passphrase to unlock it.")
+            throw IllegalArgumentException("This Master Backup is encrypted. Enter your password to unlock it.")
         }
         if (format == BackupRestoreManager.HOME_BACKUP_FORMAT_V1) {
             throw IllegalArgumentException("This is a Home backup. Use Home Backup & Restore -> Import Home.")
@@ -289,6 +309,7 @@ object MasterBackupManager {
         if (root.has("browser")) declaredSections.add(MasterBackupSection.BROWSER)
         if (root.has("speedDials")) declaredSections.add(MasterBackupSection.SPEED_DIALS)
         if (root.has("bookmarks")) declaredSections.add(MasterBackupSection.BOOKMARKS)
+        if (root.has("homeBookmarks")) declaredSections.add(MasterBackupSection.HOME_BOOKMARKS)
         if (root.has("passwords")) declaredSections.add(MasterBackupSection.PASSWORDS)
         if (root.has("history")) declaredSections.add(MasterBackupSection.HISTORY)
         require(declaredSections.isNotEmpty()) { "No restorable sections found in Master Backup" }
@@ -357,7 +378,14 @@ object MasterBackupManager {
         val homeRecentFolders = if (MasterBackupSection.SPEED_DIALS in declaredSections && sdObj != null) {
             BackupRestoreManager.decodeHomeFolders(sdObj.optJSONArray("homeRecentFolders"), HomeFolderSection.RECENT)
         } else null
+        val homeBmObj = root.optJSONObject("homeBookmarks")
+        val homeBookmarks = if (MasterBackupSection.HOME_BOOKMARKS in declaredSections && homeBmObj != null) {
+            BackupRestoreManager.decodeBookmarks(homeBmObj.optJSONArray("items"))
+                .map { it.copy(showOnHomeScreen = true) }
+        } else null
         val homeBookmarkOrder = when {
+            MasterBackupSection.HOME_BOOKMARKS in declaredSections && homeBmObj?.has("homeBookmarkOrder") == true ->
+                BackupRestoreManager.decodeStringList(homeBmObj.optJSONArray("homeBookmarkOrder"))
             MasterBackupSection.BOOKMARKS in declaredSections && root.optJSONObject("bookmarks")?.has("homeBookmarkOrder") == true ->
                 BackupRestoreManager.decodeStringList(root.optJSONObject("bookmarks")?.optJSONArray("homeBookmarkOrder"))
             MasterBackupSection.SPEED_DIALS in declaredSections && sdObj?.has("homeBookmarkOrder") == true ->
@@ -378,8 +406,15 @@ object MasterBackupManager {
         val bookmarkFolders = if (MasterBackupSection.BOOKMARKS in declaredSections && bmObj != null) {
             BackupRestoreManager.decodeBookmarkFolders(bmObj.optJSONArray("folders"))
         } else null
-        val homeBookmarkFolders = if (MasterBackupSection.BOOKMARKS in declaredSections && bmObj != null) {
-            BackupRestoreManager.decodeHomeFolders(bmObj.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK)
+        val homeBookmarkFolders = when {
+            MasterBackupSection.HOME_BOOKMARKS in declaredSections && homeBmObj != null ->
+                BackupRestoreManager.decodeHomeFolders(homeBmObj.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK)
+            MasterBackupSection.BOOKMARKS in declaredSections && bmObj != null ->
+                BackupRestoreManager.decodeHomeFolders(bmObj.optJSONArray("homeBookmarkFolders"), HomeFolderSection.BOOKMARK)
+            else -> null
+        }
+        val homeBmShowOnHome = if (MasterBackupSection.HOME_BOOKMARKS in declaredSections && homeBmObj?.has("showBookmarksOnHome") == true) {
+            homeBmObj.optBoolean("showBookmarksOnHome")
         } else null
         val bmShowOnHome = if (MasterBackupSection.BOOKMARKS in declaredSections && bmObj?.has("showBookmarksOnHome") == true) {
             bmObj.optBoolean("showBookmarksOnHome")
@@ -454,10 +489,11 @@ object MasterBackupManager {
             homeBookmarkOrder = homeBookmarkOrder,
             homeRecentOrder = homeRecentOrder,
             showSpeedDialsOnHome = sdShowOnHome ?: browserShowDials,
-            showBookmarksOnHome = bmShowOnHome ?: browserShowBookmarks,
+            showBookmarksOnHome = homeBmShowOnHome ?: bmShowOnHome ?: browserShowBookmarks,
             showRecentOnHome = browserShowRecent,
             bookmarks = bookmarks,
             bookmarkFolders = bookmarkFolders,
+            homeBookmarks = homeBookmarks,
             homeBookmarkFolders = homeBookmarkFolders,
             savedLogins = savedLogins,
             neverSaveDomains = neverSaveDomains,

@@ -199,7 +199,13 @@ class MainActivity : FragmentActivity() {
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
         val incomingUri = incoming.data
-        if (incomingUri != null && com.example.sync.GoogleDriveSyncEngine.isOAuthRedirectUri(incomingUri)) {
+        val configuredRedirectUri = com.example.sync.GoogleDriveSyncEngine
+            .loadOAuthConfig(applicationContext)
+            .getOrNull()
+            ?.redirectUri
+        if (incomingUri != null &&
+            com.example.sync.GoogleDriveSyncEngine.isOAuthRedirectUri(incomingUri, configuredRedirectUri)
+        ) {
             val appCtx = applicationContext
             lifecycleScope.launch {
                 com.example.sync.GoogleAccountSyncController.handleOAuthRedirect(
@@ -616,6 +622,7 @@ class MainActivity : FragmentActivity() {
                                 override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
                                 override fun onTouchEvent(event: android.view.MotionEvent?): Boolean = false
                             }.apply {
+                                tag = BackgroundYouTubeMediaHost.KEEP_ALIVE_HOST_TAG
                                 isFocusable = false
                                 isFocusableInTouchMode = false
                                 isClickable = false
@@ -640,6 +647,7 @@ class MainActivity : FragmentActivity() {
                         val bgKeepIds = keepAliveTabIds.filter { it != foregroundTabId }.toSet()
                         val targetViews = bgKeepIds.mapNotNull { id ->
                             tabWebViewPool.peek(id)?.takeIf { !it.isDestroyed }?.also { session ->
+                                tabWebViewPool.syncKeepVisibleForSession(session, true)
                                 tabWebViewPool.syncKeepMediaPlayingFlags(
                                     session = session,
                                     keepPlaying = true,
@@ -647,23 +655,25 @@ class MainActivity : FragmentActivity() {
                                 )
                             }?.webView
                         }.toSet()
-                        for (i in container.childCount - 1 downTo 0) {
-                            val child = container.getChildAt(i)
-                            if (child !in targetViews) {
-                                container.removeViewAt(i)
+                        runCatching {
+                            for (i in container.childCount - 1 downTo 0) {
+                                val child = container.getChildAt(i)
+                                if (child !in targetViews) {
+                                    container.removeViewAt(i)
+                                }
                             }
-                        }
-                        targetViews.forEach { wv ->
-                            if (wv.parent !== container) {
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                wv.visibility = View.VISIBLE
-                                container.addView(
-                                    wv,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
+                            targetViews.forEach { wv ->
+                                if (wv.parent !== container) {
+                                    (wv.parent as? ViewGroup)?.removeView(wv)
+                                    wv.visibility = View.VISIBLE
+                                    container.addView(
+                                        wv,
+                                        FrameLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
@@ -1982,8 +1992,9 @@ class MainActivity : FragmentActivity() {
     private fun resolveKeepAliveMediaTabIds(state: com.example.ui.BrowserUiState): Set<String> {
         if (explicitAppExitRequested) return emptySet()
         val baseKeepIds = viewModel.computeKeepAliveBackgroundMediaTabIds(state)
+        val activeSessionPlaying = tabWebViewPool.peek(state.activeTabId)?.lastKnownMediaPlaying == true
         return if (state.backgroundMediaPlaybackEnabled &&
-            state.isPlayingWebVideo &&
+            (state.isPlayingWebVideo || activeSessionPlaying) &&
             state.isViewingWeb &&
             !SystemWebViewEngine.isYouTubeShortsUrl(state.currentUrl) &&
             (state.tabs + state.incognitoTabs).firstOrNull { it.id == state.activeTabId }?.let {

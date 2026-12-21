@@ -12,21 +12,23 @@ import org.junit.Test
 class AutoBackupManagerTest {
 
     @Test
-    fun frequencyFromName_parsesCaseInsensitivelyAndFallsBackToDaily() {
+    fun frequencyFromName_alwaysReturnsOnExit() {
         assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName("on_exit"))
-        assertEquals(AutoBackupFrequency.EVERY_6_HOURS, AutoBackupFrequency.fromName("EVERY_6_HOURS"))
-        assertEquals(AutoBackupFrequency.DAILY, AutoBackupFrequency.fromName("  Daily "))
-        assertEquals(AutoBackupFrequency.WEEKLY, AutoBackupFrequency.fromName("weekly"))
-        assertEquals(AutoBackupFrequency.DAILY, AutoBackupFrequency.fromName(null))
-        assertEquals(AutoBackupFrequency.DAILY, AutoBackupFrequency.fromName("unknown"))
+        assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName("EVERY_6_HOURS"))
+        assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName("  Daily "))
+        assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName("weekly"))
+        assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName(null))
+        assertEquals(AutoBackupFrequency.ON_EXIT, AutoBackupFrequency.fromName("unknown"))
+        assertEquals(listOf(AutoBackupFrequency.ON_EXIT), AutoBackupFrequency.entries)
     }
 
     @Test
-    fun selectedSections_mapsAllFourCategories() {
+    fun selectedSections_mapsAllFiveCategories() {
         val all = AutoBackupConfig(
             includeSettings = true,
             includeSpeedDials = true,
             includeBookmarks = true,
+            includeHomeBookmarks = true,
             includePasswords = true
         )
         assertEquals(
@@ -34,6 +36,7 @@ class AutoBackupManagerTest {
                 MasterBackupSection.BROWSER,
                 MasterBackupSection.SPEED_DIALS,
                 MasterBackupSection.BOOKMARKS,
+                MasterBackupSection.HOME_BOOKMARKS,
                 MasterBackupSection.PASSWORDS
             ),
             AutoBackupManager.selectedSections(all)
@@ -43,10 +46,15 @@ class AutoBackupManagerTest {
             includeSettings = false,
             includeSpeedDials = true,
             includeBookmarks = false,
+            includeHomeBookmarks = true,
             includePasswords = true
         )
         assertEquals(
-            setOf(MasterBackupSection.SPEED_DIALS, MasterBackupSection.PASSWORDS),
+            setOf(
+                MasterBackupSection.SPEED_DIALS,
+                MasterBackupSection.HOME_BOOKMARKS,
+                MasterBackupSection.PASSWORDS
+            ),
             AutoBackupManager.selectedSections(subset)
         )
 
@@ -54,13 +62,14 @@ class AutoBackupManagerTest {
             includeSettings = false,
             includeSpeedDials = false,
             includeBookmarks = false,
+            includeHomeBookmarks = false,
             includePasswords = false
         )
         assertTrue(AutoBackupManager.selectedSections(none).isEmpty())
     }
 
     @Test
-    fun shouldRunAutoBackup_blocksWhenDisabledEmptyOrMissingPassphraseForPasswords() {
+    fun shouldRunAutoBackup_blocksWhenDisabledEmptyOrNotExitAndAllowsOptionalPassword() {
         val now = 1_700_000_000_000L
 
         assertFalse(
@@ -78,6 +87,7 @@ class AutoBackupManagerTest {
                     includeSettings = false,
                     includeSpeedDials = false,
                     includeBookmarks = false,
+                    includeHomeBookmarks = false,
                     includePasswords = false,
                     hasPassphrase = true
                 ),
@@ -86,7 +96,7 @@ class AutoBackupManagerTest {
             )
         )
 
-        assertFalse(
+        assertTrue(
             AutoBackupManager.shouldRunAutoBackup(
                 AutoBackupConfig(
                     enabled = true,
@@ -98,7 +108,7 @@ class AutoBackupManagerTest {
             )
         )
 
-        assertTrue(
+        assertFalse(
             AutoBackupManager.shouldRunAutoBackup(
                 AutoBackupConfig(
                     enabled = true,
@@ -113,13 +123,13 @@ class AutoBackupManagerTest {
     }
 
     @Test
-    fun shouldRunAutoBackup_enforcesOnExitGapAndScheduleIntervals() {
+    fun shouldRunAutoBackup_enforcesOnExitGap() {
         val now = 1_700_000_000_000L
 
         val onExitFirst = AutoBackupConfig(
             enabled = true,
             frequency = AutoBackupFrequency.ON_EXIT,
-            hasPassphrase = true,
+            hasPassphrase = false,
             lastBackupAtMillis = 0L
         )
         assertTrue(AutoBackupManager.shouldRunAutoBackup(onExitFirst, now, isAppExit = true))
@@ -130,51 +140,6 @@ class AutoBackupManagerTest {
 
         val onExitReady = onExitFirst.copy(lastBackupAtMillis = now - 15_000L)
         assertTrue(AutoBackupManager.shouldRunAutoBackup(onExitReady, now, isAppExit = true))
-
-        val sixHours = AutoBackupConfig(
-            enabled = true,
-            frequency = AutoBackupFrequency.EVERY_6_HOURS,
-            hasPassphrase = true,
-            lastBackupAtMillis = now - (5L * 3_600_000L)
-        )
-        assertFalse(AutoBackupManager.shouldRunAutoBackup(sixHours, now, isAppExit = false))
-        assertTrue(
-            AutoBackupManager.shouldRunAutoBackup(
-                sixHours.copy(lastBackupAtMillis = now - (6L * 3_600_000L)),
-                now,
-                isAppExit = false
-            )
-        )
-
-        val daily = AutoBackupConfig(
-            enabled = true,
-            frequency = AutoBackupFrequency.DAILY,
-            hasPassphrase = true,
-            lastBackupAtMillis = now - (23L * 3_600_000L)
-        )
-        assertFalse(AutoBackupManager.shouldRunAutoBackup(daily, now, isAppExit = true))
-        assertTrue(
-            AutoBackupManager.shouldRunAutoBackup(
-                daily.copy(lastBackupAtMillis = now - (24L * 3_600_000L)),
-                now,
-                isAppExit = false
-            )
-        )
-
-        val weekly = AutoBackupConfig(
-            enabled = true,
-            frequency = AutoBackupFrequency.WEEKLY,
-            hasPassphrase = true,
-            lastBackupAtMillis = now - (167L * 3_600_000L)
-        )
-        assertFalse(AutoBackupManager.shouldRunAutoBackup(weekly, now, isAppExit = false))
-        assertTrue(
-            AutoBackupManager.shouldRunAutoBackup(
-                weekly.copy(lastBackupAtMillis = now - (168L * 3_600_000L)),
-                now,
-                isAppExit = false
-            )
-        )
     }
 
     @Test

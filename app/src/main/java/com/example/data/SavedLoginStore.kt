@@ -276,7 +276,7 @@ object SavedLoginStore {
     }
 
     fun exportEncryptedLoginsPayload(passphrase: String): Result<String> = runCatching {
-        require(passphrase.length >= 4) { "Passphrase must be at least 4 characters" }
+        require(passphrase.length >= 4) { "Password must be at least 4 characters" }
         val entries = getAllLogins()
         require(entries.isNotEmpty()) { "No saved logins to export" }
         val plainJson = encodeEntriesJson(entries)
@@ -300,7 +300,7 @@ object SavedLoginStore {
 
     @Synchronized
     fun importEncryptedLoginsPayload(rawPayload: String, passphrase: String): Result<Int> = runCatching {
-        require(passphrase.isNotEmpty()) { "Passphrase is required" }
+        require(passphrase.isNotEmpty()) { "Password is required" }
         val obj = JSONObject(rawPayload.trim())
         require(obj.optString("format") == EXPORT_FORMAT_V1) { "Unsupported logins backup format" }
         val iterations = obj.optInt("iterations", EXPORT_PBKDF2_ITERATIONS).coerceIn(10_000, 500_000)
@@ -317,7 +317,7 @@ object SavedLoginStore {
         val plainJson = try {
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
         } catch (_: Exception) {
-            throw IllegalArgumentException("Incorrect passphrase or corrupted backup file")
+            throw IllegalArgumentException("Incorrect password or corrupted backup file")
         }
 
         val imported = decodeEntriesJson(plainJson)

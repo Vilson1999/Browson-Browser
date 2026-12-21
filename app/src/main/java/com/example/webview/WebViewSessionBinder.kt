@@ -114,6 +114,12 @@ object WebViewSessionBinder {
             }
         }
 
+        fun resolvePreferredColorScheme(config: TabWebViewHostConfig?): String? =
+            SystemWebViewEngine.resolvePreferredColorScheme(
+                override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO,
+                forceDarkWeb = config?.forceDarkWeb == true
+            )
+
         fun resolveDesiredCssTheme(config: TabWebViewHostConfig?): Pair<WebpageCssThemeMode, Boolean> {
             val override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO
             val forceDark = config?.forceDarkWeb == true
@@ -478,6 +484,8 @@ object WebViewSessionBinder {
                                 post {
                                     if (!session.isDestroyed) {
                                         session.lastKnownMediaPlaying = playing
+                                        val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsDom && !SystemWebViewEngine.isYouTubeShortsUrl(pageUrl)
+                                        pool.syncKeepVisibleForSession(session, playing && allowBgNow)
                                         if (isCurrentTab()) {
                                             persistent()?.onVideoPlaybackChanged(playing)
                                         }
@@ -707,6 +715,8 @@ object WebViewSessionBinder {
                             post {
                                 if (!session.isDestroyed) {
                                     session.lastKnownMediaPlaying = playing
+                                    val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsHint && !SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
+                                    pool.syncKeepVisibleForSession(session, playing && allowBgNow)
                                     if (isCurrentTab()) {
                                         persistent()?.onVideoPlaybackChanged(playing)
                                     }
@@ -928,7 +938,8 @@ object WebViewSessionBinder {
                                             SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                                 wv,
                                                 targetFallback,
-                                                liveCfg?.antiTrackingStrictEnabled == true
+                                                liveCfg?.antiTrackingStrictEnabled == true,
+                                                resolvePreferredColorScheme(liveCfg)
                                             )
                                         }
                                     } else {
@@ -1171,7 +1182,8 @@ object WebViewSessionBinder {
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
                                         SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true),
-                                        liveCfg?.antiTrackingStrictEnabled == true
+                                        liveCfg?.antiTrackingStrictEnabled == true,
+                                        resolvePreferredColorScheme(liveCfg)
                                     )
                                 }
                                 return true
@@ -1276,7 +1288,8 @@ object WebViewSessionBinder {
                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                     it,
                                     upgraded,
-                                    liveCfg?.antiTrackingStrictEnabled == true
+                                    liveCfg?.antiTrackingStrictEnabled == true,
+                                    resolvePreferredColorScheme(liveCfg)
                                 )
                             }
                             return true
@@ -1288,7 +1301,8 @@ object WebViewSessionBinder {
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
                                         cleanedUrl,
-                                        liveCfg?.antiTrackingStrictEnabled == true
+                                        liveCfg?.antiTrackingStrictEnabled == true,
+                                        resolvePreferredColorScheme(liveCfg)
                                     )
                                 }
                                 return true
@@ -1316,7 +1330,8 @@ object WebViewSessionBinder {
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
                                         fallbackUrl!!,
-                                        liveCfg?.antiTrackingStrictEnabled == true
+                                        liveCfg?.antiTrackingStrictEnabled == true,
+                                        resolvePreferredColorScheme(liveCfg)
                                     )
                                 }
                                 true
@@ -1329,7 +1344,8 @@ object WebViewSessionBinder {
                                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                                     it,
                                                     fallbackUrl!!,
-                                                    liveCfg?.antiTrackingStrictEnabled == true
+                                                    liveCfg?.antiTrackingStrictEnabled == true,
+                                                    resolvePreferredColorScheme(liveCfg)
                                                 )
                                             }
                                         } else {
@@ -1355,7 +1371,8 @@ object WebViewSessionBinder {
                                         SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                             it,
                                             fallbackUrl,
-                                            liveCfg?.antiTrackingStrictEnabled == true
+                                            liveCfg?.antiTrackingStrictEnabled == true,
+                                            resolvePreferredColorScheme(liveCfg)
                                         )
                                     }
                                 }
@@ -1661,11 +1678,28 @@ object WebViewSessionBinder {
                         session.pageHostRef.set(runCatching { Uri.parse(url).host }.getOrNull())
                     }
                     val liveCfgAtStart = cfg()
-                    val flagsJs = SystemWebViewEngine.buildRuntimeFlagsSyncJs(
-                        antiTrackingStrict = liveCfgAtStart?.antiTrackingStrictEnabled == true,
-                        loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false
-                    )
+                    val preferredSchemeAtStart = resolvePreferredColorScheme(liveCfgAtStart)
+                    session.preferredColorScheme = preferredSchemeAtStart
+                    val earlySchemeJs = if (preferredSchemeAtStart != null) {
+                        "try{window.__browsonForcedColorScheme='$preferredSchemeAtStart';if(typeof window.__browsonNotifySchemeListeners==='function'){window.__browsonNotifySchemeListeners();}}catch(e){}"
+                    } else {
+                        "try{window.__browsonForcedColorScheme=null;}catch(e){}"
+                    }
+                    val flagsJs = buildString {
+                        append(
+                            SystemWebViewEngine.buildRuntimeFlagsSyncJs(
+                                antiTrackingStrict = liveCfgAtStart?.antiTrackingStrictEnabled == true,
+                                loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false
+                            )
+                        ).append('\n')
+                        append(earlySchemeJs)
+                    }
                     val hasDocStartScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                    if (!hasDocStartScript) {
+                        runCatching {
+                            view?.evaluateJavascript(SystemWebViewEngine.buildColorSchemeHookJs(), null)
+                        }
+                    }
                     if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
                         SystemWebViewEngine.warmUpYouTubeHosts()
                         val ytBgAllowed = liveCfgAtStart?.youtubeBackgroundPlayAllowed ?: true
@@ -2158,13 +2192,15 @@ object WebViewSessionBinder {
                                     )
                                 ).append('\n')
                             }
+                            val preferredScheme = resolvePreferredColorScheme(liveCfg)
+                            session.preferredColorScheme = preferredScheme
                             val (cssMode, skipIfDark) = resolveDesiredCssTheme(liveCfg)
                             if (cssMode != WebpageCssThemeMode.NONE) {
                                 session.hasInjectedThemeCss = true
                                 append(SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark)).append('\n')
                             } else if (session.hasInjectedThemeCss) {
                                 session.hasInjectedThemeCss = false
-                                append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
+                                append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append('\n')
                             }
                             val textWrapEnabled = liveCfg?.textWrapEnabled == true
                             if (textWrapEnabled) {

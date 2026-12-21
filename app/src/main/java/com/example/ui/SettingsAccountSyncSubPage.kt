@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dashboard
@@ -128,7 +129,7 @@ fun SettingsAccountSyncRootCard(
         syncState.isSignedIn && syncState.account != null -> {
             "${syncState.account.email} · ${syncState.options.enabledCategoryCount} sync on"
         }
-        else -> "Sign in with Google to sync bookmarks & more"
+        else -> "Sign in to sync data"
     }
     val pillLabel = when {
         syncState.isBusy -> "Syncing"
@@ -217,9 +218,12 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
     onToggleAutoBackupEnabled: (Boolean) -> Unit = {},
     onSelectAutoBackupFrequency: (AutoBackupFrequency) -> Unit = {},
     onToggleAutoBackupCategory: (settings: Boolean?, speedDials: Boolean?, bookmarks: Boolean?, passwords: Boolean?) -> Unit = { _, _, _, _ -> },
+    onToggleAutoBackupHomeBookmarks: (Boolean) -> Unit = {},
     onChooseAutoBackupFolder: () -> Unit = {},
     onResetAutoBackupFolder: () -> Unit = {},
     onSetAutoBackupPassphraseClick: () -> Unit = {},
+    onClearAutoBackupPassphrase: () -> Unit = {},
+    onClearPassphrase: () -> Unit = {},
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: () -> Unit = {}
 ) {
@@ -251,7 +255,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
                     color = appTheme.onSurface
                 )
                 Text(
-                    text = syncState.account?.email ?: "Sign in with any Google account to sync",
+                    text = syncState.account?.email ?: "Sign in with Google",
                     fontSize = 12.5.sp,
                     color = appTheme.onSurfaceVariant
                 )
@@ -369,7 +373,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
         ) {
             SettingsIconToggleRow(
                 title = "Bookmarks",
-                subtitle = "Bookmarks & folders",
+                subtitle = "Saved bookmarks",
                 checked = opts.syncBookmarks,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncBookmarks = checked) } },
                 icon = Icons.Filled.Bookmark,
@@ -378,8 +382,18 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
+                title = "Home Bookmarks",
+                subtitle = "Home screen bookmarks",
+                checked = opts.syncHomeBookmarks,
+                onCheckedChange = { checked -> onUpdateOptions { it.copy(syncHomeBookmarks = checked) } },
+                icon = Icons.Filled.Bookmarks,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("sync_toggle_home_bookmarks")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
                 title = "Speed Dials",
-                subtitle = "Home shortcuts & folders",
+                subtitle = "Home shortcuts",
                 checked = opts.syncSpeedDials,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncSpeedDials = checked) } },
                 icon = Icons.Filled.Dashboard,
@@ -389,7 +403,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Settings",
-                subtitle = "Theme, search, DNS & browser controls",
+                subtitle = "Theme, DNS & controls",
                 checked = opts.syncSettings,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncSettings = checked) } },
                 icon = Icons.Filled.Tune,
@@ -399,7 +413,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "History",
-                subtitle = "Visited pages & recent searches",
+                subtitle = "Pages & searches",
                 checked = opts.syncHistory,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncHistory = checked) } },
                 icon = Icons.Filled.History,
@@ -409,7 +423,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Passwords & Login Info",
-                subtitle = if (syncState.hasPassphrase) "Encrypted with your sync passphrase" else "Set a passphrase below to encrypt passwords",
+                subtitle = if (syncState.hasPassphrase) "Encrypted" else "Optional password",
                 checked = opts.syncPasswords,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncPasswords = checked) } },
                 icon = Icons.Filled.Key,
@@ -419,7 +433,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Auto-Sync on Exit",
-                subtitle = "Sync enabled items automatically when leaving app",
+                subtitle = "Sync when leaving app",
                 checked = opts.autoSyncEnabled,
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(autoSyncEnabled = checked) } },
                 icon = Icons.Filled.Sync,
@@ -437,7 +451,11 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             iconTint = Color(0xFF0EA5E9)
         ) {
             Text(
-                text = "Passwords are encrypted on your device with your passphrase before uploading to your own Google Drive app-data folder.",
+                text = if (syncState.hasPassphrase) {
+                    "Protected with your password."
+                } else {
+                    "Optional AES-256 encryption."
+                },
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant
             )
@@ -452,7 +470,22 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
             ) {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (syncState.hasPassphrase) "Change Sync Passphrase" else "Set Sync Passphrase")
+                Text(if (syncState.hasPassphrase) "Change Sync Password" else "Set Sync Password")
+            }
+            if (syncState.hasPassphrase) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onClearPassphrase,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("google_sync_clear_password_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Remove Sync Password")
+                }
             }
         }
     }
@@ -466,7 +499,7 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
                 iconTint = Color(0xFFEF4444)
             ) {
                 Text(
-                    text = "Only Browson's private app-data file inside your own Google Drive account is used. Browson cannot see your other Drive files.",
+                    text = "Private Google Drive app data only.",
                     fontSize = 12.sp,
                     color = appTheme.onSurfaceVariant
                 )
@@ -498,10 +531,12 @@ internal fun LazyListScope.settingsAccountSyncSubPage(
         onToggleSettings = { onToggleAutoBackupCategory(it, null, null, null) },
         onToggleSpeedDials = { onToggleAutoBackupCategory(null, it, null, null) },
         onToggleBookmarks = { onToggleAutoBackupCategory(null, null, it, null) },
+        onToggleHomeBookmarks = onToggleAutoBackupHomeBookmarks,
         onTogglePasswords = { onToggleAutoBackupCategory(null, null, null, it) },
         onChooseFolder = onChooseAutoBackupFolder,
         onResetDefaultFolder = onResetAutoBackupFolder,
         onSetPassphrase = onSetAutoBackupPassphraseClick,
+        onClearPassphrase = onClearAutoBackupPassphrase,
         onBackupNow = onRunAutoBackupNow,
         onRestoreLatest = onRestoreLatestAutoBackup
     )

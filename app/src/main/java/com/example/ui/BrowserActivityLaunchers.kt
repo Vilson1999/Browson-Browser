@@ -534,7 +534,7 @@ fun rememberBrowserActivityLaunchers(
                         if (MasterBackupManager.isEncryptedMasterBackupPayload(raw)) {
                             withContext(Dispatchers.Main) {
                                 pendingMasterBackupEncryptedRawPayload = raw
-                                AppNotificationBus.show("Loaded $fileName — enter passphrase to unlock")
+                                AppNotificationBus.show("Loaded $fileName — enter password to unlock")
                             }
                         } else {
                             val parsed = viewModel.parseMasterBackup(raw)
@@ -551,7 +551,7 @@ fun rememberBrowserActivityLaunchers(
             },
             launchMasterBackupExport = { sections, passphrase ->
                 pendingMasterBackupExportRequest = sections to passphrase
-                val isEnc = MasterBackupSection.PASSWORDS in sections || !passphrase.isNullOrBlank()
+                val isEnc = !passphrase.isNullOrBlank()
                 val stamp = System.currentTimeMillis() / 1000
                 val fileName = if (isEnc) {
                     "browson-master-backup-$stamp.enc.json"
@@ -678,13 +678,13 @@ fun EncryptedBackupUnlockDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "This backup file is encrypted. Enter the passphrase used during export to restore it.",
+                    text = "This backup file is encrypted. Enter the password used during export to restore it.",
                     fontSize = 13.sp
                 )
                 OutlinedTextField(
                     value = passphraseInput,
                     onValueChange = { passphraseInput = it },
-                    label = { Text("Passphrase") },
+                    label = { Text("Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

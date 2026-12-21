@@ -28,25 +28,22 @@ enum class AutoBackupFrequency(
     val label: String,
     val intervalHours: Long?
 ) {
-    ON_EXIT("On App Exit", null),
-    EVERY_6_HOURS("Every 6 Hours", 6L),
-    DAILY("Daily", 24L),
-    WEEKLY("Weekly", 168L);
+    ON_EXIT("On App Exit", null);
 
     companion object {
-        fun fromName(raw: String?): AutoBackupFrequency =
-            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: DAILY
+        fun fromName(raw: String?): AutoBackupFrequency = ON_EXIT
     }
 }
 
 data class AutoBackupConfig(
     val enabled: Boolean = false,
-    val frequency: AutoBackupFrequency = AutoBackupFrequency.DAILY,
+    val frequency: AutoBackupFrequency = AutoBackupFrequency.ON_EXIT,
     val folderTreeUri: String? = null,
     val folderLabel: String = AutoBackupManager.DEFAULT_FOLDER_LABEL,
     val includeSettings: Boolean = true,
     val includeSpeedDials: Boolean = true,
     val includeBookmarks: Boolean = true,
+    val includeHomeBookmarks: Boolean = true,
     val includePasswords: Boolean = true,
     val keepCopies: Int = AutoBackupManager.DEFAULT_KEEP_COPIES,
     val lastBackupAtMillis: Long = 0L,
@@ -72,6 +69,7 @@ object AutoBackupManager {
     private const val KEY_INCLUDE_SETTINGS = "include_settings"
     private const val KEY_INCLUDE_SPEED_DIALS = "include_speed_dials"
     private const val KEY_INCLUDE_BOOKMARKS = "include_bookmarks"
+    private const val KEY_INCLUDE_HOME_BOOKMARKS = "include_home_bookmarks"
     private const val KEY_INCLUDE_PASSWORDS = "include_passwords"
     private const val KEY_KEEP_COPIES = "keep_copies"
     private const val KEY_LAST_BACKUP_AT = "last_backup_at_millis"
@@ -130,6 +128,7 @@ object AutoBackupManager {
             includeSettings = p.getBoolean(KEY_INCLUDE_SETTINGS, true),
             includeSpeedDials = p.getBoolean(KEY_INCLUDE_SPEED_DIALS, true),
             includeBookmarks = p.getBoolean(KEY_INCLUDE_BOOKMARKS, true),
+            includeHomeBookmarks = p.getBoolean(KEY_INCLUDE_HOME_BOOKMARKS, true),
             includePasswords = p.getBoolean(KEY_INCLUDE_PASSWORDS, true),
             keepCopies = p.getInt(KEY_KEEP_COPIES, DEFAULT_KEEP_COPIES).coerceIn(1, 10),
             lastBackupAtMillis = p.getLong(KEY_LAST_BACKUP_AT, 0L).coerceAtLeast(0L),
@@ -162,6 +161,7 @@ object AutoBackupManager {
             putBoolean(KEY_INCLUDE_SETTINGS, sanitized.includeSettings)
             putBoolean(KEY_INCLUDE_SPEED_DIALS, sanitized.includeSpeedDials)
             putBoolean(KEY_INCLUDE_BOOKMARKS, sanitized.includeBookmarks)
+            putBoolean(KEY_INCLUDE_HOME_BOOKMARKS, sanitized.includeHomeBookmarks)
             putBoolean(KEY_INCLUDE_PASSWORDS, sanitized.includePasswords)
             putInt(KEY_KEEP_COPIES, sanitized.keepCopies)
             putLong(KEY_LAST_BACKUP_AT, sanitized.lastBackupAtMillis)
@@ -177,7 +177,7 @@ object AutoBackupManager {
 
     fun savePassphrase(passphrase: String): Result<Unit> = runCatching {
         val cleaned = passphrase.trim()
-        require(cleaned.length >= 4) { "Passphrase must be at least 4 characters" }
+        require(cleaned.length >= 4) { "Password must be at least 4 characters" }
         val p = prefs ?: error("Auto backup store is not initialized")
         val sealed = encryptPassphraseLocally(passphrase)
         p.edit().putString(KEY_ENCRYPTED_PASSPHRASE, sealed).commit()
@@ -244,6 +244,7 @@ object AutoBackupManager {
         if (config.includeSettings) add(MasterBackupSection.BROWSER)
         if (config.includeSpeedDials) add(MasterBackupSection.SPEED_DIALS)
         if (config.includeBookmarks) add(MasterBackupSection.BOOKMARKS)
+        if (config.includeHomeBookmarks) add(MasterBackupSection.HOME_BOOKMARKS)
         if (config.includePasswords) add(MasterBackupSection.PASSWORDS)
     }
 
@@ -254,17 +255,9 @@ object AutoBackupManager {
     ): Boolean {
         if (!config.enabled) return false
         if (selectedSections(config).isEmpty()) return false
-        if (config.includePasswords && !config.hasPassphrase) return false
+        if (!isAppExit) return false
         val elapsedMs = (nowMs - config.lastBackupAtMillis).coerceAtLeast(0L)
-        if (isAppExit) {
-            if (config.frequency == AutoBackupFrequency.ON_EXIT) {
-                return config.lastBackupAtMillis == 0L || elapsedMs >= MIN_EXIT_BACKUP_GAP_MS
-            }
-            val intervalMs = (config.frequency.intervalHours ?: return false) * 3_600_000L
-            return config.lastBackupAtMillis == 0L || elapsedMs >= intervalMs
-        }
-        val intervalMs = (config.frequency.intervalHours ?: return false) * 3_600_000L
-        return config.lastBackupAtMillis == 0L || elapsedMs >= intervalMs
+        return config.lastBackupAtMillis == 0L || elapsedMs >= MIN_EXIT_BACKUP_GAP_MS
     }
 
     fun sanitizeBackupFileName(rawName: String): String {
@@ -296,12 +289,7 @@ object AutoBackupManager {
         if (sections.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one category for auto backup"))
         }
-        val passphrase = getPassphraseForBackup()
-        if (MasterBackupSection.PASSWORDS in sections && passphrase.isNullOrBlank()) {
-            val msg = "Set a backup passphrase before backing up accounts & passwords"
-            recordOutcome(config, System.currentTimeMillis(), msg, succeeded = false)
-            return Result.failure(IllegalStateException(msg))
-        }
+        val passphrase = getPassphraseForBackup()?.takeIf { it.isNotBlank() }
 
         val exportResult = MasterBackupManager.exportMasterBackupJson(
             uiState = uiState,

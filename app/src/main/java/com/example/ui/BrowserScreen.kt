@@ -119,6 +119,8 @@ import com.example.ui.components.WebpageLongPressSheet
 import com.example.ui.components.extractDomain
 import com.example.ui.components.extractSslCertificateSummary
 import com.example.ui.theme.LocalAppTheme
+import com.example.media.BackgroundYouTubeMediaHost
+import com.example.webview.BackgroundCapableWebView
 import com.example.webview.OfflinePageItem
 import com.example.webview.PageMediaSniffer
 import com.example.webview.SiteThemeColorExtractor
@@ -363,6 +365,7 @@ fun BrowserScreen(
 
     var activeSession by remember(effectiveTabKey) { mutableStateOf<TabWebViewSession?>(initialSession) }
     var webViewInstance by remember(effectiveTabKey) { mutableStateOf<WebView?>(initialSession?.webView) }
+    var webViewHostFrame by remember(effectiveTabKey) { mutableStateOf<FrameLayout?>(null) }
     var webViewRecreateKey by remember(effectiveTabKey) { mutableIntStateOf(0) }
     var lastAttemptedNavId by remember(effectiveTabKey) { mutableLongStateOf(initialSession?.lastAttemptedNavId ?: -1L) }
     var rendererCrashRecoveryCount by remember(effectiveTabKey) { mutableIntStateOf(0) }
@@ -1490,7 +1493,14 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(hostConfig.youtubeBackgroundPlayAllowed, webViewInstance, currentDisplayUrl) {
-        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        val session = activeSession?.takeIf { !it.isDestroyed }
+        val wv = webViewInstance?.takeIf { session != null } ?: return@LaunchedEffect
+        if (session != null) {
+            pool.syncKeepVisibleForSession(
+                session = session,
+                keepVisible = hostConfig.youtubeBackgroundPlayAllowed && session.lastKnownMediaPlaying
+            )
+        }
         runCatching {
             wv.evaluateJavascript(
                 SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
@@ -1538,9 +1548,15 @@ fun BrowserScreen(
             customFullscreenView = null
             customViewCallback = null
             activeSession?.hostBridge?.ui = null
+            val slot = webViewHostFrame
             wv?.let { view ->
-                (view.parent as? ViewGroup)?.removeView(view)
+                if (slot != null && view.parent === slot) {
+                    runCatching { slot.removeView(view) }
+                } else if (slot == null && (view.parent as? View)?.tag != BackgroundYouTubeMediaHost.KEEP_ALIVE_HOST_TAG) {
+                    runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                }
             }
+            webViewHostFrame = null
         }
     }
 
@@ -1634,9 +1650,19 @@ fun BrowserScreen(
             if (YouTubeAdBlocker.isYouTubePage(targetUrl)) {
                 SystemWebViewEngine.warmUpYouTubeHosts()
             }
+            val preferredScheme = SystemWebViewEngine.resolvePreferredColorScheme(
+                override = latestThemeOverride,
+                forceDarkWeb = latestForceDark
+            )
             session?.antiTrackingStrictEnabled = latestAntiTrackingStrict
+            session?.preferredColorScheme = preferredScheme
             targetView?.let {
-                SystemWebViewEngine.loadUrlWithPrivacyHeaders(it, targetUrl, latestAntiTrackingStrict)
+                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                    it,
+                    targetUrl,
+                    latestAntiTrackingStrict,
+                    preferredScheme
+                )
             }
         }
     }
@@ -1901,6 +1927,12 @@ fun BrowserScreen(
                 else WebpageCssThemeMode.NONE to false
             }
         }
+        val preferredScheme = SystemWebViewEngine.resolvePreferredColorScheme(
+            override = effectiveWebpageThemeOverride,
+            forceDarkWeb = forceDarkWeb
+        )
+        activeSession?.preferredColorScheme = preferredScheme
+        activeSession?.hasInjectedThemeCss = cssMode != WebpageCssThemeMode.NONE
         val tabKey = activeTabId.ifBlank { "default-single-tab" }
         runCatching {
             SystemWebViewEngine.applySettings(wv, runtimeConfig)
@@ -2473,8 +2505,15 @@ fun BrowserScreen(
                     AndroidView(
                         modifier = Modifier.fillMaxSize().testTag("system_webview_engine"),
                 factory = { ctx ->
+                    val slotFrame = FrameLayout(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                    webViewHostFrame = slotFrame
                     val session = pool.getOrCreate(effectiveTabKey, activityContext = ctx, isIncognito = isIncognitoMode) {
-                        WebView(MutableContextWrapper(ctx))
+                        BackgroundCapableWebView(MutableContextWrapper(ctx))
                     }
                     val tabKeyForClient = effectiveTabKey
                     session.isIncognito = isIncognitoMode
@@ -2484,7 +2523,19 @@ fun BrowserScreen(
                         ui = uiCallbacks
                     )
                     session.webView.apply {
-                        (parent as? ViewGroup)?.removeView(this)
+                        val inKeepAlive = (parent as? View)?.tag == BackgroundYouTubeMediaHost.KEEP_ALIVE_HOST_TAG
+                        if (isScreenActive || !inKeepAlive) {
+                            runCatching {
+                                (parent as? ViewGroup)?.removeView(this)
+                                slotFrame.addView(
+                                    this,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        }
                         setBackgroundColor(webViewBgArgb)
                         pool.syncKeepMediaPlayingFlags(
                             session = session,
@@ -2628,27 +2679,42 @@ fun BrowserScreen(
                         activeSession = session
                         webViewInstance = this
                     }
+                    slotFrame
                 },
-                update = { webView ->
+                update = { slotFrame ->
+                    val session = activeSession?.takeIf { !it.isDestroyed } ?: return@AndroidView
+                    val webView = session.webView
+                    if (isScreenActive && webView.parent !== slotFrame) {
+                        runCatching {
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            slotFrame.addView(
+                                webView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    }
                     val shouldHideWebView = pageError != null || blockedSecurityTarget != null || rendererCrashMessage != null
                     val desiredVisibility = if (shouldHideWebView) View.INVISIBLE else View.VISIBLE
                     if (webView.visibility != desiredVisibility) {
                         webView.visibility = desiredVisibility
                     }
-                    val session = activeSession?.takeIf { it.webView === webView }
-                    if (session != null) {
-                        if (session.lastAppliedBgArgb != webViewBgArgb) {
-                            session.lastAppliedBgArgb = webViewBgArgb
-                            webView.setBackgroundColor(webViewBgArgb)
-                        }
-                        val prevConfig = session.lastAppliedConfig
-                        if (prevConfig == null || !prevConfig.second || prevConfig.first != runtimeConfig) {
-                            session.lastAppliedConfig = runtimeConfig to true
-                            SystemWebViewEngine.applySettings(webView, runtimeConfig)
-                            webView.settings.setSupportMultipleWindows(true)
-                            webView.settings.javaScriptCanOpenWindowsAutomatically = true
-                        }
+                    if (session.lastAppliedBgArgb != webViewBgArgb) {
+                        session.lastAppliedBgArgb = webViewBgArgb
+                        webView.setBackgroundColor(webViewBgArgb)
                     }
+                    val prevConfig = session.lastAppliedConfig
+                    if (prevConfig == null || !prevConfig.second || prevConfig.first != runtimeConfig) {
+                        session.lastAppliedConfig = runtimeConfig to true
+                        SystemWebViewEngine.applySettings(webView, runtimeConfig)
+                        webView.settings.setSupportMultipleWindows(true)
+                        webView.settings.javaScriptCanOpenWindowsAutomatically = true
+                    }
+                },
+                onRelease = { slotFrame ->
+                    runCatching { slotFrame.removeAllViews() }
                 }
             )
             }
@@ -2838,7 +2904,11 @@ fun BrowserScreen(
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
                                         target,
-                                        latestAntiTrackingStrict
+                                        latestAntiTrackingStrict,
+                                        SystemWebViewEngine.resolvePreferredColorScheme(
+                                            override = latestThemeOverride,
+                                            forceDarkWeb = latestForceDark
+                                        )
                                     )
                                 }
                             }

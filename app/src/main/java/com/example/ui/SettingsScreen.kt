@@ -261,9 +261,11 @@ fun SettingsScreen(
     onToggleAutoBackupEnabled: (Boolean) -> Unit = {},
     onSelectAutoBackupFrequency: (com.example.data.AutoBackupFrequency) -> Unit = {},
     onToggleAutoBackupCategory: (settings: Boolean?, speedDials: Boolean?, bookmarks: Boolean?, passwords: Boolean?) -> Unit = { _, _, _, _ -> },
+    onToggleAutoBackupHomeBookmarks: (Boolean) -> Unit = {},
     onChooseAutoBackupFolder: () -> Unit = {},
     onResetAutoBackupFolder: () -> Unit = {},
     onSaveAutoBackupPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
+    onClearAutoBackupPassphrase: () -> Unit = {},
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: () -> Unit = {},
     syncState: com.example.sync.GoogleSyncState = com.example.sync.GoogleSyncState(),
@@ -272,6 +274,7 @@ fun SettingsScreen(
     onGoogleSyncNow: () -> Unit = {},
     onUpdateGoogleSyncOptions: ((com.example.sync.GoogleSyncOptions) -> com.example.sync.GoogleSyncOptions) -> Unit = {},
     onSaveGoogleSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
+    onClearGoogleSyncPassphrase: () -> Unit = {},
     onDeleteGoogleCloudSyncData: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -394,12 +397,13 @@ fun SettingsScreen(
                 onToggleAutoBackupEnabled = onToggleAutoBackupEnabled,
                 onSelectAutoBackupFrequency = onSelectAutoBackupFrequency,
                 onToggleAutoBackupCategory = onToggleAutoBackupCategory,
+                onToggleAutoBackupHomeBookmarks = onToggleAutoBackupHomeBookmarks,
                 onChooseAutoBackupFolder = onChooseAutoBackupFolder,
                 onResetAutoBackupFolder = onResetAutoBackupFolder,
                 onSetAutoBackupPassphraseClick = {
                     val openDialog = {
                         autoBackupPassphraseInput = ""
-                        autoBackupEnableAfterPassphrase = !uiState.autoBackupConfig.enabled
+                        autoBackupEnableAfterPassphrase = false
                         showAutoBackupPassphraseDialog = true
                     }
                     if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
@@ -408,16 +412,22 @@ fun SettingsScreen(
                         openDialog()
                     }
                 },
-                onRunAutoBackupNow = {
-                    val cfg = uiState.autoBackupConfig
-                    if (cfg.includePasswords && !cfg.hasPassphrase) {
-                        autoBackupPassphraseInput = ""
-                        autoBackupEnableAfterPassphrase = false
-                        showAutoBackupPassphraseDialog = true
+                onClearAutoBackupPassphrase = {
+                    val doClear = {
+                        onClearAutoBackupPassphrase()
+                        AppNotificationBus.show("Auto backup password removed")
+                    }
+                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
+                        onRequireSavedLoginAuth { doClear() }
                     } else {
-                        onRunAutoBackupNow()
+                        doClear()
                     }
                 },
+                onClearPassphrase = {
+                    onClearGoogleSyncPassphrase()
+                    AppNotificationBus.show("Sync password removed")
+                },
+                onRunAutoBackupNow = onRunAutoBackupNow,
                 onRestoreLatestAutoBackup = onRestoreLatestAutoBackup
             )
             SettingsMenuPage.SEARCH -> settingsSearchSubPage(
@@ -936,9 +946,9 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (isExport) {
-                            "Enter a passphrase (minimum 4 characters) to AES-GCM encrypt your exported passwords."
+                            "Enter a password (minimum 4 characters) to AES-GCM encrypt your exported passwords."
                         } else {
-                            "Enter the passphrase used when exporting your encrypted logins file."
+                            "Enter the password used when exporting your encrypted logins file."
                         },
                         fontSize = 13.sp,
                         color = appTheme.onSurfaceVariant
@@ -946,7 +956,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = encryptedLoginPassphrase,
                         onValueChange = { encryptedLoginPassphrase = it },
-                        label = { Text("Passphrase") },
+                        label = { Text("Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -998,9 +1008,9 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (isExport) {
-                            "Enter a passphrase (minimum 4 characters) to AES-256-GCM encrypt your full browser backup."
+                            "Enter a password (minimum 4 characters) to AES-256-GCM encrypt your full browser backup."
                         } else {
-                            "Enter the passphrase used when exporting your encrypted backup file."
+                            "Enter the password used when exporting your encrypted backup file."
                         },
                         fontSize = 13.sp,
                         color = appTheme.onSurfaceVariant
@@ -1008,7 +1018,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = encryptedBackupPassphrase,
                         onValueChange = { encryptedBackupPassphrase = it },
-                        label = { Text("Passphrase") },
+                        label = { Text("Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -1053,18 +1063,18 @@ fun SettingsScreen(
                 showAutoBackupPassphraseDialog = false
                 autoBackupPassphraseInput = ""
             },
-            title = { Text("Auto Backup Passphrase", fontWeight = FontWeight.Bold) },
+            title = { Text("Auto Backup Password", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Choose a passphrase (at least 4 characters) to encrypt automatic backups containing your accounts, logins, and passwords. Keep it safe—you will need it when restoring.",
+                        text = "Optionally set a password (at least 4 characters) to encrypt automatic backups with AES-GCM. Keep it safe—you will need it when restoring.",
                         fontSize = 13.sp,
                         color = appTheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = autoBackupPassphraseInput,
                         onValueChange = { autoBackupPassphraseInput = it },
-                        label = { Text("Passphrase") },
+                        label = { Text("Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -1086,10 +1096,10 @@ fun SettingsScreen(
                         onSaveAutoBackupPassphrase(pass).onSuccess {
                             if (shouldEnable) onToggleAutoBackupEnabled(true)
                             AppNotificationBus.show(
-                                if (shouldEnable) "Auto backup enabled with encryption" else "Auto backup passphrase saved"
+                                if (shouldEnable) "Auto backup enabled with encryption" else "Auto backup password saved"
                             )
                         }.onFailure { err ->
-                            AppNotificationBus.show(err.message ?: "Could not save passphrase", isError = true)
+                            AppNotificationBus.show(err.message ?: "Could not save password", isError = true)
                         }
                     }
                 ) {
@@ -1159,18 +1169,18 @@ fun SettingsScreen(
                 googleSyncPassphraseInput = ""
             },
             modifier = Modifier.testTag("google_sync_passphrase_dialog"),
-            title = { Text("Password Sync Passphrase", fontWeight = FontWeight.Bold) },
+            title = { Text("Sync Password", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Enter a passphrase (minimum 6 characters) to encrypt your saved passwords with AES-256-GCM before uploading them to your private Google Drive app-data folder.",
+                        text = "Optionally enter a password (minimum 6 characters) to encrypt your saved passwords with AES-256-GCM before uploading them to your private Google Drive app-data folder.",
                         fontSize = 13.sp,
                         color = appTheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = googleSyncPassphraseInput,
                         onValueChange = { googleSyncPassphraseInput = it },
-                        label = { Text("Sync Passphrase") },
+                        label = { Text("Sync Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -1189,9 +1199,9 @@ fun SettingsScreen(
                         showGoogleSyncPassphraseDialog = false
                         googleSyncPassphraseInput = ""
                         onSaveGoogleSyncPassphrase(pass).onSuccess {
-                            AppNotificationBus.show("Password sync passphrase saved")
+                            AppNotificationBus.show("Sync password saved")
                         }.onFailure { err ->
-                            AppNotificationBus.show(err.message ?: "Could not save passphrase", isError = true)
+                            AppNotificationBus.show(err.message ?: "Could not save password", isError = true)
                         }
                     }
                 ) {

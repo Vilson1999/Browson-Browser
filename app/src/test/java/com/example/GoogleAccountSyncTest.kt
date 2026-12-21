@@ -90,6 +90,26 @@ class GoogleAccountSyncTest {
         assertFalse(GoogleDriveSyncEngine.isOAuthRedirectUri(Uri.parse("com.browson.vilson:/other?code=abc")))
         assertFalse(GoogleDriveSyncEngine.isOAuthRedirectUri(Uri.parse("com.other.app:/oauth2redirect?code=abc")))
         assertFalse(GoogleDriveSyncEngine.isOAuthRedirectUri(null))
+
+        val androidRedirect = "com.googleusercontent.apps.123456-abcdef:/oauth2redirect"
+        assertTrue(
+            GoogleDriveSyncEngine.isOAuthRedirectUri(
+                Uri.parse("$androidRedirect?code=abc&state=xyz"),
+                expectedRedirectUri = androidRedirect
+            )
+        )
+        assertFalse(
+            GoogleDriveSyncEngine.isOAuthRedirectUri(
+                Uri.parse("com.browson.vilson:/oauth2redirect?code=abc&state=xyz"),
+                expectedRedirectUri = androidRedirect
+            )
+        )
+        assertFalse(
+            GoogleDriveSyncEngine.isOAuthRedirectUri(
+                Uri.parse("com.googleusercontent.apps.123456-abcdef:/wrong?code=abc"),
+                expectedRedirectUri = androidRedirect
+            )
+        )
     }
 
     @Test
@@ -333,6 +353,7 @@ class GoogleAccountSyncTest {
 
         val toggleTags = listOf(
             "sync_toggle_bookmarks",
+            "sync_toggle_home_bookmarks",
             "sync_toggle_speed_dials",
             "sync_toggle_settings",
             "sync_toggle_history",
@@ -345,6 +366,7 @@ class GoogleAccountSyncTest {
         composeRule.waitForIdle()
 
         assertFalse(syncState.options.syncBookmarks)
+        assertFalse(syncState.options.syncHomeBookmarks)
         assertFalse(syncState.options.syncSpeedDials)
         assertFalse(syncState.options.syncSettings)
         assertFalse(syncState.options.syncHistory)

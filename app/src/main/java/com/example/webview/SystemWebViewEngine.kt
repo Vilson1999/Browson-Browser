@@ -414,6 +414,7 @@ class TabWebViewSession(
     var contextWrapper: MutableContextWrapper? = null,
     @Volatile var hostBridge: TabWebViewHostBridge? = null,
     @Volatile var antiTrackingStrictEnabled: Boolean = false,
+    @Volatile var preferredColorScheme: String? = null,
     val pageUrlRef: AtomicReference<String> = AtomicReference(""),
     val pageHostRef: AtomicReference<String?> = AtomicReference(null),
     val lastCommittedUrlRef: AtomicReference<String?> = AtomicReference(null),
@@ -519,7 +520,7 @@ class TabWebViewPool(
                         if (!poolDestroyed && spareWebView == null) {
                             runCatching {
                                 val wrapper = MutableContextWrapper(appContext)
-                                val wv = WebView(wrapper)
+                                val wv = BackgroundCapableWebView(wrapper)
                                 SystemWebViewEngine.preconfigureSpareWebView(wv)
                                 spareContextWrapper = wrapper
                                 spareWebView = wv
@@ -619,12 +620,23 @@ class TabWebViewPool(
         }
     }
 
+    fun syncKeepVisibleForSession(
+        session: TabWebViewSession,
+        keepVisible: Boolean
+    ) {
+        if (session.isDestroyed) return
+        (session.webView as? BackgroundCapableWebView)?.updateKeepVisibleForBackgroundMedia(keepVisible)
+    }
+
     fun syncKeepMediaPlayingFlags(
         session: TabWebViewSession,
         keepPlaying: Boolean,
         autoHybridAudio: Boolean = keepPlaying
     ) {
         if (session.isDestroyed) return
+        if (keepPlaying) {
+            syncKeepVisibleForSession(session, true)
+        }
         if (session.lastKeepMediaPlayingFlag == keepPlaying &&
             session.lastAutoHybridAudioFlag == autoHybridAudio
         ) {
@@ -648,6 +660,7 @@ class TabWebViewPool(
         session.lastKnownMediaPlaying = false
         session.lastKeepMediaPlayingFlag = false
         session.lastAutoHybridAudioFlag = false
+        syncKeepVisibleForSession(session, false)
         runCatching {
             session.webView.evaluateJavascript(
                 SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(false) +
@@ -843,7 +856,8 @@ class TabWebViewPool(
                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                     session.webView,
                                     session.loadedUrl,
-                                    session.antiTrackingStrictEnabled
+                                    session.antiTrackingStrictEnabled,
+                                    session.preferredColorScheme
                                 )
                             } else {
                                 session.webView.reload()
@@ -991,6 +1005,7 @@ class TabWebViewPool(
                 anyMediaKeptAlive = true
                 runCatching {
                     session.webView.keepScreenOn = false
+                    syncKeepVisibleForSession(session, true)
                     syncKeepMediaPlayingFlags(
                         session = session,
                         keepPlaying = true,
@@ -1135,6 +1150,7 @@ class TabWebViewPool(
             session.isLoading = false
         }
         runCatching {
+            syncKeepVisibleForSession(session, false)
             session.webView.keepScreenOn = false
             session.webView.settings.offscreenPreRaster = false
             session.webView.stopLoading()
@@ -1239,6 +1255,7 @@ class TabWebViewPool(
             session.contextWrapper?.let { wrapper ->
                 runCatching { wrapper.baseContext = wv.context.applicationContext }
             }
+            syncKeepVisibleForSession(session, false)
             (wv.parent as? ViewGroup)?.removeView(wv)
             SystemWebViewEngine.clearMediaBridgeHandler(wv)
             wv.onPause()
@@ -1535,6 +1552,7 @@ object SystemWebViewEngine {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 val combinedScript = buildString {
                     append(WebViewScriptBuilders.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                    append(WebViewScriptBuilders.buildColorSchemeHookJs()).append('\n')
                     append(WebViewScriptBuilders.buildNestedScrollDetectorJs()).append('\n')
                     append(WebViewScriptBuilders.buildFullscreenObserverJs()).append('\n')
                     append(WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
@@ -4185,16 +4203,34 @@ object SystemWebViewEngine {
     fun buildAntiTrackingFingerprintGuardJs(): String =
         WebViewScriptBuilders.buildAntiTrackingFingerprintGuardJs()
 
-    fun buildPrivacyHeaders(antiTrackingStrict: Boolean): Map<String, String> =
-        WebViewScriptBuilders.buildPrivacyHeaders(antiTrackingStrict)
+    fun resolvePreferredColorScheme(
+        override: com.example.model.WebpageThemeOverride,
+        forceDarkWeb: Boolean
+    ): String? =
+        WebViewScriptBuilders.resolvePreferredColorScheme(override, forceDarkWeb)
+
+    fun buildPrivacyHeaders(
+        antiTrackingStrict: Boolean,
+        preferredColorScheme: String? = null
+    ): Map<String, String> =
+        WebViewScriptBuilders.buildPrivacyHeaders(antiTrackingStrict, preferredColorScheme)
 
     fun loadUrlWithPrivacyHeaders(
         webView: WebView,
         url: String,
-        antiTrackingStrict: Boolean
+        antiTrackingStrict: Boolean,
+        preferredColorScheme: String? = null
     ) {
-        WebViewScriptBuilders.loadUrlWithPrivacyHeaders(webView, url, antiTrackingStrict)
+        WebViewScriptBuilders.loadUrlWithPrivacyHeaders(
+            webView,
+            url,
+            antiTrackingStrict,
+            preferredColorScheme
+        )
     }
+
+    fun buildColorSchemeHookJs(): String =
+        WebViewScriptBuilders.buildColorSchemeHookJs()
 
     fun buildRuntimeFlagsSyncJs(
         antiTrackingStrict: Boolean,

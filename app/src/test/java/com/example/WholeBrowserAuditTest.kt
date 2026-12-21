@@ -672,14 +672,14 @@ class WholeBrowserAuditTest {
         assertTrue(BackupRestoreManager.parseBackupJson(plainJson).isFailure)
         assertTrue(BackupRestoreManager.parseHomeBackupJson(plainJson).isFailure)
 
-        // 2. Selecting PASSWORDS requires passphrase & produces encrypted Master Backup
-        assertTrue(
-            MasterBackupManager.exportMasterBackupJson(
-                uiState = sourceState,
-                sections = MasterBackupSection.entries.toSet(),
-                passphrase = null
-            ).isFailure
-        )
+        // 2. Selecting PASSWORDS allows optional password; blank password exports plain JSON, provided password encrypts
+        val (unencAllJson, unencAllFlag) = MasterBackupManager.exportMasterBackupJson(
+            uiState = sourceState,
+            sections = MasterBackupSection.entries.toSet(),
+            passphrase = null
+        ).getOrThrow()
+        assertFalse(unencAllFlag)
+        assertTrue(MasterBackupManager.isMasterBackupPayload(unencAllJson))
         val (encJson, encFlag) = MasterBackupManager.exportMasterBackupJson(
             uiState = sourceState,
             sections = MasterBackupSection.entries.toSet(),

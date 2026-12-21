@@ -24,6 +24,7 @@ data class GoogleSyncAccount(
 
 data class GoogleSyncOptions(
     val syncBookmarks: Boolean = true,
+    val syncHomeBookmarks: Boolean = true,
     val syncSpeedDials: Boolean = true,
     val syncSettings: Boolean = true,
     val syncHistory: Boolean = true,
@@ -31,7 +32,14 @@ data class GoogleSyncOptions(
     val autoSyncEnabled: Boolean = true
 ) {
     val enabledCategoryCount: Int
-        get() = listOf(syncBookmarks, syncSpeedDials, syncSettings, syncHistory, syncPasswords).count { it }
+        get() = listOf(
+            syncBookmarks,
+            syncHomeBookmarks,
+            syncSpeedDials,
+            syncSettings,
+            syncHistory,
+            syncPasswords
+        ).count { it }
 }
 
 data class GoogleSyncState(
@@ -77,6 +85,7 @@ object GoogleAccountSyncStore {
     private const val KEY_PENDING_CREATED_AT = "pending_oauth_created_at_ms"
 
     private const val KEY_SYNC_BOOKMARKS = "sync_bookmarks"
+    private const val KEY_SYNC_HOME_BOOKMARKS = "sync_home_bookmarks"
     private const val KEY_SYNC_SPEED_DIALS = "sync_speed_dials"
     private const val KEY_SYNC_SETTINGS = "sync_settings"
     private const val KEY_SYNC_HISTORY = "sync_history"
@@ -140,6 +149,7 @@ object GoogleAccountSyncStore {
             !decryptSecret(p.getString(KEY_ENC_REFRESH_TOKEN, null)).isNullOrBlank()
         val options = GoogleSyncOptions(
             syncBookmarks = p.getBoolean(KEY_SYNC_BOOKMARKS, true),
+            syncHomeBookmarks = p.getBoolean(KEY_SYNC_HOME_BOOKMARKS, true),
             syncSpeedDials = p.getBoolean(KEY_SYNC_SPEED_DIALS, true),
             syncSettings = p.getBoolean(KEY_SYNC_SETTINGS, true),
             syncHistory = p.getBoolean(KEY_SYNC_HISTORY, true),
@@ -242,6 +252,7 @@ object GoogleAccountSyncStore {
         val p = prefs
         p?.edit()
             ?.putBoolean(KEY_SYNC_BOOKMARKS, next.syncBookmarks)
+            ?.putBoolean(KEY_SYNC_HOME_BOOKMARKS, next.syncHomeBookmarks)
             ?.putBoolean(KEY_SYNC_SPEED_DIALS, next.syncSpeedDials)
             ?.putBoolean(KEY_SYNC_SETTINGS, next.syncSettings)
             ?.putBoolean(KEY_SYNC_HISTORY, next.syncHistory)
@@ -253,9 +264,9 @@ object GoogleAccountSyncStore {
 
     fun savePassphrase(passphrase: String): Result<Unit> = runCatching {
         val clean = passphrase.trim()
-        require(clean.length >= 6) { "Passphrase must be at least 6 characters" }
+        require(clean.length >= 6) { "Password must be at least 6 characters" }
         val p = prefs ?: error("Sync storage not initialized")
-        val encrypted = encryptSecret(clean) ?: error("Unable to protect passphrase on this device")
+        val encrypted = encryptSecret(clean) ?: error("Unable to protect password on this device")
         p.edit().putString(KEY_ENC_PASSPHRASE, encrypted).commit()
         _state.update { it.copy(hasPassphrase = true, errorMessage = null) }
     }

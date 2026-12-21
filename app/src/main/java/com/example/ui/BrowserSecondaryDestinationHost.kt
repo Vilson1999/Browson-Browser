@@ -1,6 +1,9 @@
 package com.example.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -94,6 +97,31 @@ fun BrowserSecondaryDestinationHost(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val googleSyncState by com.example.sync.GoogleAccountSyncStore.state.collectAsStateWithLifecycle()
+    val googlePlayServicesAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode != Activity.RESULT_OK && activityResult.data == null) {
+            com.example.sync.GoogleAccountSyncStore.setError("Google sign-in was cancelled")
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            com.example.sync.GoogleAccountSyncController.handlePlayServicesAuthResult(
+                context = context,
+                data = activityResult.data,
+                uiStateProvider = { viewModel.uiState.value },
+                onApplyMergedPayload = { payload, sections ->
+                    viewModel.applyMasterBackup(payload, sections)
+                }
+            ).onSuccess { account ->
+                AppNotificationBus.show("Signed in as ${account.email}")
+            }.onFailure { err ->
+                AppNotificationBus.show(
+                    err.message ?: "Google sign-in failed",
+                    isError = true
+                )
+            }
+        }
+    }
 
     when (destination) {
         BrowserDestination.NONE -> Unit
@@ -256,12 +284,16 @@ fun BrowserSecondaryDestinationHost(
             onToggleAutoBackupCategory = { settings, speedDials, bookmarks, passwords ->
                 viewModel.setAutoBackupCategories(settings, speedDials, bookmarks, passwords)
             },
+            onToggleAutoBackupHomeBookmarks = { checked ->
+                viewModel.setAutoBackupCategories(includeHomeBookmarks = checked)
+            },
             onChooseAutoBackupFolder = onChooseAutoBackupFolder,
             onResetAutoBackupFolder = {
                 viewModel.resetAutoBackupFolder()
                 AppNotificationBus.show("Auto backup folder reset to Browson/backup")
             },
             onSaveAutoBackupPassphrase = { passphrase -> viewModel.setAutoBackupPassphrase(passphrase) },
+            onClearAutoBackupPassphrase = { viewModel.clearAutoBackupPassphrase() },
             onRunAutoBackupNow = {
                 viewModel.runAutoBackupNow { result ->
                     result.onSuccess { info ->
@@ -275,10 +307,34 @@ fun BrowserSecondaryDestinationHost(
             onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
             syncState = googleSyncState,
             onGoogleSyncSignIn = {
-                com.example.sync.GoogleAccountSyncController.startSignIn(context)
-                    .onFailure { err ->
-                        AppNotificationBus.show(err.message ?: "Could not start Google sign-in", isError = true)
+                com.example.sync.GoogleAccountSyncController.startPlayServicesSignIn(
+                    context = context,
+                    onLaunchResolution = { intentSenderRequest ->
+                        googlePlayServicesAuthLauncher.launch(intentSenderRequest)
+                    },
+                    onImmediateToken = { accessToken ->
+                        scope.launch {
+                            com.example.sync.GoogleAccountSyncController.completePlayServicesSignIn(
+                                context = context,
+                                accessToken = accessToken,
+                                uiStateProvider = { viewModel.uiState.value },
+                                onApplyMergedPayload = { payload, sections ->
+                                    viewModel.applyMasterBackup(payload, sections)
+                                }
+                            ).onSuccess { account ->
+                                AppNotificationBus.show("Signed in as ${account.email}")
+                            }.onFailure { err ->
+                                AppNotificationBus.show(
+                                    err.message ?: "Google sign-in failed",
+                                    isError = true
+                                )
+                            }
+                        }
+                    },
+                    onError = { message ->
+                        AppNotificationBus.show(message, isError = true)
                     }
+                )
             },
             onGoogleSyncSignOut = {
                 scope.launch {
@@ -302,6 +358,9 @@ fun BrowserSecondaryDestinationHost(
             },
             onSaveGoogleSyncPassphrase = { passphrase ->
                 com.example.sync.GoogleAccountSyncStore.savePassphrase(passphrase)
+            },
+            onClearGoogleSyncPassphrase = {
+                com.example.sync.GoogleAccountSyncStore.clearPassphrase()
             },
             onDeleteGoogleCloudSyncData = {
                 scope.launch {

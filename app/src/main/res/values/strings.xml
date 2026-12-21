@@ -75,7 +75,7 @@
     <string name="settings_search_engine_desc">Provider &amp; suggestions</string>
     <string name="settings_accessibility">Accessibility</string>
     <string name="settings_backup_restore">Backup &amp; Restore</string>
-    <string name="settings_backup_restore_desc">Master, home, browser &amp; password backups</string>
+    <string name="settings_backup_restore_desc">Export &amp; restore data</string>
     <string name="settings_about">About Browson</string>
     <string name="settings_about_desc">Version &amp; reset defaults</string>
     <string name="history_title">History</string>

@@ -129,7 +129,7 @@ object BackupRestoreManager {
     }
 
     internal fun encryptJsonWithPassphrase(plainJson: String, formatId: String, passphrase: String): Result<String> = runCatching {
-        require(passphrase.trim().length >= 4) { "Passphrase must be at least 4 characters" }
+        require(passphrase.trim().length >= 4) { "Password must be at least 4 characters" }
         val rng = SecureRandom()
         val salt = ByteArray(16).also { rng.nextBytes(it) }
         val iv = ByteArray(GCM_IV_BYTES).also { rng.nextBytes(it) }
@@ -149,7 +149,7 @@ object BackupRestoreManager {
     }
 
     internal fun decryptJsonWithPassphrase(rawPayload: String, expectedFormatId: String, passphrase: String): Result<String> = runCatching {
-        require(passphrase.isNotEmpty()) { "Passphrase is required" }
+        require(passphrase.isNotEmpty()) { "Password is required" }
         val trimmed = rawPayload.trim()
         require(trimmed.isNotEmpty()) { "Backup file is empty" }
         val obj = JSONObject(trimmed)
@@ -170,12 +170,12 @@ object BackupRestoreManager {
         try {
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
         } catch (_: Exception) {
-            throw IllegalArgumentException("Incorrect passphrase or corrupted backup file")
+            throw IllegalArgumentException("Incorrect password or corrupted backup file")
         }
     }
 
     fun exportEncryptedBackupJson(uiState: BrowserUiState, passphrase: String): Result<String> = runCatching {
-        require(passphrase.trim().length >= 4) { "Passphrase must be at least 4 characters" }
+        require(passphrase.trim().length >= 4) { "Password must be at least 4 characters" }
         val plainJson = exportBackupJson(uiState)
         encryptJsonWithPassphrase(plainJson, ENCRYPTED_BACKUP_FORMAT_V1, passphrase).getOrThrow()
     }
@@ -411,7 +411,7 @@ object BackupRestoreManager {
         require(trimmed.isNotEmpty()) { "Backup file is empty" }
         val root = JSONObject(trimmed)
         if (root.optString("format") == ENCRYPTED_BACKUP_FORMAT_V1) {
-            throw IllegalArgumentException("This backup is encrypted. Use Import Encrypted and enter your passphrase.")
+            throw IllegalArgumentException("This backup is encrypted. Use Import Encrypted and enter your password.")
         }
         if (root.optString("format") == MasterBackupManager.MASTER_BACKUP_FORMAT_V1 ||
             root.optString("format") == MasterBackupManager.ENCRYPTED_MASTER_BACKUP_FORMAT_V1

@@ -64,10 +64,25 @@ val SectionIconOutlineAmoled = Color(0xFF26262C)
 val SpeedDialAddBgLight = Color(0xFFFEE2E2)
 val SpeedDialAddBgDark = Color(0xFF2D1E22)
 val SpeedDialAddBgAmoled = Color(0xFF260D10)
+val SpeedDialAddIconDark = Color(0xFFF87171)
 
 val BookmarkAddBgLight = Color(0xFFD1FAE5)
 val BookmarkAddBgDark = Color(0xFF1B2D24)
 val BookmarkAddBgAmoled = Color(0xFF082215)
+val BookmarkAddIconDark = Color(0xFF34D399)
+
+val ThemeMoonIconDark = Color(0xFFC7D2FE)
+val ThemeMoonBgDark = Color(0xFF1E263D)
+val ThemeMoonBgAmoled = Color(0xFF141828)
+
+val ThemeSunIconLight = Color(0xFFF59E0B)
+val ThemeSunBgLight = Color(0xFFFEF3C7)
+
+val SettingsIconLight = Color(0xFF64748B)
+val SettingsIconDark = Color(0xFF9CA3AF)
+val SettingsIconBgLight = Color(0xFFF1F5F9)
+val SettingsIconBgDark = Color(0xFF272B35)
+val SettingsIconBgAmoled = Color(0xFF1C1C1F)
 
 data class UiTierPalette(
     val background: Color,

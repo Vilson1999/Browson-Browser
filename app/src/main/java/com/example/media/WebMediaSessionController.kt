@@ -27,7 +27,9 @@ class WebMediaSessionController(
     private val onTogglePlayPause: () -> Unit,
     private val onDismiss: () -> Unit,
     private val onPrevious: () -> Unit = {},
-    private val onNext: () -> Unit = {}
+    private val onNext: () -> Unit = {},
+    private val onPlayExplicit: () -> Unit = onTogglePlayPause,
+    private val onPauseExplicit: () -> Unit = onTogglePlayPause
 ) {
     private val appContext = context.applicationContext
     private var mediaSession: MediaSession? = null
@@ -129,11 +131,11 @@ class WebMediaSessionController(
             MediaSession(appContext, "BrowsonWebMediaSession").apply {
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
-                        onTogglePlayPause()
+                        onPlayExplicit()
                     }
 
                     override fun onPause() {
-                        onTogglePlayPause()
+                        onPauseExplicit()
                     }
 
                     override fun onStop() {
@@ -199,7 +201,7 @@ class WebMediaSessionController(
         siteIconBitmap: Bitmap? = null,
         isYouTube: Boolean = false
     ) {
-        if (!canPostNotifications(appContext)) return
+        val hasNotifPerm = canPostNotifications(appContext)
         ensureChannel(appContext)
 
         val openIntent = PendingIntent.getActivity(
@@ -216,8 +218,9 @@ class WebMediaSessionController(
         val nextIntent = buildActionPendingIntent(ACTION_NEXT, REQ_NEXT)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
 
-        val resolvedArtwork = posterBitmap?.takeIf { !it.isRecycled }
-            ?: siteIconBitmap?.takeIf { !it.isRecycled }
+        val resolvedArtwork = scaleBitmapForRemoteViews(
+            posterBitmap?.takeIf { !it.isRecycled } ?: siteIconBitmap?.takeIf { !it.isRecycled }
+        )
 
         val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_media_player).apply {
             setTextViewText(R.id.media_notif_title, title)
@@ -269,15 +272,29 @@ class WebMediaSessionController(
                 title = title,
                 subtitle = subtitle,
                 isPlaying = true,
-                isYouTube = isYouTube
+                isYouTube = isYouTube,
+                postNotificationUpdate = hasNotifPerm
             )
         } else {
             MediaPlaybackForegroundService.stop(appContext, clearNotificationState = false)
+            if (hasNotifPerm) {
+                runCatching {
+                    NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builtNotification)
+                }
+            }
         }
+    }
 
-        runCatching {
-            NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, builtNotification)
-        }
+    private fun scaleBitmapForRemoteViews(source: Bitmap?, maxDimPx: Int = 256): Bitmap? {
+        if (source == null || source.isRecycled) return null
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return null
+        if (w <= maxDimPx && h <= maxDimPx) return source
+        val scale = maxDimPx.toFloat() / maxOf(w, h).toFloat()
+        val dstW = (w * scale).toInt().coerceAtLeast(1)
+        val dstH = (h * scale).toInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(source, dstW, dstH, true) }.getOrNull()
     }
 
     private fun buildActionPendingIntent(action: String, requestCode: Int): PendingIntent {

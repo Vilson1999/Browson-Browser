@@ -103,7 +103,7 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
                     }
                 }
                 Text(
-                    text = "Pick exactly what to back up or restore with tick marks: Browser settings, Speed Dials, Bookmarks, Passwords, and History.",
+                    text = "Pick sections to back up or restore.",
                     fontSize = 12.sp,
                     color = secondaryTextColor
                 )
@@ -183,7 +183,7 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
                     }
                 }
                 Text(
-                    text = "Back up and restore only your Home screen speed dials, bookmarks, and home folders separately without overwriting browser settings.",
+                    text = "Speed dials, bookmarks & folders.",
                     fontSize = 12.sp,
                     color = secondaryTextColor
                 )
@@ -229,7 +229,7 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
             iconTint = Color(0xFF2563EB)
         ) {
             Text(
-                text = "Export or import your full browser profile—custom DNS, search engines, site shields, settings, speed dials, and bookmarks—as JSON or encrypted AES-GCM. Saved passwords stay excluded.",
+                text = "Settings, DNS, shields & bookmarks.",
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant
             )
@@ -338,9 +338,9 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
                             )
                             Text(
                                 text = if (savedLoginsCount > 0) {
-                                    "$savedLoginsCount saved credential(s) ready to export"
+                                    "$savedLoginsCount saved logins"
                                 } else {
-                                    "No saved logins to export yet"
+                                    "No saved logins"
                                 },
                                 fontSize = 11.sp,
                                 color = secondaryTextColor
@@ -348,7 +348,7 @@ internal fun LazyListScope.settingsBackupRestoreSubPage(
                         }
                     }
                     Text(
-                        text = "Export or import saved logins protected with AES-GCM encryption and a passphrase you choose.",
+                        text = "AES-GCM protected login backup.",
                         fontSize = 12.sp,
                         color = secondaryTextColor
                     )

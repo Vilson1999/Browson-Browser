@@ -263,6 +263,10 @@ internal object WebViewBinderHelpers {
                     try {
                         var nextPlaying = !!playing;
                         lastReportedPlaying = nextPlaying;
+                        if (nextPlaying && pauseDebounceTimer) {
+                            clearTimeout(pauseDebounceTimer);
+                            pauseDebounceTimer = null;
+                        }
                         if (nextPlaying && targetEl) {
                             activeMediaEl = targetEl;
                         } else if (!nextPlaying) {
@@ -361,11 +365,26 @@ internal object WebViewBinderHelpers {
                         }
                     }
                 };
+                var pauseDebounceTimer = null;
                 var onMediaStopEvent = function(e) {
                     var tag = e && e.target && e.target.tagName;
-                    if (tag === 'VIDEO' || tag === 'AUDIO') {
+                    if (tag !== 'VIDEO' && tag !== 'AUDIO') return;
+                    if (e.type === 'ended' || window.__browsonAllowBgPause === true || !window.__browsonKeepMediaPlaying) {
+                        if (pauseDebounceTimer) {
+                            clearTimeout(pauseDebounceTimer);
+                            pauseDebounceTimer = null;
+                        }
                         if (lastReportedPlaying && !hasAnyPlaying()) notify(false, e.target);
+                        return;
                     }
+                    if (pauseDebounceTimer) clearTimeout(pauseDebounceTimer);
+                    var targetEl = e.target;
+                    pauseDebounceTimer = setTimeout(function() {
+                        pauseDebounceTimer = null;
+                        if (lastReportedPlaying && !hasAnyPlaying()) {
+                            notify(false, targetEl);
+                        }
+                    }, 350);
                 };
                 var bindElementListeners = function(el) {
                     if (!el || el.__browsonMediaTracked) return;

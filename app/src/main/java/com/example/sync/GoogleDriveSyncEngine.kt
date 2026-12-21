@@ -11,6 +11,7 @@ import com.example.data.MasterBackupSection
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.HistoryItem
+import com.example.model.HomeIconFolder
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
 import com.example.ui.BrowserUiState
@@ -39,7 +40,8 @@ data class GoogleDriveSyncEnvelope(
     val updatedAtMillis: Long,
     val settingsUpdatedAtMillis: Long,
     val sectionsJson: String?,
-    val encryptedPasswordsEnvelope: String?
+    val encryptedPasswordsEnvelope: String?,
+    val plainPasswordsPayload: String? = null
 )
 
 object GoogleDriveSyncEngine {
@@ -126,10 +128,16 @@ object GoogleDriveSyncEngine {
             .build()
     }
 
-    fun isOAuthRedirectUri(uri: Uri?): Boolean {
+    fun isOAuthRedirectUri(uri: Uri?): Boolean =
+        isOAuthRedirectUri(uri, expectedRedirectUri = null)
+
+    fun isOAuthRedirectUri(uri: Uri?, expectedRedirectUri: String?): Boolean {
         if (uri == null) return false
-        return uri.scheme.equals(REDIRECT_SCHEME, ignoreCase = true) &&
-            (uri.path ?: "") == REDIRECT_PATH
+        val parsedExpected = expectedRedirectUri?.trim()?.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+        val expectedScheme = parsedExpected?.scheme?.takeIf { it.isNotBlank() } ?: REDIRECT_SCHEME
+        val expectedPath = parsedExpected?.path ?: REDIRECT_PATH
+        return uri.scheme.equals(expectedScheme, ignoreCase = true) &&
+            (uri.path ?: "") == expectedPath
     }
 
     fun exchangeAuthorizationCode(
@@ -312,6 +320,7 @@ object GoogleDriveSyncEngine {
     ): String {
         val nonPasswordSections = buildSet {
             if (options.syncBookmarks) add(MasterBackupSection.BOOKMARKS)
+            if (options.syncHomeBookmarks) add(MasterBackupSection.HOME_BOOKMARKS)
             if (options.syncSpeedDials) add(MasterBackupSection.SPEED_DIALS)
             if (options.syncSettings) add(MasterBackupSection.BROWSER)
             if (options.syncHistory) add(MasterBackupSection.HISTORY)
@@ -359,6 +368,10 @@ object GoogleDriveSyncEngine {
                 out.put("bookmarks", localObj.getJSONObject("bookmarks"))
                 finalSections.add(MasterBackupSection.BOOKMARKS.key)
             }
+            if (MasterBackupSection.HOME_BOOKMARKS in nonPasswordSections && localObj.has("homeBookmarks")) {
+                out.put("homeBookmarks", localObj.getJSONObject("homeBookmarks"))
+                finalSections.add(MasterBackupSection.HOME_BOOKMARKS.key)
+            }
             if (MasterBackupSection.HISTORY in nonPasswordSections && localObj.has("history")) {
                 out.put("history", localObj.getJSONObject("history"))
                 finalSections.add(MasterBackupSection.HISTORY.key)
@@ -367,33 +380,28 @@ object GoogleDriveSyncEngine {
             out.toString()
         }
 
-        val encryptedPasswords = if (options.syncPasswords && !passphrase.isNullOrBlank()) {
-            val pwPayload = JSONObject()
-                .put(
-                    "entries",
-                    JSONArray().apply {
-                        savedLogins.forEach { e ->
-                            put(
-                                JSONObject()
-                                    .put("id", e.id)
-                                    .put("domain", e.domain)
-                                    .put("originUrl", e.originUrl)
-                                    .put("username", e.username)
-                                    .put("password", e.password)
-                                    .put("updatedAtMillis", e.updatedAtMillis)
-                            )
-                        }
-                    }
-                )
-                .put("neverSaveDomains", JSONArray(neverSaveDomains.sorted()))
-                .toString()
+        val pwPayload = if (options.syncPasswords) {
+            encodePasswordsPayload(savedLogins, neverSaveDomains)
+        } else {
+            null
+        }
+        val encryptedPasswords = if (pwPayload != null && !passphrase.isNullOrBlank()) {
             BackupRestoreManager.encryptJsonWithPassphrase(
                 plainJson = pwPayload,
                 formatId = ENCRYPTED_PASSWORDS_FORMAT,
                 passphrase = passphrase
             ).getOrNull()
+        } else if (options.syncPasswords && passphrase.isNullOrBlank()) {
+            null
         } else {
             existingRemote?.encryptedPasswordsEnvelope
+        }
+        val plainPasswordsToWrite = if (options.syncPasswords && passphrase.isNullOrBlank()) {
+            pwPayload
+        } else if (options.syncPasswords && !encryptedPasswords.isNullOrBlank()) {
+            null
+        } else {
+            existingRemote?.plainPasswordsPayload
         }
 
         return JSONObject()
@@ -406,6 +414,9 @@ object GoogleDriveSyncEngine {
                 if (!encryptedPasswords.isNullOrBlank()) {
                     put("encryptedPasswordsEnvelope", encryptedPasswords)
                 }
+                if (!plainPasswordsToWrite.isNullOrBlank()) {
+                    put("passwordsPayload", plainPasswordsToWrite)
+                }
             }
             .toString()
     }
@@ -417,7 +428,8 @@ object GoogleDriveSyncEngine {
             updatedAtMillis = obj.optLong("updatedAtMillis", 0L),
             settingsUpdatedAtMillis = obj.optLong("settingsUpdatedAtMillis", 0L),
             sectionsJson = obj.optString("sectionsPayload").takeIf { it.isNotBlank() },
-            encryptedPasswordsEnvelope = obj.optString("encryptedPasswordsEnvelope").takeIf { it.isNotBlank() }
+            encryptedPasswordsEnvelope = obj.optString("encryptedPasswordsEnvelope").takeIf { it.isNotBlank() },
+            plainPasswordsPayload = obj.optString("passwordsPayload").takeIf { it.isNotBlank() }
         )
     }
 
@@ -435,7 +447,11 @@ object GoogleDriveSyncEngine {
             expectedFormatId = ENCRYPTED_PASSWORDS_FORMAT,
             passphrase = passphrase
         ).getOrThrow()
-        val obj = JSONObject(plain)
+        parsePasswordsPayload(plain).getOrThrow()
+    }
+
+    fun parsePasswordsPayload(rawJson: String): Result<Pair<List<SavedLoginEntry>, Set<String>>> = runCatching {
+        val obj = JSONObject(rawJson)
         val entriesArr = obj.optJSONArray("entries") ?: JSONArray()
         val entries = buildList {
             for (i in 0 until entriesArr.length()) {
@@ -465,17 +481,82 @@ object GoogleDriveSyncEngine {
         entries to neverDomains
     }
 
+    private fun encodePasswordsPayload(
+        savedLogins: List<SavedLoginEntry>,
+        neverSaveDomains: Set<String>
+    ): String = JSONObject()
+        .put(
+            "entries",
+            JSONArray().apply {
+                savedLogins.forEach { e ->
+                    put(
+                        JSONObject()
+                            .put("id", e.id)
+                            .put("domain", e.domain)
+                            .put("originUrl", e.originUrl)
+                            .put("username", e.username)
+                            .put("password", e.password)
+                            .put("updatedAtMillis", e.updatedAtMillis)
+                    )
+                }
+            }
+        )
+        .put("neverSaveDomains", JSONArray(neverSaveDomains.sorted()))
+        .toString()
+
     fun mergeBookmarks(local: List<BookmarkItem>, remote: List<BookmarkItem>): List<BookmarkItem> {
         val map = LinkedHashMap<String, BookmarkItem>()
         (local + remote).forEach { item ->
             val key = item.url.trim().lowercase(Locale.US).ifBlank { item.id }
             val existing = map[key]
-            if (existing == null || item.id == existing.id) {
-                map[key] = existing ?: item
+            if (existing == null) {
+                map[key] = item
+            } else if (item.showOnHomeScreen && !existing.showOnHomeScreen) {
+                map[key] = existing.copy(showOnHomeScreen = true)
             }
         }
         return map.values.toList()
     }
+
+    fun mergeHomeBookmarks(localBookmarks: List<BookmarkItem>, remoteHomeBookmarks: List<BookmarkItem>): List<BookmarkItem> {
+        val map = LinkedHashMap<String, BookmarkItem>()
+        localBookmarks.forEach { item ->
+            val key = item.url.trim().lowercase(Locale.US).ifBlank { item.id }
+            if (!map.containsKey(key)) map[key] = item
+        }
+        remoteHomeBookmarks.forEach { item ->
+            val key = item.url.trim().lowercase(Locale.US).ifBlank { item.id }
+            val existing = map[key]
+            map[key] = if (existing == null) {
+                item.copy(showOnHomeScreen = true)
+            } else {
+                existing.copy(showOnHomeScreen = true)
+            }
+        }
+        return map.values.toList()
+    }
+
+    fun mergeHomeFolders(local: List<HomeIconFolder>, remote: List<HomeIconFolder>): List<HomeIconFolder> {
+        val map = LinkedHashMap<String, HomeIconFolder>()
+        local.forEach { folder ->
+            val key = folder.id.ifBlank { folder.name.lowercase(Locale.US) }
+            if (!map.containsKey(key)) map[key] = folder
+        }
+        remote.forEach { folder ->
+            val key = folder.id.ifBlank { folder.name.lowercase(Locale.US) }
+            val existing = map[key]
+            if (existing == null) {
+                map[key] = folder
+            } else {
+                val mergedIds = (existing.itemIds + folder.itemIds).distinct()
+                map[key] = existing.copy(itemIds = mergedIds)
+            }
+        }
+        return map.values.toList()
+    }
+
+    fun mergeHomeBookmarkOrder(local: List<String>, remote: List<String>): List<String> =
+        (local + remote).filter { it.isNotBlank() }.distinct()
 
     fun mergeBookmarkFolders(local: List<BookmarkFolder>, remote: List<BookmarkFolder>): List<BookmarkFolder> {
         val map = LinkedHashMap<String, BookmarkFolder>()

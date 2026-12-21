@@ -3143,10 +3143,11 @@ class BrowserViewModel(
                 showMenuSheet = false
             )
             val prevTab = (updated.tabs + updated.incognitoTabs).firstOrNull { it.id == prevActiveId }
+            val prevSessionPlaying = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)?.lastKnownMediaPlaying == true
             val withSynthesizedPrevMedia = if (
                 prevActiveId != newId &&
                 prevActiveId !in updated.playingMediaByTab &&
-                updated.isPlayingWebVideo &&
+                (updated.isPlayingWebVideo || prevSessionPlaying) &&
                 updated.backgroundMediaPlaybackEnabled &&
                 prevTab != null &&
                 !prevTab.isHome &&
@@ -3308,10 +3309,11 @@ class BrowserViewModel(
             val prevActiveId = it.activeTabId
             val nextIsViewingWeb = !tab.isHome && tab.url.isNotBlank()
             val prevTab = (it.tabs + it.incognitoTabs).firstOrNull { t -> t.id == prevActiveId }
+            val prevSessionPlaying = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)?.lastKnownMediaPlaying == true
             val withSynthesizedPrevMedia = if (
                 prevActiveId != tabId &&
                 prevActiveId !in it.playingMediaByTab &&
-                it.isPlayingWebVideo &&
+                (it.isPlayingWebVideo || prevSessionPlaying) &&
                 it.isViewingWeb &&
                 it.backgroundMediaPlaybackEnabled &&
                 prevTab != null &&
@@ -6043,14 +6045,16 @@ class BrowserViewModel(
         includeSettings: Boolean? = null,
         includeSpeedDials: Boolean? = null,
         includeBookmarks: Boolean? = null,
-        includePasswords: Boolean? = null
+        includePasswords: Boolean? = null,
+        includeHomeBookmarks: Boolean? = null
     ) {
         updateAndPersistAutoBackupConfig { cfg ->
             cfg.copy(
                 includeSettings = includeSettings ?: cfg.includeSettings,
                 includeSpeedDials = includeSpeedDials ?: cfg.includeSpeedDials,
                 includeBookmarks = includeBookmarks ?: cfg.includeBookmarks,
-                includePasswords = includePasswords ?: cfg.includePasswords
+                includePasswords = includePasswords ?: cfg.includePasswords,
+                includeHomeBookmarks = includeHomeBookmarks ?: cfg.includeHomeBookmarks
             )
         }
     }
@@ -6082,12 +6086,7 @@ class BrowserViewModel(
 
     fun clearAutoBackupPassphrase() {
         com.example.data.AutoBackupManager.clearPassphrase()
-        updateAndPersistAutoBackupConfig {
-            it.copy(
-                hasPassphrase = false,
-                enabled = if (it.includePasswords) false else it.enabled
-            )
-        }
+        updateAndPersistAutoBackupConfig { it.copy(hasPassphrase = false) }
     }
 
     fun runAutoBackupNow(

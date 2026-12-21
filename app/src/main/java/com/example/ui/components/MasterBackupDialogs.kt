@@ -55,6 +55,7 @@ private fun sectionIcon(section: MasterBackupSection): ImageVector = when (secti
     MasterBackupSection.BROWSER -> Icons.Filled.Tune
     MasterBackupSection.SPEED_DIALS -> Icons.Filled.Dashboard
     MasterBackupSection.BOOKMARKS -> Icons.Filled.Bookmarks
+    MasterBackupSection.HOME_BOOKMARKS -> Icons.Filled.Bookmarks
     MasterBackupSection.PASSWORDS -> Icons.Filled.Lock
     MasterBackupSection.HISTORY -> Icons.Filled.History
 }
@@ -63,6 +64,7 @@ private fun sectionTint(section: MasterBackupSection): Color = when (section) {
     MasterBackupSection.BROWSER -> Color(0xFF2563EB)
     MasterBackupSection.SPEED_DIALS -> Color(0xFF059669)
     MasterBackupSection.BOOKMARKS -> Color(0xFFF59E0B)
+    MasterBackupSection.HOME_BOOKMARKS -> Color(0xFF10B981)
     MasterBackupSection.PASSWORDS -> Color(0xFF7C3AED)
     MasterBackupSection.HISTORY -> Color(0xFF0EA5E9)
 }
@@ -71,7 +73,8 @@ private fun exportSectionMeta(section: MasterBackupSection, uiState: BrowserUiSt
     MasterBackupSection.BROWSER -> "${uiState.customDnsServers.size} custom DNS • ${uiState.customSearchEngines.size} engines • shields & tools"
     MasterBackupSection.SPEED_DIALS -> "${uiState.speedDials.size} dials • ${uiState.speedDialFolders.size} folders"
     MasterBackupSection.BOOKMARKS -> "${uiState.bookmarks.size} bookmarks • ${uiState.bookmarkFolders.size} folders"
-    MasterBackupSection.PASSWORDS -> "${uiState.savedLogins.size} saved logins • AES-GCM encrypted"
+    MasterBackupSection.HOME_BOOKMARKS -> "${uiState.bookmarks.count { it.showOnHomeScreen }} home bookmarks • ${uiState.homeBookmarkFolders.size} folders"
+    MasterBackupSection.PASSWORDS -> "${uiState.savedLogins.size} saved logins • optional AES-GCM password"
     MasterBackupSection.HISTORY -> "${uiState.historyItems.size} history visits • ${uiState.recentSearches.size} searches"
 }
 
@@ -86,6 +89,7 @@ private fun restoreSectionMeta(section: MasterBackupSection, payload: MasterBack
     }
     MasterBackupSection.SPEED_DIALS -> "${payload.speedDials?.size ?: 0} dials • ${payload.speedDialFolders?.size ?: 0} folders"
     MasterBackupSection.BOOKMARKS -> "${payload.bookmarks?.size ?: 0} bookmarks • ${payload.bookmarkFolders?.size ?: 0} folders"
+    MasterBackupSection.HOME_BOOKMARKS -> "${payload.homeBookmarks?.size ?: 0} home bookmarks • ${payload.homeBookmarkFolders?.size ?: 0} folders"
     MasterBackupSection.PASSWORDS -> "${payload.savedLogins?.size ?: 0} logins • ${payload.neverSaveDomains?.size ?: 0} blocked domains"
     MasterBackupSection.HISTORY -> "${payload.historyItems?.size ?: 0} history visits • ${payload.recentSearches?.size ?: 0} searches"
 }
@@ -101,8 +105,7 @@ fun MasterBackupExportDialog(
     var encryptBackup by remember { mutableStateOf(false) }
     var passphrase by remember { mutableStateOf("") }
 
-    val passwordsSelected = MasterBackupSection.PASSWORDS in selectedSections
-    val effectiveEncrypted = passwordsSelected || encryptBackup
+    val effectiveEncrypted = encryptBackup
     val allSelected = selectedSections.size == MasterBackupSection.entries.size
     val canConfirm = selectedSections.isNotEmpty() && (!effectiveEncrypted || passphrase.trim().length >= 4)
 
@@ -184,10 +187,10 @@ fun MasterBackupExportDialog(
                                     color = appTheme.onSurface
                                 )
                                 Text(
-                                    text = if (passwordsSelected) {
-                                        "Required when Saved Passwords are selected"
+                                    text = if (effectiveEncrypted) {
+                                        "AES-256-GCM encrypted with your password"
                                     } else {
-                                        "Optional passphrase protection for JSON backup"
+                                        "Optional password protection for JSON backup"
                                     },
                                     fontSize = 11.sp,
                                     color = appTheme.onSurfaceVariant
@@ -195,7 +198,6 @@ fun MasterBackupExportDialog(
                             }
                             Switch(
                                 checked = effectiveEncrypted,
-                                enabled = !passwordsSelected,
                                 onCheckedChange = { encryptBackup = it },
                                 modifier = Modifier.testTag("master_backup_encrypt_switch")
                             )
@@ -205,7 +207,7 @@ fun MasterBackupExportDialog(
                             OutlinedTextField(
                                 value = passphrase,
                                 onValueChange = { passphrase = it },
-                                label = { Text("Passphrase (min 4 chars)") },
+                                label = { Text("Password (min 4 chars)") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -262,7 +264,7 @@ fun MasterBackupUnlockDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "This Master Backup is encrypted. Enter its passphrase to inspect and choose sections to restore.",
+                    text = "This Master Backup is encrypted. Enter its password to inspect and choose sections to restore.",
                     fontSize = 13.sp,
                     color = appTheme.onSurfaceVariant
                 )
@@ -272,7 +274,7 @@ fun MasterBackupUnlockDialog(
                         passphrase = it
                         errorMessage = null
                     },
-                    label = { Text("Passphrase") },
+                    label = { Text("Password") },
                     singleLine = true,
                     isError = errorMessage != null,
                     visualTransformation = PasswordVisualTransformation(),
@@ -300,7 +302,7 @@ fun MasterBackupUnlockDialog(
                     onDecrypt(passphrase).onSuccess { payload ->
                         onUnlocked(payload)
                     }.onFailure { err ->
-                        errorMessage = err.message ?: "Incorrect passphrase"
+                        errorMessage = err.message ?: "Incorrect password"
                     }
                 }
             ) {

@@ -316,7 +316,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_backup_restore),
-            subtitle = "Browser data, encrypted & password backups",
+            subtitle = "Export & restore data",
             icon = Icons.Filled.SettingsBackupRestore,
             iconTint = Color(0xFF2563EB),
             onClick = { onOpenSubPage(SettingsMenuPage.BACKUP_RESTORE) },
