@@ -72,6 +72,23 @@ import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SiteThemeColorExtractor
+
+internal fun resolvePillAddressBarBackdropColor(
+    pageBgColorArgb: Int?,
+    isDark: Boolean,
+    fallback: Color
+): Color {
+    if (pageBgColorArgb == null) {
+        return if (isDark) Color.Black else fallback
+    }
+    val pageIsLight = SiteThemeColorExtractor.isLightColor(pageBgColorArgb)
+    return when {
+        isDark && pageIsLight -> Color.Black
+        !isDark && !pageIsLight -> Color.White
+        else -> Color(pageBgColorArgb)
+    }
+}
 
 @Composable
 internal fun BrowserHeaderBar(

@@ -134,6 +134,7 @@ import com.example.ui.ScrollBarVisibilityEasing
 import com.example.ui.computeScrollBarAlpha
 import com.example.ui.computeWebViewBottomChromeLayout
 import com.example.ui.rememberBrowserActivityLaunchers
+import com.example.ui.resolvePillAddressBarBackdropColor
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.AppNotificationBus
@@ -546,13 +547,23 @@ class MainActivity : FragmentActivity() {
                     controller.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
-            val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen && uiState.siteThemeColorBarEnabled) {
-                val chosenArgb = if (uiState.floatingAddressBarEnabled) {
-                    activePageBgColorArgb
+            val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen) {
+                if (uiState.floatingAddressBarEnabled) {
+                    val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
+                    if (pageBgArgb != null || isDarkTheme) {
+                        resolvePillAddressBarBackdropColor(
+                            pageBgColorArgb = pageBgArgb,
+                            isDark = isDarkTheme,
+                            fallback = Color.Black
+                        )
+                    } else {
+                        null
+                    }
+                } else if (uiState.siteThemeColorBarEnabled) {
+                    activeSiteThemeColorArgb?.let { Color(it) }
                 } else {
-                    activeSiteThemeColorArgb
+                    null
                 }
-                chosenArgb?.let { Color(it) }
             } else {
                 null
             }
@@ -663,7 +674,7 @@ class MainActivity : FragmentActivity() {
                     val effectiveFloatingToolbar = uiState.floatingToolbarEnabled
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar) {
-                        with(density) { (if (effectiveFloatingToolbar) 66.dp else 49.dp).toPx() }.roundToInt()
+                        with(density) { (if (effectiveFloatingToolbar) 48.dp else 38.4.dp).toPx() }.roundToInt()
                     }
                     var overlayToolbarContentHeightPx by remember(effectiveFloatingToolbar, density) {
                         mutableIntStateOf(defaultToolbarContentPx)

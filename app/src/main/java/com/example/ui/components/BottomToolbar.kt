@@ -189,6 +189,7 @@ fun BottomToolbar(
         }
         Box(modifier = Modifier.fillMaxWidth()) {
             if (isFloating) {
+                val pillBackdropBg = if (appTheme.isDark) Color.Black else appTheme.background
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -202,9 +203,9 @@ fun BottomToolbar(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    toolbarSurfaceBg.copy(alpha = 0.18f),
-                                    toolbarSurfaceBg.copy(alpha = 0.55f),
-                                    toolbarSurfaceBg.copy(alpha = 0.85f)
+                                    pillBackdropBg.copy(alpha = 0.18f),
+                                    pillBackdropBg.copy(alpha = 0.55f),
+                                    pillBackdropBg.copy(alpha = 0.85f)
                                 )
                             )
                         )

@@ -310,7 +310,7 @@ class HomeFoldersAndPillTest {
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK, materialDesignUi = false) {
                 Box(modifier = Modifier.width(360.dp).height(640.dp)) {
-                    Box(modifier = Modifier.fillMaxSize().padding(bottom = 49.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(bottom = 38.4.dp)) {
                         TabsBottomSheet(
                             tabs = listOf(BrowserTab(id = "tab-1", title = "Tab 1", url = "")),
                             incognitoTabs = emptyList(),
@@ -342,7 +342,7 @@ class HomeFoldersAndPillTest {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 49.dp + 4.dp)
+                            .padding(bottom = 38.4.dp + 4.dp)
                             .zIndex(100f)
                     ) {
                         ClosedTabUndoPill(visible = showClosed, onUndo = {})

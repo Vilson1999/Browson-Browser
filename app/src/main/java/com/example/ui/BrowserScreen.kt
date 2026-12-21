@@ -1986,7 +1986,11 @@ fun BrowserScreen(
         label = "address_bar_bg_color"
     )
     val pillBackdropBg by animateColorAsState(
-        targetValue = activePageBgColorArgb?.let { Color(it) } ?: appTheme.background,
+        targetValue = resolvePillAddressBarBackdropColor(
+            pageBgColorArgb = activePageBgColorArgb,
+            isDark = appTheme.isDark,
+            fallback = appTheme.background
+        ),
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "address_bar_pill_backdrop_color"
     )
