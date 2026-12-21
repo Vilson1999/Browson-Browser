@@ -332,6 +332,54 @@ internal object WebViewScriptBuilders {
         """.trimIndent()
     }
 
+    fun buildTextWrapJs(enabled: Boolean): String {
+        val enableFlag = if (enabled) "true" else "false"
+        return """
+            (function() {
+                try {
+                    var STYLE_ID = 'browson-text-wrap-style';
+                    var CLASS_NAME = 'browson-text-wrap';
+                    var docEl = document.documentElement;
+                    if (!$enableFlag) {
+                        if (docEl && docEl.classList) docEl.classList.remove(CLASS_NAME);
+                        var oldStyle = document.getElementById(STYLE_ID);
+                        if (oldStyle && oldStyle.parentNode) oldStyle.parentNode.removeChild(oldStyle);
+                        return;
+                    }
+                    if (docEl && docEl.classList) docEl.classList.add(CLASS_NAME);
+                    var st = document.getElementById(STYLE_ID);
+                    if (!st) {
+                        st = document.createElement('style');
+                        st.id = STYLE_ID;
+                        var host = document.head || docEl;
+                        if (host) host.appendChild(st);
+                    }
+                    if (st) {
+                        st.textContent =
+                            'html.browson-text-wrap, html.browson-text-wrap body { ' +
+                            'overflow-x: hidden !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
+                            'html.browson-text-wrap p, html.browson-text-wrap span, html.browson-text-wrap a, ' +
+                            'html.browson-text-wrap li, html.browson-text-wrap dt, html.browson-text-wrap dd, ' +
+                            'html.browson-text-wrap td, html.browson-text-wrap th, ' +
+                            'html.browson-text-wrap h1, html.browson-text-wrap h2, html.browson-text-wrap h3, ' +
+                            'html.browson-text-wrap h4, html.browson-text-wrap h5, html.browson-text-wrap h6, ' +
+                            'html.browson-text-wrap blockquote, html.browson-text-wrap article, html.browson-text-wrap section, ' +
+                            'html.browson-text-wrap div, html.browson-text-wrap label { ' +
+                            'white-space: normal !important; overflow-wrap: anywhere !important; ' +
+                            'word-break: break-word !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
+                            'html.browson-text-wrap pre, html.browson-text-wrap code { ' +
+                            'white-space: pre-wrap !important; overflow-wrap: anywhere !important; ' +
+                            'word-break: break-word !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
+                            'html.browson-text-wrap img, html.browson-text-wrap video, html.browson-text-wrap canvas { ' +
+                            'max-width: 100% !important; height: auto; } ' +
+                            'html.browson-text-wrap input, html.browson-text-wrap textarea, html.browson-text-wrap select, ' +
+                            'html.browson-text-wrap button { box-sizing: border-box !important; max-width: 100% !important; }';
+                    }
+                } catch (e) {}
+            })();
+        """.trimIndent()
+    }
+
     fun buildHitTestDetailsJs(cssX: Float, cssY: Float): String = """
         (function() {
             try {

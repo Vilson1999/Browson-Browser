@@ -141,10 +141,14 @@
     <string name="zoom_reset">Reset</string>
     <string name="zoom_pinch_title">Allow Pinch-to-Zoom on All Sites</string>
     <string name="zoom_pinch_desc">Force two-finger zoom</string>
+    <string name="settings_text_wrap">Text Wrap</string>
+    <string name="settings_text_wrap_desc">Wrap long text onto the next line to fit the screen</string>
     <string name="download_wifi_only">Download on Wi-Fi only</string>
     <string name="download_wifi_only_desc">Pause on mobile data</string>
     <string name="download_show_preview">Show download preview</string>
     <string name="download_show_preview_desc">Show card, hide start pill</string>
+    <string name="download_popup_menu">Popup download Menu</string>
+    <string name="download_popup_menu_desc">Show popup before downloading files</string>
     <string name="download_section_completed">Downloaded</string>
     <string name="download_open_file">Open file</string>
     <string name="download_copy_link">Copy link</string>
@@ -248,6 +252,9 @@
     <string name="download_turtle_mode_badge">Turtle Mode</string>
     <string name="download_turtle_mode_all_on">Turtle Mode (all files)</string>
     <string name="download_turtle_mode_all_off">Turn off Turtle Mode (all files)</string>
+    <string name="download_wait_for_wifi">Wait for Wi-Fi</string>
+    <string name="download_wait_for_wifi_all_on">Wait for Wi-Fi (all files)</string>
+    <string name="download_wait_for_wifi_all_off">Turn off Wait for Wi-Fi (all files)</string>
     <string name="download_background_title">Background Downloads</string>
     <string name="download_background_desc_unrestricted">Unrestricted — downloads keep running when Browson is in the background</string>
     <string name="download_background_desc_optimized">Battery optimization may pause downloads in the background</string>

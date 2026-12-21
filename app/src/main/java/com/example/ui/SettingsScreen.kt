@@ -167,6 +167,7 @@ fun SettingsScreen(
     onTextZoomChange: (Int) -> Unit,
     onWebZoomChange: (Int) -> Unit = {},
     onTogglePinchToZoom: (Boolean) -> Unit = {},
+    onToggleTextWrap: (Boolean) -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onClearBrowsingData: () -> Unit,
     onResetAllSettings: () -> Unit,
@@ -185,6 +186,7 @@ fun SettingsScreen(
     onResetPrivacyStats: () -> Unit = { ContentBlockerEngine.resetBlockedCounters() },
     onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
     onToggleShowDownloadPreview: (Boolean) -> Unit = {},
+    onTogglePopupDownloadMenu: (Boolean) -> Unit = {},
     onMaxConcurrentDownloadsChange: (Int) -> Unit = {},
     onToggleMultiThreadDownloads: (Boolean) -> Unit = {},
     onMultiThreadCountChange: (Int) -> Unit = {},
@@ -428,7 +430,8 @@ fun SettingsScreen(
                 onResetDefaultDownloadFolder = onResetDefaultDownloadFolder,
                 onToggleMultiThreadDownloads = onToggleMultiThreadDownloads,
                 onMultiThreadCountChange = onMultiThreadCountChange,
-                onDownloadSpeedLimitChange = onDownloadSpeedLimitChange
+                onDownloadSpeedLimitChange = onDownloadSpeedLimitChange,
+                onTogglePopupDownloadMenu = onTogglePopupDownloadMenu
             )
             SettingsMenuPage.ADS_BLOCKER -> settingsAdsBlockerSubPage(
                 blockerState = blockerState,
@@ -499,6 +502,7 @@ fun SettingsScreen(
                 uiState = uiState,
                 onToggleDesktopMode = onToggleDesktopMode,
                 onToggleFullscreen = onToggleFullscreen,
+                onToggleTextWrap = onToggleTextWrap,
                 onTogglePullToRefresh = onTogglePullToRefresh,
                 onToggleSwipeToolbarTabs = onToggleSwipeToolbarTabs,
                 onExternalAppLinkModeChange = onExternalAppLinkModeChange

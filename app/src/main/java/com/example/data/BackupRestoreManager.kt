@@ -52,6 +52,7 @@ data class BackupPayload(
     val textZoomPercent: Int,
     val webZoomPercent: Int,
     val pinchToZoomEnabled: Boolean,
+    val textWrapEnabled: Boolean = false,
     val hideAddressBarOnScroll: Boolean,
     val hideToolbarOnScroll: Boolean,
     val siteThemeColorBarEnabled: Boolean,
@@ -370,6 +371,7 @@ object BackupRestoreManager {
             put("textZoomPercent", uiState.textZoomPercent)
             put("webZoomPercent", uiState.webZoomPercent)
             put("pinchToZoomEnabled", uiState.pinchToZoomEnabled)
+            put("textWrapEnabled", uiState.textWrapEnabled)
             put("hideAddressBarOnScroll", uiState.hideAddressBarOnScroll)
             put("hideToolbarOnScroll", uiState.hideToolbarOnScroll)
             put("siteThemeColorBarEnabled", uiState.siteThemeColorBarEnabled)
@@ -582,6 +584,7 @@ object BackupRestoreManager {
             textZoomPercent = s.optInt("textZoomPercent", 100).coerceIn(70, 150),
             webZoomPercent = s.optInt("webZoomPercent", 100).coerceIn(70, 150),
             pinchToZoomEnabled = s.optBoolean("pinchToZoomEnabled", true),
+            textWrapEnabled = s.optBoolean("textWrapEnabled", false),
             hideAddressBarOnScroll = s.optBoolean("hideAddressBarOnScroll", true),
             hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", true),
             siteThemeColorBarEnabled = s.optBoolean("siteThemeColorBarEnabled", true),

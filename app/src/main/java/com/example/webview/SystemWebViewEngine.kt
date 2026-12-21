@@ -42,6 +42,7 @@ import kotlin.math.abs
 import androidx.webkit.ProfileStore
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -90,6 +91,7 @@ data class TabWebViewHostConfig(
     val webpageThemeOverride: com.example.model.WebpageThemeOverride = com.example.model.WebpageThemeOverride.AUTO,
     val webZoomPercent: Int = 100,
     val pinchToZoomEnabled: Boolean = true,
+    val textWrapEnabled: Boolean = false,
     val hideAddressBarOnScroll: Boolean = true,
     val hideToolbarOnScroll: Boolean = true,
     val areBarsVisible: Boolean = true,
@@ -265,6 +267,7 @@ data class WebViewRuntimeConfig(
     val privateBrowsingEnabled: Boolean = isIncognito,
     val forceEnableZoom: Boolean = true,
     val webZoomPercent: Int = 100,
+    val textWrapEnabled: Boolean = false,
     val httpsOnlyMode: Boolean = false,
     val allowFileAccess: Boolean = false
 ) {
@@ -397,6 +400,7 @@ class TabWebViewSession(
     @Volatile var lastSmartCacheCaptureMs: Long = 0L,
     @Volatile var lastAutoMediaScanUrl: String? = null,
     @Volatile var hasInjectedThemeCss: Boolean = false,
+    @Volatile var hasInjectedTextWrapCss: Boolean = false,
     @Volatile var lastTlsError: String? = null,
     @Volatile var lastTlsCertificate: SslCertificate? = null,
     @Volatile var pendingSslErrorHandler: SslErrorHandler? = null,
@@ -415,6 +419,9 @@ class TabWebViewSession(
     val lastCommittedUrlRef: AtomicReference<String?> = AtomicReference(null),
     val lastHistoryUrlRef: AtomicReference<String?> = AtomicReference(null),
     val lastReportedHostRef: AtomicReference<String?> = AtomicReference(null),
+    @Volatile var lastKnownMediaPlaying: Boolean = false,
+    @Volatile var lastKeepMediaPlayingFlag: Boolean? = null,
+    @Volatile var lastAutoHybridAudioFlag: Boolean? = null,
     val lastSpaNavUpdateMs: AtomicLong = AtomicLong(0L),
     val isTouchInNestedScroller: AtomicBoolean = AtomicBoolean(false),
     val destroyedOnce: AtomicBoolean = AtomicBoolean(false)
@@ -612,11 +619,39 @@ class TabWebViewPool(
         }
     }
 
-    fun pauseSessionMedia(tabId: String) {
-        val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return
+    fun syncKeepMediaPlayingFlags(
+        session: TabWebViewSession,
+        keepPlaying: Boolean,
+        autoHybridAudio: Boolean = keepPlaying
+    ) {
+        if (session.isDestroyed) return
+        if (session.lastKeepMediaPlayingFlag == keepPlaying &&
+            session.lastAutoHybridAudioFlag == autoHybridAudio
+        ) {
+            return
+        }
+        session.lastKeepMediaPlayingFlag = keepPlaying
+        session.lastAutoHybridAudioFlag = autoHybridAudio
         runCatching {
             session.webView.evaluateJavascript(
-                SystemWebViewEngine.buildForcePauseMediaJs(),
+                SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(
+                    keepPlaying = keepPlaying,
+                    autoHybridAudio = autoHybridAudio
+                ),
+                null
+            )
+        }
+    }
+
+    fun pauseSessionMedia(tabId: String) {
+        val session = sessions[tabId]?.takeIf { !it.isDestroyed } ?: return
+        session.lastKnownMediaPlaying = false
+        session.lastKeepMediaPlayingFlag = false
+        session.lastAutoHybridAudioFlag = false
+        runCatching {
+            session.webView.evaluateJavascript(
+                SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(false) +
+                    SystemWebViewEngine.buildForcePauseMediaJs(),
                 null
             )
         }
@@ -796,6 +831,7 @@ class TabWebViewPool(
                         if (needsResume) {
                             session.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
                             session.webView.onResume()
+                            syncKeepMediaPlayingFlags(session, keepPlaying = false, autoHybridAudio = false)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                             }
@@ -821,7 +857,7 @@ class TabWebViewPool(
         fun applyBackgroundAndEvictions() {
             sessions.forEach { (id, session) ->
                 if (session.isDestroyed) return@forEach
-                val isKeepAliveBg = id in keepAliveTabIds
+                val isKeepAliveBg = id in keepAliveTabIds || (!session.isFrozen && session.lastKnownMediaPlaying)
                 if (id in effectiveFrozen && !isKeepAliveBg) {
                     if (!session.isFrozen || session.lastAppliedPowerState != POWER_STATE_FROZEN) {
                         pauseSessionMedia(id)
@@ -832,6 +868,7 @@ class TabWebViewPool(
                     if (!isSecondaryScreenOpen && isViewingWeb && id == activeTabId) {
                         // Already resumed above
                     } else if (isKeepAliveBg) {
+                        syncKeepMediaPlayingFlags(session, keepPlaying = true, autoHybridAudio = true)
                         if (session.lastAppliedPowerState != POWER_STATE_ACTIVE_BOUND &&
                             session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
                         ) {
@@ -942,17 +979,23 @@ class TabWebViewPool(
     fun pauseActiveOnBackground(
         activeTabId: String?,
         allowBackgroundMedia: Boolean,
-        keepAliveTabIds: Set<String> = emptySet()
+        keepAliveTabIds: Set<String> = emptySet(),
+        autoHybridAudio: Boolean = true
     ) {
         var anyMediaKeptAlive = false
         sessions.forEach { (id, session) ->
             if (session.isDestroyed) return@forEach
             val keepMediaAlive = !session.isFrozen &&
-                (id in keepAliveTabIds || (allowBackgroundMedia && id == activeTabId && keepAliveTabIds.isEmpty()))
+                (id in keepAliveTabIds || (allowBackgroundMedia && (id == activeTabId || session.lastKnownMediaPlaying)))
             if (keepMediaAlive) {
                 anyMediaKeptAlive = true
                 runCatching {
                     session.webView.keepScreenOn = false
+                    syncKeepMediaPlayingFlags(
+                        session = session,
+                        keepPlaying = true,
+                        autoHybridAudio = autoHybridAudio
+                    )
                     session.webView.onResume()
                     session.webView.resumeTimers()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -997,6 +1040,7 @@ class TabWebViewPool(
         if (activeSession != null && isViewingWeb && !isSecondaryScreenOpen) {
             runCatching {
                 activeSession.webView.settings.offscreenPreRaster = shouldUseOffscreenPreRaster()
+                syncKeepMediaPlayingFlags(activeSession, keepPlaying = false, autoHybridAudio = false)
                 activeSession.webView.onResume()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     activeSession.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -1141,6 +1185,7 @@ class TabWebViewPool(
                 runCatching { wrapper.baseContext = safeAppContext }
             }
             runCatching {
+                syncKeepMediaPlayingFlags(session, keepPlaying = true, autoHybridAudio = true)
                 (session.webView.parent as? ViewGroup)?.removeView(session.webView)
                 session.webView.keepScreenOn = false
                 session.webView.onResume()
@@ -1338,9 +1383,10 @@ class TabWebViewPool(
 object SystemWebViewEngine {
     private const val TAG = "SystemWebViewEngine"
     private const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     private const val MOBILE_CHROME_FALLBACK_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36"
+    private val CHROME_VERSION_REGEX = Regex("Chrome/(\\d+(?:\\.\\d+){0,3})", RegexOption.IGNORE_CASE)
 
     private val _engineInfo = MutableStateFlow(WebViewEngineInfo())
     val engineInfo: StateFlow<WebViewEngineInfo> = _engineInfo.asStateFlow()
@@ -1600,6 +1646,58 @@ object SystemWebViewEngine {
         return sanitized.ifEmpty { MOBILE_CHROME_FALLBACK_USER_AGENT }
     }
 
+    internal fun buildCompatibleUserAgentMetadata(
+        desiredUserAgent: String,
+        isDesktopSite: Boolean
+    ): UserAgentMetadata {
+        val fullVersion = CHROME_VERSION_REGEX.find(desiredUserAgent)?.groupValues?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() } ?: "136.0.0.0"
+        val majorVersion = fullVersion.substringBefore('.').ifBlank { "136" }
+        val brands = listOf(
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Google Chrome")
+                .setMajorVersion(majorVersion)
+                .setFullVersion(fullVersion)
+                .build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Chromium")
+                .setMajorVersion(majorVersion)
+                .setFullVersion(fullVersion)
+                .build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Not.A/Brand")
+                .setMajorVersion("99")
+                .setFullVersion("99.0.0.0")
+                .build()
+        )
+        return UserAgentMetadata.Builder()
+            .setBrandVersionList(brands)
+            .setFullVersion(fullVersion)
+            .setPlatform(if (isDesktopSite) "Linux" else "Android")
+            .setMobile(!isDesktopSite)
+            .build()
+    }
+
+    private fun applyBrowserCompatibilityIdentity(
+        settings: WebSettings,
+        desiredUserAgent: String,
+        isDesktopSite: Boolean
+    ) {
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+            }
+        }
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                WebSettingsCompat.setUserAgentMetadata(
+                    settings,
+                    buildCompatibleUserAgentMetadata(desiredUserAgent, isDesktopSite)
+                )
+            }
+        }
+    }
+
     val SUPPORTED_TRANSLATE_LANGUAGES = listOf(
         TranslateLanguageOption("en", "English"),
         TranslateLanguageOption("es", "Spanish"),
@@ -1725,6 +1823,7 @@ object SystemWebViewEngine {
                 if (settings.userAgentString != ua) {
                     settings.userAgentString = ua
                 }
+                applyBrowserCompatibilityIdentity(settings, ua, isDesktopSite = false)
             }
         }
     }
@@ -1794,8 +1893,14 @@ object SystemWebViewEngine {
             settings.userAgentString = desiredUa
             runCatching { webView.setInitialScale(0) }
         }
-        if (settings.layoutAlgorithm != WebSettings.LayoutAlgorithm.NORMAL) {
-            settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+        applyBrowserCompatibilityIdentity(settings, desiredUa, isDesktopSite = config.isDesktopSite)
+        val targetLayoutAlgorithm = if (config.textWrapEnabled) {
+            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        } else {
+            WebSettings.LayoutAlgorithm.NORMAL
+        }
+        if (settings.layoutAlgorithm != targetLayoutAlgorithm) {
+            settings.layoutAlgorithm = targetLayoutAlgorithm
         }
 
         // Keep WebView default LAYER_TYPE_NONE so hardware-accelerated <video> and WebGL/WebGPU surfaces compose cleanly
@@ -2810,6 +2915,15 @@ object SystemWebViewEngine {
         })();
     """.trimIndent()
 
+    fun buildBackgroundMediaKeepPlayingSyncJs(
+        keepPlaying: Boolean,
+        autoHybridAudio: Boolean = keepPlaying
+    ): String {
+        val keepLit = if (keepPlaying) "true" else "false"
+        val hybridLit = if (autoHybridAudio) "true" else "false"
+        return "(function(){window.__browsonKeepMediaPlaying=$keepLit;if(typeof window.__browsonSetAutoBgAudioMode==='function'){window.__browsonSetAutoBgAudioMode($hybridLit);}})();"
+    }
+
     fun buildYouTubeBackgroundPlaySyncJs(allowed: Boolean): String =
         "(function(){window.__browsonYtBgPlayAllowed=${if (allowed) "true" else "false"};})();"
 
@@ -2818,6 +2932,9 @@ object SystemWebViewEngine {
             try {
                 if (typeof window.__browsonYtBgPlayAllowed !== 'boolean') {
                     window.__browsonYtBgPlayAllowed = true;
+                }
+                if (typeof window.__browsonKeepMediaPlaying !== 'boolean') {
+                    window.__browsonKeepMediaPlaying = false;
                 }
                 if (window.__browsonYtBgHookInstalled) return;
                 window.__browsonYtBgHookInstalled = true;
@@ -2843,12 +2960,21 @@ object SystemWebViewEngine {
                 var origVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'visibilityState') : null;
                 var origWebkitHiddenDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitHidden') : null;
                 var origWebkitVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitVisibilityState') : null;
+                var origHasFocus = (document && typeof document.hasFocus === 'function')
+                    ? document.hasFocus.bind(document)
+                    : (proto && typeof proto.hasFocus === 'function' ? function() { return proto.hasFocus.call(document); } : null);
 
                 var readNativeHidden = function() {
                     try {
                         if (origHiddenDesc && origHiddenDesc.get) return !!origHiddenDesc.get.call(document);
                     } catch (e) {}
                     return false;
+                };
+                var readNativeHasFocus = function() {
+                    try {
+                        if (origHasFocus) return !!origHasFocus();
+                    } catch (e) {}
+                    return true;
                 };
 
                 var defineVisProp = function(target, name, spoofVal, origDesc) {
@@ -2871,6 +2997,15 @@ object SystemWebViewEngine {
                     defineVisProp(document, 'visibilityState', 'visible', origVisDesc);
                     defineVisProp(document, 'webkitHidden', false, origWebkitHiddenDesc);
                     defineVisProp(document, 'webkitVisibilityState', 'visible', origWebkitVisDesc);
+                    try {
+                        Object.defineProperty(document, 'hasFocus', {
+                            configurable: true,
+                            value: function() {
+                                if (canBgPlay()) return true;
+                                return readNativeHasFocus();
+                            }
+                        });
+                    } catch (e) {}
                 }
 
                 var blockEventIfAllowed = function(ev) {
@@ -2886,6 +3021,9 @@ object SystemWebViewEngine {
                         window.addEventListener(evtName, blockEventIfAllowed, true);
                     }
                 });
+                if (window && window.addEventListener) {
+                    window.addEventListener('blur', blockEventIfAllowed, true);
+                }
 
                 if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause) {
                     var origPause = HTMLMediaElement.prototype.pause;
@@ -2893,7 +3031,7 @@ object SystemWebViewEngine {
                         if (canBgPlay() &&
                             !window.__browsonAllowBgPause &&
                             !this.ended &&
-                            readNativeHidden()) {
+                            (readNativeHidden() || window.__browsonKeepMediaPlaying === true || !readNativeHasFocus())) {
                             return;
                         }
                         return origPause.apply(this, arguments);
@@ -3419,6 +3557,7 @@ object SystemWebViewEngine {
                         if (!docEl) return false;
                         var vw = Math.max(1, docEl.clientWidth || window.innerWidth || 360);
                         var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
+                        if (vw < 120 || vh < 120) return false;
                         var pivots = document.querySelectorAll('ytm-pivot-bar-renderer');
                         var hadEmptyPivot = docEl.classList.contains('browson-yt-empty-pivot');
                         var hadNoPivot = docEl.classList.contains('browson-yt-shorts-no-pivot');
@@ -3623,6 +3762,7 @@ object SystemWebViewEngine {
 
                         var vw = Math.max(1, docEl.clientWidth || window.innerWidth || 360);
                         var vh = Math.max(1, window.innerHeight || 640);
+                        if (vw < 120 || vh < 120) return;
                         if (video) {
                             if (video.preload !== 'auto') {
                                 try { video.preload = 'auto'; } catch (e) {}
@@ -3876,6 +4016,9 @@ object SystemWebViewEngine {
                         hideOpenAppButtons();
                         applyPlayerFit(false);
                         applyShortsAndCards();
+                        if (typeof window.__browsonAudioModeSync === 'function') {
+                            window.__browsonAudioModeSync();
+                        }
                     }
                     window.__browsonYtSync = syncAll;
 
@@ -4061,6 +4204,9 @@ object SystemWebViewEngine {
 
     fun buildWebZoomJs(zoomPercent: Int, forceEnablePinchZoom: Boolean = true): String =
         WebViewScriptBuilders.buildWebZoomJs(zoomPercent, forceEnablePinchZoom)
+
+    fun buildTextWrapJs(enabled: Boolean): String =
+        WebViewScriptBuilders.buildTextWrapJs(enabled)
 
     fun buildHitTestDetailsJs(cssX: Float, cssY: Float): String =
         WebViewScriptBuilders.buildHitTestDetailsJs(cssX, cssY)

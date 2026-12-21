@@ -588,15 +588,21 @@ class MainActivity : FragmentActivity() {
                     var keepAliveHostContainer by remember { mutableStateOf<FrameLayout?>(null) }
                     AndroidView(
                         factory = { ctx ->
-                            FrameLayout(ctx).apply {
+                            object : FrameLayout(ctx) {
+                                override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+                                override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+                                override fun onTouchEvent(event: android.view.MotionEvent?): Boolean = false
+                            }.apply {
                                 isFocusable = false
+                                isFocusableInTouchMode = false
                                 isClickable = false
+                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                                 keepAliveHostContainer = this
                             }
                         },
                         modifier = Modifier
-                            .size(1.dp)
+                            .fillMaxSize()
                             .alpha(0f)
                             .clearAndSetSemantics { }
                     )
@@ -607,11 +613,16 @@ class MainActivity : FragmentActivity() {
                         uiState.isViewingWeb
                     ) {
                         val container = keepAliveHostContainer ?: return@LaunchedEffect
-                        kotlinx.coroutines.yield()
                         val foregroundTabId = if (uiState.isViewingWeb) uiState.activeTabId else null
                         val bgKeepIds = keepAliveTabIds.filter { it != foregroundTabId }.toSet()
                         val targetViews = bgKeepIds.mapNotNull { id ->
-                            tabWebViewPool.peek(id)?.takeIf { !it.isDestroyed }?.webView
+                            tabWebViewPool.peek(id)?.takeIf { !it.isDestroyed }?.also { session ->
+                                tabWebViewPool.syncKeepMediaPlayingFlags(
+                                    session = session,
+                                    keepPlaying = true,
+                                    autoHybridAudio = true
+                                )
+                            }?.webView
                         }.toSet()
                         for (i in container.childCount - 1 downTo 0) {
                             val child = container.getChildAt(i)
@@ -853,6 +864,7 @@ class MainActivity : FragmentActivity() {
                                         textZoomPercent = uiState.textZoomPercent,
                                         webZoomPercent = uiState.webZoomPercent,
                                         pinchToZoomEnabled = uiState.pinchToZoomEnabled,
+                                        textWrapEnabled = uiState.textWrapEnabled,
                                         onWebZoomChange = { viewModel.setWebZoomPercent(it) },
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
@@ -1875,16 +1887,19 @@ class MainActivity : FragmentActivity() {
         val state = viewModel.uiState.value
         val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
         tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
-        val keepIds = if (explicitAppExitRequested) emptySet() else viewModel.computeKeepAliveBackgroundMediaTabIds(state)
+        val keepIds = resolveKeepAliveMediaTabIds(state)
         val allowBackgroundMedia = keepIds.isNotEmpty() ||
             (state.backgroundMediaPlaybackEnabled && state.isPlayingWebVideo && state.isViewingWeb) ||
             allowPipForActiveVideo ||
             isInPipModeState.value
         if (!explicitAppExitRequested) {
+            val inPipNow = isInPipModeState.value ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)
             tabWebViewPool.pauseActiveOnBackground(
                 activeTabId = state.activeTabId,
                 allowBackgroundMedia = allowBackgroundMedia,
-                keepAliveTabIds = keepIds
+                keepAliveTabIds = keepIds,
+                autoHybridAudio = !inPipNow
             )
             viewModel.saveAllStateOnExit(sync = isFinishing)
         }
@@ -1921,13 +1936,26 @@ class MainActivity : FragmentActivity() {
         viewModel.trimMemory(level)
     }
 
+    private fun resolveKeepAliveMediaTabIds(state: com.example.ui.BrowserUiState): Set<String> {
+        if (explicitAppExitRequested) return emptySet()
+        val baseKeepIds = viewModel.computeKeepAliveBackgroundMediaTabIds(state)
+        return if (state.backgroundMediaPlaybackEnabled &&
+            state.isPlayingWebVideo &&
+            state.isViewingWeb &&
+            !SystemWebViewEngine.isYouTubeShortsUrl(state.currentUrl) &&
+            (state.tabs + state.incognitoTabs).firstOrNull { it.id == state.activeTabId }?.let {
+                !SystemWebViewEngine.isYouTubeUrl(it.url) || it.youtubeBackgroundPlayEnabled
+            } == true
+        ) {
+            baseKeepIds + state.activeTabId
+        } else {
+            baseKeepIds
+        }
+    }
+
     override fun onDestroy() {
         val state = viewModel.uiState.value
-        val keepIds = if (explicitAppExitRequested) {
-            emptySet()
-        } else {
-            viewModel.computeKeepAliveBackgroundMediaTabIds(state)
-        }
+        val keepIds = resolveKeepAliveMediaTabIds(state)
         val shouldKillProcess = explicitAppExitRequested &&
             !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         viewModel.cleanupCacheOnExit(sync = true)

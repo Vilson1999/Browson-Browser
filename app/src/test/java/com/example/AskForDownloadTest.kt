@@ -51,7 +51,6 @@ class AskForDownloadTest {
             mimeType = "application/zip",
             contentLength = 5 * 1024L * 1024L
         )
-        var chosenPreset: DownloadFolderPreset? = null
         var customFolderClicked = false
         var cancelled = false
         var confirmedName: String? = null
@@ -64,7 +63,7 @@ class AskForDownloadTest {
                         selectedLocationLabel = "Downloads",
                         selectedDirectoryType = Environment.DIRECTORY_DOWNLOADS,
                         isCustomTreeSelected = false,
-                        onSelectPresetLocation = { chosenPreset = it },
+                        onSelectPresetLocation = {},
                         onChooseCustomFolder = { customFolderClicked = true },
                         onCancel = { cancelled = true },
                         onDownload = { confirmedName = it }
@@ -108,15 +107,8 @@ class AskForDownloadTest {
         // Cancel on left, Download on right
         assertTrue("Cancel on left and Download on right", cancelBounds.right.value <= confirmBounds.left.value)
 
-        // Choose location preset & custom folder trigger
+        // Choose opens system folder picker directly (no preset dropdown)
         composeRule.onNodeWithTag("ask_download_choose_location_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ask_download_preset_documents").performClick()
-        assertEquals(DownloadFolderPreset.DOCUMENTS, chosenPreset)
-
-        composeRule.onNodeWithTag("ask_download_choose_location_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ask_download_choose_custom_folder").performClick()
         assertTrue(customFolderClicked)
 
         // Inline rename then press Download
@@ -238,5 +230,43 @@ class AskForDownloadTest {
                 renderedText.endsWith(expectedExt)
             )
         }
+    }
+
+    @Test
+    fun `popup download menu toggle controls direct download and persists`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+        val viewModel = BrowserViewModel()
+
+        // Default ON shows popup
+        assertTrue(viewModel.uiState.value.popupDownloadMenuEnabled)
+        viewModel.requestDownloadConfirmation(
+            url = "https://example.com/manual.pdf",
+            mimeType = "application/pdf",
+            contentLength = 1024L
+        )
+        assertNotNull(viewModel.uiState.value.pendingDownloadRequest)
+
+        // Turning OFF clears pending popup and downloads directly without popup
+        viewModel.setPopupDownloadMenuEnabled(false)
+        assertNull(viewModel.uiState.value.pendingDownloadRequest)
+
+        viewModel.requestDownloadConfirmation(
+            url = "https://example.com/direct.zip",
+            mimeType = "application/zip",
+            contentLength = 4096L
+        )
+        assertNull(viewModel.uiState.value.pendingDownloadRequest)
+        assertEquals(1, viewModel.uiState.value.downloadItems.size)
+        assertEquals("direct.zip", viewModel.uiState.value.downloadItems.first().fileName)
+
+        // Persists across restart
+        viewModel.saveAllStateOnExit(sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertEquals(false, restored.popupDownloadMenuEnabled)
+
+        // Restore default ON
+        viewModel.setPopupDownloadMenuEnabled(true)
+        viewModel.saveAllStateOnExit(sync = true)
     }
 }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -17,10 +18,13 @@ import androidx.core.content.ContextCompat
  */
 class MediaPlaybackForegroundService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            releaseWakeLockSafely()
             stopForegroundSafely(removeNotification = true)
             stopSelf(startId)
             return START_NOT_STICKY
@@ -49,16 +53,30 @@ class MediaPlaybackForegroundService : Service() {
         }.getOrDefault(false)
 
         if (!started) {
+            releaseWakeLockSafely()
             stopSelf(startId)
+            return START_NOT_STICKY
         }
-        return if (BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) START_STICKY else START_NOT_STICKY
+        val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+        if (isPlaying || BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) {
+            acquireWakeLockSafely()
+        } else {
+            releaseWakeLockSafely()
+        }
+        return if (isPlaying || BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) {
+            START_STICKY
+        } else {
+            START_NOT_STICKY
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) {
+            acquireWakeLockSafely()
             super.onTaskRemoved(rootIntent)
             return
         }
+        releaseWakeLockSafely()
         latestNotification = null
         stopForegroundSafely(removeNotification = true)
         stopSelf()
@@ -66,8 +84,36 @@ class MediaPlaybackForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLockSafely()
         stopForegroundSafely(removeNotification = latestNotification == null)
         super.onDestroy()
+    }
+
+    private fun acquireWakeLockSafely() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = wakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "Browson:MediaPlaybackWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+            }.also { wakeLock = it }
+            if (!wl.isHeld) {
+                // 4-hour safety timeout avoids permanent wake lock leaks if process hangs.
+                wl.acquire(4L * 60L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLockSafely() {
+        runCatching {
+            wakeLock?.let { wl ->
+                if (wl.isHeld) {
+                    wl.release()
+                }
+            }
+        }
+        wakeLock = null
     }
 
     private fun stopForegroundSafely(removeNotification: Boolean) {

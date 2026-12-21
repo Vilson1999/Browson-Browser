@@ -788,6 +788,24 @@ object PageMediaSniffer {
                 }
             } catch (_) {}
 
+            function shouldSkipTextPayloadScan(url, contentType) {
+                var ct = String(contentType || '').toLowerCase();
+                if (ct.indexOf('event-stream') !== -1) return true;
+                var u = String(url || '').toLowerCase();
+                if (!u) return false;
+                if (u.indexOf('streamgenerate') !== -1 ||
+                    u.indexOf('batchexecute') !== -1 ||
+                    u.indexOf('/_/bardchatui/') !== -1 ||
+                    u.indexOf('generatecontent') !== -1) {
+                    return true;
+                }
+                if (/^https?:\/\/(?:gemini|bard|accounts|aistudio)\.google\.com(?:[/:?#]|$)/i.test(u) ||
+                    /^https?:\/\/[^/]*\.clients6\.google\.com(?:[/:?#]|$)/i.test(u)) {
+                    return true;
+                }
+                return false;
+            }
+
             try {
                 if (typeof window.fetch === 'function') {
                     var origFetch = window.fetch;
@@ -810,10 +828,16 @@ object PageMediaSniffer {
                                     reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
                                 } else if (finalUrl && looksLikeMediaUrl(finalUrl)) {
                                     reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
-                                } else if (resp && resp.clone && cl <= 262144 &&
+                                } else if (resp && resp.clone &&
+                                    !shouldSkipTextPayloadScan(finalUrl, ct) &&
                                     (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 || ct.indexOf('octet-stream') !== -1)) {
-                                    var shouldRead = /(?:m3u|mpd|playlist|master|manifest|chunklist|index[-_]|\/api\/|\/ajax\/|source|server|stream|embed|episode|play)/i.test(finalUrl) ||
-                                        ct.indexOf('json') !== -1 || ct.indexOf('text/plain') === 0;
+                                    var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist)/i.test(finalUrl);
+                                    var hasSmallSizedBody = cl > 0 && cl <= 262144;
+                                    var shouldRead = (isManifestHint && (cl === 0 || cl <= 262144)) ||
+                                        (hasSmallSizedBody && (
+                                            /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play)/i.test(finalUrl) ||
+                                            ct.indexOf('json') !== -1 || ct.indexOf('text/plain') === 0
+                                        ));
                                     if (shouldRead) {
                                         resp.clone().text().then(function(txt) {
                                             inspectTextPayload(finalUrl, ct, txt);
@@ -853,7 +877,8 @@ object PageMediaSniffer {
                                             reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
                                         } else if (looksLikeMediaUrl(finalUrl)) {
                                             reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
-                                        } else if ((xhr.responseType === '' || xhr.responseType === 'text') &&
+                                        } else if (!shouldSkipTextPayloadScan(finalUrl, ct) &&
+                                            (xhr.responseType === '' || xhr.responseType === 'text') &&
                                             typeof xhr.responseText === 'string' && xhr.responseText.length <= 262144) {
                                             inspectTextPayload(finalUrl, ct, xhr.responseText);
                                         }

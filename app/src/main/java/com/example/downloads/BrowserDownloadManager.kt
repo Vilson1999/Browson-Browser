@@ -216,10 +216,13 @@ class BrowserDownloadManager(
     }
     private val turtleModeIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
     private val turtleExcludedIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
+    private val waitForWifiIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
     private val _turtleModeDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val turtleModeDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleModeDownloadIdsFlow
     private val _turtleExcludedDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val turtleExcludedDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleExcludedDownloadIdsFlow
+    private val _waitForWifiDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val waitForWifiDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _waitForWifiDownloadIdsFlow
     private val _perFileSpeedLimitsFlow = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Int>>(emptyMap())
     val perFileSpeedLimitsFlow: kotlinx.coroutines.flow.StateFlow<Map<String, Int>> = _perFileSpeedLimitsFlow
     private val activeHandles = ConcurrentHashMap<String, ActiveDownloadHandle>()
@@ -257,12 +260,14 @@ class BrowserDownloadManager(
         override fun onAvailable(network: Network) {
             val waiters = connectionWaiters.toList()
             waiters.forEach { waiter -> runCatching { waiter.invoke() } }
+            wakeWifiWaitingItemsIfUnmetered()
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                 val waiters = connectionWaiters.toList()
                 waiters.forEach { waiter -> runCatching { waiter.invoke() } }
+                wakeWifiWaitingItemsIfUnmetered()
             }
         }
     }
@@ -351,6 +356,99 @@ class BrowserDownloadManager(
 
     fun isTurtleModeEnabledFor(downloadId: String): Boolean =
         (isGlobalTurtleModeEnabled() && downloadId !in turtleExcludedIds) || downloadId in turtleModeIds
+
+    fun shouldWaitForWifi(downloadId: String): Boolean =
+        wifiOnlyDownloads || downloadId in waitForWifiIds
+
+    fun isWaitForWifiPinnedFor(downloadId: String): Boolean =
+        downloadId in waitForWifiIds
+
+    private fun wakeWifiWaitingItemsIfUnmetered() {
+        if (isReleased.get()) return
+        if (!isUnmeteredWifiConnected(appContext)) return
+        val waiters = wifiWaiters.toList()
+        waiters.forEach { waiter -> runCatching { waiter.invoke() } }
+        if (waitForWifiIds.isNotEmpty() || wifiOnlyDownloads) {
+            scope.launch {
+                val waiting = runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
+                    .filter {
+                        !it.isCompleted &&
+                            it.errorReason == WAIT_FOR_WIFI_REASON &&
+                            !activeHandles.containsKey(it.id)
+                    }
+                waiting.forEach { item ->
+                    runCatching { retryOrResume(item) }
+                }
+            }
+        }
+    }
+
+    suspend fun setDownloadWaitForWifi(downloadId: String, enabled: Boolean) {
+        if (downloadId.isBlank()) return
+        applyWaitForWifiSingle(downloadId, enabled, persist = true)
+    }
+
+    private suspend fun applyWaitForWifiSingle(downloadId: String, enabled: Boolean, persist: Boolean) {
+        if (enabled) {
+            val added = waitForWifiIds.add(downloadId)
+            if (persist && added) persistAndPublishTurtleState()
+            val current = repository.getById(downloadId) ?: return
+            if (current.isCompleted) return
+            if (!isUnmeteredWifiConnected(appContext)) {
+                controlMutexFor(downloadId).withLock {
+                    val latest = repository.getById(downloadId) ?: return@withLock
+                    if (latest.isCompleted) return@withLock
+                    stopActiveHandle(downloadId, awaitCompletionMs = 500L, dispatchNext = true)
+                    speedTracker.remove(downloadId)
+                    val dir = getDownloadsDirectoryForType(appContext, destinationsById[downloadId]?.directoryType)
+                    val diskBytes = downloadedBytesOnTarget(appContext, latest, dir)
+                        .coerceAtLeast(latest.downloadedBytes)
+                    val waiting = latest.copy(
+                        downloadedBytes = diskBytes,
+                        isDownloading = true,
+                        status = DownloadStatus.QUEUED,
+                        speedBytesPerSec = 0L,
+                        errorReason = WAIT_FOR_WIFI_REASON
+                    )
+                    progressMutexFor(downloadId).withLock {
+                        repository.upsert(waiting)
+                        postProgressNotification(waiting)
+                    }
+                }
+                ensureNetworkMonitorRegistered()
+                DownloadResumeWorker.schedule(appContext, wifiOnly = true)
+            }
+        } else {
+            val removed = waitForWifiIds.remove(downloadId)
+            if (persist && removed) persistAndPublishTurtleState()
+            val waiters = wifiWaiters.toList()
+            waiters.forEach { waiter -> runCatching { waiter.invoke() } }
+            val current = repository.getById(downloadId) ?: return
+            if (!current.isCompleted &&
+                current.errorReason == WAIT_FOR_WIFI_REASON &&
+                !activeHandles.containsKey(downloadId) &&
+                (!wifiOnlyDownloads || isUnmeteredWifiConnected(appContext))
+            ) {
+                retryOrResume(current)
+            }
+        }
+    }
+
+    suspend fun waitForWifiAll(enable: Boolean) {
+        val incomplete = repository.getAllOnce().filter { !it.isCompleted }
+        if (incomplete.isEmpty()) return
+        if (enable) {
+            incomplete.forEach { waitForWifiIds.add(it.id) }
+            persistAndPublishTurtleState()
+            incomplete.forEach { applyWaitForWifiSingle(it.id, enabled = true, persist = false) }
+            notifyUser("Waiting for Wi-Fi for all downloads")
+        } else {
+            incomplete.forEach { waitForWifiIds.remove(it.id) }
+            persistAndPublishTurtleState()
+            incomplete.forEach { applyWaitForWifiSingle(it.id, enabled = false, persist = false) }
+            notifyUser("Wait for Wi-Fi turned off for all downloads")
+        }
+    }
 
     fun setDownloadTurtleMode(downloadId: String, enabled: Boolean) {
         if (downloadId.isBlank()) return
@@ -442,11 +540,14 @@ class BrowserDownloadManager(
             val p = turtlePrefs ?: return
             val savedIds = p.getStringSet(KEY_TURTLE_IDS, emptySet()).orEmpty()
             val savedExcluded = p.getStringSet(KEY_TURTLE_EXCLUDED_IDS, emptySet()).orEmpty()
+            val savedWifiIds = p.getStringSet(KEY_WAIT_FOR_WIFI_IDS, emptySet()).orEmpty()
             val savedLimitsJson = p.getString(KEY_PER_FILE_SPEED_LIMITS, null)
             turtleModeIds.clear()
             turtleModeIds.addAll(savedIds.filter { it.isNotBlank() })
             turtleExcludedIds.clear()
             turtleExcludedIds.addAll(savedExcluded.filter { it.isNotBlank() })
+            waitForWifiIds.clear()
+            waitForWifiIds.addAll(savedWifiIds.filter { it.isNotBlank() })
             perFileSpeedLimitsKbps.clear()
             perFileSpeedLimiters.clear()
             if (!savedLimitsJson.isNullOrBlank()) {
@@ -466,6 +567,7 @@ class BrowserDownloadManager(
             }
             _turtleModeDownloadIdsFlow.value = turtleModeIds.toSet()
             _turtleExcludedDownloadIdsFlow.value = turtleExcludedIds.toSet()
+            _waitForWifiDownloadIdsFlow.value = waitForWifiIds.toSet()
             _perFileSpeedLimitsFlow.value = perFileSpeedLimitsKbps.toMap()
         }
     }
@@ -473,9 +575,11 @@ class BrowserDownloadManager(
     private fun persistAndPublishTurtleState() {
         val idsSnapshot = turtleModeIds.toSet()
         val excludedSnapshot = turtleExcludedIds.toSet()
+        val wifiSnapshot = waitForWifiIds.toSet()
         val limitsSnapshot = perFileSpeedLimitsKbps.toMap()
         _turtleModeDownloadIdsFlow.value = idsSnapshot
         _turtleExcludedDownloadIdsFlow.value = excludedSnapshot
+        _waitForWifiDownloadIdsFlow.value = wifiSnapshot
         _perFileSpeedLimitsFlow.value = limitsSnapshot
         runCatching {
             val limitsObj = JSONObject()
@@ -483,6 +587,7 @@ class BrowserDownloadManager(
             turtlePrefs?.edit()
                 ?.putStringSet(KEY_TURTLE_IDS, idsSnapshot)
                 ?.putStringSet(KEY_TURTLE_EXCLUDED_IDS, excludedSnapshot)
+                ?.putStringSet(KEY_WAIT_FOR_WIFI_IDS, wifiSnapshot)
                 ?.putString(KEY_PER_FILE_SPEED_LIMITS, limitsObj.toString())
                 ?.apply()
         }
@@ -493,8 +598,9 @@ class BrowserDownloadManager(
         perFileSpeedLimiters.remove(downloadId)
         val removedId = turtleModeIds.remove(downloadId)
         val removedExcluded = turtleExcludedIds.remove(downloadId)
+        val removedWifi = waitForWifiIds.remove(downloadId)
         val removedLimit = perFileSpeedLimitsKbps.remove(downloadId) != null
-        if (persist && (removedId || removedExcluded || removedLimit)) {
+        if (persist && (removedId || removedExcluded || removedWifi || removedLimit)) {
             persistAndPublishTurtleState()
         }
     }
@@ -1275,14 +1381,14 @@ class BrowserDownloadManager(
                 currentItem = pauseAndWaitForConnection(handle, currentItem, downloadsDir) ?: return
                 continue
             }
-            if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+            if (shouldWaitForWifi(currentItem.id) && !isUnmeteredWifiConnected(appContext)) {
                 currentCoroutineContext().ensureActive()
                 if (!isHandleStillValid(handle)) return
                 val waiting = currentItem.copy(
                     isDownloading = true,
                     status = DownloadStatus.QUEUED,
                     speedBytesPerSec = 0L,
-                    errorReason = "Waiting for Wi-Fi"
+                    errorReason = WAIT_FOR_WIFI_REASON
                 )
                 currentItem = waiting
                 if (!runIfHandleActive(handle) {
@@ -1293,7 +1399,7 @@ class BrowserDownloadManager(
                 DownloadResumeWorker.schedule(appContext, wifiOnly = true)
                 awaitUnmeteredWifiConnected(
                     context = appContext,
-                    isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                    isWifiOnlyStillEnabled = { shouldWaitForWifi(currentItem.id) && isHandleStillValid(handle) },
                     onRegisterWaiter = { wifiWaiters.add(it) },
                     onUnregisterWaiter = { wifiWaiters.remove(it) }
                 )
@@ -1368,7 +1474,7 @@ class BrowserDownloadManager(
                     DownloadResumeWorker.schedule(appContext, wifiOnly = true)
                     awaitUnmeteredWifiConnected(
                         context = appContext,
-                        isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                        isWifiOnlyStillEnabled = { shouldWaitForWifi(currentItem.id) && isHandleStillValid(handle) },
                         onRegisterWaiter = { wifiWaiters.add(it) },
                         onUnregisterWaiter = { wifiWaiters.remove(it) }
                     )
@@ -2014,7 +2120,7 @@ class BrowserDownloadManager(
                                     if (!isNetworkConnected(appContext)) {
                                         throw PauseForConnectionException()
                                     }
-                                    if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                                    if (shouldWaitForWifi(currentItem.id) && !isUnmeteredWifiConnected(appContext)) {
                                         throw PauseForWifiException()
                                     }
                                     lastReportTimeMs = now
@@ -2082,7 +2188,7 @@ class BrowserDownloadManager(
             DownloadResumeWorker.schedule(appContext, wifiOnly = true)
             awaitUnmeteredWifiConnected(
                 context = appContext,
-                isWifiOnlyStillEnabled = { wifiOnlyDownloads && isHandleStillValid(handle) },
+                isWifiOnlyStillEnabled = { shouldWaitForWifi(currentItem.id) && isHandleStillValid(handle) },
                 onRegisterWaiter = { wifiWaiters.add(it) },
                 onUnregisterWaiter = { wifiWaiters.remove(it) }
             )
@@ -2470,7 +2576,7 @@ class BrowserDownloadManager(
                 if (!isNetworkConnected(appContext)) {
                     throw PauseForConnectionException()
                 }
-                if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                if (shouldWaitForWifi(currentItem.id) && !isUnmeteredWifiConnected(appContext)) {
                     throw PauseForWifiException()
                 }
             }
@@ -2707,7 +2813,7 @@ class BrowserDownloadManager(
                                     if (!isNetworkConnected(appContext)) {
                                         throw PauseForConnectionException()
                                     }
-                                    if (wifiOnlyDownloads && !isUnmeteredWifiConnected(appContext)) {
+                                    if (shouldWaitForWifi(item.id) && !isUnmeteredWifiConnected(appContext)) {
                                         throw PauseForWifiException()
                                     }
                                 }
@@ -2780,6 +2886,9 @@ class BrowserDownloadManager(
             destinationsById.remove(currentItem.id)
             streamSelectionsById.remove(currentItem.id)
             speedTracker.remove(currentItem.id)
+            if (waitForWifiIds.remove(currentItem.id)) {
+                persistAndPublishTurtleState()
+            }
             repository.upsert(completed)
         }
         if (completedOk) {
@@ -3098,6 +3207,9 @@ class BrowserDownloadManager(
 
     suspend fun startNowById(downloadId: String, fallbackItem: DownloadItem? = null) {
         userTouchedIds.add(downloadId)
+        if (waitForWifiIds.remove(downloadId)) {
+            persistAndPublishTurtleState()
+        }
         controlMutexFor(downloadId).withLock {
             val current = repository.getById(downloadId) ?: fallbackItem ?: return
             if (current.isCompleted) return
@@ -3604,7 +3716,9 @@ class BrowserDownloadManager(
         private const val TURTLE_PREFS_NAME = "browson_download_turtle_prefs"
         private const val KEY_TURTLE_IDS = "turtle_mode_ids"
         private const val KEY_TURTLE_EXCLUDED_IDS = "turtle_excluded_ids"
+        private const val KEY_WAIT_FOR_WIFI_IDS = "wait_for_wifi_ids"
         private const val KEY_PER_FILE_SPEED_LIMITS = "per_file_speed_limits_kbps"
+        const val WAIT_FOR_WIFI_REASON = "Waiting for Wi-Fi"
         val SPEED_LIMIT_OPTIONS_KBPS: List<Int> = DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS
         val SETTINGS_SPEED_LIMIT_OPTIONS_KBPS: List<Int> = DownloadBandwidthLimiter.SETTINGS_SPEED_LIMIT_OPTIONS_KBPS
 

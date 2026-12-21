@@ -175,6 +175,7 @@ data class BrowserUiState(
     val textZoomPercent: Int = 100,
     val webZoomPercent: Int = 100,
     val pinchToZoomEnabled: Boolean = true,
+    val textWrapEnabled: Boolean = false,
     val zoomControlsRequested: Boolean = false,
     val isFullscreen: Boolean = false,
     val findInPageRequested: Boolean = false,
@@ -199,6 +200,7 @@ data class BrowserUiState(
     val tabPreviews: Map<String, Bitmap> = emptyMap(),
     val wifiOnlyDownloads: Boolean = false,
     val showDownloadPreview: Boolean = true,
+    val popupDownloadMenuEnabled: Boolean = true,
     val pendingDownloadRequest: PendingDownloadRequest? = null,
     val downloadDirectoryType: String = "Download",
     val downloadTreeUri: String? = null,
@@ -209,6 +211,7 @@ data class BrowserUiState(
     val downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
     val turtleModeDownloadIds: Set<String> = emptySet(),
     val turtleExcludedDownloadIds: Set<String> = emptySet(),
+    val waitForWifiDownloadIds: Set<String> = emptySet(),
     val perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     val pendingDuplicateDownloadPrompt: PendingDuplicateDownloadPrompt? = null,
     val downloadNotificationPill: DownloadNotificationPill? = null,
@@ -633,6 +636,13 @@ class BrowserViewModel(
                     .catch { }
                     .collect { excluded ->
                         _uiState.update { it.copy(turtleExcludedDownloadIds = excluded) }
+                    }
+            }
+            launch {
+                dlMgr.waitForWifiDownloadIdsFlow
+                    .catch { }
+                    .collect { wifiIds ->
+                        _uiState.update { it.copy(waitForWifiDownloadIds = wifiIds) }
                     }
             }
             launch {
@@ -2294,6 +2304,79 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setDownloadWaitForWifi(id: String, enabled: Boolean) {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.setDownloadWaitForWifi(id, enabled) }
+            return
+        }
+        val updated = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val nextIds = if (enabled) state.waitForWifiDownloadIds + id else state.waitForWifiDownloadIds - id
+            val nextItems = state.downloadItems.map { item ->
+                if (item.id == id && !item.isCompleted) {
+                    if (enabled) {
+                        item.copy(
+                            isDownloading = true,
+                            status = DownloadStatus.QUEUED,
+                            speedBytesPerSec = 0L,
+                            errorReason = BrowserDownloadManager.WAIT_FOR_WIFI_REASON
+                        ).also { updated.add(it) }
+                    } else if (item.errorReason == BrowserDownloadManager.WAIT_FOR_WIFI_REASON) {
+                        item.copy(
+                            isDownloading = true,
+                            status = DownloadStatus.QUEUED,
+                            errorReason = null
+                        ).also { updated.add(it) }
+                    } else {
+                        item
+                    }
+                } else item
+            }
+            state.copy(waitForWifiDownloadIds = nextIds, downloadItems = nextItems)
+        }
+        if (updated.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { updated.forEach { downloadRepository?.upsert(it) } }
+        }
+    }
+
+    fun waitForWifiAllDownloads(enable: Boolean) {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.waitForWifiAll(enable) }
+            return
+        }
+        val updated = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val incompleteIds = state.downloadItems.filter { !it.isCompleted }.map { it.id }.toSet()
+            val nextIds = if (enable) state.waitForWifiDownloadIds + incompleteIds else state.waitForWifiDownloadIds - incompleteIds
+            val nextItems = state.downloadItems.map { item ->
+                if (!item.isCompleted) {
+                    if (enable) {
+                        item.copy(
+                            isDownloading = true,
+                            status = DownloadStatus.QUEUED,
+                            speedBytesPerSec = 0L,
+                            errorReason = BrowserDownloadManager.WAIT_FOR_WIFI_REASON
+                        ).also { updated.add(it) }
+                    } else if (item.errorReason == BrowserDownloadManager.WAIT_FOR_WIFI_REASON) {
+                        item.copy(
+                            isDownloading = true,
+                            status = DownloadStatus.QUEUED,
+                            errorReason = null
+                        ).also { updated.add(it) }
+                    } else {
+                        item
+                    }
+                } else item
+            }
+            state.copy(waitForWifiDownloadIds = nextIds, downloadItems = nextItems)
+        }
+        if (updated.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { updated.forEach { downloadRepository?.upsert(it) } }
+        }
+    }
+
     fun setPageMediaSniffingEnabled(enabled: Boolean) {
         _uiState.update { it.copy(pageMediaSniffingEnabled = enabled) }
         persistSettings()
@@ -2427,6 +2510,16 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setPopupDownloadMenuEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                popupDownloadMenuEnabled = enabled,
+                pendingDownloadRequest = if (enabled) state.pendingDownloadRequest else null
+            )
+        }
+        persistSettings()
+    }
+
     fun dismissDownloadNotificationPill() {
         _uiState.update { it.copy(downloadNotificationPill = null) }
     }
@@ -2526,6 +2619,21 @@ class BrowserViewModel(
             trimmedUrl.startsWith("https://", ignoreCase = true)
         val shouldProbeStreamQualities = mgr != null && isStream && isHttpUrl &&
             (DownloadMetadataUtils.isHlsUrl(trimmedUrl) || DownloadMetadataUtils.isDashUrl(trimmedUrl))
+
+        if (!_uiState.value.popupDownloadMenuEnabled) {
+            enqueueWebDownload(
+                url = trimmedUrl,
+                userAgent = userAgent,
+                contentDisposition = contentDisposition,
+                mimeType = resolvedMime,
+                contentLength = initialLength,
+                referer = referer,
+                overrideFileName = suggestedName,
+                targetDirectoryType = _uiState.value.downloadDirectoryType,
+                targetTreeUri = _uiState.value.downloadTreeUri
+            )
+            return
+        }
 
         val reqId = UUID.randomUUID().toString()
         val request = PendingDownloadRequest(
@@ -3033,13 +3141,37 @@ class BrowserViewModel(
                 showTabsSheet = false,
                 showMenuSheet = false
             )
-            val nextMediaMap = if (prevActiveId != newId && prevActiveId !in computeKeepAliveBackgroundMediaTabIds(updated)) {
-                updated.playingMediaByTab - prevActiveId
+            val prevTab = (updated.tabs + updated.incognitoTabs).firstOrNull { it.id == prevActiveId }
+            val withSynthesizedPrevMedia = if (
+                prevActiveId != newId &&
+                prevActiveId !in updated.playingMediaByTab &&
+                updated.isPlayingWebVideo &&
+                updated.backgroundMediaPlaybackEnabled &&
+                prevTab != null &&
+                !prevTab.isHome &&
+                !SystemWebViewEngine.isYouTubeShortsUrl(prevTab.url) &&
+                (!SystemWebViewEngine.isYouTubeUrl(prevTab.url) || prevTab.youtubeBackgroundPlayEnabled)
+            ) {
+                updated.copy(
+                    playingMediaByTab = updated.playingMediaByTab + (
+                        prevActiveId to TabMediaPlaybackState(
+                            tabId = prevActiveId,
+                            url = prevTab.url,
+                            title = prevTab.title,
+                            isShorts = false
+                        )
+                        )
+                )
             } else {
-                updated.playingMediaByTab
+                updated
+            }
+            val nextMediaMap = if (prevActiveId != newId && prevActiveId !in computeKeepAliveBackgroundMediaTabIds(withSynthesizedPrevMedia)) {
+                withSynthesizedPrevMedia.playingMediaByTab - prevActiveId
+            } else {
+                withSynthesizedPrevMedia.playingMediaByTab
             }
             recomputeTabPolicy(
-                updated.copy(
+                withSynthesizedPrevMedia.copy(
                     playingMediaByTab = nextMediaMap,
                     isPlayingWebVideo = false
                 ),
@@ -3099,6 +3231,29 @@ class BrowserViewModel(
                 )
                 recomputeTabPolicy(updated)
             } else {
+                val prevTab = (state.tabs + state.incognitoTabs).firstOrNull { it.id == prevActiveId }
+                val synthesizedMap = if (
+                    prevActiveId != newId &&
+                    prevActiveId !in state.playingMediaByTab &&
+                    state.isPlayingWebVideo &&
+                    state.isViewingWeb &&
+                    state.backgroundMediaPlaybackEnabled &&
+                    prevTab != null &&
+                    !prevTab.isHome &&
+                    !SystemWebViewEngine.isYouTubeShortsUrl(prevTab.url) &&
+                    (!SystemWebViewEngine.isYouTubeUrl(prevTab.url) || prevTab.youtubeBackgroundPlayEnabled)
+                ) {
+                    state.playingMediaByTab + (
+                        prevActiveId to TabMediaPlaybackState(
+                            tabId = prevActiveId,
+                            url = prevTab.url,
+                            title = prevTab.title,
+                            isShorts = false
+                        )
+                        )
+                } else {
+                    state.playingMediaByTab
+                }
                 val updated = state.copy(
                     incognitoTabs = nextIncognitoTabs,
                     tabs = nextNormalTabs,
@@ -3113,7 +3268,9 @@ class BrowserViewModel(
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1,
                     showTabsSheet = false,
-                    showMenuSheet = false
+                    showMenuSheet = false,
+                    playingMediaByTab = synthesizedMap,
+                    isPlayingWebVideo = false
                 )
                 recomputeTabPolicy(
                     updated,
@@ -3123,6 +3280,7 @@ class BrowserViewModel(
                 )
             }
         }
+        syncBackgroundMediaHost()
         if (!isIncognito) {
             persistNormalTabs()
             if (!openInBackground) {
@@ -3148,12 +3306,37 @@ class BrowserViewModel(
         _uiState.update {
             val prevActiveId = it.activeTabId
             val nextIsViewingWeb = !tab.isHome && tab.url.isNotBlank()
-            val keepIds = computeKeepAliveBackgroundMediaTabIds(it)
-            val cleanedMedia = if (prevActiveId != tabId && prevActiveId !in keepIds && prevActiveId in it.playingMediaByTab) {
-                pausedPreviousTabId = prevActiveId
-                it.playingMediaByTab - prevActiveId
+            val prevTab = (it.tabs + it.incognitoTabs).firstOrNull { t -> t.id == prevActiveId }
+            val withSynthesizedPrevMedia = if (
+                prevActiveId != tabId &&
+                prevActiveId !in it.playingMediaByTab &&
+                it.isPlayingWebVideo &&
+                it.isViewingWeb &&
+                it.backgroundMediaPlaybackEnabled &&
+                prevTab != null &&
+                !prevTab.isHome &&
+                !SystemWebViewEngine.isYouTubeShortsUrl(prevTab.url) &&
+                (!SystemWebViewEngine.isYouTubeUrl(prevTab.url) || prevTab.youtubeBackgroundPlayEnabled)
+            ) {
+                it.copy(
+                    playingMediaByTab = it.playingMediaByTab + (
+                        prevActiveId to TabMediaPlaybackState(
+                            tabId = prevActiveId,
+                            url = prevTab.url,
+                            title = prevTab.title,
+                            isShorts = false
+                        )
+                        )
+                )
             } else {
-                it.playingMediaByTab
+                it
+            }
+            val keepIds = computeKeepAliveBackgroundMediaTabIds(withSynthesizedPrevMedia)
+            val cleanedMedia = if (prevActiveId != tabId && prevActiveId !in keepIds && prevActiveId in withSynthesizedPrevMedia.playingMediaByTab) {
+                pausedPreviousTabId = prevActiveId
+                withSynthesizedPrevMedia.playingMediaByTab - prevActiveId
+            } else {
+                withSynthesizedPrevMedia.playingMediaByTab
             }
             val updated = it.copy(
                 activeTabId = tabId,
@@ -3693,6 +3876,11 @@ class BrowserViewModel(
 
     fun setPinchToZoomEnabled(enabled: Boolean) {
         _uiState.update { it.copy(pinchToZoomEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setTextWrapEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(textWrapEnabled = enabled) }
         persistSettings()
     }
 
@@ -4366,6 +4554,7 @@ class BrowserViewModel(
                 textZoomPercent = 100,
                 webZoomPercent = 100,
                 pinchToZoomEnabled = true,
+                textWrapEnabled = false,
                 isFullscreen = false,
                 activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
                 availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
@@ -4373,6 +4562,7 @@ class BrowserViewModel(
                 availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
                 wifiOnlyDownloads = false,
                 showDownloadPreview = true,
+                popupDownloadMenuEnabled = true,
                 pendingDownloadRequest = null,
                 downloadDirectoryType = "Download",
                 downloadTreeUri = null,

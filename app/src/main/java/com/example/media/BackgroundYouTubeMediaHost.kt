@@ -87,6 +87,9 @@ object BackgroundYouTubeMediaHost {
     @Volatile
     private var activeAppContext: Context? = null
 
+    @Volatile
+    private var lastNotificationSignature: String? = null
+
     interface HostEventListener {
         fun onHostMediaPlaybackChanged(
             tabId: String,
@@ -116,7 +119,11 @@ object BackgroundYouTubeMediaHost {
         }
     }
 
-    fun hasActiveBackgroundPlayback(): Boolean = _keepAliveTabIds.value.isNotEmpty()
+    fun hasActiveBackgroundPlayback(): Boolean =
+        _keepAliveTabIds.value.isNotEmpty() ||
+            (currentBackgroundMediaPlaybackEnabled && playingTabs.values.any {
+                !it.isShorts && !SystemWebViewEngine.isYouTubeShortsUrl(it.url)
+            })
 
     fun currentKeepAliveTabIds(): Set<String> = _keepAliveTabIds.value
 
@@ -271,6 +278,9 @@ object BackgroundYouTubeMediaHost {
     ) {
         val appCtx = context.applicationContext ?: context
         activeAppContext = appCtx
+        if (keepAliveIds.isNotEmpty()) {
+            currentBackgroundMediaPlaybackEnabled = true
+        }
         _keepAliveTabIds.value = keepAliveIds
         allowedTabIdsSnapshot = keepAliveIds
         webViewPool.detachActivityAndRetainBackgroundAudio(appCtx, keepAliveIds)
@@ -287,6 +297,7 @@ object BackgroundYouTubeMediaHost {
         _keepAliveTabIds.value = emptySet()
         allowedTabIdsSnapshot = emptySet()
         lastControlledTabId = null
+        lastNotificationSignature = null
         currentForegroundVideoPlaying = false
         mediaSessionController?.release()
         mediaSessionController = null
@@ -377,6 +388,7 @@ object BackgroundYouTubeMediaHost {
         _keepAliveTabIds.value = emptySet()
         lastControlledTabId = null
         currentForegroundVideoPlaying = false
+        lastNotificationSignature = null
         mediaSessionController?.hide()
         hostListenerRef?.get()?.onHostMediaDismissed()
     }
@@ -389,9 +401,10 @@ object BackgroundYouTubeMediaHost {
             (currentForegroundVideoPlaying || playingTabs.containsKey(fgActiveTab))
 
         val displayMedia: TabMediaPlaybackState? = when {
-            fgPlaying && fgActiveTab != null -> {
-                playingTabs[fgActiveTab] ?: TabMediaPlaybackState(
-                    tabId = fgActiveTab,
+            fgPlaying -> {
+                val activeId = fgActiveTab!!
+                playingTabs[activeId] ?: TabMediaPlaybackState(
+                    tabId = activeId,
                     url = currentForegroundUrl,
                     title = currentForegroundTitle,
                     isShorts = SystemWebViewEngine.isYouTubeShortsUrl(currentForegroundUrl)
@@ -458,19 +471,26 @@ object BackgroundYouTubeMediaHost {
                 fetchArtworkBitmapAsync(fallbackSiteIconUrl)
             }
 
-            runCatching {
-                ensureController(appCtx).updatePlayback(
-                    isPlayingWebVideo = true,
-                    title = resolvedTitle,
-                    subtitle = resolvedSubtitle,
-                    posterBitmap = posterBitmap,
-                    siteIconBitmap = siteIconBitmap,
-                    isYouTube = isYouTube
-                )
+            val signature = "${displayMedia.tabId}|$resolvedTitle|$resolvedSubtitle|$isYouTube|${posterBitmap?.hashCode() ?: 0}|${siteIconBitmap?.hashCode() ?: 0}"
+            if (signature != lastNotificationSignature) {
+                lastNotificationSignature = signature
+                runCatching {
+                    ensureController(appCtx).updatePlayback(
+                        isPlayingWebVideo = true,
+                        title = resolvedTitle,
+                        subtitle = resolvedSubtitle,
+                        posterBitmap = posterBitmap,
+                        siteIconBitmap = siteIconBitmap,
+                        isYouTube = isYouTube
+                    )
+                }
             }
         } else {
-            runCatching {
-                mediaSessionController?.hide()
+            if (lastNotificationSignature != null) {
+                lastNotificationSignature = null
+                runCatching {
+                    mediaSessionController?.hide()
+                }
             }
             if (!currentForegroundVideoPlaying) {
                 MediaPlaybackForegroundService.stop(appCtx, clearNotificationState = true)

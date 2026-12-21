@@ -77,6 +77,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -152,10 +153,13 @@ fun DownloadScreen(
     isGlobalTurtleMode: Boolean = false,
     turtleModeDownloadIds: Set<String> = emptySet(),
     turtleExcludedDownloadIds: Set<String> = emptySet(),
+    waitForWifiDownloadIds: Set<String> = emptySet(),
     downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
     perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     onToggleDownloadTurtleMode: (String, Boolean) -> Unit = { _, _ -> },
     onToggleGlobalTurtleMode: () -> Unit = {},
+    onToggleDownloadWaitForWifi: (String, Boolean) -> Unit = { _, _ -> },
+    onWaitForWifiAll: (Boolean) -> Unit = {},
     onDownloadSpeedLimitChange: (Int) -> Unit = {},
     onFileSpeedLimitChange: (String, Int) -> Unit = { _, _ -> }
 ) {
@@ -447,17 +451,6 @@ fun DownloadScreen(
                                 }
                             )
                             BouncyDropdownMenuItem(
-                                text = { Text("Clear all downloads", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    val ids = visibleDownloadItems.map { it.id }.toSet()
-                                    if (ids.isNotEmpty()) {
-                                        scheduleUndo(PendingDownloadUndo.ClearAll(ids))
-                                    }
-                                }
-                            )
-                            BouncyDropdownMenuItem(
                                 text = {
                                     Column {
                                         Text(stringResource(R.string.download_speed_limit_title))
@@ -523,6 +516,47 @@ fun DownloadScreen(
                                 onClick = {
                                     showOverflowMenu = false
                                     onToggleGlobalTurtleMode()
+                                }
+                            )
+                            val incompleteItems = visibleDownloadItems.filter { !it.isCompleted }
+                            val allWaitForWifi = incompleteItems.isNotEmpty() && incompleteItems.all {
+                                it.id in waitForWifiDownloadIds || it.errorReason == BrowserDownloadManager.WAIT_FOR_WIFI_REASON
+                            }
+                            BouncyDropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (allWaitForWifi) {
+                                            stringResource(R.string.download_wait_for_wifi_all_off)
+                                        } else {
+                                            stringResource(R.string.download_wait_for_wifi_all_on)
+                                        },
+                                        color = if (allWaitForWifi) Color(0xFF0284C7) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = null,
+                                        tint = if (allWaitForWifi) Color(0xFF0284C7) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = if (allWaitForWifi) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0284C7),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.testTag("download_overflow_wait_for_wifi"),
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onWaitForWifiAll(!allWaitForWifi)
                                 }
                             )
                             BouncyDropdownMenuItem(
@@ -723,17 +757,21 @@ fun DownloadScreen(
                             BrowserDownloadManager.formatSpeedLimitLabel(downloadSpeedLimitKbps)
                         else -> stringResource(R.string.download_speed_limit_unlimited)
                     }
+                    val isWaitForWifi = item.id in waitForWifiDownloadIds ||
+                        item.errorReason == BrowserDownloadManager.WAIT_FOR_WIFI_REASON
                     DownloadItemCard(
                         item = item,
                         isSelected = isSelected,
                         isSelectionMode = isSelectionMode,
                         isTurtleMode = isTurtleEnabled,
+                        isWaitForWifi = isWaitForWifi,
                         speedLimitLabel = effectiveSpeedLimitLabel,
                         onSelectToggle = {
                             selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                         },
                         onTogglePause = { onPauseOrResume(item.id) },
                         onToggleTurtleMode = { onToggleDownloadTurtleMode(item.id, !isTurtleEnabled) },
+                        onToggleWaitForWifi = { onToggleDownloadWaitForWifi(item.id, !isWaitForWifi) },
                         onOpenSpeedLimit = { speedLimitTargetItem = item },
                         onStartNow = { onStartNow(item.id) },
                         onMoveToTop = { onMoveToTop(item.id) },
@@ -971,10 +1009,12 @@ private fun DownloadItemCard(
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
     isTurtleMode: Boolean = false,
+    isWaitForWifi: Boolean = false,
     speedLimitLabel: String = "Unlimited",
     onSelectToggle: () -> Unit = {},
     onTogglePause: () -> Unit,
     onToggleTurtleMode: () -> Unit = {},
+    onToggleWaitForWifi: () -> Unit = {},
     onOpenSpeedLimit: () -> Unit = {},
     onStartNow: () -> Unit,
     onMoveToTop: () -> Unit = {},
@@ -1293,6 +1333,36 @@ private fun DownloadItemCard(
                                     },
                                     modifier = Modifier.testTag("download_turtle_mode_${item.id}"),
                                     onClick = { showItemMenu = false; onToggleTurtleMode() }
+                                )
+                                BouncyDropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.download_wait_for_wifi),
+                                            color = if (isWaitForWifi) Color(0xFF0284C7) else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Wifi,
+                                            contentDescription = null,
+                                            tint = if (isWaitForWifi) Color(0xFF0284C7) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = if (isWaitForWifi) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = Color(0xFF0284C7),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.testTag("download_wait_for_wifi_${item.id}"),
+                                    onClick = { showItemMenu = false; onToggleWaitForWifi() }
                                 )
                                 BouncyDropdownMenuItem(
                                     text = {

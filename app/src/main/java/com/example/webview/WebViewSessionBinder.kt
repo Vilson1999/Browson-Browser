@@ -477,6 +477,7 @@ object WebViewSessionBinder {
                                 val siteIconUrl = json.optString("siteIconUrl")
                                 post {
                                     if (!session.isDestroyed) {
+                                        session.lastKnownMediaPlaying = playing
                                         if (isCurrentTab()) {
                                             persistent()?.onVideoPlaybackChanged(playing)
                                         }
@@ -705,6 +706,7 @@ object WebViewSessionBinder {
                             val cleanSiteIcon = siteIconUrl?.trim().orEmpty()
                             post {
                                 if (!session.isDestroyed) {
+                                    session.lastKnownMediaPlaying = playing
                                     if (isCurrentTab()) {
                                         persistent()?.onVideoPlaybackChanged(playing)
                                     }
@@ -1306,18 +1308,27 @@ object WebViewSessionBinder {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             val resolved = intent.resolveActivity(ctx.packageManager)
-                            if (resolved != null && resolved.packageName != ctx.packageName) {
+                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                            val hasHttpFallback = !fallbackUrl.isNullOrBlank() &&
+                                (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
+                            if (request?.hasGesture() != true && hasHttpFallback && extMode != ExternalAppLinkMode.OPEN_APP) {
+                                view?.let {
+                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                        it,
+                                        fallbackUrl!!,
+                                        liveCfg?.antiTrackingStrictEnabled == true
+                                    )
+                                }
+                                true
+                            } else if (resolved != null && resolved.packageName != ctx.packageName) {
                                 when (extMode) {
                                     ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
                                     ExternalAppLinkMode.BROWSER_ONLY -> {
-                                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                                        if (!fallbackUrl.isNullOrBlank() &&
-                                            (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
-                                        ) {
+                                        if (hasHttpFallback) {
                                             view?.let {
                                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                                     it,
-                                                    fallbackUrl,
+                                                    fallbackUrl!!,
                                                     liveCfg?.antiTrackingStrictEnabled == true
                                                 )
                                             }
@@ -1339,10 +1350,7 @@ object WebViewSessionBinder {
                                 }
                                 true
                             } else {
-                                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                                if (!fallbackUrl.isNullOrBlank() &&
-                                    (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
-                                ) {
+                                if (hasHttpFallback) {
                                     view?.let {
                                         SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                             it,
@@ -1670,6 +1678,7 @@ object WebViewSessionBinder {
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
                             YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
                             SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
+                            YouTubeAudioModeScript.buildAudioModeJs(startedTargetUrl)?.let { append(it).append('\n') }
                         }
                         if (ytStartJs.isNotEmpty()) {
                             runCatching { view?.evaluateJavascript(ytStartJs, null) }
@@ -1774,11 +1783,20 @@ object WebViewSessionBinder {
                                 }
                             }
                             SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { append(it).append('\n') }
+                            YouTubeAudioModeScript.buildAudioModeJs(targetUrl)?.let { append(it).append('\n') }
                             if (!hasDocStartScript) {
                                 append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                            }
+                            val textWrapEnabled = liveCfg?.textWrapEnabled == true
+                            if (textWrapEnabled) {
+                                session.hasInjectedTextWrapCss = true
+                                append(SystemWebViewEngine.buildTextWrapJs(true)).append('\n')
+                            } else if (session.hasInjectedTextWrapCss) {
+                                session.hasInjectedTextWrapCss = false
+                                append(SystemWebViewEngine.buildTextWrapJs(false)).append('\n')
                             }
                             append(SystemWebViewEngine.buildWebZoomJs(webZoom, pinchZoom))
                         }
@@ -1964,6 +1982,9 @@ object WebViewSessionBinder {
                                         SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                             runCatching { view.evaluateJavascript(ytJs, null) }
                                         }
+                                        YouTubeAudioModeScript.buildAudioModeJs(targetUrl)?.let { amJs ->
+                                            runCatching { view.evaluateJavascript(amJs, null) }
+                                        }
                                     }
                                 }
                             }
@@ -2099,6 +2120,9 @@ object WebViewSessionBinder {
                                         SystemWebViewEngine.buildYouTubeLayoutFixJs(targetUrl)?.let { ytJs ->
                                             runCatching { view.evaluateJavascript(ytJs, null) }
                                         }
+                                        YouTubeAudioModeScript.buildAudioModeJs(targetUrl)?.let { amJs ->
+                                            runCatching { view.evaluateJavascript(amJs, null) }
+                                        }
                                     }
                                 }
                             }
@@ -2141,6 +2165,14 @@ object WebViewSessionBinder {
                             } else if (session.hasInjectedThemeCss) {
                                 session.hasInjectedThemeCss = false
                                 append("if(document.getElementById('browson-force-dark-style')){").append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append("}\n")
+                            }
+                            val textWrapEnabled = liveCfg?.textWrapEnabled == true
+                            if (textWrapEnabled) {
+                                session.hasInjectedTextWrapCss = true
+                                append(SystemWebViewEngine.buildTextWrapJs(true)).append('\n')
+                            } else if (session.hasInjectedTextWrapCss) {
+                                session.hasInjectedTextWrapCss = false
+                                append(SystemWebViewEngine.buildTextWrapJs(false)).append('\n')
                             }
                             append(SystemWebViewEngine.buildWebZoomJs(webZoom, pinchZoom))
                         }

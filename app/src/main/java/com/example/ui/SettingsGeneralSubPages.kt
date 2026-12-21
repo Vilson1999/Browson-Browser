@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.WebAsset
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -848,7 +850,8 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     onResetDefaultDownloadFolder: () -> Unit,
     onToggleMultiThreadDownloads: (Boolean) -> Unit,
     onMultiThreadCountChange: (Int) -> Unit,
-    onDownloadSpeedLimitChange: (Int) -> Unit = {}
+    onDownloadSpeedLimitChange: (Int) -> Unit = {},
+    onTogglePopupDownloadMenu: (Boolean) -> Unit = {}
 ) {
     item {
         SettingsOptionCard(
@@ -877,6 +880,21 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                 icon = Icons.Filled.Download,
                 iconTint = Color(0xFF059669),
                 modifier = Modifier.testTag("toggle_show_download_preview")
+            )
+        }
+    }
+    item {
+        SettingsOptionCard(
+            modifier = Modifier.testTag("download_menu_popup")
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.download_popup_menu),
+                subtitle = stringResource(R.string.download_popup_menu_desc),
+                checked = uiState.popupDownloadMenuEnabled,
+                onCheckedChange = onTogglePopupDownloadMenu,
+                icon = Icons.Filled.WebAsset,
+                iconTint = Color(0xFF7C3AED),
+                modifier = Modifier.testTag("toggle_popup_download_menu")
             )
         }
     }
@@ -1609,6 +1627,7 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
     uiState: BrowserUiState,
     onToggleDesktopMode: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onToggleTextWrap: (Boolean) -> Unit = {},
     onTogglePullToRefresh: (Boolean) -> Unit,
     onToggleSwipeToolbarTabs: (Boolean) -> Unit,
     onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit
@@ -1630,6 +1649,16 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
                 onCheckedChange = { onToggleFullscreen() },
                 icon = Icons.Filled.Fullscreen,
                 iconTint = Color(0xFF7C3AED)
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = stringResource(R.string.settings_text_wrap),
+                subtitle = stringResource(R.string.settings_text_wrap_desc),
+                checked = uiState.textWrapEnabled,
+                onCheckedChange = onToggleTextWrap,
+                icon = Icons.AutoMirrored.Filled.WrapText,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_text_wrap")
             )
         }
     }

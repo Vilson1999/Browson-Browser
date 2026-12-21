@@ -12,11 +12,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.ui.DownloadScreen
 import com.example.ui.ThemeMode
 import com.example.ui.theme.BrowsonTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -246,5 +248,89 @@ class DownloadScreenSummaryTest {
         assertTrue(pauseBounds.right <= menuBounds.left + 1f)
         assertTrue(menuBounds.left - pauseBounds.right <= 8f)
         assertTrue(cardBounds.right - menuBounds.right < 30f)
+    }
+
+    @Test
+    fun `wait for wifi appears in overflow menu and downloading item menu`() {
+        val active = DownloadItem(
+            id = "dl-wifi-1",
+            fileName = "archive.zip",
+            url = "https://example.com/archive.zip",
+            totalBytes = 10L * 1024L * 1024L,
+            downloadedBytes = 1L * 1024L * 1024L,
+            speedBytesPerSec = 0L,
+            isDownloading = true,
+            extension = "zip",
+            timestamp = 100L,
+            status = DownloadStatus.RUNNING
+        )
+        val completed = DownloadItem(
+            id = "dl-wifi-done",
+            fileName = "done.pdf",
+            url = "https://example.com/done.pdf",
+            totalBytes = 2L * 1024L * 1024L,
+            downloadedBytes = 2L * 1024L * 1024L,
+            speedBytesPerSec = 0L,
+            isDownloading = false,
+            extension = "pdf",
+            timestamp = 200L,
+            status = DownloadStatus.COMPLETED
+        )
+
+        var waitAllArg: Boolean? = null
+        var toggledFile: Pair<String, Boolean>? = null
+        var waitIds by mutableStateOf(emptySet<String>())
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                DownloadScreen(
+                    downloadItems = listOf(active, completed),
+                    onPauseOrResume = {},
+                    onDeleteDownload = {},
+                    onPauseAll = {},
+                    onResumeAll = {},
+                    onClearCompleted = {},
+                    onOpenSettings = {},
+                    onClose = {},
+                    waitForWifiDownloadIds = waitIds,
+                    onToggleDownloadWaitForWifi = { id, enabled ->
+                        toggledFile = id to enabled
+                        waitIds = if (enabled) waitIds + id else waitIds - id
+                    },
+                    onWaitForWifiAll = { enabled ->
+                        waitAllArg = enabled
+                        waitIds = if (enabled) setOf(active.id) else emptySet()
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Overflow menu has Wait for Wi-Fi (all files) and does not have Clear all downloads
+        composeRule.onNodeWithTag("download_overflow_menu_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Clear all downloads").assertDoesNotExist()
+        composeRule.onNodeWithTag("download_overflow_wait_for_wifi").performClick()
+        assertEquals(true, waitAllArg)
+        composeRule.waitForIdle()
+
+        // Re-open overflow menu -> toggles off when all incomplete files already wait for Wi-Fi
+        composeRule.onNodeWithTag("download_overflow_menu_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("download_overflow_wait_for_wifi").performClick()
+        assertEquals(false, waitAllArg)
+        composeRule.waitForIdle()
+
+        // Downloading file 3-dot menu has Wait for Wi-Fi
+        composeRule.onNodeWithTag("download_item_menu_dl-wifi-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("download_wait_for_wifi_dl-wifi-1").performClick()
+        assertEquals("dl-wifi-1" to true, toggledFile)
+        composeRule.waitForIdle()
+
+        // Completed file 3-dot menu does not show Wait for Wi-Fi
+        composeRule.onNodeWithTag("download_item_menu_dl-wifi-done").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("download_wait_for_wifi_dl-wifi-done").assertDoesNotExist()
     }
 }

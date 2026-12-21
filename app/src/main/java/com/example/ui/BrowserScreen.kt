@@ -180,6 +180,7 @@ fun BrowserScreen(
     textZoomPercent: Int = 100,
     webZoomPercent: Int = 100,
     pinchToZoomEnabled: Boolean = true,
+    textWrapEnabled: Boolean = false,
     pageMediaSniffingEnabled: Boolean = true,
     detectHlsStreamsEnabled: Boolean = true,
     detectAudioMediaEnabled: Boolean = true,
@@ -805,6 +806,7 @@ fun BrowserScreen(
         isIncognito = isIncognitoMode,
         forceEnableZoom = pinchToZoomEnabled,
         webZoomPercent = effectiveWebZoomPercent,
+        textWrapEnabled = textWrapEnabled,
         httpsOnlyMode = httpsOnlyMode,
         allowFileAccess = isLocalOfflineArchive
     )
@@ -842,6 +844,7 @@ fun BrowserScreen(
         webpageThemeOverride = effectiveWebpageThemeOverride,
         webZoomPercent = effectiveWebZoomPercent,
         pinchToZoomEnabled = pinchToZoomEnabled,
+        textWrapEnabled = textWrapEnabled,
         hideAddressBarOnScroll = hideAddressBarOnScroll,
         hideToolbarOnScroll = hideToolbarOnScroll,
         areBarsVisible = areBarsVisible,
@@ -1867,6 +1870,15 @@ fun BrowserScreen(
         }
     }
 
+    LaunchedEffect(textWrapEnabled, webViewInstance, activeTabId) {
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
+        runCatching {
+            SystemWebViewEngine.applySettings(wv, runtimeConfig)
+            activeSession?.hasInjectedTextWrapCss = textWrapEnabled
+            wv.evaluateJavascript(SystemWebViewEngine.buildTextWrapJs(textWrapEnabled), null)
+        }
+    }
+
     LaunchedEffect(clearCacheTrigger) {
         if (clearCacheTrigger > 0) {
             runCatching {
@@ -2474,6 +2486,16 @@ fun BrowserScreen(
                     session.webView.apply {
                         (parent as? ViewGroup)?.removeView(this)
                         setBackgroundColor(webViewBgArgb)
+                        pool.syncKeepMediaPlayingFlags(
+                            session = session,
+                            keepPlaying = false,
+                            autoHybridAudio = false
+                        )
+                        runCatching {
+                            SystemWebViewEngine.buildYouTubeFastSyncJs(
+                                session.currentDisplayUrl.ifBlank { currentDisplayUrl }
+                            )?.let { evaluateJavascript(it, null) }
+                        }
                         SystemWebViewEngine.applySettings(this, runtimeConfig)
                         SystemWebViewEngine.installServiceWorkerBlocker()
                         SystemWebViewEngine.installCoreDocumentStartScripts(this)

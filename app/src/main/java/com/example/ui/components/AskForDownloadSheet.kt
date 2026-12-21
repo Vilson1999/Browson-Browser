@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Security
@@ -53,10 +51,8 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -113,7 +109,6 @@ fun AskForDownloadSheet(
     var editedFileName by remember(request.id) { mutableStateOf(request.fileName) }
     var lastAutoName by remember(request.id) { mutableStateOf(request.fileName) }
     var isEditingName by remember(request.id) { mutableStateOf(false) }
-    var showLocationMenu by remember { mutableStateOf(false) }
     var selectedQualityId by remember(request.id) { mutableStateOf(request.selectedStreamOptionId) }
 
     LaunchedEffect(request.fileName) {
@@ -426,93 +421,26 @@ fun AskForDownloadSheet(
                                 )
                             }
                         }
-                        Box {
-                            BouncyTextButton(
-                                onClick = { showLocationMenu = true },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("ask_download_choose_location_btn")
-                            ) {
-                                Text(
-                                    text = "Choose",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = appTheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = "Choose download location",
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = showLocationMenu,
-                                onDismissRequest = { showLocationMenu = false }
-                            ) {
-                                DownloadFolderPreset.entries.forEach { preset ->
-                                    val isSelected = !isCustomTreeSelected && selectedDirectoryType == preset.directoryType
-                                    BouncyDropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = preset.label,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.FolderOpen,
-                                                contentDescription = null,
-                                                tint = if (isSelected) appTheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        trailingIcon = if (isSelected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = null,
-                                                    tint = appTheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onClick = {
-                                            showLocationMenu = false
-                                            onSelectPresetLocation(preset)
-                                        },
-                                        modifier = Modifier.testTag("ask_download_preset_${preset.name.lowercase()}")
-                                    )
-                                }
-                                HorizontalDivider()
-                                BouncyDropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Choose custom folder...",
-                                            fontWeight = FontWeight.Medium,
-                                            color = appTheme.primary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.CreateNewFolder,
-                                            contentDescription = null,
-                                            tint = appTheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showLocationMenu = false
-                                        onChooseCustomFolder()
-                                    },
-                                    modifier = Modifier.testTag("ask_download_choose_custom_folder")
-                                )
-                            }
+                        BouncyTextButton(
+                            onClick = onChooseCustomFolder,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("ask_download_choose_location_btn")
+                        ) {
+                            Text(
+                                text = "Choose",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = "Choose download location",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

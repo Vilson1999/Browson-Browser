@@ -1133,4 +1133,224 @@ class SkeletonZoomAndYouTubeTest {
 
         controller.release()
     }
+
+    @Test
+    fun `background media playback hook blocks blur spoofs hasFocus and survives fast tab switch`() {
+        val hookJs = SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()
+        assertTrue(hookJs.contains("__browsonKeepMediaPlaying"))
+        assertTrue(hookJs.contains("document, 'hasFocus'"))
+        assertTrue(hookJs.contains("addEventListener('blur'"))
+        assertTrue(hookJs.contains("!readNativeHasFocus()"))
+
+        val syncTrue = SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(true)
+        val syncFalse = SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(false)
+        assertTrue(syncTrue.contains("__browsonKeepMediaPlaying=true"))
+        assertTrue(syncFalse.contains("__browsonKeepMediaPlaying=false"))
+
+        val observerJs = com.example.webview.WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
+        assertTrue(observerJs.contains("__browsonPlayTrackHooked"))
+        assertTrue(observerJs.contains("trackedDetachedMedia"))
+
+        val ytLayoutJs = requireNotNull(SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/watch?v=abc"))
+        assertTrue(ytLayoutJs.contains("if (vw < 120 || vh < 120) return;"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val serviceInfo = context.packageManager.getServiceInfo(
+            android.content.ComponentName(context, com.example.media.MediaPlaybackForegroundService::class.java),
+            0
+        )
+        assertEquals(
+            0,
+            serviceInfo.flags and android.content.pm.ServiceInfo.FLAG_STOP_WITH_TASK
+        )
+
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+        viewModel.setBackgroundMediaPlaybackEnabled(true)
+        viewModel.navigateToUrl("https://m.youtube.com/watch?v=keep1", "Keep Alive Video")
+        val ytTabId = viewModel.uiState.value.activeTabId
+        // Simulate fast playback start before playingMediaByTab observer entry arrives
+        viewModel.setPlayingWebVideo(true)
+        viewModel.addNewTab(false)
+        assertTrue(ytTabId in viewModel.uiState.value.playingMediaByTab)
+        assertTrue(ytTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+
+        // Also test fast selectTab back to another tab while non-YouTube media is playing
+        viewModel.selectTab(ytTabId)
+        viewModel.navigateToUrl("https://example.org/radio", "Live Radio")
+        val radioTabId = viewModel.uiState.value.activeTabId
+        viewModel.addNewTab(false)
+        val tabB = viewModel.uiState.value.activeTabId
+        viewModel.selectTab(radioTabId)
+        viewModel.setPlayingWebVideo(true)
+        viewModel.selectTab(tabB)
+        assertTrue(radioTabId in viewModel.uiState.value.playingMediaByTab)
+        assertTrue(radioTabId in viewModel.computeKeepAliveBackgroundMediaTabIds())
+
+        viewModel.shutdownAppCompletely()
+    }
+
+    @Test
+    fun `youtube audio mode script places button after subscribe pill and renders safe poster overlay`() {
+        assertNull(com.example.webview.YouTubeAudioModeScript.buildAudioModeJs("https://example.org/video"))
+        val js = requireNotNull(
+            com.example.webview.YouTubeAudioModeScript.buildAudioModeJs("https://m.youtube.com/watch?v=dQw4w9WgXcQ")
+        )
+        assertTrue(js.contains("browson-audio-mode-btn"))
+        assertTrue(js.contains("browson-audio-mode-overlay"))
+        assertTrue(js.contains("insertBefore(btn, anchor.nextSibling)"))
+        assertTrue(js.contains("ytm-subscribe-button-renderer"))
+        assertTrue(js.contains("browson-am-poster"))
+        assertTrue(js.contains("browson-am-backdrop"))
+        assertTrue(js.contains("browson-am-range"))
+        assertTrue(js.contains("browson-am-play-btn"))
+        assertTrue(js.contains("AUDIO ONLY"))
+        assertTrue(js.contains("audio/webm; codecs=\"opus\""))
+        assertTrue(js.contains("audio/mp4; codecs=\"mp4a.40.2\""))
+        assertTrue(js.contains("audio/ogg; codecs=\"opus\""))
+        assertTrue(js.contains("audio/webm"))
+        assertTrue(js.contains("audio/mp4"))
+        assertTrue(js.contains("addSourceBuffer"))
+        assertTrue(js.contains("adaptiveFormats"))
+        assertTrue(js.contains("OPUS"))
+        assertTrue(js.contains("M4A"))
+        assertTrue(js.contains("WEBM"))
+        assertTrue(js.contains("__browsonAutoBgAudioMode"))
+        assertTrue(js.contains("__browsonSetAutoBgAudioMode"))
+        assertTrue(js.contains("isEffectiveAudioMode()"))
+        assertTrue(js.contains("browson-yt-hybrid-bg"))
+        assertTrue(js.contains("isHybridBgOnly()"))
+        assertTrue(js.contains("removeAttribute('src')"))
+        assertFalse(js.contains("innerHTML"))
+
+        val hybridOn = SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(true)
+        val hybridOff = SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(false)
+        val pipKeep = SystemWebViewEngine.buildBackgroundMediaKeepPlayingSyncJs(keepPlaying = true, autoHybridAudio = false)
+        assertTrue(hybridOn.contains("__browsonSetAutoBgAudioMode(true)"))
+        assertTrue(hybridOff.contains("__browsonSetAutoBgAudioMode(false)"))
+        assertTrue(pipKeep.contains("__browsonKeepMediaPlaying=true"))
+        assertTrue(pipKeep.contains("__browsonSetAutoBgAudioMode(false)"))
+    }
+
+    @Test
+    fun `gemini web compatibility updates client hints and skips streaming response cloning`() {
+        val mobileUa = SystemWebViewEngine.sanitizeMobileUserAgent(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.6998.135 Mobile Safari/537.36"
+        )
+        assertFalse(mobileUa.contains("; wv"))
+        assertFalse(mobileUa.contains("Version/4.0"))
+        val mobileMeta = SystemWebViewEngine.buildCompatibleUserAgentMetadata(mobileUa, isDesktopSite = false)
+        assertTrue(mobileMeta.isMobile)
+        assertEquals("Android", mobileMeta.platform)
+        assertTrue(mobileMeta.brandVersionList.any { it.brand == "Google Chrome" && it.majorVersion == "134" })
+        assertFalse(mobileMeta.brandVersionList.any { it.brand.contains("WebView", ignoreCase = true) })
+
+        val desktopMeta = SystemWebViewEngine.buildCompatibleUserAgentMetadata(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+            isDesktopSite = true
+        )
+        assertFalse(desktopMeta.isMobile)
+        assertEquals("Linux", desktopMeta.platform)
+        assertTrue(desktopMeta.brandVersionList.any { it.brand == "Google Chrome" && it.majorVersion == "136" })
+
+        val snifferJs = com.example.webview.PageMediaSniffer.buildDocumentStartMediaHookJs()
+        assertTrue(snifferJs.contains("shouldSkipTextPayloadScan"))
+        assertTrue(snifferJs.contains("streamgenerate"))
+        assertTrue(snifferJs.contains("batchexecute"))
+        assertTrue(snifferJs.contains("bardchatui"))
+        assertTrue(snifferJs.contains("gemini|bard|accounts|aistudio"))
+        assertTrue(snifferJs.contains("event-stream"))
+    }
+
+    @Test
+    fun `text wrap setting persists backs up switches layout algorithm and builds safe css js`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+        assertFalse(viewModel.uiState.value.textWrapEnabled)
+
+        viewModel.setTextWrapEnabled(true)
+        assertTrue(viewModel.uiState.value.textWrapEnabled)
+        viewModel.saveAllStateOnExit()
+
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertTrue(restored.textWrapEnabled)
+
+        val exportedJson = com.example.data.BackupRestoreManager.exportBackupJson(viewModel.uiState.value)
+        val parsed = com.example.data.BackupRestoreManager.parseBackupJson(exportedJson).getOrThrow()
+        assertTrue(parsed.textWrapEnabled)
+
+        val enableJs = SystemWebViewEngine.buildTextWrapJs(true)
+        assertTrue(enableJs.contains("browson-text-wrap-style"))
+        assertTrue(enableJs.contains("browson-text-wrap"))
+        assertTrue(enableJs.contains("overflow-wrap: anywhere !important"))
+        assertTrue(enableJs.contains("word-break: break-word !important"))
+        assertTrue(enableJs.contains("white-space: normal !important"))
+        assertTrue(enableJs.contains("white-space: pre-wrap !important"))
+        assertFalse(enableJs.contains("innerHTML"))
+
+        val disableJs = SystemWebViewEngine.buildTextWrapJs(false)
+        assertTrue(disableJs.contains("classList.remove(CLASS_NAME)"))
+        assertTrue(disableJs.contains("removeChild(oldStyle)"))
+        assertFalse(disableJs.contains("innerHTML"))
+
+        val webView = WebView(context)
+        SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(textWrapEnabled = true))
+        assertEquals(WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING, webView.settings.layoutAlgorithm)
+        SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(textWrapEnabled = false))
+        assertEquals(WebSettings.LayoutAlgorithm.NORMAL, webView.settings.layoutAlgorithm)
+        webView.destroy()
+
+        var toggledValue: Boolean? = null
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsScreen(
+                    uiState = BrowserUiState(textWrapEnabled = false),
+                    initialSubPage = SettingsMenuPage.BROWSER_CONTROLS,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleTextWrap = { toggledValue = it },
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("toggle_text_wrap").assertIsDisplayed().performClick()
+        assertEquals(true, toggledValue)
+    }
 }
