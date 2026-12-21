@@ -1,15 +1,8 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,16 +14,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,16 +37,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,20 +53,14 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AutoBackupConfig
 import com.example.data.AutoBackupFrequency
 import com.example.data.AutoBackupManager
-import java.text.SimpleDateFormat
+import com.example.ui.theme.LocalAppTheme
+import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun AutoBackupCard(
+internal fun LazyListScope.settingsAutoBackupSection(
     config: AutoBackupConfig,
     isRunningBackup: Boolean,
-    accentTint: Color,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    primaryTextColor: Color,
-    secondaryTextColor: Color,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectFrequency: (AutoBackupFrequency) -> Unit,
     onToggleSettings: (Boolean) -> Unit,
@@ -85,419 +71,381 @@ fun AutoBackupCard(
     onResetDefaultFolder: () -> Unit,
     onSetPassphrase: () -> Unit,
     onBackupNow: () -> Unit,
-    onRestoreLatest: () -> Unit,
-    modifier: Modifier = Modifier
+    onRestoreLatest: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
     val statusAccent = Color(0xFF0EA5E9)
-    val lastTimeLabel = remember(config.lastBackupAtMillis) {
-        if (config.lastBackupAtMillis > 0L) {
-            SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(config.lastBackupAtMillis))
-        } else {
-            "Never"
-        }
-    }
-    val summaryText = remember(config.enabled, config.frequency, config.folderLabel, lastTimeLabel) {
-        if (config.enabled) {
-            "${config.frequency.label} • ${config.folderLabel} • $lastTimeLabel"
-        } else {
-            "Off • ${config.folderLabel}"
-        }
-    }
     val hasAnyCategory = config.includeSettings ||
         config.includeSpeedDials ||
         config.includeBookmarks ||
         config.includePasswords
 
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("auto_backup_card"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBgColor),
-        border = BorderStroke(
-            width = if (config.enabled) 1.25.dp else 1.dp,
-            color = if (config.enabled) statusAccent.copy(alpha = 0.45f) else cardBorderColor
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(
+    item {
+        SettingsSectionHeader(
+            title = "Auto Backup",
+            subtitle = "Local device backup & schedule",
+            topPadding = 12
+        )
+    }
+
+    // Overview & actions card matching Google Sync profile card style
+    item {
+        val appTheme = LocalAppTheme.current
+        val cardElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.5.dp
+        val lastTimeLabel = remember(config.lastBackupAtMillis) {
+            if (config.lastBackupAtMillis > 0L) {
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(Date(config.lastBackupAtMillis))
+            } else {
+                ""
+            }
+        }
+
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("auto_backup_card"),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+            elevation = CardDefaults.cardElevation(defaultElevation = cardElevation),
+            border = BorderStroke(
+                width = if (config.enabled) 1.25.dp else 1.dp,
+                color = if (config.enabled) statusAccent.copy(alpha = 0.45f) else appTheme.cardBorder
+            )
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { expanded = !expanded }
-                    .testTag("auto_backup_header_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 SettingsIconBadge(
                     icon = Icons.Filled.Backup,
                     tint = statusAccent,
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    cornerRadius = 10.dp
+                    size = 56.dp,
+                    iconSize = 28.dp,
+                    cornerRadius = 18.dp
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Auto Backup",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor
-                    )
-                    Text(
-                        text = summaryText,
-                        fontSize = 11.sp,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.testTag("auto_backup_expand_btn")
-                ) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (expanded) "Collapse auto backup options" else "Expand auto backup options",
-                        tint = secondaryTextColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = { wantEnable ->
-                        if (wantEnable) {
-                            if (config.includePasswords && !config.hasPassphrase) {
-                                expanded = true
-                                onSetPassphrase()
-                            } else {
-                                onToggleEnabled(true)
-                            }
-                        } else {
-                            onToggleEnabled(false)
-                        }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (config.enabled) "Auto Backup is On" else "Auto Backup is Off",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface
+                )
+                Text(
+                    text = if (config.enabled) {
+                        "${config.frequency.label} · ${config.folderLabel}"
+                    } else {
+                        "Saves encrypted backups to ${config.folderLabel}"
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = statusAccent
-                    ),
-                    modifier = Modifier.testTag("auto_backup_enabled_switch")
+                    fontSize = 12.5.sp,
+                    color = appTheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
 
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HorizontalDivider(color = cardBorderColor.copy(alpha = 0.7f))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Backup Folder",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryTextColor
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.FolderOpen,
-                                contentDescription = null,
-                                tint = statusAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = config.folderLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = primaryTextColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("auto_backup_folder_label")
-                                )
-                                Text(
-                                    text = if (config.folderTreeUri.isNullOrBlank()) {
-                                        "Default folder (Downloads > Browson > backup)"
-                                    } else {
-                                        "Custom selected folder"
-                                    },
-                                    fontSize = 10.sp,
-                                    color = secondaryTextColor
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BouncyOutlinedButton(
-                                onClick = onChooseFolder,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("auto_backup_choose_folder_btn")
-                            ) {
-                                Text("Choose Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (!config.folderTreeUri.isNullOrBlank()) {
-                                BouncyOutlinedButton(
-                                    onClick = onResetDefaultFolder,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("auto_backup_default_folder_btn")
-                                ) {
-                                    Text(AutoBackupManager.DEFAULT_FOLDER_LABEL, fontSize = 11.sp, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "What to Auto Back Up",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryTextColor
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AutoBackupCategoryChip(
-                                label = "Settings",
-                                selected = config.includeSettings,
-                                accentColor = statusAccent,
-                                testTag = "auto_backup_cat_settings",
-                                onClick = { onToggleSettings(!config.includeSettings) }
-                            )
-                            AutoBackupCategoryChip(
-                                label = "Speed Dials",
-                                selected = config.includeSpeedDials,
-                                accentColor = statusAccent,
-                                testTag = "auto_backup_cat_speed_dials",
-                                onClick = { onToggleSpeedDials(!config.includeSpeedDials) }
-                            )
-                            AutoBackupCategoryChip(
-                                label = "Bookmarks",
-                                selected = config.includeBookmarks,
-                                accentColor = statusAccent,
-                                testTag = "auto_backup_cat_bookmarks",
-                                onClick = { onToggleBookmarks(!config.includeBookmarks) }
-                            )
-                            AutoBackupCategoryChip(
-                                label = "Accounts & Passwords",
-                                selected = config.includePasswords,
-                                accentColor = Color(0xFF7C3AED),
-                                testTag = "auto_backup_cat_passwords",
-                                onClick = { onTogglePasswords(!config.includePasswords) }
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Schedule",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryTextColor
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AutoBackupFrequency.entries.forEach { freq ->
-                                val selected = config.frequency == freq
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSelectFrequency(freq) },
-                                    label = { Text(freq.label, fontSize = 11.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = statusAccent.copy(alpha = 0.16f),
-                                        selectedLabelColor = statusAccent
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("auto_backup_freq_${freq.name.lowercase()}")
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (config.includePasswords && !config.hasPassphrase) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                                } else {
-                                    Color(0xFF7C3AED).copy(alpha = 0.08f)
-                                }
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                if (config.lastBackupStatus.isNotBlank() || lastTimeLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Filled.Key,
+                            imageVector = if (config.lastBackupSucceeded) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
                             contentDescription = null,
-                            tint = if (config.includePasswords && !config.hasPassphrase) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                Color(0xFF7C3AED)
-                            },
-                            modifier = Modifier.size(18.dp)
+                            tint = if (config.lastBackupSucceeded) Color(0xFF10B981) else Color(0xFFEF4444),
+                            modifier = Modifier.size(15.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (config.hasPassphrase) {
-                                    "Encryption passphrase set"
-                                } else {
-                                    "Passphrase needed for accounts & passwords"
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = primaryTextColor
-                            )
-                            Text(
-                                text = if (config.hasPassphrase) {
-                                    "Backups are protected with AES-GCM encryption"
-                                } else {
-                                    "Required so saved logins stay encrypted in your folder"
-                                },
-                                fontSize = 10.sp,
-                                color = secondaryTextColor
-                            )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val statusText = when {
+                            !config.lastBackupSucceeded -> config.lastBackupStatus.ifBlank { "Last backup failed" }
+                            config.lastBackupStatus.isNotBlank() && lastTimeLabel.isNotBlank() ->
+                                "${config.lastBackupStatus} · $lastTimeLabel"
+                            lastTimeLabel.isNotBlank() -> "Last backup · $lastTimeLabel"
+                            else -> config.lastBackupStatus
                         }
-                        BouncyOutlinedButton(
-                            onClick = onSetPassphrase,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("auto_backup_passphrase_btn")
-                        ) {
-                            Text(
-                                text = if (config.hasPassphrase) "Change" else "Set",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    if (config.lastBackupStatus.isNotBlank()) {
                         Text(
-                            text = if (config.lastBackupSucceeded) {
-                                "${config.lastBackupStatus} • $lastTimeLabel"
-                            } else {
-                                config.lastBackupStatus
-                            },
-                            fontSize = 11.sp,
-                            color = if (config.lastBackupSucceeded) secondaryTextColor else MaterialTheme.colorScheme.error,
+                            text = statusText,
+                            fontSize = 11.5.sp,
+                            color = appTheme.onSurfaceVariant,
                             modifier = Modifier.testTag("auto_backup_status_text")
                         )
                     }
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (config.includePasswords && !config.hasPassphrase) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFEF4444).copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        BouncyButton(
-                            onClick = onBackupNow,
-                            enabled = !isRunningBackup && hasAnyCategory,
-                            colors = ButtonDefaults.buttonColors(containerColor = accentTint, contentColor = Color.White),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("auto_backup_now_btn")
-                        ) {
-                            if (isRunningBackup) {
-                                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            } else {
-                                Icon(Icons.Filled.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isRunningBackup) "Saving..." else "Backup Now",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        BouncyOutlinedButton(
-                            onClick = onRestoreLatest,
-                            enabled = !isRunningBackup,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("auto_backup_restore_latest_btn")
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Restore Latest", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text(
+                            text = "Set a backup passphrase below to enable encrypted password backups.",
+                            fontSize = 12.sp,
+                            color = Color(0xFFEF4444),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onBackupNow,
+                        enabled = !isRunningBackup && hasAnyCategory,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appTheme.primary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auto_backup_now_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        if (isRunningBackup) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Icon(Icons.Filled.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isRunningBackup) "Saving..." else "Backup Now",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onRestoreLatest,
+                        enabled = !isRunningBackup,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auto_backup_restore_latest_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restore Latest", maxLines = 1)
+                    }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun AutoBackupCategoryChip(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        leadingIcon = if (selected) {
-            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) }
-        } else {
-            null
-        },
-        label = { Text(label, fontSize = 11.sp) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = accentColor.copy(alpha = 0.16f),
-            selectedLabelColor = accentColor,
-            selectedLeadingIconColor = accentColor
-        ),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    )
+    // Auto Backup Options card matching Google Sync Options toggle list verbatim
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Auto Backup Options",
+            icon = Icons.Filled.Backup,
+            iconTint = statusAccent
+        ) {
+            SettingsIconToggleRow(
+                title = "Enable Auto Backup",
+                subtitle = "Run local backups automatically on schedule",
+                checked = config.enabled,
+                onCheckedChange = { wantEnable ->
+                    if (wantEnable && config.includePasswords && !config.hasPassphrase) {
+                        onSetPassphrase()
+                    } else {
+                        onToggleEnabled(wantEnable)
+                    }
+                },
+                icon = Icons.Filled.Autorenew,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("auto_backup_enabled_switch")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Bookmarks",
+                subtitle = "Bookmarks & folders",
+                checked = config.includeBookmarks,
+                onCheckedChange = onToggleBookmarks,
+                icon = Icons.Filled.Bookmark,
+                iconTint = Color(0xFF2563EB),
+                modifier = Modifier.testTag("auto_backup_cat_bookmarks")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Speed Dials",
+                subtitle = "Home shortcuts & folders",
+                checked = config.includeSpeedDials,
+                onCheckedChange = onToggleSpeedDials,
+                icon = Icons.Filled.Dashboard,
+                iconTint = Color(0xFF0D9488),
+                modifier = Modifier.testTag("auto_backup_cat_speed_dials")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Settings",
+                subtitle = "Theme, search, DNS & browser controls",
+                checked = config.includeSettings,
+                onCheckedChange = onToggleSettings,
+                icon = Icons.Filled.Tune,
+                iconTint = Color(0xFF7C3AED),
+                modifier = Modifier.testTag("auto_backup_cat_settings")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Accounts & Passwords",
+                subtitle = if (config.hasPassphrase) {
+                    "Encrypted with your backup passphrase"
+                } else {
+                    "Set a passphrase below to encrypt passwords"
+                },
+                checked = config.includePasswords,
+                onCheckedChange = onTogglePasswords,
+                icon = Icons.Filled.Key,
+                iconTint = Color(0xFFE11D48),
+                modifier = Modifier.testTag("auto_backup_cat_passwords")
+            )
+        }
+    }
+
+    // Schedule & Folder card matching SettingsOptionCard aesthetic
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Schedule & Folder",
+            icon = Icons.Filled.FolderOpen,
+            iconTint = statusAccent
+        ) {
+            Text(
+                text = "Backup Schedule",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = appTheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AutoBackupFrequency.entries.forEach { freq ->
+                    val selected = config.frequency == freq
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectFrequency(freq) },
+                        label = { Text(freq.label, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = statusAccent.copy(alpha = 0.16f),
+                            selectedLabelColor = statusAccent
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auto_backup_freq_${freq.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(appTheme.primary.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = statusAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = config.folderLabel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("auto_backup_folder_label")
+                    )
+                    Text(
+                        text = if (config.folderTreeUri.isNullOrBlank()) {
+                            "Default folder (Downloads > Browson > backup)"
+                        } else {
+                            "Custom selected folder"
+                        },
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onChooseFolder,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("auto_backup_choose_folder_btn")
+                ) {
+                    Text("Choose Folder", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                if (!config.folderTreeUri.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = onResetDefaultFolder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auto_backup_default_folder_btn")
+                    ) {
+                        Text(AutoBackupManager.DEFAULT_FOLDER_LABEL, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // Backup Encryption card matching Google Sync's Password Encryption card verbatim
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Backup Encryption",
+            icon = Icons.Filled.Lock,
+            iconTint = statusAccent
+        ) {
+            Text(
+                text = if (config.hasPassphrase) {
+                    "Local backups containing accounts and passwords are protected with AES-GCM encryption using your backup passphrase."
+                } else {
+                    "Choose a passphrase to encrypt local auto backups containing your accounts, logins, and passwords."
+                },
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onSetPassphrase,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("auto_backup_passphrase_btn"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (config.hasPassphrase) "Change Backup Passphrase" else "Set Backup Passphrase")
+            }
+        }
+    }
 }

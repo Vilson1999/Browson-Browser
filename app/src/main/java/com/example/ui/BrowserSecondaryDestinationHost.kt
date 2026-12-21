@@ -37,15 +37,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.blocker.ContentBlockerEngine
 import com.example.downloads.BrowserDownloadManager
@@ -87,6 +90,10 @@ fun BrowserSecondaryDestinationHost(
     BackHandler(enabled = destination != BrowserDestination.SETTINGS) {
         viewModel.closeSecondaryDestination()
     }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val googleSyncState by com.example.sync.GoogleAccountSyncStore.state.collectAsStateWithLifecycle()
 
     when (destination) {
         BrowserDestination.NONE -> Unit
@@ -265,7 +272,48 @@ fun BrowserSecondaryDestinationHost(
                     }
                 }
             },
-            onRestoreLatestAutoBackup = onRestoreLatestAutoBackup
+            onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
+            syncState = googleSyncState,
+            onGoogleSyncSignIn = {
+                com.example.sync.GoogleAccountSyncController.startSignIn(context)
+                    .onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Could not start Google sign-in", isError = true)
+                    }
+            },
+            onGoogleSyncSignOut = {
+                scope.launch {
+                    com.example.sync.GoogleAccountSyncController.signOut(context)
+                    AppNotificationBus.show("Signed out")
+                }
+            },
+            onGoogleSyncNow = {
+                scope.launch {
+                    com.example.sync.GoogleAccountSyncController.syncNow(
+                        context = context,
+                        localState = viewModel.uiState.value,
+                        onApplyMergedPayload = { payload, sections ->
+                            viewModel.applyMasterBackup(payload, sections)
+                        }
+                    )
+                }
+            },
+            onUpdateGoogleSyncOptions = { transform ->
+                com.example.sync.GoogleAccountSyncStore.updateOption(transform)
+            },
+            onSaveGoogleSyncPassphrase = { passphrase ->
+                com.example.sync.GoogleAccountSyncStore.savePassphrase(passphrase)
+            },
+            onDeleteGoogleCloudSyncData = {
+                scope.launch {
+                    com.example.sync.GoogleAccountSyncController.deleteCloudSyncData(context)
+                        .onSuccess {
+                            AppNotificationBus.show("Cloud sync data deleted")
+                        }
+                        .onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Could not delete cloud sync data", isError = true)
+                        }
+                }
+            }
         )
 
         BrowserDestination.PRIVACY_DASHBOARD -> {

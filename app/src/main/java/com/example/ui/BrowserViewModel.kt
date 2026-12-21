@@ -669,6 +669,7 @@ class BrowserViewModel(
 
     private fun persistSettings() {
         BrowserPreferencesStore.saveSettings(_uiState.value, sync = false)
+        com.example.sync.GoogleAccountSyncStore.markLocalSettingsChanged()
     }
 
     private fun persistNormalTabs() {

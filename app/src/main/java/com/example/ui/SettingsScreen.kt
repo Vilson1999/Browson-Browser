@@ -95,6 +95,7 @@ import com.example.ui.components.settingsRootItems
 import com.example.ui.theme.LocalAppTheme
 
 enum class SettingsMenuPage(val titleResId: Int) {
+    ACCOUNT_SYNC(R.string.settings_account_sync),
     HOME_SCREEN(R.string.settings_home_screen),
     SEARCH(R.string.settings_search_engine),
     APPEARANCE(R.string.settings_appearance),
@@ -264,7 +265,14 @@ fun SettingsScreen(
     onResetAutoBackupFolder: () -> Unit = {},
     onSaveAutoBackupPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
     onRunAutoBackupNow: () -> Unit = {},
-    onRestoreLatestAutoBackup: () -> Unit = {}
+    onRestoreLatestAutoBackup: () -> Unit = {},
+    syncState: com.example.sync.GoogleSyncState = com.example.sync.GoogleSyncState(),
+    onGoogleSyncSignIn: () -> Unit = {},
+    onGoogleSyncSignOut: () -> Unit = {},
+    onGoogleSyncNow: () -> Unit = {},
+    onUpdateGoogleSyncOptions: ((com.example.sync.GoogleSyncOptions) -> com.example.sync.GoogleSyncOptions) -> Unit = {},
+    onSaveGoogleSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
+    onDeleteGoogleCloudSyncData: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -283,6 +291,9 @@ fun SettingsScreen(
     var showAutoBackupPassphraseDialog by remember { mutableStateOf(false) }
     var autoBackupPassphraseInput by remember { mutableStateOf("") }
     var autoBackupEnableAfterPassphrase by remember { mutableStateOf(false) }
+    var showGoogleSyncPassphraseDialog by remember { mutableStateOf(false) }
+    var googleSyncPassphraseInput by remember { mutableStateOf("") }
+    var showDeleteCloudSyncDialog by remember { mutableStateOf(false) }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
@@ -306,6 +317,11 @@ fun SettingsScreen(
     fun navigateBack() {
         when {
             showMediaFolderAddDialogFor != null -> showMediaFolderAddDialogFor = null
+            showDeleteCloudSyncDialog -> showDeleteCloudSyncDialog = false
+            showGoogleSyncPassphraseDialog -> {
+                showGoogleSyncPassphraseDialog = false
+                googleSyncPassphraseInput = ""
+            }
             showMasterBackupExportDialog -> showMasterBackupExportDialog = false
             showAutoBackupPassphraseDialog -> {
                 showAutoBackupPassphraseDialog = false
@@ -360,6 +376,50 @@ fun SettingsScreen(
 
     fun LazyListScope.renderSubPageContent(page: SettingsMenuPage) {
         when (page) {
+            SettingsMenuPage.ACCOUNT_SYNC -> settingsAccountSyncSubPage(
+                syncState = syncState,
+                onSignIn = onGoogleSyncSignIn,
+                onSignOut = onGoogleSyncSignOut,
+                onSyncNow = onGoogleSyncNow,
+                onUpdateOptions = onUpdateGoogleSyncOptions,
+                onOpenPassphraseDialog = {
+                    googleSyncPassphraseInput = ""
+                    showGoogleSyncPassphraseDialog = true
+                },
+                onRequestDeleteCloudData = {
+                    showDeleteCloudSyncDialog = true
+                },
+                autoBackupConfig = uiState.autoBackupConfig,
+                isRunningAutoBackup = uiState.isRunningAutoBackup,
+                onToggleAutoBackupEnabled = onToggleAutoBackupEnabled,
+                onSelectAutoBackupFrequency = onSelectAutoBackupFrequency,
+                onToggleAutoBackupCategory = onToggleAutoBackupCategory,
+                onChooseAutoBackupFolder = onChooseAutoBackupFolder,
+                onResetAutoBackupFolder = onResetAutoBackupFolder,
+                onSetAutoBackupPassphraseClick = {
+                    val openDialog = {
+                        autoBackupPassphraseInput = ""
+                        autoBackupEnableAfterPassphrase = !uiState.autoBackupConfig.enabled
+                        showAutoBackupPassphraseDialog = true
+                    }
+                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
+                        onRequireSavedLoginAuth { openDialog() }
+                    } else {
+                        openDialog()
+                    }
+                },
+                onRunAutoBackupNow = {
+                    val cfg = uiState.autoBackupConfig
+                    if (cfg.includePasswords && !cfg.hasPassphrase) {
+                        autoBackupPassphraseInput = ""
+                        autoBackupEnableAfterPassphrase = false
+                        showAutoBackupPassphraseDialog = true
+                    } else {
+                        onRunAutoBackupNow()
+                    }
+                },
+                onRestoreLatestAutoBackup = onRestoreLatestAutoBackup
+            )
             SettingsMenuPage.SEARCH -> settingsSearchSubPage(
                 uiState = uiState,
                 onToggleSearchSuggestions = onToggleSearchSuggestions,
@@ -580,36 +640,6 @@ fun SettingsScreen(
                 }
             )
             SettingsMenuPage.BACKUP_RESTORE -> settingsBackupRestoreSubPage(
-                autoBackupConfig = uiState.autoBackupConfig,
-                isRunningAutoBackup = uiState.isRunningAutoBackup,
-                onToggleAutoBackupEnabled = onToggleAutoBackupEnabled,
-                onSelectAutoBackupFrequency = onSelectAutoBackupFrequency,
-                onToggleAutoBackupCategory = onToggleAutoBackupCategory,
-                onChooseAutoBackupFolder = onChooseAutoBackupFolder,
-                onResetAutoBackupFolder = onResetAutoBackupFolder,
-                onSetAutoBackupPassphraseClick = {
-                    val openDialog = {
-                        autoBackupPassphraseInput = ""
-                        autoBackupEnableAfterPassphrase = !uiState.autoBackupConfig.enabled
-                        showAutoBackupPassphraseDialog = true
-                    }
-                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
-                        onRequireSavedLoginAuth { openDialog() }
-                    } else {
-                        openDialog()
-                    }
-                },
-                onRunAutoBackupNow = {
-                    val cfg = uiState.autoBackupConfig
-                    if (cfg.includePasswords && !cfg.hasPassphrase) {
-                        autoBackupPassphraseInput = ""
-                        autoBackupEnableAfterPassphrase = false
-                        showAutoBackupPassphraseDialog = true
-                    } else {
-                        onRunAutoBackupNow()
-                    }
-                },
-                onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
                 speedDialsCount = uiState.speedDials.size,
                 bookmarksCount = uiState.bookmarks.size,
                 savedLoginsCount = uiState.savedLogins.size,
@@ -700,7 +730,8 @@ fun SettingsScreen(
                                 onOpenSubPage = { page -> currentSubPage = page },
                                 onOpenBookmarks = onOpenBookmarks,
                                 onOpenPrivacyDashboard = onOpenPrivacyDashboard,
-                                onRequireSavedLoginAuth = onRequireSavedLoginAuth
+                                onRequireSavedLoginAuth = onRequireSavedLoginAuth,
+                                syncState = syncState
                             )
                         }
                     }
@@ -867,7 +898,8 @@ fun SettingsScreen(
                                         onOpenSubPage = { page -> currentSubPage = page },
                                         onOpenBookmarks = onOpenBookmarks,
                                         onOpenPrivacyDashboard = onOpenPrivacyDashboard,
-                                        onRequireSavedLoginAuth = onRequireSavedLoginAuth
+                                        onRequireSavedLoginAuth = onRequireSavedLoginAuth,
+                                        syncState = syncState
                                     )
                                 }
                             } else {
@@ -1117,6 +1149,96 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showMediaFolderAddDialogFor = null }
+        )
+    }
+
+    if (showGoogleSyncPassphraseDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showGoogleSyncPassphraseDialog = false
+                googleSyncPassphraseInput = ""
+            },
+            modifier = Modifier.testTag("google_sync_passphrase_dialog"),
+            title = { Text("Password Sync Passphrase", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter a passphrase (minimum 6 characters) to encrypt your saved passwords with AES-256-GCM before uploading them to your private Google Drive app-data folder.",
+                        fontSize = 13.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = googleSyncPassphraseInput,
+                        onValueChange = { googleSyncPassphraseInput = it },
+                        label = { Text("Sync Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_sync_passphrase_input")
+                    )
+                }
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    enabled = googleSyncPassphraseInput.trim().length >= 6,
+                    modifier = Modifier.testTag("google_sync_passphrase_confirm_btn"),
+                    onClick = {
+                        val pass = googleSyncPassphraseInput
+                        showGoogleSyncPassphraseDialog = false
+                        googleSyncPassphraseInput = ""
+                        onSaveGoogleSyncPassphrase(pass).onSuccess {
+                            AppNotificationBus.show("Password sync passphrase saved")
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Could not save passphrase", isError = true)
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(
+                    onClick = {
+                        showGoogleSyncPassphraseDialog = false
+                        googleSyncPassphraseInput = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteCloudSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCloudSyncDialog = false },
+            modifier = Modifier.testTag("google_sync_delete_cloud_dialog"),
+            title = { Text("Delete Cloud Sync Data?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "This permanently removes your Browson sync file from your private Google Drive app-data folder. Data on this device will stay untouched.",
+                    fontSize = 13.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    modifier = Modifier.testTag("google_sync_delete_cloud_confirm_btn"),
+                    onClick = {
+                        showDeleteCloudSyncDialog = false
+                        onDeleteGoogleCloudSyncData()
+                    }
+                ) {
+                    Text("Delete", color = Color(0xFFDC2626))
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(onClick = { showDeleteCloudSyncDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

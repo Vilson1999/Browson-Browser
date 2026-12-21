@@ -49,7 +49,8 @@ fun LazyListScope.settingsRootItems(
     onOpenSubPage: (SettingsMenuPage) -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenPrivacyDashboard: () -> Unit,
-    onRequireSavedLoginAuth: ((() -> Unit) -> Unit)?
+    onRequireSavedLoginAuth: ((() -> Unit) -> Unit)?,
+    syncState: com.example.sync.GoogleSyncState = com.example.sync.GoogleSyncState()
 ) {
     val activeDnsLabel = uiState.customDnsServers
         .firstOrNull { it.id == uiState.activeCustomDnsId }
@@ -69,7 +70,14 @@ fun LazyListScope.settingsRootItems(
         SessionRestoreMode.ASK_EVERY_TIME -> "Ask"
     }
 
-    item { SettingsSectionHeader("General", subtitle = "Home, search & zoom", topPadding = 0) }
+    item {
+        com.example.ui.SettingsAccountSyncRootCard(
+            syncState = syncState,
+            onClick = { onOpenSubPage(SettingsMenuPage.ACCOUNT_SYNC) }
+        )
+    }
+
+    item { SettingsSectionHeader("General", subtitle = "Home, search & zoom", topPadding = 4) }
 
     item {
         SettingsMenuCard(
@@ -332,7 +340,7 @@ fun LazyListScope.settingsRootItems(
 }
 
 @Composable
-private fun SettingsSectionHeader(
+internal fun SettingsSectionHeader(
     title: String,
     subtitle: String? = null,
     topPadding: Int = 6
