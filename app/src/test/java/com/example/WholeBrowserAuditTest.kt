@@ -548,8 +548,9 @@ class WholeBrowserAuditTest {
         composeRule.onNodeWithTag("settings_export_master_backup_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("master_backup_export_dialog").assertIsDisplayed()
-        // Untick History so only {Browser, Speed Dials, Bookmarks, Passwords} remain ticked
+        // Untick History so only {Browser, Speed Dials, Bookmarks, Home Bookmarks, Passwords} remain ticked
         composeRule.onNodeWithTag("master_backup_option_history").performScrollTo().performClick()
+        composeRule.onNodeWithTag("master_backup_encrypt_switch").performScrollTo().performClick()
         composeRule.onNodeWithTag("master_backup_passphrase_input").performScrollTo().performTextReplacement("master123")
         composeRule.onNodeWithTag("master_backup_export_confirm_btn").performClick()
         composeRule.waitForIdle()
@@ -595,6 +596,7 @@ class WholeBrowserAuditTest {
                 MasterBackupSection.BROWSER,
                 MasterBackupSection.SPEED_DIALS,
                 MasterBackupSection.BOOKMARKS,
+                MasterBackupSection.HOME_BOOKMARKS,
                 MasterBackupSection.PASSWORDS
             ),
             exportedMasterSections

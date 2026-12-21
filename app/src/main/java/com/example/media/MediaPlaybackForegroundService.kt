@@ -1,9 +1,11 @@
 package com.example.media
 
+import android.Manifest
 import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -190,6 +192,24 @@ class MediaPlaybackForegroundService : Service() {
         private val pendingStartRequested = AtomicBoolean(false)
         private val pendingStopAfterStart = AtomicBoolean(false)
 
+        private fun canPostNotifications(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+        @android.annotation.SuppressLint("MissingPermission")
+        private fun notifyIfPermitted(context: Context, notification: Notification) {
+            if (!canPostNotifications(context)) return
+            try {
+                NotificationManagerCompat.from(context)
+                    .notify(WebMediaSessionController.NOTIFICATION_ID, notification)
+            } catch (_: SecurityException) {
+            } catch (_: Throwable) {
+            }
+        }
+
         fun startOrUpdate(
             context: Context,
             notification: Notification,
@@ -204,10 +224,7 @@ class MediaPlaybackForegroundService : Service() {
             val appCtx = context.applicationContext ?: context
             if (isRunningInForeground.get()) {
                 if (postNotificationUpdate) {
-                    runCatching {
-                        NotificationManagerCompat.from(appCtx)
-                            .notify(WebMediaSessionController.NOTIFICATION_ID, notification)
-                    }
+                    notifyIfPermitted(appCtx, notification)
                 }
                 return true
             }
@@ -225,6 +242,9 @@ class MediaPlaybackForegroundService : Service() {
             }.getOrDefault(false)
             if (!started) {
                 pendingStartRequested.set(false)
+            }
+            if (postNotificationUpdate) {
+                notifyIfPermitted(appCtx, notification)
             }
             return started
         }

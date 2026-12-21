@@ -1696,6 +1696,7 @@ object SystemWebViewEngine {
             .build()
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     private fun applyBrowserCompatibilityIdentity(
         settings: WebSettings,
         desiredUserAgent: String,

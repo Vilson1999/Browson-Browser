@@ -28,7 +28,8 @@ android {
 
   splits {
     abi {
-      isEnable = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+      isEnable = providers.gradleProperty("enableAbiSplits").orNull?.toBooleanStrictOrNull()
+        ?: gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
       reset()
       include("armeabi-v7a", "arm64-v8a")
       isUniversalApk = true
@@ -100,7 +101,8 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.maxHeapSize = "2g"
+        it.maxHeapSize = "1536m"
+        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         it.jvmArgs(
           "--enable-native-access=ALL-UNNAMED",
           "--add-opens=java.base/java.lang=ALL-UNNAMED",
