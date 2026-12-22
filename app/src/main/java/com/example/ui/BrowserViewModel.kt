@@ -2914,11 +2914,13 @@ class BrowserViewModel(
                 showMenuSheet = false
             )
             val prevTab = (updated.tabs + updated.incognitoTabs).firstOrNull { it.id == prevActiveId }
-            val prevSessionPlaying = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)?.lastKnownMediaPlaying == true
+            val prevSession = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)
+            val prevSessionPlaying = prevSession?.lastKnownMediaPlaying == true
+            val prevActuallyPlaying = if (prevSession != null) prevSessionPlaying else updated.isPlayingWebVideo
             val withSynthesizedPrevMedia = if (
                 prevActiveId != newId &&
                 prevActiveId !in updated.playingMediaByTab &&
-                (updated.isPlayingWebVideo || prevSessionPlaying) &&
+                prevActuallyPlaying &&
                 updated.backgroundMediaPlaybackEnabled &&
                 prevTab != null &&
                 !prevTab.isHome &&
@@ -3005,10 +3007,12 @@ class BrowserViewModel(
                 recomputeTabPolicy(updated)
             } else {
                 val prevTab = (state.tabs + state.incognitoTabs).firstOrNull { it.id == prevActiveId }
+                val prevSession = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)
+                val prevActuallyPlaying = if (prevSession != null) prevSession.lastKnownMediaPlaying else state.isPlayingWebVideo
                 val synthesizedMap = if (
                     prevActiveId != newId &&
                     prevActiveId !in state.playingMediaByTab &&
-                    state.isPlayingWebVideo &&
+                    prevActuallyPlaying &&
                     state.isViewingWeb &&
                     state.backgroundMediaPlaybackEnabled &&
                     prevTab != null &&
@@ -3080,11 +3084,13 @@ class BrowserViewModel(
             val prevActiveId = it.activeTabId
             val nextIsViewingWeb = !tab.isHome && tab.url.isNotBlank()
             val prevTab = (it.tabs + it.incognitoTabs).firstOrNull { t -> t.id == prevActiveId }
-            val prevSessionPlaying = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)?.lastKnownMediaPlaying == true
+            val prevSession = BackgroundYouTubeMediaHost.webViewPool.peek(prevActiveId)
+            val prevSessionPlaying = prevSession?.lastKnownMediaPlaying == true
+            val prevActuallyPlaying = if (prevSession != null) prevSessionPlaying else it.isPlayingWebVideo
             val withSynthesizedPrevMedia = if (
                 prevActiveId != tabId &&
                 prevActiveId !in it.playingMediaByTab &&
-                (it.isPlayingWebVideo || prevSessionPlaying) &&
+                prevActuallyPlaying &&
                 it.isViewingWeb &&
                 it.backgroundMediaPlaybackEnabled &&
                 prevTab != null &&
@@ -5762,8 +5768,9 @@ class BrowserViewModel(
         )
     }
 
-    fun setPlayingWebVideo(playing: Boolean) {
+    fun setPlayingWebVideo(playing: Boolean, sourceTabId: String? = null) {
         _uiState.update { state ->
+            if (sourceTabId != null && sourceTabId != state.activeTabId) return@update state
             if (state.isPlayingWebVideo == playing) state else state.copy(isPlayingWebVideo = playing)
         }
         syncBackgroundMediaHost()

@@ -79,18 +79,34 @@
             android:layout_above="@id/media_notif_progress"
             android:layout_below="@id/media_notif_title_row"
             android:layout_toStartOf="@id/media_notif_close"
-            android:gravity="start|center_vertical"
+            android:gravity="center"
             android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/media_notif_prev"
+                android:layout_width="34dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/media_notif_previous"
+                android:paddingStart="4dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="5dp"
+                android:scaleType="fitCenter"
+                android:src="@android:drawable/ic_media_previous"
+                android:tint="@color/media_notif_icon_tint"
+                tools:ignore="UseAppTint" />
 
             <ImageButton
                 android:id="@+id/media_notif_play_pause"
                 android:layout_width="34dp"
                 android:layout_height="32dp"
+                android:layout_marginStart="8dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/media_notif_play_pause"
-                android:paddingStart="2dp"
+                android:paddingStart="4dp"
                 android:paddingTop="4dp"
-                android:paddingEnd="6dp"
+                android:paddingEnd="4dp"
                 android:paddingBottom="4dp"
                 android:scaleType="fitCenter"
                 android:src="@android:drawable/ic_media_pause"

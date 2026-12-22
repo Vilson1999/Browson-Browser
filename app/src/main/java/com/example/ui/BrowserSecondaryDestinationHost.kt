@@ -293,6 +293,13 @@ fun BrowserSecondaryDestinationHost(
             },
             onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
             syncState = deviceSyncState,
+            onToggleDeviceSyncEnabled = { enabled ->
+                com.example.sync.DeviceSyncStore.setEnabled(enabled)
+                if (!enabled) {
+                    com.example.sync.DeviceSyncController.stopHostSession()
+                }
+                AppNotificationBus.show(if (enabled) "Device sync enabled" else "Device sync turned off")
+            },
             onStartDeviceSyncHost = { direction ->
                 com.example.sync.DeviceSyncController.startHostSession(
                     context = context,

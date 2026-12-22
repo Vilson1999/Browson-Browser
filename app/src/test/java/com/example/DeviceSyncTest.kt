@@ -35,7 +35,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -336,6 +338,7 @@ class DeviceSyncTest {
 
         val autoBackupTags = listOf(
             "auto_backup_card",
+            "auto_backup_header_toggle",
             "auto_backup_enabled_switch",
             "auto_backup_cat_bookmarks",
             "auto_backup_cat_home_bookmarks",
@@ -351,5 +354,121 @@ class DeviceSyncTest {
             list.performScrollToNode(hasTestTag(tag))
             composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun `device sync and auto backup on off toggles persist and block sync actions when off`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        DeviceSyncStore.init(context)
+        DeviceSyncStore.resetForTesting()
+        assertTrue(DeviceSyncStore.state.value.enabled)
+
+        DeviceSyncStore.setEnabled(false)
+        assertFalse(DeviceSyncStore.state.value.enabled)
+
+        // Reloading from SharedPreferences must preserve OFF state
+        DeviceSyncStore.reloadState()
+        assertFalse(DeviceSyncStore.state.value.enabled)
+
+        // Starting a host session while disabled must fail cleanly
+        val hostRes = DeviceSyncController.startHostSession(
+            context = context,
+            direction = DeviceSyncDirection.TWO_WAY,
+            uiStateProvider = { BrowserUiState() },
+            onApplyMergedPayload = { _, _ -> },
+            forceLoopbackForTest = true
+        )
+        assertTrue(hostRes.isFailure)
+        assertEquals(DeviceSyncStore.DISABLED_MESSAGE, DeviceSyncStore.state.value.errorMessage)
+
+        // Turning back ON clears the disabled error message
+        DeviceSyncStore.setEnabled(true)
+        assertTrue(DeviceSyncStore.state.value.enabled)
+        assertNull(DeviceSyncStore.state.value.errorMessage)
+
+        // Verify both UI switches invoke their callbacks and theme-aware color snaps on theme change
+        var syncState by mutableStateOf(DeviceSyncState(enabled = true, deviceName = "Pixel 9"))
+        var autoBackupEnabled by mutableStateOf(false)
+        var themeMode by mutableStateOf(ThemeMode.LIGHT)
+        var sampledPillColor = androidx.compose.ui.graphics.Color.Unspecified
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = themeMode) {
+                val appTheme = com.example.ui.theme.LocalAppTheme.current
+                sampledPillColor = com.example.ui.theme.rememberThemeAwareColor(
+                    targetValue = appTheme.surfaceVariant,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 500),
+                    label = "test_theme_color"
+                )
+                SettingsScreen(
+                    uiState = BrowserUiState(
+                        themeMode = themeMode,
+                        autoBackupConfig = com.example.data.AutoBackupConfig(enabled = autoBackupEnabled)
+                    ),
+                    initialSubPage = SettingsMenuPage.ACCOUNT_SYNC,
+                    syncState = syncState,
+                    onToggleDeviceSyncEnabled = { syncState = syncState.copy(enabled = it) },
+                    onToggleAutoBackupEnabled = { autoBackupEnabled = it },
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleReduceAnimations = {},
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectUiGradient = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val lightColor = sampledPillColor
+
+        // Switch theme to DARK and verify color snaps immediately on the very next frame (no light flash)
+        composeRule.runOnIdle { themeMode = ThemeMode.DARK }
+        composeRule.waitForIdle()
+        assertNotEquals(lightColor, sampledPillColor)
+
+        composeRule.onNodeWithTag("device_sync_enabled_switch").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertFalse(syncState.enabled)
+
+        val list = composeRule.onNodeWithTag("settings_subpage_list")
+        list.performScrollToNode(hasTestTag("sync_toggle_enabled"))
+        composeRule.onNodeWithTag("sync_toggle_enabled").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(syncState.enabled)
+
+        list.performScrollToNode(hasTestTag("auto_backup_header_toggle"))
+        composeRule.onNodeWithTag("auto_backup_header_toggle").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(autoBackupEnabled)
     }
 }

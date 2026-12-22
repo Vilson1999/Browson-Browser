@@ -324,6 +324,7 @@ class WebMediaSessionController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val prevIntent = buildActionPendingIntent(ACTION_PREVIOUS, REQ_PREV)
         val toggleIntent = buildActionPendingIntent(ACTION_TOGGLE_PLAY, REQ_TOGGLE)
         val nextIntent = buildActionPendingIntent(ACTION_NEXT, REQ_NEXT)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
@@ -355,6 +356,7 @@ class WebMediaSessionController(
             setOnClickPendingIntent(R.id.media_notif_poster, openIntent)
             setOnClickPendingIntent(R.id.media_notif_youtube_logo, openIntent)
             setOnClickPendingIntent(R.id.media_notif_title, openIntent)
+            setOnClickPendingIntent(R.id.media_notif_prev, prevIntent)
             setOnClickPendingIntent(R.id.media_notif_play_pause, toggleIntent)
             setOnClickPendingIntent(R.id.media_notif_next, nextIntent)
             setOnClickPendingIntent(R.id.media_notif_close, dismissIntent)
@@ -446,6 +448,7 @@ class WebMediaSessionController(
         const val PROGRESS_MAX = 1000
         private const val REQ_OPEN = 4201
         private const val REQ_TOGGLE = 4202
+        private const val REQ_PREV = 4203
         private const val REQ_DISMISS = 4204
         private const val REQ_NEXT = 4206
 

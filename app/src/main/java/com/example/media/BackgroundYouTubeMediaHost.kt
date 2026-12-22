@@ -211,14 +211,18 @@ object BackgroundYouTubeMediaHost {
         )
         _keepAliveTabIds.value = eligibleBackgroundTabIds
 
-        if (isPlayingWebVideo && isViewingWeb && !activeTabId.isNullOrBlank()) {
+        val activeHasOwnMedia = !activeTabId.isNullOrBlank() && isViewingWeb && (
+            playingTabs.containsKey(activeTabId) ||
+                webViewPool.peek(activeTabId)?.let { it.lastKnownMediaPlaying } ?: isPlayingWebVideo
+            )
+        if (activeHasOwnMedia) {
             lastControlledTabId = activeTabId
         } else {
             val preferredBg = eligibleBackgroundTabIds.firstOrNull { it == lastControlledTabId }
                 ?: eligibleBackgroundTabIds.firstOrNull()
             if (preferredBg != null) {
                 lastControlledTabId = preferredBg
-            } else if (!isPlayingWebVideo) {
+            } else if (!isPlayingWebVideo && playingTabs.isEmpty()) {
                 lastControlledTabId = null
             }
         }
@@ -264,6 +268,9 @@ object BackgroundYouTubeMediaHost {
         } else {
             playingTabs.remove(tabId)
             mediaProgressByTab.remove(tabId)
+            if (lastControlledTabId == tabId) {
+                lastControlledTabId = null
+            }
         }
 
         val listener = hostListenerRef?.get()
@@ -395,10 +402,11 @@ object BackgroundYouTubeMediaHost {
 
     private fun resolveControlTargetTabId(): String? {
         val fgTab = currentForegroundActiveTabId
-        if (currentIsViewingWeb &&
-            !fgTab.isNullOrBlank() &&
-            (currentForegroundVideoPlaying || playingTabs.containsKey(fgTab))
-        ) {
+        val fgHasOwnMedia = !fgTab.isNullOrBlank() && (
+            playingTabs.containsKey(fgTab) ||
+                (webViewPool.peek(fgTab)?.lastKnownMediaPlaying ?: currentForegroundVideoPlaying)
+            )
+        if (currentIsViewingWeb && fgHasOwnMedia) {
             return fgTab
         }
         val controlled = lastControlledTabId
@@ -467,9 +475,12 @@ object BackgroundYouTubeMediaHost {
     private fun recomputeHostKeepAliveAndNotification() {
         val appCtx = activeAppContext ?: return
         val fgActiveTab = currentForegroundActiveTabId
-        val fgPlaying = currentIsViewingWeb &&
-            !fgActiveTab.isNullOrBlank() &&
-            (currentForegroundVideoPlaying || playingTabs.containsKey(fgActiveTab))
+        val fgSession = fgActiveTab?.let { webViewPool.peek(it) }
+        val fgHasOwnMedia = !fgActiveTab.isNullOrBlank() && (
+            playingTabs.containsKey(fgActiveTab) ||
+                (fgSession?.lastKnownMediaPlaying ?: currentForegroundVideoPlaying)
+            )
+        val fgPlaying = currentIsViewingWeb && fgHasOwnMedia
 
         val displayMedia: TabMediaPlaybackState? = when {
             fgPlaying -> {

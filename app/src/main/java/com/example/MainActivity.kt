@@ -1085,7 +1085,7 @@ class MainActivity : FragmentActivity() {
                                         siteRulesVersion = uiState.siteRulesVersion,
                                         onUpdateSiteRule = { u, transform -> viewModel.updateSiteRule(u, transform) },
                                         onResetSiteRule = { u -> viewModel.resetSiteRule(u) },
-                                        onVideoPlaybackChanged = { viewModel.setPlayingWebVideo(it) },
+                                        onVideoPlaybackChanged = { viewModel.setPlayingWebVideo(it, sourceTabId = renderedWebTabId) },
                                         onQrScanClick = { showQrScanner = true },
                                         externalAppLinkMode = uiState.externalAppLinkMode,
                                         pullToRefreshEnabled = uiState.pullToRefreshEnabled,

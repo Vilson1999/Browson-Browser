@@ -25,7 +25,7 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
+import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -1590,7 +1590,10 @@ fun BrowserScreen(
             }
             customFullscreenView = null
             customViewCallback = null
-            activeSession?.hostBridge?.ui = null
+            activeSession?.hostBridge?.let { bridge ->
+                bridge.ui = null
+                bridge.config = bridge.config.copy(activeTabId = "", isScreenActive = false)
+            }
             val slot = webViewHostFrame
             wv?.let { view ->
                 if (slot != null && view.parent === slot) {
@@ -2087,12 +2090,12 @@ fun BrowserScreen(
         }
     }
 
-    val barBg by animateColorAsState(
+    val barBg = rememberThemeAwareColor(
         targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "address_bar_bg_color"
     )
-    val pillBackdropBg by animateColorAsState(
+    val pillBackdropBg = rememberThemeAwareColor(
         targetValue = resolvePillAddressBarBackdropColor(
             pageBgColorArgb = activePageBgColorArgb,
             isDark = appTheme.isDark,

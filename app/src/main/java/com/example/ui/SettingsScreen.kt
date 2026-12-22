@@ -273,6 +273,7 @@ fun SettingsScreen(
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: () -> Unit = {},
     syncState: com.example.sync.DeviceSyncState = com.example.sync.DeviceSyncState(),
+    onToggleDeviceSyncEnabled: (Boolean) -> Unit = {},
     onStartDeviceSyncHost: (com.example.sync.DeviceSyncDirection) -> Unit = {},
     onStopDeviceSyncHost: () -> Unit = {},
     onGenerateOfflineSyncCode: () -> Unit = {},
@@ -396,6 +397,7 @@ fun SettingsScreen(
             SettingsMenuPage.ACCOUNT_SYNC -> {
                 settingsDeviceSyncSubPage(
                     syncState = syncState,
+                    onToggleEnabled = onToggleDeviceSyncEnabled,
                     onStartHostSession = onStartDeviceSyncHost,
                     onStopHostSession = onStopDeviceSyncHost,
                     onGenerateOfflineCode = onGenerateOfflineSyncCode,

@@ -47,6 +47,11 @@ object DeviceSyncController {
     ): Result<ActiveHostSession> {
         DeviceSyncStore.init(context)
         val snap = DeviceSyncStore.state.value
+        if (!snap.enabled) {
+            val msg = DeviceSyncStore.DISABLED_MESSAGE
+            DeviceSyncStore.setError(msg)
+            return Result.failure(IllegalStateException(msg))
+        }
         if (snap.options.enabledCategoryCount == 0) {
             val msg = "Turn on at least one sync option first"
             DeviceSyncStore.setError(msg)
@@ -269,6 +274,11 @@ object DeviceSyncController {
     ): Result<String> = withContext(Dispatchers.IO) {
         DeviceSyncStore.init(context)
         val snap = DeviceSyncStore.state.value
+        if (!snap.enabled) {
+            val msg = DeviceSyncStore.DISABLED_MESSAGE
+            DeviceSyncStore.setError(msg)
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
         if (snap.options.enabledCategoryCount == 0) {
             val msg = "Turn on at least one sync option first"
             DeviceSyncStore.setError(msg)
@@ -309,6 +319,11 @@ object DeviceSyncController {
         overridePassphrase: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         DeviceSyncStore.init(context)
+        if (!DeviceSyncStore.state.value.enabled) {
+            val msg = DeviceSyncStore.DISABLED_MESSAGE
+            DeviceSyncStore.setError(msg)
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) {
             val msg = "Scan a QR code or paste a sync code first"

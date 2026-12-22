@@ -57,6 +57,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -105,6 +107,7 @@ fun SettingsDeviceSyncRootCard(
     val appTheme = LocalAppTheme.current
     val cardElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.5.dp
     val subtitle = when {
+        !syncState.enabled -> "Device sync is turned off"
         syncState.isBusy -> syncState.busyLabel.ifBlank { "Syncing devices..." }
         syncState.isHosting -> "Sharing QR & code · Waiting for device"
         syncState.lastSyncAtMillis > 0L && syncState.lastSyncPeerName.isNotBlank() ->
@@ -112,12 +115,14 @@ fun SettingsDeviceSyncRootCard(
         else -> "Direct QR & code sync · No cloud"
     }
     val pillLabel = when {
+        !syncState.enabled -> "Off"
         syncState.isBusy -> "Syncing"
         syncState.isHosting -> "Live"
         syncState.lastSyncAtMillis > 0L && syncState.lastSyncSucceeded -> "Synced"
         else -> "QR / Code"
     }
     val pillTint = when {
+        !syncState.enabled -> appTheme.onSurfaceVariant
         syncState.isHosting -> Color(0xFF10B981)
         syncState.lastSyncAtMillis > 0L && syncState.lastSyncSucceeded -> Color(0xFF10B981)
         else -> appTheme.primary
@@ -209,6 +214,7 @@ fun SettingsDeviceSyncRootCard(
 
 internal fun LazyListScope.settingsDeviceSyncSubPage(
     syncState: DeviceSyncState,
+    onToggleEnabled: (Boolean) -> Unit = {},
     onStartHostSession: (DeviceSyncDirection) -> Unit,
     onStopHostSession: () -> Unit,
     onGenerateOfflineCode: () -> Unit,
@@ -223,6 +229,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
     item {
         DeviceSyncHeroCard(
             syncState = syncState,
+            onToggleEnabled = onToggleEnabled,
             onStartHostSession = onStartHostSession,
             onStopHostSession = onStopHostSession,
             onGenerateOfflineCode = onGenerateOfflineCode,
@@ -241,6 +248,16 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
             icon = Icons.Filled.Sync,
             iconTint = appTheme.primary
         ) {
+            SettingsIconToggleRow(
+                title = "Enable Device Sync",
+                subtitle = "Device-to-device QR & code sync",
+                checked = syncState.enabled,
+                onCheckedChange = onToggleEnabled,
+                icon = Icons.Filled.Devices,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("sync_toggle_enabled")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Bookmarks",
                 subtitle = "Saved bookmarks & folders",
@@ -354,6 +371,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
 @Composable
 private fun DeviceSyncHeroCard(
     syncState: DeviceSyncState,
+    onToggleEnabled: (Boolean) -> Unit,
     onStartHostSession: (DeviceSyncDirection) -> Unit,
     onStopHostSession: () -> Unit,
     onGenerateOfflineCode: () -> Unit,
@@ -428,7 +446,11 @@ private fun DeviceSyncHeroCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Direct encrypted peer-to-peer sync",
+                            text = if (syncState.enabled) {
+                                "Direct encrypted peer-to-peer sync"
+                            } else {
+                                "Turned off · Toggle on to sync devices"
+                            },
                             fontSize = 12.sp,
                             color = appTheme.onSurfaceVariant,
                             maxLines = 1,
@@ -447,6 +469,15 @@ private fun DeviceSyncHeroCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+                Switch(
+                    checked = syncState.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = appTheme.primary
+                    ),
+                    modifier = Modifier.testTag("device_sync_enabled_switch")
+                )
             }
 
             // Status / Last sync chip
@@ -584,7 +615,7 @@ private fun DeviceSyncHeroCard(
                 if (session == null) {
                     Button(
                         onClick = { onStartHostSession(syncState.preferredDirection) },
-                        enabled = !syncState.isBusy,
+                        enabled = syncState.enabled && !syncState.isBusy,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -611,7 +642,7 @@ private fun DeviceSyncHeroCard(
 
                 OutlinedButton(
                     onClick = onGenerateOfflineCode,
-                    enabled = !syncState.isBusy,
+                    enabled = syncState.enabled && !syncState.isBusy,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -645,7 +676,7 @@ private fun DeviceSyncHeroCard(
                 // Scan / Enter Code Panel
                 Button(
                     onClick = onOpenQrScanner,
-                    enabled = !syncState.isBusy,
+                    enabled = syncState.enabled && !syncState.isBusy,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -713,7 +744,7 @@ private fun DeviceSyncHeroCard(
                             onSubmitSyncCode(trimmed)
                         }
                     },
-                    enabled = !syncState.isBusy && codeInput.trim().isNotEmpty(),
+                    enabled = syncState.enabled && !syncState.isBusy && codeInput.trim().isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()

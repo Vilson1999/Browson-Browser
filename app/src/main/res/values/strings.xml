@@ -136,6 +136,7 @@
     <string name="download_multi_thread_desc">Faster parallel downloads</string>
     <string name="download_multi_thread_threads_label">Threads</string>
     <string name="download_multi_thread_off">Off</string>
+    <string name="media_notif_previous">Previous</string>
     <string name="media_notif_play_pause">Play or Pause</string>
     <string name="media_notif_next">Next</string>
     <string name="media_notif_close">Close</string>

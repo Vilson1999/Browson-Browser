@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
+import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -566,7 +566,7 @@ private fun HeaderBlockerStatChip(
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(10.dp)
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 140L)
-    val animatedTint by animateColorAsState(
+    val animatedTint = rememberThemeAwareColor(
         targetValue = if (bounce.isPressedOrPulsing) appTheme.primary else accentColor,
         animationSpec = appTheme.colorMotionSpec(140),
         label = "stat_chip_icon_tint"
@@ -645,17 +645,17 @@ private fun ToolMenuPill(
         inactiveIconTint
     }
 
-    val animatedBg by animateColorAsState(
+    val animatedBg = rememberThemeAwareColor(
         targetValue = targetBg,
         animationSpec = appTheme.colorMotionSpec(150),
         label = "tool_pill_bg"
     )
-    val animatedBorder by animateColorAsState(
+    val animatedBorder = rememberThemeAwareColor(
         targetValue = targetBorder,
         animationSpec = appTheme.colorMotionSpec(150),
         label = "tool_pill_border"
     )
-    val animatedIconTint by animateColorAsState(
+    val animatedIconTint = rememberThemeAwareColor(
         targetValue = targetIconTint,
         animationSpec = appTheme.colorMotionSpec(130),
         label = "tool_pill_icon_tint"
@@ -707,17 +707,17 @@ private fun BottomActionPill(
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.88f, pulseDurationMs = 150L)
-    val animatedBg by animateColorAsState(
+    val animatedBg = rememberThemeAwareColor(
         targetValue = backgroundColor,
         animationSpec = appTheme.colorMotionSpec(160),
         label = "bottom_action_pill_bg"
     )
-    val animatedBorder by animateColorAsState(
+    val animatedBorder = rememberThemeAwareColor(
         targetValue = borderColor,
         animationSpec = appTheme.colorMotionSpec(160),
         label = "bottom_action_pill_border"
     )
-    val animatedIconTint by animateColorAsState(
+    val animatedIconTint = rememberThemeAwareColor(
         targetValue = if (highlightIconOnClick && bounce.isPressedOrPulsing) appTheme.primary else iconTint,
         animationSpec = appTheme.colorMotionSpec(130),
         label = "bottom_action_pill_icon_tint"

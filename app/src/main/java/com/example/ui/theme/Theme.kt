@@ -1,9 +1,11 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
@@ -27,6 +29,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -349,6 +354,34 @@ val LocalAppTheme = staticCompositionLocalOf {
     )
 }
 
+/**
+ * Animates color changes within the same theme (e.g., press pulses, toggle highlights, site bar
+ * colors), but snaps immediately when the app theme mode switches (Auto/Light/Dark/AMOLED/M3) so
+ * child pills and toolbars never flash the previous theme's background for a frame or two.
+ */
+@Composable
+fun rememberThemeAwareColor(
+    targetValue: Color,
+    animationSpec: FiniteAnimationSpec<Color>,
+    label: String
+): Color {
+    val appTheme = LocalAppTheme.current
+    val currentThemeKey = (if (appTheme.isDark) 1 else 0) or
+        (if (appTheme.isAmoled) 2 else 0) or
+        (if (appTheme.isMaterialDesignUi) 4 else 0)
+    val lastThemeKey = remember { mutableStateOf(currentThemeKey) }
+    val themeJustChanged = lastThemeKey.value != currentThemeKey
+    SideEffect {
+        lastThemeKey.value = currentThemeKey
+    }
+    val animated by animateColorAsState(
+        targetValue = targetValue,
+        animationSpec = if (themeJustChanged) snap() else animationSpec,
+        label = label
+    )
+    return if (themeJustChanged) targetValue else animated
+}
+
 @Composable
 fun BrowsonTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -569,6 +602,10 @@ fun BrowsonTheme(
                 val activeStatusColor = statusBarColorOverride
                     ?: if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
                 val activeNavColor = if (useToolbarForNavigationBar) appThemeColors.toolbarBg else appThemeColors.background
+                val windowBgArgb = appThemeColors.background.toArgb()
+                if ((window.decorView.background as? ColorDrawable)?.color != windowBgArgb) {
+                    window.setBackgroundDrawable(ColorDrawable(windowBgArgb))
+                }
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = ColorUtils.calculateLuminance(activeStatusColor.toArgb()) > 0.45
                 insetsController.isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(activeNavColor.toArgb()) > 0.45

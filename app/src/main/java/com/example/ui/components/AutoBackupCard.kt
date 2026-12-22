@@ -40,6 +40,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -124,31 +126,49 @@ internal fun LazyListScope.settingsAutoBackupSection(
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                SettingsIconBadge(
-                    icon = Icons.Filled.Backup,
-                    tint = statusAccent,
-                    size = 56.dp,
-                    iconSize = 28.dp,
-                    cornerRadius = 18.dp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (config.enabled) "Auto Backup is On" else "Auto Backup is Off",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = appTheme.onSurface
-                )
-                Text(
-                    text = if (config.enabled) {
-                        "On Exit · ${config.folderLabel}"
-                    } else {
-                        "Saves to ${config.folderLabel}"
-                    },
-                    fontSize = 12.5.sp,
-                    color = appTheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsIconBadge(
+                        icon = Icons.Filled.Backup,
+                        tint = statusAccent,
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                        cornerRadius = 15.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (config.enabled) "Auto Backup is On" else "Auto Backup is Off",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appTheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (config.enabled) {
+                                "On Exit · ${config.folderLabel}"
+                            } else {
+                                "Saves to ${config.folderLabel}"
+                            },
+                            fontSize = 12.sp,
+                            color = appTheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Switch(
+                        checked = config.enabled,
+                        onCheckedChange = onToggleEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = statusAccent
+                        ),
+                        modifier = Modifier.testTag("auto_backup_header_toggle")
+                    )
+                }
 
                 if (config.lastBackupStatus.isNotBlank() || lastTimeLabel.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))

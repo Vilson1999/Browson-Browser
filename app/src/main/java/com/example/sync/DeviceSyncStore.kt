@@ -58,6 +58,7 @@ data class ActiveHostSession(
 )
 
 data class DeviceSyncState(
+    val enabled: Boolean = true,
     val deviceName: String = defaultDeviceName(),
     val options: DeviceSyncOptions = DeviceSyncOptions(),
     val preferredDirection: DeviceSyncDirection = DeviceSyncDirection.TWO_WAY,
@@ -88,6 +89,7 @@ fun defaultDeviceName(): String {
 object DeviceSyncStore {
     const val PREFS_NAME = "browson_device_sync_prefs"
 
+    private const val KEY_SYNC_ENABLED = "device_sync_enabled"
     private const val KEY_DEVICE_NAME = "device_name"
     private const val KEY_DIRECTION = "preferred_direction"
     private const val KEY_ENC_PASSPHRASE = "enc_sync_passphrase_v1"
@@ -151,8 +153,10 @@ object DeviceSyncStore {
             syncHistory = p.getBoolean(KEY_SYNC_HISTORY, true),
             syncPasswords = p.getBoolean(KEY_SYNC_PASSWORDS, true)
         )
+        val enabled = p.getBoolean(KEY_SYNC_ENABLED, true)
         _state.update {
             it.copy(
+                enabled = enabled,
                 deviceName = deviceName,
                 options = options,
                 preferredDirection = direction,
@@ -164,6 +168,18 @@ object DeviceSyncStore {
             )
         }
     }
+
+    fun setEnabled(enabled: Boolean) {
+        prefs?.edit()?.putBoolean(KEY_SYNC_ENABLED, enabled)?.apply()
+        _state.update {
+            it.copy(
+                enabled = enabled,
+                errorMessage = if (enabled && it.errorMessage == DISABLED_MESSAGE) null else it.errorMessage
+            )
+        }
+    }
+
+    const val DISABLED_MESSAGE = "Turn on Device Sync first"
 
     fun updateDeviceName(name: String): Result<String> = runCatching {
         val clean = name.trim().replace(Regex("\\s+"), " ").take(32)

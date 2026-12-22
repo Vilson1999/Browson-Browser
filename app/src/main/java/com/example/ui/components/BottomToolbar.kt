@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +88,7 @@ fun BottomToolbar(
     val appTheme = LocalAppTheme.current
     val hasSiteBarColor = siteBarColorArgb != null
     val isLightSiteBar = siteBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
-    val toolbarSurfaceBg by animateColorAsState(
+    val toolbarSurfaceBg = rememberThemeAwareColor(
         targetValue = siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "bottom_toolbar_bg_color"

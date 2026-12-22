@@ -497,7 +497,7 @@ object WebViewSessionBinder {
                                         session.lastKnownMediaPlaying = playing
                                         val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsDom && !SystemWebViewEngine.isYouTubeShortsUrl(pageUrl)
                                         pool.syncKeepVisibleForSession(session, playing && allowBgNow)
-                                        if (isCurrentTab()) {
+                                        if (isCurrentTab() && bridge()?.ui != null) {
                                             persistent()?.onVideoPlaybackChanged(playing)
                                         }
                                         persistent()?.onTabMediaPlaybackChanged(
@@ -747,7 +747,7 @@ object WebViewSessionBinder {
                                     session.lastKnownMediaPlaying = playing
                                     val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsHint && !SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
                                     pool.syncKeepVisibleForSession(session, playing && allowBgNow)
-                                    if (isCurrentTab()) {
+                                    if (isCurrentTab() && bridge()?.ui != null) {
                                         persistent()?.onVideoPlaybackChanged(playing)
                                     }
                                     persistent()?.onTabMediaPlaybackChanged(

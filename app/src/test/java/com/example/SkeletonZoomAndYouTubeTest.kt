@@ -1069,9 +1069,11 @@ class SkeletonZoomAndYouTubeTest {
         assertEquals(Color.RED, posterDrawable1!!.bitmap.getPixel(0, 0))
         val controlsRow = inflated.findViewById<LinearLayout>(R.id.media_notif_controls_row)
         assertNotNull(controlsRow)
-        assertEquals(Gravity.START or Gravity.CENTER_VERTICAL, controlsRow.gravity)
-        assertEquals(R.id.media_notif_play_pause, controlsRow.getChildAt(0).id)
-        assertEquals(R.id.media_notif_next, controlsRow.getChildAt(1).id)
+        assertEquals(Gravity.CENTER, controlsRow.gravity)
+        assertEquals(3, controlsRow.childCount)
+        assertEquals(R.id.media_notif_prev, controlsRow.getChildAt(0).id)
+        assertEquals(R.id.media_notif_play_pause, controlsRow.getChildAt(1).id)
+        assertEquals(R.id.media_notif_next, controlsRow.getChildAt(2).id)
         assertNotNull(inflated.findViewById<ImageButton>(R.id.media_notif_close))
         val progressBar = inflated.findViewById<ProgressBar>(R.id.media_notif_progress)
         assertNotNull(progressBar)
@@ -1380,5 +1382,84 @@ class SkeletonZoomAndYouTubeTest {
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_text_wrap"))
         composeRule.onNodeWithTag("toggle_text_wrap").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(true, toggledValue)
+    }
+
+    @Test
+    fun `non playing new tab never gets pause badge or hijacks youtube notification`() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val host = com.example.media.BackgroundYouTubeMediaHost
+        val viewModel = BrowserViewModel()
+        viewModel.attachPersistence(context)
+        viewModel.setBackgroundMediaPlaybackEnabled(true)
+
+        try {
+            viewModel.navigateToUrl("https://m.youtube.com/watch?v=iceage123", "Ice Age: Boiling Point")
+            val ytTabId = viewModel.uiState.value.activeTabId
+            val ytSession = host.webViewPool.getOrCreate(ytTabId, context) { WebView(context) }
+            ytSession.lastKnownMediaPlaying = true
+            ytSession.loadedUrl = "https://m.youtube.com/watch?v=iceage123"
+            ytSession.currentDisplayUrl = ytSession.loadedUrl
+            ytSession.pageTitle = "Ice Age: Boiling Point"
+
+            host.onSessionMediaStateReported(
+                context = context,
+                tabId = ytTabId,
+                playing = true,
+                pageUrl = "https://m.youtube.com/watch?v=iceage123",
+                pageTitle = "Ice Age: Boiling Point",
+                mediaTitle = "Ice Age: Boiling Point"
+            )
+            assertTrue(ytTabId in viewModel.uiState.value.playingMediaByTab)
+
+            // Open a second tab with a non-playing website
+            viewModel.openUrlInNewTab("https://vegamoviez.im/", isIncognito = false, openInBackground = false)
+            val otherTabId = viewModel.uiState.value.activeTabId
+            val otherSession = host.webViewPool.getOrCreate(otherTabId, context) { WebView(context) }
+            otherSession.lastKnownMediaPlaying = false
+            otherSession.loadedUrl = "https://vegamoviez.im/"
+            otherSession.currentDisplayUrl = otherSession.loadedUrl
+            otherSession.pageTitle = "Vegamoviez"
+
+            // Stale playback callback from background YouTube tab must be ignored while Tab 2 is active
+            viewModel.setPlayingWebVideo(true, sourceTabId = ytTabId)
+            assertFalse(viewModel.uiState.value.isPlayingWebVideo)
+            assertTrue(ytTabId in viewModel.uiState.value.playingMediaByTab)
+            assertFalse(otherTabId in viewModel.uiState.value.playingMediaByTab)
+
+            // Even if foreground flag were accidentally true, switching back must trust Tab 2's session state
+            viewModel.setPlayingWebVideo(true)
+            viewModel.selectTab(ytTabId)
+            assertTrue(ytTabId in viewModel.uiState.value.playingMediaByTab)
+            assertFalse(otherTabId in viewModel.uiState.value.playingMediaByTab)
+
+            // Notification must stay locked to YouTube, not Vegamoviez
+            val ytMedia = viewModel.uiState.value.playingMediaByTab[ytTabId]!!
+            host.syncFromViewModel(
+                appContext = context,
+                activeTabId = otherTabId,
+                isViewingWeb = true,
+                isPlayingWebVideo = true,
+                currentUrl = "https://vegamoviez.im/",
+                webPageTitle = "Vegamoviez",
+                backgroundMediaPlaybackEnabled = true,
+                playingMediaByTab = mapOf(ytTabId to ytMedia),
+                eligibleBackgroundTabIds = setOf(ytTabId),
+                tabPreviews = emptyMap()
+            )
+
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val notification = requireNotNull(
+                Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)
+            )
+            val inflated = notification.contentView.apply(context, FrameLayout(context))
+            val titleView = inflated.findViewById<android.widget.TextView>(R.id.media_notif_title)
+            val ytBadge = inflated.findViewById<ImageView>(R.id.media_notif_youtube_logo)
+            assertEquals("Ice Age: Boiling Point", titleView.text.toString())
+            assertEquals(View.VISIBLE, ytBadge.visibility)
+        } finally {
+            viewModel.shutdownAppCompletely()
+            host.shutdownEverything(context)
+        }
     }
 }
