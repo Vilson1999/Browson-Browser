@@ -81,6 +81,10 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    localeFilters += listOf("en")
+    noCompress += listOf("gzbin")
+  }
   packaging {
     dex {
       useLegacyPackaging = true
@@ -93,6 +97,8 @@ android {
         "/META-INF/{AL2.0,LGPL2.1}",
         "/META-INF/LICENSE*",
         "/META-INF/NOTICE*",
+        "/META-INF/DEPENDENCIES",
+        "/META-INF/INDEX.LIST",
         "DebugProbesKt.bin"
       )
     }
@@ -162,7 +168,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   implementation(libs.androidx.work.runtime.ktx)
-  implementation(libs.play.services.auth)
+  // implementation(libs.play.services.auth) // removed with Google online sync
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

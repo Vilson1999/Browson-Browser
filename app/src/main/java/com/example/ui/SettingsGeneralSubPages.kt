@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
@@ -1627,7 +1626,6 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
     uiState: BrowserUiState,
     onToggleDesktopMode: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
-    onToggleTextWrap: (Boolean) -> Unit = {},
     onTogglePullToRefresh: (Boolean) -> Unit,
     onToggleSwipeToolbarTabs: (Boolean) -> Unit,
     onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit
@@ -1649,16 +1647,6 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
                 onCheckedChange = { onToggleFullscreen() },
                 icon = Icons.Filled.Fullscreen,
                 iconTint = Color(0xFF7C3AED)
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
-            SettingsIconToggleRow(
-                title = stringResource(R.string.settings_text_wrap),
-                subtitle = stringResource(R.string.settings_text_wrap_desc),
-                checked = uiState.textWrapEnabled,
-                onCheckedChange = onToggleTextWrap,
-                icon = Icons.AutoMirrored.Filled.WrapText,
-                iconTint = Color(0xFF0EA5E9),
-                modifier = Modifier.testTag("toggle_text_wrap")
             )
         }
     }

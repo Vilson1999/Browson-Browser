@@ -813,6 +813,7 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(js.contains("flex-direction: row !important; align-items: flex-start !important; gap: 10px !important"))
         assertTrue(js.contains("width: 138px !important"))
         assertTrue(js.contains("width: 123px !important"))
+        assertTrue(js.contains("left: 50% !important; right: auto !important; top: 50% !important; bottom: auto !important; transform: translate(-50%, -50%) !important;"))
     }
 
     @Test
@@ -1202,9 +1203,16 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(js.contains("ytm-subscribe-button-renderer"))
         assertTrue(js.contains("browson-am-poster"))
         assertTrue(js.contains("browson-am-backdrop"))
-        assertTrue(js.contains("browson-am-range"))
+        assertTrue(js.contains("browson-am-side-controls"))
+        assertTrue(js.contains("browson-am-prev-btn"))
         assertTrue(js.contains("browson-am-play-btn"))
-        assertTrue(js.contains("AUDIO ONLY"))
+        assertTrue(js.contains("browson-am-next-btn"))
+        assertTrue(js.contains("browson-am-range"))
+        assertFalse(js.contains("AUDIO ONLY"))
+        assertFalse(js.contains("browson-am-exit"))
+        assertFalse(js.contains("browson-am-badge"))
+        assertFalse(js.contains("-10"))
+        assertFalse(js.contains("+10"))
         assertTrue(js.contains("audio/webm; codecs=\"opus\""))
         assertTrue(js.contains("audio/mp4; codecs=\"mp4a.40.2\""))
         assertTrue(js.contains("audio/ogg; codecs=\"opus\""))
@@ -1308,7 +1316,7 @@ class SkeletonZoomAndYouTubeTest {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 SettingsScreen(
                     uiState = BrowserUiState(textWrapEnabled = false),
-                    initialSubPage = SettingsMenuPage.BROWSER_CONTROLS,
+                    initialSubPage = SettingsMenuPage.WEBPAGE_ZOOM,
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},
@@ -1350,7 +1358,8 @@ class SkeletonZoomAndYouTubeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("toggle_text_wrap").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_text_wrap"))
+        composeRule.onNodeWithTag("toggle_text_wrap").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(true, toggledValue)
     }
 }

@@ -198,34 +198,6 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
-        val incomingUri = incoming.data
-        val configuredRedirectUri = com.example.sync.GoogleDriveSyncEngine
-            .loadOAuthConfig(applicationContext)
-            .getOrNull()
-            ?.redirectUri
-        if (incomingUri != null &&
-            com.example.sync.GoogleDriveSyncEngine.isOAuthRedirectUri(incomingUri, configuredRedirectUri)
-        ) {
-            val appCtx = applicationContext
-            lifecycleScope.launch {
-                com.example.sync.GoogleAccountSyncController.handleOAuthRedirect(
-                    context = appCtx,
-                    uri = incomingUri,
-                    uiStateProvider = { viewModel.uiState.value },
-                    onApplyMergedPayload = { payload, sections ->
-                        viewModel.applyMasterBackup(payload, sections)
-                    }
-                ).onSuccess { account ->
-                    com.example.ui.components.AppNotificationBus.show("Signed in as ${account.email}")
-                }.onFailure { err ->
-                    com.example.ui.components.AppNotificationBus.show(
-                        err.message ?: "Google sign-in failed",
-                        isError = true
-                    )
-                }
-            }
-            return
-        }
         if (incoming.getBooleanExtra(BrowserDownloadManager.EXTRA_OPEN_DOWNLOADS, false)) {
             viewModel.openDownloadScreen()
             return
@@ -262,7 +234,7 @@ class MainActivity : FragmentActivity() {
         // Stage 1: Load only critical Home screen state synchronously
         val appCtx = applicationContext
         ensureBoundedCoilImageLoader(appCtx)
-        com.example.sync.GoogleAccountSyncStore.init(appCtx)
+        com.example.sync.DeviceSyncStore.init(appCtx)
         viewModel.attachPersistence(appCtx)
         handleIncomingIntent(intent)
 
@@ -613,6 +585,7 @@ class MainActivity : FragmentActivity() {
                 useToolbarForNavigationBar = uiState.isViewingWeb,
                 statusBarColorOverride = statusBarSiteColor
             ) {
+                com.example.ui.components.IncognitoImeScope(enabled = uiState.isIncognitoMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     var keepAliveHostContainer by remember { mutableStateOf<FrameLayout?>(null) }
                     AndroidView(
@@ -1865,6 +1838,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -1938,26 +1912,6 @@ class MainActivity : FragmentActivity() {
         }
         if (isFinishing) {
             viewModel.cleanupCacheOnExit(sync = true)
-        }
-        val appCtx = applicationContext
-        if (com.example.sync.GoogleAccountSyncStore.state.value.isSignedIn &&
-            com.example.sync.GoogleAccountSyncStore.state.value.options.autoSyncEnabled
-        ) {
-            val syncSnapshot = viewModel.uiState.value
-            val syncScope = if (isFinishing) {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
-            } else {
-                lifecycleScope
-            }
-            syncScope.launch {
-                com.example.sync.GoogleAccountSyncController.autoSyncIfEligible(
-                    context = appCtx,
-                    localState = syncSnapshot,
-                    onApplyMergedPayload = { payload, sections ->
-                        viewModel.applyMasterBackup(payload, sections)
-                    }
-                )
-            }
         }
         SystemWebViewEngine.flushCookies(force = true)
     }

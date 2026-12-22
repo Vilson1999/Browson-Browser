@@ -100,6 +100,7 @@ class SettingsRedesignTest {
             "settings_menu_download_manager",
             "settings_menu_bookmarks",
             "settings_menu_backup_restore",
+            "settings_menu_site_storage",
             "settings_menu_about"
         )
         allMenuTags.forEach { tag ->

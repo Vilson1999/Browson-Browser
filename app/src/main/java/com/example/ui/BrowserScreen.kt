@@ -2517,6 +2517,7 @@ fun BrowserScreen(
                     }
                     val tabKeyForClient = effectiveTabKey
                     session.isIncognito = isIncognitoMode
+                    (session.webView as? BackgroundCapableWebView)?.isIncognitoImeMode = isIncognitoMode
                     session.hostBridge = TabWebViewHostBridge(
                         config = hostConfig,
                         persistent = persistentCallbacks,
@@ -2553,7 +2554,7 @@ fun BrowserScreen(
                         SystemWebViewEngine.installYouTubeDocumentStartScript(this)
                         SystemWebViewEngine.installMediaSnifferHooks(this)
                         settings.setSupportMultipleWindows(true)
-                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.javaScriptCanOpenWindowsAutomatically = !shouldBlockPopups
                         session.lastAppliedConfig = runtimeConfig to true
                         session.lastAppliedBgArgb = webViewBgArgb
                         if (session.lastDesktopMode == null) {
@@ -2710,7 +2711,10 @@ fun BrowserScreen(
                         session.lastAppliedConfig = runtimeConfig to true
                         SystemWebViewEngine.applySettings(webView, runtimeConfig)
                         webView.settings.setSupportMultipleWindows(true)
-                        webView.settings.javaScriptCanOpenWindowsAutomatically = true
+                    }
+                    val allowAutoPopups = !shouldBlockPopups
+                    if (webView.settings.javaScriptCanOpenWindowsAutomatically != allowAutoPopups) {
+                        webView.settings.javaScriptCanOpenWindowsAutomatically = allowAutoPopups
                     }
                 },
                 onRelease = { slotFrame ->

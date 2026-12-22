@@ -70,7 +70,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Composable
 fun QrScannerDialog(
     onScannedText: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    titleText: String = "Scan QR Code",
+    hintText: String = "Align QR code inside the frame"
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -300,7 +302,7 @@ fun QrScannerDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Scan QR Code",
+                            text = titleText,
                             color = Color.White,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
@@ -353,7 +355,7 @@ fun QrScannerDialog(
                     color = Color.Black.copy(alpha = 0.58f)
                 ) {
                     Text(
-                        text = "Align QR code inside the frame",
+                        text = hintText,
                         color = Color.White,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)

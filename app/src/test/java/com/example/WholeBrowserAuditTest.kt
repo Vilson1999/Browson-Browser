@@ -430,12 +430,19 @@ class WholeBrowserAuditTest {
         composeRule.onNodeWithTag("toggle_lock_incognito").performClick()
         scrollSubpageToTag("toggle_lock_saved_logins")
         composeRule.onNodeWithTag("toggle_lock_saved_logins").performClick()
-        scrollSubpageToTag("clear_site_storage_example.com")
-        composeRule.onNodeWithTag("clear_site_storage_example.com").performClick()
+        composeRule.onNodeWithTag("clear_site_storage_example.com").assertDoesNotExist()
 
         assertFalse(appSec)
         assertTrue(lockIncog)
         assertTrue(lockLogins)
+
+        composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_site_storage"))
+        composeRule.onNodeWithTag("settings_menu_site_storage").performClick()
+        composeRule.waitForIdle()
+        scrollSubpageToTag("clear_site_storage_example.com")
+        composeRule.onNodeWithTag("clear_site_storage_example.com").performClick()
         assertEquals("example.com", clearedDomain)
     }
 

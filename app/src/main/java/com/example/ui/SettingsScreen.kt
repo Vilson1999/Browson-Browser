@@ -115,6 +115,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     MEDIA_GRABBER_WISHLIST(R.string.settings_media_wishlist),
     MEDIA_GRABBER_BLACKLIST(R.string.settings_media_blacklist),
     BACKUP_RESTORE(R.string.settings_backup_restore),
+    SITE_SETTINGS_STORAGE(R.string.settings_site_storage),
     DEVELOPER_ABOUT(R.string.settings_about)
 }
 
@@ -268,14 +269,16 @@ fun SettingsScreen(
     onClearAutoBackupPassphrase: () -> Unit = {},
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: () -> Unit = {},
-    syncState: com.example.sync.GoogleSyncState = com.example.sync.GoogleSyncState(),
-    onGoogleSyncSignIn: () -> Unit = {},
-    onGoogleSyncSignOut: () -> Unit = {},
-    onGoogleSyncNow: () -> Unit = {},
-    onUpdateGoogleSyncOptions: ((com.example.sync.GoogleSyncOptions) -> com.example.sync.GoogleSyncOptions) -> Unit = {},
-    onSaveGoogleSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
-    onClearGoogleSyncPassphrase: () -> Unit = {},
-    onDeleteGoogleCloudSyncData: () -> Unit = {}
+    syncState: com.example.sync.DeviceSyncState = com.example.sync.DeviceSyncState(),
+    onStartDeviceSyncHost: (com.example.sync.DeviceSyncDirection) -> Unit = {},
+    onStopDeviceSyncHost: () -> Unit = {},
+    onGenerateOfflineSyncCode: () -> Unit = {},
+    onSubmitDeviceSyncCode: (String) -> Unit = {},
+    onSelectDeviceSyncDirection: (com.example.sync.DeviceSyncDirection) -> Unit = {},
+    onUpdateDeviceSyncName: (String) -> Result<String> = { Result.success(it) },
+    onUpdateDeviceSyncOptions: ((com.example.sync.DeviceSyncOptions) -> com.example.sync.DeviceSyncOptions) -> Unit = {},
+    onSaveDeviceSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
+    onClearDeviceSyncPassphrase: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -294,9 +297,11 @@ fun SettingsScreen(
     var showAutoBackupPassphraseDialog by remember { mutableStateOf(false) }
     var autoBackupPassphraseInput by remember { mutableStateOf("") }
     var autoBackupEnableAfterPassphrase by remember { mutableStateOf(false) }
-    var showGoogleSyncPassphraseDialog by remember { mutableStateOf(false) }
-    var googleSyncPassphraseInput by remember { mutableStateOf("") }
-    var showDeleteCloudSyncDialog by remember { mutableStateOf(false) }
+    var showDeviceSyncPassphraseDialog by remember { mutableStateOf(false) }
+    var deviceSyncPassphraseInput by remember { mutableStateOf("") }
+    var showDeviceSyncNameDialog by remember { mutableStateOf(false) }
+    var deviceSyncNameInput by remember { mutableStateOf("") }
+    var showDeviceSyncQrScanner by remember { mutableStateOf(false) }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
@@ -320,10 +325,14 @@ fun SettingsScreen(
     fun navigateBack() {
         when {
             showMediaFolderAddDialogFor != null -> showMediaFolderAddDialogFor = null
-            showDeleteCloudSyncDialog -> showDeleteCloudSyncDialog = false
-            showGoogleSyncPassphraseDialog -> {
-                showGoogleSyncPassphraseDialog = false
-                googleSyncPassphraseInput = ""
+            showDeviceSyncQrScanner -> showDeviceSyncQrScanner = false
+            showDeviceSyncNameDialog -> {
+                showDeviceSyncNameDialog = false
+                deviceSyncNameInput = ""
+            }
+            showDeviceSyncPassphraseDialog -> {
+                showDeviceSyncPassphraseDialog = false
+                deviceSyncPassphraseInput = ""
             }
             showMasterBackupExportDialog -> showMasterBackupExportDialog = false
             showAutoBackupPassphraseDialog -> {
@@ -379,56 +388,27 @@ fun SettingsScreen(
 
     fun LazyListScope.renderSubPageContent(page: SettingsMenuPage) {
         when (page) {
-            SettingsMenuPage.ACCOUNT_SYNC -> settingsAccountSyncSubPage(
+            SettingsMenuPage.ACCOUNT_SYNC -> settingsDeviceSyncSubPage(
                 syncState = syncState,
-                onSignIn = onGoogleSyncSignIn,
-                onSignOut = onGoogleSyncSignOut,
-                onSyncNow = onGoogleSyncNow,
-                onUpdateOptions = onUpdateGoogleSyncOptions,
+                onStartHostSession = onStartDeviceSyncHost,
+                onStopHostSession = onStopDeviceSyncHost,
+                onGenerateOfflineCode = onGenerateOfflineSyncCode,
+                onOpenQrScanner = { showDeviceSyncQrScanner = true },
+                onSubmitSyncCode = onSubmitDeviceSyncCode,
+                onSelectDirection = onSelectDeviceSyncDirection,
+                onOpenEditDeviceName = {
+                    deviceSyncNameInput = syncState.deviceName
+                    showDeviceSyncNameDialog = true
+                },
+                onUpdateOptions = onUpdateDeviceSyncOptions,
                 onOpenPassphraseDialog = {
-                    googleSyncPassphraseInput = ""
-                    showGoogleSyncPassphraseDialog = true
-                },
-                onRequestDeleteCloudData = {
-                    showDeleteCloudSyncDialog = true
-                },
-                autoBackupConfig = uiState.autoBackupConfig,
-                isRunningAutoBackup = uiState.isRunningAutoBackup,
-                onToggleAutoBackupEnabled = onToggleAutoBackupEnabled,
-                onSelectAutoBackupFrequency = onSelectAutoBackupFrequency,
-                onToggleAutoBackupCategory = onToggleAutoBackupCategory,
-                onToggleAutoBackupHomeBookmarks = onToggleAutoBackupHomeBookmarks,
-                onChooseAutoBackupFolder = onChooseAutoBackupFolder,
-                onResetAutoBackupFolder = onResetAutoBackupFolder,
-                onSetAutoBackupPassphraseClick = {
-                    val openDialog = {
-                        autoBackupPassphraseInput = ""
-                        autoBackupEnableAfterPassphrase = false
-                        showAutoBackupPassphraseDialog = true
-                    }
-                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
-                        onRequireSavedLoginAuth { openDialog() }
-                    } else {
-                        openDialog()
-                    }
-                },
-                onClearAutoBackupPassphrase = {
-                    val doClear = {
-                        onClearAutoBackupPassphrase()
-                        AppNotificationBus.show("Auto backup password removed")
-                    }
-                    if (uiState.autoBackupConfig.hasPassphrase && onRequireSavedLoginAuth != null) {
-                        onRequireSavedLoginAuth { doClear() }
-                    } else {
-                        doClear()
-                    }
+                    deviceSyncPassphraseInput = ""
+                    showDeviceSyncPassphraseDialog = true
                 },
                 onClearPassphrase = {
-                    onClearGoogleSyncPassphrase()
+                    onClearDeviceSyncPassphrase()
                     AppNotificationBus.show("Sync password removed")
-                },
-                onRunAutoBackupNow = onRunAutoBackupNow,
-                onRestoreLatestAutoBackup = onRestoreLatestAutoBackup
+                }
             )
             SettingsMenuPage.SEARCH -> settingsSearchSubPage(
                 uiState = uiState,
@@ -562,17 +542,12 @@ fun SettingsScreen(
                 onToggleHttpsOnly = onToggleHttpsOnly,
                 onToggleBlockThirdPartyCookies = onToggleBlockThirdPartyCookies,
                 onToggleJavaScript = onToggleJavaScript,
-                onClearBrowsingData = onClearBrowsingData,
-                onClearSiteDataForDomain = onClearSiteDataForDomain,
-                onUpdateSiteRule = onUpdateSiteRule,
-                onResetSiteRule = onResetSiteRule,
-                onClearAllSiteData = onClearAllSiteData
+                onClearBrowsingData = onClearBrowsingData
             )
             SettingsMenuPage.BROWSER_CONTROLS -> settingsBrowserControlsSubPage(
                 uiState = uiState,
                 onToggleDesktopMode = onToggleDesktopMode,
                 onToggleFullscreen = onToggleFullscreen,
-                onToggleTextWrap = onToggleTextWrap,
                 onTogglePullToRefresh = onTogglePullToRefresh,
                 onToggleSwipeToolbarTabs = onToggleSwipeToolbarTabs,
                 onExternalAppLinkModeChange = onExternalAppLinkModeChange
@@ -581,7 +556,8 @@ fun SettingsScreen(
                 uiState = uiState,
                 onWebZoomChange = onWebZoomChange,
                 onTogglePinchToZoom = onTogglePinchToZoom,
-                onTextZoomChange = onTextZoomChange
+                onTextZoomChange = onTextZoomChange,
+                onToggleTextWrap = onToggleTextWrap
             )
             SettingsMenuPage.PAGE_ELEMENTS -> settingsPageElementsSubPage(
                 uiState = uiState,
@@ -690,6 +666,13 @@ fun SettingsScreen(
                         showEncryptedLoginDialogMode = "import"
                     }
                 }
+            )
+            SettingsMenuPage.SITE_SETTINGS_STORAGE -> settingsSiteSettingsStorageSubPage(
+                uiState = uiState,
+                onClearSiteDataForDomain = onClearSiteDataForDomain,
+                onUpdateSiteRule = onUpdateSiteRule,
+                onResetSiteRule = onResetSiteRule,
+                onClearAllSiteData = onClearAllSiteData
             )
             SettingsMenuPage.DEVELOPER_ABOUT -> settingsDeveloperAboutSubPage(
                 onResetAllSettings = onResetAllSettings
@@ -1162,44 +1145,56 @@ fun SettingsScreen(
         )
     }
 
-    if (showGoogleSyncPassphraseDialog) {
+    if (showDeviceSyncQrScanner) {
+        com.example.ui.components.QrScannerDialog(
+            titleText = "Scan Sync QR Code",
+            hintText = "Point at the QR code on the other Browson device",
+            onScannedText = { scanned ->
+                showDeviceSyncQrScanner = false
+                onSubmitDeviceSyncCode(scanned)
+            },
+            onDismiss = { showDeviceSyncQrScanner = false }
+        )
+    }
+
+    if (showDeviceSyncPassphraseDialog) {
         AlertDialog(
             onDismissRequest = {
-                showGoogleSyncPassphraseDialog = false
-                googleSyncPassphraseInput = ""
+                showDeviceSyncPassphraseDialog = false
+                deviceSyncPassphraseInput = ""
             },
-            modifier = Modifier.testTag("google_sync_passphrase_dialog"),
-            title = { Text("Sync Password", fontWeight = FontWeight.Bold) },
+            modifier = Modifier.testTag("device_sync_passphrase_dialog"),
+            title = { Text("Offline Sync Password", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Optionally enter a password (minimum 6 characters) to encrypt your saved passwords with AES-256-GCM before uploading them to your private Google Drive app-data folder.",
+                        text = "Enter a password (minimum 6 characters) to encrypt copied offline sync codes with AES-256-GCM. Direct Wi-Fi sync is already encrypted automatically.",
                         fontSize = 13.sp,
                         color = appTheme.onSurfaceVariant
                     )
                     OutlinedTextField(
-                        value = googleSyncPassphraseInput,
-                        onValueChange = { googleSyncPassphraseInput = it },
+                        value = deviceSyncPassphraseInput,
+                        onValueChange = { deviceSyncPassphraseInput = it },
                         label = { Text("Sync Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("google_sync_passphrase_input")
+                            .testTag("device_sync_passphrase_input")
                     )
                 }
             },
             confirmButton = {
                 BouncyTextButton(
-                    enabled = googleSyncPassphraseInput.trim().length >= 6,
-                    modifier = Modifier.testTag("google_sync_passphrase_confirm_btn"),
+                    enabled = deviceSyncPassphraseInput.trim().length >= 6,
+                    modifier = Modifier.testTag("device_sync_passphrase_confirm_btn"),
                     onClick = {
-                        val pass = googleSyncPassphraseInput
-                        showGoogleSyncPassphraseDialog = false
-                        googleSyncPassphraseInput = ""
-                        onSaveGoogleSyncPassphrase(pass).onSuccess {
-                            AppNotificationBus.show("Sync password saved")
+                        val pass = deviceSyncPassphraseInput
+                        showDeviceSyncPassphraseDialog = false
+                        deviceSyncPassphraseInput = ""
+                        onSaveDeviceSyncPassphrase(pass).onSuccess {
+                            AppNotificationBus.show("Offline sync password saved")
                         }.onFailure { err ->
                             AppNotificationBus.show(err.message ?: "Could not save password", isError = true)
                         }
@@ -1211,8 +1206,8 @@ fun SettingsScreen(
             dismissButton = {
                 BouncyTextButton(
                     onClick = {
-                        showGoogleSyncPassphraseDialog = false
-                        googleSyncPassphraseInput = ""
+                        showDeviceSyncPassphraseDialog = false
+                        deviceSyncPassphraseInput = ""
                     }
                 ) {
                     Text("Cancel")
@@ -1221,31 +1216,57 @@ fun SettingsScreen(
         )
     }
 
-    if (showDeleteCloudSyncDialog) {
+    if (showDeviceSyncNameDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteCloudSyncDialog = false },
-            modifier = Modifier.testTag("google_sync_delete_cloud_dialog"),
-            title = { Text("Delete Cloud Sync Data?", fontWeight = FontWeight.Bold) },
+            onDismissRequest = {
+                showDeviceSyncNameDialog = false
+                deviceSyncNameInput = ""
+            },
+            modifier = Modifier.testTag("device_sync_name_dialog"),
+            title = { Text("Device Name", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    text = "This permanently removes your Browson sync file from your private Google Drive app-data folder. Data on this device will stay untouched.",
-                    fontSize = 13.sp,
-                    color = appTheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose how this device appears during QR and code syncing.",
+                        fontSize = 13.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = deviceSyncNameInput,
+                        onValueChange = { deviceSyncNameInput = it.take(32) },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_sync_name_input")
+                    )
+                }
             },
             confirmButton = {
                 BouncyTextButton(
-                    modifier = Modifier.testTag("google_sync_delete_cloud_confirm_btn"),
+                    enabled = deviceSyncNameInput.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("device_sync_name_confirm_btn"),
                     onClick = {
-                        showDeleteCloudSyncDialog = false
-                        onDeleteGoogleCloudSyncData()
+                        val name = deviceSyncNameInput
+                        showDeviceSyncNameDialog = false
+                        deviceSyncNameInput = ""
+                        onUpdateDeviceSyncName(name).onSuccess { updated ->
+                            AppNotificationBus.show("Renamed to $updated")
+                        }.onFailure { err ->
+                            AppNotificationBus.show(err.message ?: "Could not update device name", isError = true)
+                        }
                     }
                 ) {
-                    Text("Delete", color = Color(0xFFDC2626))
+                    Text("Save")
                 }
             },
             dismissButton = {
-                BouncyTextButton(onClick = { showDeleteCloudSyncDialog = false }) {
+                BouncyTextButton(
+                    onClick = {
+                        showDeviceSyncNameDialog = false
+                        deviceSyncNameInput = ""
+                    }
+                ) {
                     Text("Cancel")
                 }
             }

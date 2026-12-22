@@ -96,29 +96,11 @@ fun BrowserSecondaryDestinationHost(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val googleSyncState by com.example.sync.GoogleAccountSyncStore.state.collectAsStateWithLifecycle()
-    val googlePlayServicesAuthLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { activityResult ->
-        if (activityResult.resultCode != Activity.RESULT_OK && activityResult.data == null) {
-            com.example.sync.GoogleAccountSyncStore.setError("Google sign-in was cancelled")
-            return@rememberLauncherForActivityResult
-        }
-        scope.launch {
-            com.example.sync.GoogleAccountSyncController.handlePlayServicesAuthResult(
-                context = context,
-                data = activityResult.data,
-                uiStateProvider = { viewModel.uiState.value },
-                onApplyMergedPayload = { payload, sections ->
-                    viewModel.applyMasterBackup(payload, sections)
-                }
-            ).onSuccess { account ->
-                AppNotificationBus.show("Signed in as ${account.email}")
-            }.onFailure { err ->
-                AppNotificationBus.show(
-                    err.message ?: "Google sign-in failed",
-                    isError = true
-                )
+    val deviceSyncState by com.example.sync.DeviceSyncStore.state.collectAsStateWithLifecycle()
+    androidx.compose.runtime.DisposableEffect(destination) {
+        onDispose {
+            if (destination == BrowserDestination.SETTINGS) {
+                com.example.sync.DeviceSyncController.stopHostSession()
             }
         }
     }
@@ -305,47 +287,45 @@ fun BrowserSecondaryDestinationHost(
                 }
             },
             onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
-            syncState = googleSyncState,
-            onGoogleSyncSignIn = {
-                com.example.sync.GoogleAccountSyncController.startPlayServicesSignIn(
+            syncState = deviceSyncState,
+            onStartDeviceSyncHost = { direction ->
+                com.example.sync.DeviceSyncController.startHostSession(
                     context = context,
-                    onLaunchResolution = { intentSenderRequest ->
-                        googlePlayServicesAuthLauncher.launch(intentSenderRequest)
-                    },
-                    onImmediateToken = { accessToken ->
-                        scope.launch {
-                            com.example.sync.GoogleAccountSyncController.completePlayServicesSignIn(
-                                context = context,
-                                accessToken = accessToken,
-                                uiStateProvider = { viewModel.uiState.value },
-                                onApplyMergedPayload = { payload, sections ->
-                                    viewModel.applyMasterBackup(payload, sections)
-                                }
-                            ).onSuccess { account ->
-                                AppNotificationBus.show("Signed in as ${account.email}")
-                            }.onFailure { err ->
-                                AppNotificationBus.show(
-                                    err.message ?: "Google sign-in failed",
-                                    isError = true
-                                )
-                            }
-                        }
-                    },
-                    onError = { message ->
-                        AppNotificationBus.show(message, isError = true)
+                    direction = direction,
+                    uiStateProvider = { viewModel.uiState.value },
+                    onApplyMergedPayload = { payload, sections ->
+                        viewModel.applyMasterBackup(payload, sections)
                     }
-                )
-            },
-            onGoogleSyncSignOut = {
-                scope.launch {
-                    com.example.sync.GoogleAccountSyncController.signOut(context)
-                    AppNotificationBus.show("Signed out")
+                ).onSuccess { session ->
+                    if (session.isOfflineFallback) {
+                        AppNotificationBus.show("No Wi-Fi found — created offline sync code")
+                    } else {
+                        AppNotificationBus.show("Ready to sync on ${session.ipAddress}")
+                    }
+                }.onFailure { err ->
+                    AppNotificationBus.show(err.message ?: "Could not start sync session", isError = true)
                 }
             },
-            onGoogleSyncNow = {
+            onStopDeviceSyncHost = {
+                com.example.sync.DeviceSyncController.stopHostSession()
+            },
+            onGenerateOfflineSyncCode = {
                 scope.launch {
-                    com.example.sync.GoogleAccountSyncController.syncNow(
+                    com.example.sync.DeviceSyncController.generateOfflineSyncCode(
                         context = context,
+                        localState = viewModel.uiState.value
+                    ).onSuccess {
+                        AppNotificationBus.show("Offline sync code ready")
+                    }.onFailure { err ->
+                        AppNotificationBus.show(err.message ?: "Could not create offline code", isError = true)
+                    }
+                }
+            },
+            onSubmitDeviceSyncCode = { code ->
+                scope.launch {
+                    com.example.sync.DeviceSyncController.syncFromInput(
+                        context = context,
+                        rawInput = code,
                         localState = viewModel.uiState.value,
                         onApplyMergedPayload = { payload, sections ->
                             viewModel.applyMasterBackup(payload, sections)
@@ -353,25 +333,20 @@ fun BrowserSecondaryDestinationHost(
                     )
                 }
             },
-            onUpdateGoogleSyncOptions = { transform ->
-                com.example.sync.GoogleAccountSyncStore.updateOption(transform)
+            onSelectDeviceSyncDirection = { dir ->
+                com.example.sync.DeviceSyncStore.updateDirection(dir)
             },
-            onSaveGoogleSyncPassphrase = { passphrase ->
-                com.example.sync.GoogleAccountSyncStore.savePassphrase(passphrase)
+            onUpdateDeviceSyncName = { name ->
+                com.example.sync.DeviceSyncStore.updateDeviceName(name)
             },
-            onClearGoogleSyncPassphrase = {
-                com.example.sync.GoogleAccountSyncStore.clearPassphrase()
+            onUpdateDeviceSyncOptions = { transform ->
+                com.example.sync.DeviceSyncStore.updateOption(transform)
             },
-            onDeleteGoogleCloudSyncData = {
-                scope.launch {
-                    com.example.sync.GoogleAccountSyncController.deleteCloudSyncData(context)
-                        .onSuccess {
-                            AppNotificationBus.show("Cloud sync data deleted")
-                        }
-                        .onFailure { err ->
-                            AppNotificationBus.show(err.message ?: "Could not delete cloud sync data", isError = true)
-                        }
-                }
+            onSaveDeviceSyncPassphrase = { passphrase ->
+                com.example.sync.DeviceSyncStore.savePassphrase(passphrase)
+            },
+            onClearDeviceSyncPassphrase = {
+                com.example.sync.DeviceSyncStore.clearPassphrase()
             }
         )
 

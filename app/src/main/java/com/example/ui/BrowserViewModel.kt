@@ -50,6 +50,8 @@ import com.example.model.StreamQualityOption
 import com.example.model.UiDesignTier
 import com.example.model.WebpageThemeOverride
 import com.example.model.applyCustomItemOrder
+import com.example.model.buildUniqueRecentSiteItems
+import com.example.model.extractRecentSiteHostKey
 import com.example.model.reorderHomeGridItems
 import com.example.network.DnsProvider
 import com.example.network.SearchSettingsStore
@@ -669,7 +671,7 @@ class BrowserViewModel(
 
     private fun persistSettings() {
         BrowserPreferencesStore.saveSettings(_uiState.value, sync = false)
-        com.example.sync.GoogleAccountSyncStore.markLocalSettingsChanged()
+        com.example.sync.DeviceSyncStore.markLocalSettingsChanged()
     }
 
     private fun persistNormalTabs() {
@@ -1663,7 +1665,7 @@ class BrowserViewModel(
     fun reorderHomeRecentEntry(sourceKey: String, targetKey: String, placeAfter: Boolean) {
         if (sourceKey == targetKey) return
         _uiState.update { state ->
-            val uniqueRecent = state.historyItems.distinctBy { it.url }
+            val uniqueRecent = buildUniqueRecentSiteItems(state.historyItems)
             val orderedRecent = applyCustomItemOrder(
                 items = uniqueRecent,
                 customOrderKeys = state.homeRecentOrder,
@@ -1726,7 +1728,7 @@ class BrowserViewModel(
     fun mergeHomeRecentIntoFolder(sourceUrl: String, targetUrl: String): String? {
         var resultFolderId: String? = null
         _uiState.update { state ->
-            val validUrls = state.historyItems.map { it.url }.toSet()
+            val validUrls = buildUniqueRecentSiteItems(state.historyItems).map { it.url }.toSet()
             val (updatedFolders, createdOrUpdatedId) = mergeIntoHomeFolders(
                 existingFolders = state.homeRecentFolders,
                 validItemIds = validUrls,
@@ -2024,8 +2026,10 @@ class BrowserViewModel(
                 )
             } else {
                 val remaining = state.historyItems.filterNot { it.id in selectedIds }
-                val validUrls = remaining.map { it.url }.toSet()
-                val removedUrls = state.historyItems.filter { it.id in selectedIds }.map { it.url }.toSet() - validUrls
+                val validUrls = buildUniqueRecentSiteItems(remaining).map { it.url }.toSet()
+                val removedUrls = buildUniqueRecentSiteItems(state.historyItems.filter { it.id in selectedIds })
+                    .map { it.url }
+                    .toSet() - validUrls
                 state.copy(
                     historyItems = remaining,
                     homeRecentFolders = pruneFolders(state.homeRecentFolders, validUrls, removedUrls),
@@ -2044,8 +2048,12 @@ class BrowserViewModel(
     fun removeRecentSiteByUrl(url: String) {
         val target = url.trim()
         if (target.isEmpty()) return
+        val targetHostKey = extractRecentSiteHostKey(target)
         val matchingIds = _uiState.value.historyItems
-            .filter { it.url.equals(target, ignoreCase = true) }
+            .filter {
+                it.url.equals(target, ignoreCase = true) ||
+                    (targetHostKey.isNotBlank() && extractRecentSiteHostKey(it.url) == targetHostKey)
+            }
             .map { it.id }
             .toSet()
         if (matchingIds.isNotEmpty()) {

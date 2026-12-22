@@ -855,4 +855,35 @@ class FeaturePackAndHomeActionsTest {
             )
         )
     }
+
+    @Test
+    fun `recent collapses subpages searches and mobile subdomains into a single home url entry`() {
+        val visits = listOf(
+            HistoryItem("y1", "YouTube", "https://youtube.com", 1000L),
+            HistoryItem("y2", "cats - YouTube", "https://m.youtube.com/results?search_query=cats", 2000L),
+            HistoryItem("y3", "Funny Video - YouTube", "https://m.youtube.com/watch?v=abc123", 3000L),
+            HistoryItem("y4", "Another Video - YouTube", "http://www.youtube.com/watch?v=def456", 4000L),
+            HistoryItem("w1", "Wikipedia", "https://en.wikipedia.org/wiki/Kotlin", 2500L)
+        )
+        val unique = com.example.model.buildUniqueRecentSiteItems(visits)
+        assertEquals(2, unique.size)
+
+        val youtube = unique[0]
+        assertEquals("https://youtube.com", youtube.url)
+        assertEquals("youtube.com", youtube.title)
+        assertEquals(4000L, youtube.timestamp)
+
+        val wiki = unique[1]
+        assertEquals("https://en.wikipedia.org", wiki.url)
+        assertEquals("en.wikipedia.org", wiki.title)
+
+        // Removing the single home URL clears all YouTube visits from Recent
+        val viewModel = BrowserViewModel()
+        val stateField = viewModel::class.java.getDeclaredField("_uiState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(viewModel) as kotlinx.coroutines.flow.MutableStateFlow<com.example.ui.BrowserUiState>
+        stateFlow.value = stateFlow.value.copy(historyItems = visits)
+        viewModel.removeRecentSiteByUrl("https://youtube.com")
+        assertEquals(listOf("w1"), viewModel.uiState.value.historyItems.map { it.id })
+    }
 }

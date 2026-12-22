@@ -1980,7 +1980,7 @@ object WebViewSessionBinder {
                                         lockAfterSuccess = true
                                     )
                                 }
-                            }, 260L)
+                            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
                         }
                     }
                     if (baseChanged && targetUrl != previousHistoryUrl) {
@@ -2304,7 +2304,7 @@ object WebViewSessionBinder {
                             session.pendingBackForwardPreviewUpdate
                         )
                     ) {
-                        val gen = session.previewCaptureGeneration
+                        val gen = ++session.previewCaptureGeneration
                         view?.postDelayed({
                             if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
                                 if (view.scrollY <= 4) {
@@ -2318,7 +2318,7 @@ object WebViewSessionBinder {
                                     session.pendingBackForwardPreviewUpdate = false
                                 }
                             }
-                        }, 320L)
+                        }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
                     }
 
                     val incog = liveCfg?.isIncognitoMode == true
@@ -2854,7 +2854,7 @@ object WebViewSessionBinder {
                                         lockAfterSuccess = false
                                     )
                                 }
-                            }, 150L)
+                            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
                         }
                     }
                 }
@@ -2893,12 +2893,122 @@ object WebViewSessionBinder {
                     val adBlockHere = liveCfg?.adBlockEnabled ?: true
                     val incog = liveCfg?.isIncognitoMode == true
                     val jsEnabled = liveCfg?.javaScriptEnabled ?: true
-                    val hit = runCatching { view?.hitTestResult }.getOrNull()
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                    val hit = if (transport == null) {
+                        runCatching { view?.hitTestResult }.getOrNull()
+                    } else {
+                        null
+                    }
                     val hitExtra = if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
                         hit.extra?.trim().orEmpty()
                     } else {
                         ""
                     }
+
+                    fun routeNewWindowUrl(cleanTarget: String, defaultRule: String) {
+                        val liveNow = cfg()
+                        val incogNow = liveNow?.isIncognitoMode ?: incog
+                        val adBlockNow = liveNow?.adBlockEnabled ?: adBlockHere
+                        val blockPopupsNow = liveNow?.shouldBlockPopups ?: shouldBlockPopups
+                        if (inYouTubeWindow) {
+                            if (!YouTubeAdBlocker.shouldBlockNavigation(cleanTarget, currentPageUrl)) {
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                if (!SystemWebViewEngine.shouldSuppressRapidDuplicatePopup(
+                                        targetUrl = cleanTarget,
+                                        lastOpenedKey = session.lastOpenedPopupKey,
+                                        lastOpenedAtMs = session.lastOpenedPopupAtMs,
+                                        nowMs = nowMs
+                                    )
+                                ) {
+                                    session.lastOpenedPopupKey = SystemWebViewEngine.normalizeUrlForDuplicateCheck(cleanTarget)
+                                    session.lastOpenedPopupAtMs = nowMs
+                                    persistent()?.onOpenUrlInNewTab(cleanTarget, incogNow)
+                                }
+                            }
+                            return
+                        }
+                        val targetHost = runCatching { Uri.parse(cleanTarget).host?.lowercase() }.getOrNull()
+                        val targetBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(cleanTarget) ||
+                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(targetHost.orEmpty())
+                        val isDuplicateSelf = !targetBypass && blockPopupsNow &&
+                            SystemWebViewEngine.isDuplicateSamePagePopup(cleanTarget, currentPageUrl)
+                        if (isDuplicateSelf) {
+                            ContentBlockerEngine.recordPopupBlocked(
+                                host = targetHost.orEmpty().ifBlank { currentPageHost.ifBlank { "popup-window" } },
+                                pageHost = currentPageHost,
+                                rule = "popup-duplicate-self"
+                            )
+                            persistent()?.onAdBlocked()
+                            view?.post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    ui()?.showBlockedPopupNoticeUi(
+                                        urlOrHost = targetHost,
+                                        targetUrl = cleanTarget,
+                                        openInNewTab = true,
+                                        fallbackHost = currentPageHost
+                                    )
+                                }
+                            }
+                            return
+                        }
+                        val decision = if (targetBypass) {
+                            ContentBlockerEngine.shouldBlockMainFrameSecurity(cleanTarget)
+                        } else {
+                            ContentBlockerEngine.shouldBlockNavigation(cleanTarget, currentPageUrl)
+                        }
+                        val isFallbackBlocked = !targetBypass && adBlockNow &&
+                            WebViewAdBlocker.isBlockedRequest(cleanTarget, targetHost, currentPageHost)
+                        if (decision != null || isFallbackBlocked) {
+                            ContentBlockerEngine.recordPopupBlocked(
+                                host = targetHost.orEmpty().ifBlank { "popup-window" },
+                                pageHost = currentPageHost,
+                                rule = decision?.matchedRule ?: defaultRule
+                            )
+                            persistent()?.onAdBlocked()
+                            if (decision?.category == BlockerCategory.MALWARE) {
+                                view?.post {
+                                    if (session.isDestroyed) return@post
+                                    val resolvedHost = targetHost ?: decision.matchedHost
+                                    session.blockedSecurityTarget = cleanTarget to decision
+                                    session.currentDisplayUrl = cleanTarget
+                                    session.isLoading = false
+                                    session.hasPageCommitted = true
+                                    session.pageUrlRef.set(cleanTarget)
+                                    session.pageHostRef.set(resolvedHost)
+                                    if (isCurrentTab()) {
+                                        ui()?.onSecurityBlockedUi(cleanTarget, decision, resolvedHost)
+                                    }
+                                }
+                            } else {
+                                view?.post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.showBlockedPopupNoticeUi(
+                                            urlOrHost = targetHost,
+                                            targetUrl = cleanTarget,
+                                            openInNewTab = true,
+                                            fallbackHost = currentPageHost
+                                        )
+                                    }
+                                }
+                            }
+                            return
+                        }
+                        val cleaned = ContentBlockerEngine.stripTrackingQueryParams(cleanTarget)
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (SystemWebViewEngine.shouldSuppressRapidDuplicatePopup(
+                                targetUrl = cleaned,
+                                lastOpenedKey = session.lastOpenedPopupKey,
+                                lastOpenedAtMs = session.lastOpenedPopupAtMs,
+                                nowMs = nowMs
+                            )
+                        ) {
+                            return
+                        }
+                        session.lastOpenedPopupKey = SystemWebViewEngine.normalizeUrlForDuplicateCheck(cleaned)
+                        session.lastOpenedPopupAtMs = nowMs
+                        persistent()?.onOpenUrlInNewTab(cleaned, incogNow)
+                    }
+
                     if (inYouTubeWindow) {
                         if (!isUserGesture) return false
                     } else if (shouldBlockPopups && !isUserGesture &&
@@ -2913,21 +3023,7 @@ object WebViewSessionBinder {
                             rule = "window.open-no-gesture"
                         )
                         persistent()?.onAdBlocked()
-                        if (hasHttpHit) {
-                            view?.post {
-                                if (!session.isDestroyed && isCurrentTab()) {
-                                    ui()?.showBlockedPopupNoticeUi(
-                                        urlOrHost = hitHost,
-                                        targetUrl = hitExtra,
-                                        openInNewTab = true,
-                                        fallbackHost = currentPageHost
-                                    )
-                                }
-                            }
-                            return false
-                        }
-                        val peekTransport = resultMsg?.obj as? WebView.WebViewTransport
-                        if (peekTransport != null && !session.isDestroyed) {
+                        if (transport != null && !session.isDestroyed) {
                             val noticeId = if (isCurrentTab()) {
                                 ui()?.showBlockedPopupNoticeUi(
                                     urlOrHost = currentPageHost,
@@ -2941,6 +3037,8 @@ object WebViewSessionBinder {
                             val peekView = WebView(activeCtx()).apply {
                                 settings.javaScriptEnabled = false
                                 settings.domStorageEnabled = false
+                                settings.setSupportMultipleWindows(false)
+                                settings.javaScriptCanOpenWindowsAutomatically = false
                                 webViewClient = object : WebViewClient() {
                                     var captured = false
                                     private fun destroyPeek() {
@@ -2986,9 +3084,22 @@ object WebViewSessionBinder {
                                     }
                                 }, 1200L)
                             }
-                            peekTransport.webView = peekView
+                            transport.webView = peekView
                             resultMsg.sendToTarget()
                             return true
+                        }
+                        if (hasHttpHit) {
+                            view?.post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    ui()?.showBlockedPopupNoticeUi(
+                                        urlOrHost = hitHost,
+                                        targetUrl = hitExtra,
+                                        openInNewTab = true,
+                                        fallbackHost = currentPageHost
+                                    )
+                                }
+                            }
+                            return false
                         }
                         view?.post {
                             if (!session.isDestroyed && isCurrentTab()) {
@@ -3002,71 +3113,34 @@ object WebViewSessionBinder {
                         }
                         return false
                     }
-                    if (hitExtra.startsWith("http://", ignoreCase = true) ||
-                        hitExtra.startsWith("https://", ignoreCase = true)
-                    ) {
-                        if (inYouTubeWindow) {
-                            if (YouTubeAdBlocker.shouldBlockNavigation(hitExtra, currentPageUrl)) {
-                                return false
-                            }
-                            persistent()?.onOpenUrlInNewTab(hitExtra, incog)
-                            return false
+
+                    // Only fall back to hitTestResult when no WebViewTransport was supplied.
+                    // With a transport, always inspect the real target URL so click-hijack /
+                    // popunder scripts cannot cause stale anchor URLs to re-open in new tabs.
+                    if (transport == null) {
+                        if (hitExtra.startsWith("http://", ignoreCase = true) ||
+                            hitExtra.startsWith("https://", ignoreCase = true)
+                        ) {
+                            routeNewWindowUrl(hitExtra, "popup-target-blank")
                         }
-                        val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
-                        val hitBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(hitExtra) ||
-                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(hitHost.orEmpty())
-                        val navDecision = if (hitBypass) {
-                            ContentBlockerEngine.shouldBlockMainFrameSecurity(hitExtra)
-                        } else {
-                            ContentBlockerEngine.shouldBlockNavigation(hitExtra, currentPageUrl)
-                        }
-                        val isFallbackAd = !hitBypass && adBlockHere &&
-                            WebViewAdBlocker.isBlockedRequest(hitExtra, hitHost, currentPageHost)
-                        if (navDecision != null || isFallbackAd) {
-                            ContentBlockerEngine.recordPopupBlocked(
-                                host = hitHost.orEmpty().ifBlank { "popup-window" },
-                                pageHost = currentPageHost,
-                                rule = navDecision?.matchedRule ?: "popup-target-blank"
-                            )
-                            persistent()?.onAdBlocked()
-                            if (navDecision?.category == BlockerCategory.MALWARE) {
-                                view?.post {
-                                    if (session.isDestroyed) return@post
-                                    val resolvedHost = hitHost ?: navDecision.matchedHost
-                                    session.blockedSecurityTarget = hitExtra to navDecision
-                                    session.currentDisplayUrl = hitExtra
-                                    session.isLoading = false
-                                    session.hasPageCommitted = true
-                                    session.pageUrlRef.set(hitExtra)
-                                    session.pageHostRef.set(resolvedHost)
-                                    if (isCurrentTab()) {
-                                        ui()?.onSecurityBlockedUi(hitExtra, navDecision, resolvedHost)
-                                    }
-                                }
-                            } else {
-                                view?.post {
-                                    if (!session.isDestroyed && isCurrentTab()) {
-                                        ui()?.showBlockedPopupNoticeUi(
-                                            urlOrHost = hitHost,
-                                            targetUrl = hitExtra,
-                                            openInNewTab = true,
-                                            fallbackHost = currentPageHost
-                                        )
-                                    }
-                                }
-                            }
-                            return false
-                        }
-                        val cleaned = ContentBlockerEngine.stripTrackingQueryParams(hitExtra)
-                        persistent()?.onOpenUrlInNewTab(cleaned, incog)
                         return false
                     }
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+
                     val inspectorView = WebView(activeCtx()).apply {
                         settings.javaScriptEnabled = jsEnabled
-                        settings.domStorageEnabled = true
+                        settings.domStorageEnabled = false
+                        settings.setSupportMultipleWindows(false)
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         view?.settings?.userAgentString?.takeIf { it.isNotBlank() }?.let {
                             settings.userAgentString = it
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(
+                                childView: WebView?,
+                                childIsDialog: Boolean,
+                                childIsUserGesture: Boolean,
+                                childResultMsg: Message?
+                            ): Boolean = false
                         }
                         webViewClient = object : WebViewClient() {
                             var handled = false
@@ -3092,62 +3166,7 @@ object WebViewSessionBinder {
                                 }
                                 if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
                                     handled = true
-                                    val liveNow = cfg()
-                                    val incogNow = liveNow?.isIncognitoMode ?: incog
-                                    val adBlockNow = liveNow?.adBlockEnabled ?: adBlockHere
-                                    if (inYouTubeWindow) {
-                                        if (!YouTubeAdBlocker.shouldBlockNavigation(cleanTarget, currentPageUrl)) {
-                                            persistent()?.onOpenUrlInNewTab(cleanTarget, incogNow)
-                                        }
-                                    } else {
-                                        val targetHost = runCatching { Uri.parse(cleanTarget).host?.lowercase() }.getOrNull()
-                                        val targetBypass = ContentBlockerEngine.consumeAllowedPopupNavigation(cleanTarget) ||
-                                            ContentBlockerEngine.isPopupHostTemporarilyAllowed(targetHost.orEmpty())
-                                        val decision = if (targetBypass) {
-                                            ContentBlockerEngine.shouldBlockMainFrameSecurity(cleanTarget)
-                                        } else {
-                                            ContentBlockerEngine.shouldBlockNavigation(cleanTarget, currentPageUrl)
-                                        }
-                                        val isFallbackBlocked = !targetBypass && adBlockNow &&
-                                            WebViewAdBlocker.isBlockedRequest(cleanTarget, targetHost, currentPageHost)
-                                        if (decision != null || isFallbackBlocked) {
-                                            ContentBlockerEngine.recordPopupBlocked(
-                                                host = targetHost.orEmpty().ifBlank { "popup-window" },
-                                                pageHost = currentPageHost,
-                                                rule = decision?.matchedRule ?: "popup-window"
-                                            )
-                                            persistent()?.onAdBlocked()
-                                            if (decision?.category == BlockerCategory.MALWARE) {
-                                                view?.post {
-                                                    if (session.isDestroyed) return@post
-                                                    val resolvedHost = targetHost ?: decision.matchedHost
-                                                    session.blockedSecurityTarget = cleanTarget to decision
-                                                    session.currentDisplayUrl = cleanTarget
-                                                    session.isLoading = false
-                                                    session.hasPageCommitted = true
-                                                    session.pageUrlRef.set(cleanTarget)
-                                                    session.pageHostRef.set(resolvedHost)
-                                                    if (isCurrentTab()) {
-                                                        ui()?.onSecurityBlockedUi(cleanTarget, decision, resolvedHost)
-                                                    }
-                                                }
-                                            } else {
-                                                view?.post {
-                                                    if (!session.isDestroyed && isCurrentTab()) {
-                                                        ui()?.showBlockedPopupNoticeUi(
-                                                            urlOrHost = targetHost,
-                                                            targetUrl = cleanTarget,
-                                                            openInNewTab = true,
-                                                            fallbackHost = currentPageHost
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            val cleaned = ContentBlockerEngine.stripTrackingQueryParams(cleanTarget)
-                                            persistent()?.onOpenUrlInNewTab(cleaned, incogNow)
-                                        }
-                                    }
+                                    routeNewWindowUrl(cleanTarget, "popup-window")
                                     destroyInspector()
                                     return true
                                 }
@@ -3160,7 +3179,7 @@ object WebViewSessionBinder {
                                             (fallbackUrl.startsWith("http://", ignoreCase = true) ||
                                                 fallbackUrl.startsWith("https://", ignoreCase = true))
                                         ) {
-                                            persistent()?.onOpenUrlInNewTab(fallbackUrl, cfg()?.isIncognitoMode ?: incog)
+                                            routeNewWindowUrl(fallbackUrl, "popup-window")
                                         }
                                     }
                                     destroyInspector()

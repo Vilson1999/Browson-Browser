@@ -2,6 +2,7 @@ package com.example.sync
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -15,21 +16,23 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class GoogleSyncAccount(
-    val sub: String,
-    val email: String,
-    val displayName: String,
-    val photoUrl: String? = null
-)
+enum class DeviceSyncDirection(val wireValue: String, val label: String) {
+    TWO_WAY("both", "Two-way merge"),
+    SEND_ONLY("send", "Send only");
 
-data class GoogleSyncOptions(
+    companion object {
+        fun fromWire(value: String?): DeviceSyncDirection =
+            entries.firstOrNull { it.wireValue.equals(value?.trim(), ignoreCase = true) } ?: TWO_WAY
+    }
+}
+
+data class DeviceSyncOptions(
     val syncBookmarks: Boolean = true,
     val syncHomeBookmarks: Boolean = true,
     val syncSpeedDials: Boolean = true,
     val syncSettings: Boolean = true,
     val syncHistory: Boolean = true,
-    val syncPasswords: Boolean = true,
-    val autoSyncEnabled: Boolean = true
+    val syncPasswords: Boolean = true
 ) {
     val enabledCategoryCount: Int
         get() = listOf(
@@ -42,47 +45,52 @@ data class GoogleSyncOptions(
         ).count { it }
 }
 
-data class GoogleSyncState(
-    val isSignedIn: Boolean = false,
-    val account: GoogleSyncAccount? = null,
-    val options: GoogleSyncOptions = GoogleSyncOptions(),
+data class ActiveHostSession(
+    val sessionId: String,
+    val deviceName: String,
+    val ipAddress: String,
+    val port: Int,
+    val qrPayload: String,
+    val pairCode: String,
+    val direction: DeviceSyncDirection,
+    val expiresAtMillis: Long,
+    val isOfflineFallback: Boolean = false
+)
+
+data class DeviceSyncState(
+    val deviceName: String = defaultDeviceName(),
+    val options: DeviceSyncOptions = DeviceSyncOptions(),
+    val preferredDirection: DeviceSyncDirection = DeviceSyncDirection.TWO_WAY,
     val hasPassphrase: Boolean = false,
+    val activeSession: ActiveHostSession? = null,
+    val offlineSyncCode: String? = null,
+    val isHosting: Boolean = false,
     val isBusy: Boolean = false,
     val busyLabel: String = "",
     val lastSyncAtMillis: Long = 0L,
+    val lastSyncPeerName: String = "",
     val lastSyncStatus: String = "",
     val lastSyncSucceeded: Boolean = true,
     val errorMessage: String? = null
 )
 
-data class GoogleOAuthTokens(
-    val accessToken: String,
-    val refreshToken: String?,
-    val expiresAtMillis: Long
-)
+fun defaultDeviceName(): String {
+    val model = Build.MODEL?.trim().orEmpty()
+    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+    return when {
+        model.isBlank() -> "Browson Device"
+        manufacturer.isNotBlank() && !model.startsWith(manufacturer, ignoreCase = true) ->
+            "${manufacturer.replaceFirstChar { it.uppercaseChar() }} $model"
+        else -> model
+    }.take(32)
+}
 
-data class PendingOAuthRequest(
-    val state: String,
-    val codeVerifier: String,
-    val createdAtMillis: Long
-)
+object DeviceSyncStore {
+    const val PREFS_NAME = "browson_device_sync_prefs"
 
-object GoogleAccountSyncStore {
-    const val PREFS_NAME = "browson_google_sync_prefs"
-
-    private const val KEY_ACCOUNT_SUB = "account_sub"
-    private const val KEY_ACCOUNT_EMAIL = "account_email"
-    private const val KEY_ACCOUNT_NAME = "account_name"
-    private const val KEY_ACCOUNT_PHOTO = "account_photo"
-
-    private const val KEY_ENC_ACCESS_TOKEN = "enc_access_token_v1"
-    private const val KEY_ENC_REFRESH_TOKEN = "enc_refresh_token_v1"
-    private const val KEY_TOKEN_EXPIRES_AT = "token_expires_at_ms"
+    private const val KEY_DEVICE_NAME = "device_name"
+    private const val KEY_DIRECTION = "preferred_direction"
     private const val KEY_ENC_PASSPHRASE = "enc_sync_passphrase_v1"
-
-    private const val KEY_PENDING_STATE = "enc_pending_oauth_state_v1"
-    private const val KEY_PENDING_VERIFIER = "enc_pending_oauth_verifier_v1"
-    private const val KEY_PENDING_CREATED_AT = "pending_oauth_created_at_ms"
 
     private const val KEY_SYNC_BOOKMARKS = "sync_bookmarks"
     private const val KEY_SYNC_HOME_BOOKMARKS = "sync_home_bookmarks"
@@ -90,15 +98,15 @@ object GoogleAccountSyncStore {
     private const val KEY_SYNC_SETTINGS = "sync_settings"
     private const val KEY_SYNC_HISTORY = "sync_history"
     private const val KEY_SYNC_PASSWORDS = "sync_passwords"
-    private const val KEY_AUTO_SYNC = "auto_sync_enabled"
 
     private const val KEY_LAST_SYNC_AT = "last_sync_at_ms"
+    private const val KEY_LAST_SYNC_PEER = "last_sync_peer_name"
     private const val KEY_LAST_SYNC_STATUS = "last_sync_status"
     private const val KEY_LAST_SYNC_OK = "last_sync_succeeded"
     private const val KEY_SETTINGS_UPDATED_AT = "local_settings_updated_at_ms"
 
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-    private const val KEYSTORE_ALIAS = "browson_google_sync_aes_key"
+    private const val KEYSTORE_ALIAS = "browson_device_sync_aes_key"
     private const val CIPHER_PREFIX = "v1:"
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
@@ -112,8 +120,8 @@ object GoogleAccountSyncStore {
     @Volatile
     private var ephemeralJvmFallbackKey: SecretKey? = null
 
-    private val _state = MutableStateFlow(GoogleSyncState())
-    val state: StateFlow<GoogleSyncState> = _state.asStateFlow()
+    private val _state = MutableStateFlow(DeviceSyncState())
+    val state: StateFlow<DeviceSyncState> = _state.asStateFlow()
 
     fun init(context: Context) {
         val appCtx = context.applicationContext ?: context
@@ -132,132 +140,53 @@ object GoogleAccountSyncStore {
 
     fun reloadState() {
         val p = prefs ?: return
-        val email = p.getString(KEY_ACCOUNT_EMAIL, null)?.takeIf { it.isNotBlank() }
-        val sub = p.getString(KEY_ACCOUNT_SUB, null)?.takeIf { it.isNotBlank() }
-        val account = if (email != null && sub != null) {
-            GoogleSyncAccount(
-                sub = sub,
-                email = email,
-                displayName = p.getString(KEY_ACCOUNT_NAME, null)?.takeIf { it.isNotBlank() }
-                    ?: email.substringBefore("@"),
-                photoUrl = p.getString(KEY_ACCOUNT_PHOTO, null)?.takeIf { it.isNotBlank() }
-            )
-        } else {
-            null
-        }
-        val hasToken = !decryptSecret(p.getString(KEY_ENC_ACCESS_TOKEN, null)).isNullOrBlank() ||
-            !decryptSecret(p.getString(KEY_ENC_REFRESH_TOKEN, null)).isNullOrBlank()
-        val options = GoogleSyncOptions(
+        val deviceName = p.getString(KEY_DEVICE_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: defaultDeviceName()
+        val direction = DeviceSyncDirection.fromWire(p.getString(KEY_DIRECTION, null))
+        val options = DeviceSyncOptions(
             syncBookmarks = p.getBoolean(KEY_SYNC_BOOKMARKS, true),
             syncHomeBookmarks = p.getBoolean(KEY_SYNC_HOME_BOOKMARKS, true),
             syncSpeedDials = p.getBoolean(KEY_SYNC_SPEED_DIALS, true),
             syncSettings = p.getBoolean(KEY_SYNC_SETTINGS, true),
             syncHistory = p.getBoolean(KEY_SYNC_HISTORY, true),
-            syncPasswords = p.getBoolean(KEY_SYNC_PASSWORDS, true),
-            autoSyncEnabled = p.getBoolean(KEY_AUTO_SYNC, true)
+            syncPasswords = p.getBoolean(KEY_SYNC_PASSWORDS, true)
         )
         _state.update {
             it.copy(
-                isSignedIn = account != null && hasToken,
-                account = account.takeIf { hasToken },
+                deviceName = deviceName,
                 options = options,
+                preferredDirection = direction,
                 hasPassphrase = !decryptSecret(p.getString(KEY_ENC_PASSPHRASE, null)).isNullOrBlank(),
                 lastSyncAtMillis = p.getLong(KEY_LAST_SYNC_AT, 0L),
+                lastSyncPeerName = p.getString(KEY_LAST_SYNC_PEER, "") ?: "",
                 lastSyncStatus = p.getString(KEY_LAST_SYNC_STATUS, "") ?: "",
                 lastSyncSucceeded = p.getBoolean(KEY_LAST_SYNC_OK, true)
             )
         }
     }
 
-    fun savePendingOAuthRequest(stateToken: String, codeVerifier: String) {
-        val p = prefs ?: return
-        p.edit()
-            .putString(KEY_PENDING_STATE, encryptSecret(stateToken))
-            .putString(KEY_PENDING_VERIFIER, encryptSecret(codeVerifier))
-            .putLong(KEY_PENDING_CREATED_AT, System.currentTimeMillis())
-            .commit()
+    fun updateDeviceName(name: String): Result<String> = runCatching {
+        val clean = name.trim().replace(Regex("\\s+"), " ").take(32)
+        require(clean.isNotEmpty()) { "Device name cannot be empty" }
+        prefs?.edit()?.putString(KEY_DEVICE_NAME, clean)?.apply()
+        _state.update { it.copy(deviceName = clean) }
+        clean
     }
 
-    fun consumePendingOAuthRequest(): PendingOAuthRequest? {
-        val p = prefs ?: return null
-        val stateToken = decryptSecret(p.getString(KEY_PENDING_STATE, null))
-        val verifier = decryptSecret(p.getString(KEY_PENDING_VERIFIER, null))
-        val createdAt = p.getLong(KEY_PENDING_CREATED_AT, 0L)
-        p.edit()
-            .remove(KEY_PENDING_STATE)
-            .remove(KEY_PENDING_VERIFIER)
-            .remove(KEY_PENDING_CREATED_AT)
-            .commit()
-        if (stateToken.isNullOrBlank() || verifier.isNullOrBlank()) return null
-        // Reject stale OAuth callbacks older than 10 minutes
-        if (System.currentTimeMillis() - createdAt > 10L * 60L * 1000L) return null
-        return PendingOAuthRequest(state = stateToken, codeVerifier = verifier, createdAtMillis = createdAt)
+    fun updateDirection(direction: DeviceSyncDirection) {
+        prefs?.edit()?.putString(KEY_DIRECTION, direction.wireValue)?.apply()
+        _state.update { it.copy(preferredDirection = direction) }
     }
 
-    fun saveSession(account: GoogleSyncAccount, tokens: GoogleOAuthTokens) {
-        val p = prefs ?: return
-        val effectiveRefresh = tokens.refreshToken?.takeIf { it.isNotBlank() }
-            ?: decryptSecret(p.getString(KEY_ENC_REFRESH_TOKEN, null))
-        val editor = p.edit()
-            .putString(KEY_ACCOUNT_SUB, account.sub)
-            .putString(KEY_ACCOUNT_EMAIL, account.email)
-            .putString(KEY_ACCOUNT_NAME, account.displayName)
-            .putString(KEY_ENC_ACCESS_TOKEN, encryptSecret(tokens.accessToken))
-            .putLong(KEY_TOKEN_EXPIRES_AT, tokens.expiresAtMillis)
-        if (account.photoUrl.isNullOrBlank()) {
-            editor.remove(KEY_ACCOUNT_PHOTO)
-        } else {
-            editor.putString(KEY_ACCOUNT_PHOTO, account.photoUrl)
-        }
-        if (effectiveRefresh.isNullOrBlank()) {
-            editor.remove(KEY_ENC_REFRESH_TOKEN)
-        } else {
-            editor.putString(KEY_ENC_REFRESH_TOKEN, encryptSecret(effectiveRefresh))
-        }
-        editor.commit()
-        _state.update {
-            it.copy(
-                isSignedIn = true,
-                account = account,
-                errorMessage = null
-            )
-        }
-    }
-
-    fun updateAccessToken(accessToken: String, expiresAtMillis: Long, refreshToken: String? = null) {
-        val p = prefs ?: return
-        val editor = p.edit()
-            .putString(KEY_ENC_ACCESS_TOKEN, encryptSecret(accessToken))
-            .putLong(KEY_TOKEN_EXPIRES_AT, expiresAtMillis)
-        if (!refreshToken.isNullOrBlank()) {
-            editor.putString(KEY_ENC_REFRESH_TOKEN, encryptSecret(refreshToken))
-        }
-        editor.commit()
-    }
-
-    fun loadTokens(): GoogleOAuthTokens? {
-        val p = prefs ?: return null
-        val access = decryptSecret(p.getString(KEY_ENC_ACCESS_TOKEN, null))
-        val refresh = decryptSecret(p.getString(KEY_ENC_REFRESH_TOKEN, null))
-        if (access.isNullOrBlank() && refresh.isNullOrBlank()) return null
-        return GoogleOAuthTokens(
-            accessToken = access.orEmpty(),
-            refreshToken = refresh?.takeIf { it.isNotBlank() },
-            expiresAtMillis = p.getLong(KEY_TOKEN_EXPIRES_AT, 0L)
-        )
-    }
-
-    fun updateOption(transform: (GoogleSyncOptions) -> GoogleSyncOptions) {
+    fun updateOption(transform: (DeviceSyncOptions) -> DeviceSyncOptions) {
         val next = transform(_state.value.options)
-        val p = prefs
-        p?.edit()
+        prefs?.edit()
             ?.putBoolean(KEY_SYNC_BOOKMARKS, next.syncBookmarks)
             ?.putBoolean(KEY_SYNC_HOME_BOOKMARKS, next.syncHomeBookmarks)
             ?.putBoolean(KEY_SYNC_SPEED_DIALS, next.syncSpeedDials)
             ?.putBoolean(KEY_SYNC_SETTINGS, next.syncSettings)
             ?.putBoolean(KEY_SYNC_HISTORY, next.syncHistory)
             ?.putBoolean(KEY_SYNC_PASSWORDS, next.syncPasswords)
-            ?.putBoolean(KEY_AUTO_SYNC, next.autoSyncEnabled)
             ?.apply()
         _state.update { it.copy(options = next) }
     }
@@ -281,24 +210,51 @@ object GoogleAccountSyncStore {
         return decryptSecret(p.getString(KEY_ENC_PASSPHRASE, null))?.takeIf { it.isNotBlank() }
     }
 
+    fun setActiveSession(session: ActiveHostSession?) {
+        _state.update {
+            it.copy(
+                activeSession = session,
+                isHosting = session != null && !session.isOfflineFallback,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun setOfflineSyncCode(code: String?) {
+        _state.update { it.copy(offlineSyncCode = code, errorMessage = null) }
+    }
+
     fun setBusy(busy: Boolean, label: String = "") {
-        _state.update { it.copy(isBusy = busy, busyLabel = if (busy) label else "") }
+        _state.update {
+            it.copy(
+                isBusy = busy,
+                busyLabel = if (busy) label else "",
+                errorMessage = if (busy) null else it.errorMessage
+            )
+        }
     }
 
     fun setError(message: String?) {
         _state.update { it.copy(errorMessage = message, isBusy = false, busyLabel = "") }
     }
 
-    fun recordSyncResult(succeeded: Boolean, status: String, timestampMillis: Long = System.currentTimeMillis()) {
-        val p = prefs
-        p?.edit()
+    fun recordSyncResult(
+        succeeded: Boolean,
+        status: String,
+        peerName: String = "",
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        val effectivePeer = peerName.ifBlank { _state.value.lastSyncPeerName }
+        prefs?.edit()
             ?.putLong(KEY_LAST_SYNC_AT, timestampMillis)
+            ?.putString(KEY_LAST_SYNC_PEER, effectivePeer)
             ?.putString(KEY_LAST_SYNC_STATUS, status)
             ?.putBoolean(KEY_LAST_SYNC_OK, succeeded)
             ?.apply()
         _state.update {
             it.copy(
                 lastSyncAtMillis = timestampMillis,
+                lastSyncPeerName = effectivePeer,
                 lastSyncStatus = status,
                 lastSyncSucceeded = succeeded,
                 errorMessage = if (succeeded) null else status,
@@ -314,37 +270,9 @@ object GoogleAccountSyncStore {
 
     fun getLocalSettingsUpdatedAt(): Long = prefs?.getLong(KEY_SETTINGS_UPDATED_AT, 0L) ?: 0L
 
-    fun clearSession() {
-        val p = prefs
-        p?.edit()
-            ?.remove(KEY_ACCOUNT_SUB)
-            ?.remove(KEY_ACCOUNT_EMAIL)
-            ?.remove(KEY_ACCOUNT_NAME)
-            ?.remove(KEY_ACCOUNT_PHOTO)
-            ?.remove(KEY_ENC_ACCESS_TOKEN)
-            ?.remove(KEY_ENC_REFRESH_TOKEN)
-            ?.remove(KEY_TOKEN_EXPIRES_AT)
-            ?.remove(KEY_ENC_PASSPHRASE)
-            ?.remove(KEY_PENDING_STATE)
-            ?.remove(KEY_PENDING_VERIFIER)
-            ?.remove(KEY_PENDING_CREATED_AT)
-            ?.remove(KEY_LAST_SYNC_AT)
-            ?.remove(KEY_LAST_SYNC_STATUS)
-            ?.remove(KEY_LAST_SYNC_OK)
-            ?.commit()
-        _state.update {
-            it.copy(
-                isSignedIn = false,
-                account = null,
-                hasPassphrase = false,
-                isBusy = false,
-                busyLabel = "",
-                lastSyncAtMillis = 0L,
-                lastSyncStatus = "",
-                lastSyncSucceeded = true,
-                errorMessage = null
-            )
-        }
+    fun resetForTesting() {
+        prefs?.edit()?.clear()?.commit()
+        _state.value = DeviceSyncState()
     }
 
     private fun getOrCreateKey(): SecretKey {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
@@ -536,18 +537,7 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
     onToggleHttpsOnly: (Boolean) -> Unit,
     onToggleBlockThirdPartyCookies: (Boolean) -> Unit,
     onToggleJavaScript: (Boolean) -> Unit,
-    onClearBrowsingData: () -> Unit,
-    onClearSiteDataForDomain: (String) -> Unit,
-    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
-        SiteSettingsStore.updateRule(domain, transform)
-    },
-    onResetSiteRule: (String) -> Unit = { domain ->
-        SiteSettingsStore.clearRule(domain)
-    },
-    onClearAllSiteData: () -> Unit = {
-        uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
-        SiteSettingsStore.clearVisitedDomains()
-    }
+    onClearBrowsingData: () -> Unit
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -675,6 +665,22 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
             }
         }
     }
+}
+
+internal fun LazyListScope.settingsSiteSettingsStorageSubPage(
+    uiState: BrowserUiState,
+    onClearSiteDataForDomain: (String) -> Unit,
+    onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
+        SiteSettingsStore.updateRule(domain, transform)
+    },
+    onResetSiteRule: (String) -> Unit = { domain ->
+        SiteSettingsStore.clearRule(domain)
+    },
+    onClearAllSiteData: () -> Unit = {
+        uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
+        SiteSettingsStore.clearVisitedDomains()
+    }
+) {
     item {
         PerSiteSettingsStorageCard(
             visitedDomains = uiState.visitedDomains,
@@ -695,7 +701,8 @@ internal fun LazyListScope.settingsWebpageZoomSubPage(
     uiState: BrowserUiState,
     onWebZoomChange: (Int) -> Unit,
     onTogglePinchToZoom: (Boolean) -> Unit,
-    onTextZoomChange: (Int) -> Unit
+    onTextZoomChange: (Int) -> Unit,
+    onToggleTextWrap: (Boolean) -> Unit = {}
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -774,6 +781,7 @@ internal fun LazyListScope.settingsWebpageZoomSubPage(
         }
     }
     item {
+        val appTheme = LocalAppTheme.current
         SettingsOptionCard {
             SettingsIconToggleRow(
                 title = stringResource(R.string.zoom_pinch_title),
@@ -782,6 +790,16 @@ internal fun LazyListScope.settingsWebpageZoomSubPage(
                 icon = Icons.Filled.ZoomIn,
                 iconTint = Color(0xFF10B981),
                 modifier = Modifier.testTag("toggle_pinch_to_zoom")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = stringResource(R.string.settings_text_wrap),
+                subtitle = stringResource(R.string.settings_text_wrap_desc),
+                checked = uiState.textWrapEnabled,
+                onCheckedChange = onToggleTextWrap,
+                icon = Icons.AutoMirrored.Filled.WrapText,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_text_wrap")
             )
         }
     }

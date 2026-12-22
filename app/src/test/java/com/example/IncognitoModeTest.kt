@@ -138,4 +138,33 @@ class IncognitoModeTest {
         viewModel.navigateToUrl("https://public.example.org", "Public Site")
         assertTrue(viewModel.uiState.value.historyItems.any { it.url == "https://public.example.org" })
     }
+
+    @Test
+    fun `keyboard incognito mode flag is enabled only when browser is in incognito mode`() {
+        val webView = com.example.webview.BackgroundCapableWebView(context)
+        val normalAttrs = android.view.inputmethod.EditorInfo()
+        SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(isIncognito = false))
+        assertFalse(webView.isIncognitoImeMode)
+        webView.onCreateInputConnection(normalAttrs)
+        assertEquals(0, normalAttrs.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+
+        val incognitoAttrs = android.view.inputmethod.EditorInfo()
+        SystemWebViewEngine.applySettings(webView, WebViewRuntimeConfig(isIncognito = true))
+        assertTrue(webView.isIncognitoImeMode)
+        webView.onCreateInputConnection(incognitoAttrs)
+        assertTrue(
+            (incognitoAttrs.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        )
+
+        val helperAttrs = android.view.inputmethod.EditorInfo().apply {
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+        }
+        com.example.ui.components.applyIncognitoImeFlag(helperAttrs, isIncognito = false)
+        assertEquals(android.view.inputmethod.EditorInfo.IME_ACTION_GO, helperAttrs.imeOptions)
+        com.example.ui.components.applyIncognitoImeFlag(helperAttrs, isIncognito = true)
+        assertEquals(
+            android.view.inputmethod.EditorInfo.IME_ACTION_GO or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+            helperAttrs.imeOptions
+        )
+    }
 }

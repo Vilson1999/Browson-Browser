@@ -131,47 +131,23 @@ object YouTubeAudioModeScript {
                         '  background: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.28) 45%, rgba(0,0,0,0.82) 100%);',
                         '  pointer-events: none;',
                         '}',
-                        '#' + OVERLAY_ID + ' .browson-am-top {',
-                        '  position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-badge {',
-                        '  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;',
-                        '  border-radius: 9999px; background: rgba(0,0,0,0.52); border: 1px solid rgba(255,255,255,0.2);',
-                        '  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: #f4f4f5;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-badge svg { width: 12px; height: 12px; fill: #ff4e45; }',
-                        '#' + OVERLAY_ID + ' .browson-am-exit {',
-                        '  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px;',
-                        '  border-radius: 9999px; border: 1px solid rgba(255,255,255,0.28);',
-                        '  background: rgba(255,255,255,0.14); color: #ffffff;',
-                        '  font-size: 11px; font-weight: 600; cursor: pointer;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-exit svg { width: 13px; height: 13px; fill: currentColor; }',
                         '#' + OVERLAY_ID + ' .browson-am-center {',
-                        '  position: relative; z-index: 2; display: flex; align-items: center; gap: 12px;',
-                        '  min-height: 0; flex: 1 1 auto; padding: 4px 0;',
+                        '  position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px;',
+                        '  min-height: 0; flex: 1 1 auto; padding: 6px 2px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-poster-wrap {',
-                        '  flex: 0 0 42%; max-width: 196px; aspect-ratio: 16 / 9; border-radius: 10px;',
+                        '  flex: 0 0 46%; max-width: 210px; aspect-ratio: 16 / 9; border-radius: 10px;',
                         '  overflow: hidden; background: #1f1f23; box-shadow: 0 10px 26px rgba(0,0,0,0.55);',
                         '  border: 1px solid rgba(255,255,255,0.18); position: relative;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-poster {',
                         '  width: 100%; height: 100%; object-fit: cover; display: block;',
                         '}',
-                        '#' + OVERLAY_ID + ' .browson-am-meta {',
-                        '  flex: 1 1 0%; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-title {',
-                        '  font-size: 14px; font-weight: 700; line-height: 1.25; color: #ffffff;',
-                        '  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-artist {',
-                        '  font-size: 12px; font-weight: 500; color: rgba(255,255,255,0.78);',
-                        '  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;',
+                        '#' + OVERLAY_ID + ' .browson-am-side-controls {',
+                        '  flex: 1 1 0%; min-width: 0; display: flex; align-items: center; justify-content: center;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-controls {',
-                        '  position: relative; z-index: 2; display: flex; flex-direction: column; gap: 5px;',
+                        '  position: relative; z-index: 2; flex: 0 0 auto; display: flex; flex-direction: column; padding-top: 4px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-seek-row {',
                         '  display: flex; align-items: center; gap: 8px;',
@@ -191,23 +167,24 @@ object YouTubeAudioModeScript {
                         '  border-radius: 50%; background: #ff0000; border: 2px solid #ffffff; cursor: pointer;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-btns {',
-                        '  display: flex; align-items: center; justify-content: center; gap: 18px;',
+                        '  display: flex; align-items: center; justify-content: center; gap: 14px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-icon-btn {',
                         '  display: inline-flex; align-items: center; justify-content: center;',
-                        '  width: 34px; height: 34px; border-radius: 9999px;',
-                        '  border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.12);',
-                        '  color: #ffffff; cursor: pointer; font-size: 11px; font-weight: 700;',
+                        '  width: 40px; height: 40px; border-radius: 9999px;',
+                        '  border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.14);',
+                        '  color: #ffffff; cursor: pointer; padding: 0;',
                         '}',
+                        '#' + OVERLAY_ID + ' .browson-am-icon-btn svg { width: 22px; height: 22px; fill: currentColor; }',
                         '#' + OVERLAY_ID + ' .browson-am-icon-btn:active { transform: scale(0.94); }',
                         '#' + OVERLAY_ID + ' .browson-am-play-btn {',
-                        '  width: 40px; height: 40px; border-radius: 9999px; border: none;',
+                        '  width: 52px; height: 52px; border-radius: 9999px; border: none;',
                         '  background: #ffffff; color: #0f0f0f; display: inline-flex;',
-                        '  align-items: center; justify-content: center; cursor: pointer;',
-                        '  box-shadow: 0 4px 14px rgba(0,0,0,0.4);',
+                        '  align-items: center; justify-content: center; cursor: pointer; padding: 0;',
+                        '  box-shadow: 0 4px 16px rgba(0,0,0,0.45);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-play-btn:active { transform: scale(0.94); }',
-                        '#' + OVERLAY_ID + ' .browson-am-play-btn svg { width: 20px; height: 20px; fill: currentColor; }'
+                        '#' + OVERLAY_ID + ' .browson-am-play-btn svg { width: 26px; height: 26px; fill: currentColor; }'
                     ].join('\n');
                     (document.head || document.documentElement).appendChild(styleEl);
                 }
@@ -225,7 +202,8 @@ object YouTubeAudioModeScript {
                 var ICON_HEADPHONES = 'M12 3a9 9 0 0 0-9 9v7c0 1.66 1.34 3 3 3h3v-8H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-4v8h3c1.66 0 3-1.34 3-3v-7a9 9 0 0 0-9-9z';
                 var ICON_PLAY = 'M8 5v14l11-7z';
                 var ICON_PAUSE = 'M6 19h4V5H6v14zm8-14v14h4V5h-4z';
-                var ICON_VIDEO = 'M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z';
+                var ICON_PREV = 'M6 6h2v12H6zm3.5 6l8.5 6V6z';
+                var ICON_NEXT = 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z';
 
                 var SUPPORTED_AUDIO_MIMES = [
                     'audio/webm; codecs="opus"',
@@ -780,32 +758,63 @@ object YouTubeAudioModeScript {
                         scrim.className = 'browson-am-scrim';
                         overlay.appendChild(scrim);
 
-                        var topRow = document.createElement('div');
-                        topRow.className = 'browson-am-top';
+                        function findNativePlayerNavBtn(selectors) {
+                            for (var i = 0; i < selectors.length; i++) {
+                                var nodes = document.querySelectorAll(selectors[i]);
+                                for (var j = 0; j < nodes.length; j++) {
+                                    var btn = nodes[j];
+                                    if (btn.closest && btn.closest('#' + OVERLAY_ID)) continue;
+                                    if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+                                    return btn;
+                                }
+                            }
+                            return null;
+                        }
 
-                        var badge = document.createElement('div');
-                        badge.className = 'browson-am-badge';
-                        badge.appendChild(makeIcon(ICON_HEADPHONES));
-                        var badgeTxt = document.createElement('span');
-                        badgeTxt.className = 'browson-am-badge-text';
-                        badgeTxt.textContent = 'AUDIO ONLY';
-                        badge.appendChild(badgeTxt);
-                        topRow.appendChild(badge);
+                        function triggerPreviousTrack() {
+                            var btn = findNativePlayerNavBtn([
+                                '.ytp-prev-button',
+                                '.player-controls-middle button[aria-label*="Previous" i]',
+                                'button[aria-label*="Previous video" i]',
+                                'button[aria-label*="Previous track" i]',
+                                'button[aria-label="Previous" i]',
+                                'a[aria-label*="Previous video" i]'
+                            ]);
+                            if (btn) { btn.click(); return; }
+                            var m = findActiveMedia();
+                            if (m && isFinite(m.currentTime) && m.currentTime > 3) {
+                                m.currentTime = 0;
+                                return;
+                            }
+                            if (window.history && window.history.length > 1) {
+                                window.history.back();
+                                return;
+                            }
+                            if (m) m.currentTime = 0;
+                        }
 
-                        var exitBtn = document.createElement('button');
-                        exitBtn.type = 'button';
-                        exitBtn.className = 'browson-am-exit';
-                        exitBtn.setAttribute('aria-label', 'Switch back to Video');
-                        exitBtn.appendChild(makeIcon(ICON_VIDEO));
-                        var exitTxt = document.createElement('span');
-                        exitTxt.textContent = 'Video';
-                        exitBtn.appendChild(exitTxt);
-                        exitBtn.addEventListener('click', function(ev) {
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            setAudioMode(false);
-                        });
-                        topRow.appendChild(exitBtn);
-                        overlay.appendChild(topRow);
+                        function triggerNextTrack() {
+                            var btn = findNativePlayerNavBtn([
+                                '.ytp-next-button',
+                                '.player-controls-middle button[aria-label*="Next" i]',
+                                'button[aria-label*="Next video" i]',
+                                'button[aria-label*="Next track" i]',
+                                'button[aria-label="Next" i]',
+                                'a[aria-label*="Next video" i]'
+                            ]);
+                            if (btn) { btn.click(); return; }
+                            var curId = extractVideoId();
+                            var nextLinks = document.querySelectorAll(
+                                'ytm-playlist-panel-video-renderer a[href*="/watch"], ytm-watch-next-secondary-results-renderer a[href*="/watch"]'
+                            );
+                            for (var k = 0; k < nextLinks.length; k++) {
+                                var href = nextLinks[k].getAttribute('href') || '';
+                                if (href && (!curId || href.indexOf(curId) === -1)) {
+                                    nextLinks[k].click();
+                                    return;
+                                }
+                            }
+                        }
 
                         var center = document.createElement('div');
                         center.className = 'browson-am-center';
@@ -818,15 +827,54 @@ object YouTubeAudioModeScript {
                         posterWrap.appendChild(posterImg);
                         center.appendChild(posterWrap);
 
-                        var metaCol = document.createElement('div');
-                        metaCol.className = 'browson-am-meta';
-                        var titleEl = document.createElement('div');
-                        titleEl.className = 'browson-am-title';
-                        var artistEl = document.createElement('div');
-                        artistEl.className = 'browson-am-artist';
-                        metaCol.appendChild(titleEl);
-                        metaCol.appendChild(artistEl);
-                        center.appendChild(metaCol);
+                        var sideControls = document.createElement('div');
+                        sideControls.className = 'browson-am-side-controls';
+
+                        var btnsRow = document.createElement('div');
+                        btnsRow.className = 'browson-am-btns';
+
+                        var prevBtn = document.createElement('button');
+                        prevBtn.type = 'button';
+                        prevBtn.className = 'browson-am-icon-btn browson-am-prev-btn';
+                        prevBtn.setAttribute('aria-label', 'Previous');
+                        prevBtn.appendChild(makeIcon(ICON_PREV));
+                        prevBtn.addEventListener('click', function(ev) {
+                            if (ev && ev.stopPropagation) ev.stopPropagation();
+                            triggerPreviousTrack();
+                        });
+
+                        var playBtn = document.createElement('button');
+                        playBtn.type = 'button';
+                        playBtn.className = 'browson-am-play-btn';
+                        playBtn.setAttribute('aria-label', 'Play or Pause');
+                        playBtn.addEventListener('click', function(ev) {
+                            if (ev && ev.stopPropagation) ev.stopPropagation();
+                            var m = findActiveMedia();
+                            if (!m) return;
+                            if (m.paused || m.ended) {
+                                window.__browsonAllowBgPause = false;
+                                try { m.play(); } catch (e) {}
+                            } else {
+                                window.__browsonAllowBgPause = true;
+                                try { m.pause(); } finally { window.__browsonAllowBgPause = false; }
+                            }
+                        });
+
+                        var nextBtn = document.createElement('button');
+                        nextBtn.type = 'button';
+                        nextBtn.className = 'browson-am-icon-btn browson-am-next-btn';
+                        nextBtn.setAttribute('aria-label', 'Next');
+                        nextBtn.appendChild(makeIcon(ICON_NEXT));
+                        nextBtn.addEventListener('click', function(ev) {
+                            if (ev && ev.stopPropagation) ev.stopPropagation();
+                            triggerNextTrack();
+                        });
+
+                        btnsRow.appendChild(prevBtn);
+                        btnsRow.appendChild(playBtn);
+                        btnsRow.appendChild(nextBtn);
+                        sideControls.appendChild(btnsRow);
+                        center.appendChild(sideControls);
                         overlay.appendChild(center);
 
                         var controls = document.createElement('div');
@@ -866,56 +914,6 @@ object YouTubeAudioModeScript {
                         seekRow.appendChild(range);
                         seekRow.appendChild(endSpan);
                         controls.appendChild(seekRow);
-
-                        var btnsRow = document.createElement('div');
-                        btnsRow.className = 'browson-am-btns';
-
-                        var backBtn = document.createElement('button');
-                        backBtn.type = 'button';
-                        backBtn.className = 'browson-am-icon-btn';
-                        backBtn.textContent = '-10';
-                        backBtn.setAttribute('aria-label', 'Rewind 10 seconds');
-                        backBtn.addEventListener('click', function(ev) {
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            var m = findActiveMedia();
-                            if (m) m.currentTime = Math.max(0, (m.currentTime || 0) - 10);
-                        });
-
-                        var playBtn = document.createElement('button');
-                        playBtn.type = 'button';
-                        playBtn.className = 'browson-am-play-btn';
-                        playBtn.setAttribute('aria-label', 'Play or Pause');
-                        playBtn.addEventListener('click', function(ev) {
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            var m = findActiveMedia();
-                            if (!m) return;
-                            if (m.paused || m.ended) {
-                                window.__browsonAllowBgPause = false;
-                                try { m.play(); } catch (e) {}
-                            } else {
-                                window.__browsonAllowBgPause = true;
-                                try { m.pause(); } finally { window.__browsonAllowBgPause = false; }
-                            }
-                        });
-
-                        var fwdBtn = document.createElement('button');
-                        fwdBtn.type = 'button';
-                        fwdBtn.className = 'browson-am-icon-btn';
-                        fwdBtn.textContent = '+10';
-                        fwdBtn.setAttribute('aria-label', 'Forward 10 seconds');
-                        fwdBtn.addEventListener('click', function(ev) {
-                            if (ev && ev.stopPropagation) ev.stopPropagation();
-                            var m = findActiveMedia();
-                            if (m) {
-                                var target = (m.currentTime || 0) + 10;
-                                m.currentTime = isFinite(m.duration) ? Math.min(m.duration, target) : target;
-                            }
-                        });
-
-                        btnsRow.appendChild(backBtn);
-                        btnsRow.appendChild(playBtn);
-                        btnsRow.appendChild(fwdBtn);
-                        controls.appendChild(btnsRow);
                         overlay.appendChild(controls);
 
                         overlay.addEventListener('click', function(ev) {
@@ -937,23 +935,8 @@ object YouTubeAudioModeScript {
                     if (forceMeta || metaKey !== lastMetaSignature) {
                         lastMetaSignature = metaKey;
                         var meta = collectAudioMeta();
-                        var titleNode = overlay.querySelector('.browson-am-title');
-                        var artistNode = overlay.querySelector('.browson-am-artist');
-                        var badgeTextNode = overlay.querySelector('.browson-am-badge-text');
                         var imgNode = overlay.querySelector('.browson-am-poster');
                         var bgNode = overlay.querySelector('.browson-am-backdrop');
-                        if (titleNode && titleNode.textContent !== meta.title) {
-                            titleNode.textContent = meta.title;
-                        }
-                        if (artistNode && artistNode.textContent !== meta.artist) {
-                            artistNode.textContent = meta.artist;
-                        }
-                        if (badgeTextNode) {
-                            var nextBadge = meta.codecLabel ? ('AUDIO ONLY \u2022 ' + meta.codecLabel) : 'AUDIO ONLY';
-                            if (badgeTextNode.textContent !== nextBadge) {
-                                badgeTextNode.textContent = nextBadge;
-                            }
-                        }
                         if (meta.poster) {
                             if (imgNode && imgNode.getAttribute('src') !== meta.poster) {
                                 imgNode.setAttribute('src', meta.poster);

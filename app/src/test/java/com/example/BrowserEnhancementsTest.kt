@@ -418,8 +418,8 @@ class BrowserEnhancementsTest {
         composeRule.onNodeWithTag("settings_subpage_back_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_security"))
-        composeRule.onNodeWithTag("settings_menu_security").performClick()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_site_storage"))
+        composeRule.onNodeWithTag("settings_menu_site_storage").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("clear_site_storage_news.example.com"))
         composeRule.onNodeWithTag("clear_site_storage_news.example.com").assertIsDisplayed().performClick()

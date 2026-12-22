@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsBackupRestore
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -50,7 +51,7 @@ fun LazyListScope.settingsRootItems(
     onOpenBookmarks: () -> Unit,
     onOpenPrivacyDashboard: () -> Unit,
     onRequireSavedLoginAuth: ((() -> Unit) -> Unit)?,
-    syncState: com.example.sync.GoogleSyncState = com.example.sync.GoogleSyncState()
+    syncState: com.example.sync.DeviceSyncState = com.example.sync.DeviceSyncState()
 ) {
     val activeDnsLabel = uiState.customDnsServers
         .firstOrNull { it.id == uiState.activeCustomDnsId }
@@ -71,7 +72,7 @@ fun LazyListScope.settingsRootItems(
     }
 
     item {
-        com.example.ui.SettingsAccountSyncRootCard(
+        com.example.ui.SettingsDeviceSyncRootCard(
             syncState = syncState,
             onClick = { onOpenSubPage(SettingsMenuPage.ACCOUNT_SYNC) }
         )
@@ -118,7 +119,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_webpage_zoom),
-            subtitle = "Page scale, pinch & text size",
+            subtitle = "Page scale, pinch, text size & wrap",
             icon = Icons.Filled.ZoomIn,
             iconTint = Color(0xFF0891B2),
             trailingValue = if (uiState.webZoomPercent == 100 && uiState.textZoomPercent == 100) "Default" else "Custom",
@@ -248,7 +249,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = "Privacy & Security",
-            subtitle = "App lock, HTTPS & site cookies",
+            subtitle = "App lock, HTTPS & browsing data",
             icon = Icons.Filled.Security,
             iconTint = Color(0xFF4F46E5),
             trailingValue = if (uiState.appSecurityEnabled) "On" else "Off",
@@ -287,7 +288,7 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, backups & about") }
+    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, storage, backups & about") }
 
     item {
         SettingsMenuCard(
@@ -321,6 +322,30 @@ fun LazyListScope.settingsRootItems(
             iconTint = Color(0xFF2563EB),
             onClick = { onOpenSubPage(SettingsMenuPage.BACKUP_RESTORE) },
             testTag = "settings_menu_backup_restore"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_site_storage),
+            subtitle = "Site permissions, rules & cookies",
+            icon = Icons.Filled.Storage,
+            iconTint = Color(0xFF0891B2),
+            trailingValue = "${uiState.visitedDomains.size}",
+            onClick = { onOpenSubPage(SettingsMenuPage.SITE_SETTINGS_STORAGE) },
+            testTag = "settings_menu_site_storage"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_site_storage),
+            subtitle = "Site permissions, rules & cookies",
+            icon = Icons.Filled.Storage,
+            iconTint = Color(0xFF0891B2),
+            trailingValue = "${uiState.visitedDomains.size}",
+            onClick = { onOpenSubPage(SettingsMenuPage.SITE_SETTINGS_STORAGE) },
+            testTag = "settings_menu_site_storage"
         )
     }
 

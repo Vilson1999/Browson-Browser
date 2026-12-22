@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
  * 5. Webpage DOM metadata / RTA rating / title & meta keyword inspection for disguised domains.
  */
 object AdultContentBlocker {
-    const val ASSET_DIAMOND_ADULT = "diamond_filters/diamond_adult.txt"
+    const val ASSET_DIAMOND_ADULT = "diamond_filters/diamond_adult.gzbin"
 
     private val ADULT_TLDS = setOf("xxx", "porn", "sex", "adult")
 
@@ -174,7 +174,9 @@ object AdultContentBlocker {
         val merged = HashSet<String>(BASELINE_ADULT_DOMAINS.size + 1024)
         merged.addAll(BASELINE_ADULT_DOMAINS)
         runCatching {
-            context.assets.open(ASSET_DIAMOND_ADULT).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            java.util.zip.GZIPInputStream(context.assets.open(ASSET_DIAMOND_ADULT))
+                .bufferedReader(Charsets.UTF_8)
+                .useLines { lines ->
                 lines.forEach { raw ->
                     val line = raw.trim().lowercase(Locale.US)
                     if (line.isEmpty() || line.startsWith("!") || line.startsWith("#") || line.startsWith("[")) {

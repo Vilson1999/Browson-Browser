@@ -37,7 +37,7 @@
     <string name="tool_settings">Settings</string>
     <string name="tool_close_app">Close app</string>
     <string name="settings_title">Settings</string>
-    <string name="settings_account_sync">Account &amp; Sync</string>
+    <string name="settings_account_sync">Device Sync</string>
     <string name="settings_home_screen">Home Screen</string>
     <string name="settings_home_screen_desc">Startup &amp; shortcuts</string>
     <string name="settings_appearance">Appearance</string>
@@ -76,6 +76,7 @@
     <string name="settings_accessibility">Accessibility</string>
     <string name="settings_backup_restore">Backup &amp; Restore</string>
     <string name="settings_backup_restore_desc">Export &amp; restore data</string>
+    <string name="settings_site_storage">Per-Site Settings &amp; Storage</string>
     <string name="settings_about">About Browson</string>
     <string name="settings_about_desc">Version &amp; reset defaults</string>
     <string name="history_title">History</string>

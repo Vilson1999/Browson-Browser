@@ -497,4 +497,47 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         ContentBlockerEngine.resetToDefaults()
         ContentBlockerEngine.resetBlockedCounters()
     }
+
+    @Test
+    fun `popup loop guards block same-page duplicate and rapid repeat popups and respect popup setting`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+
+        // applySettings keeps automatic script-opened windows disabled by default
+        SystemWebViewEngine.applySettings(webView, com.example.webview.WebViewRuntimeConfig())
+        assertFalse(webView.settings.javaScriptCanOpenWindowsAutomatically)
+
+        // Same-page duplicate detection (ignores www, trailing slash, default port, and fragment)
+        assertTrue(SystemWebViewEngine.isDuplicateSamePagePopup("https://katworld.net/", "https://katworld.net"))
+        assertTrue(SystemWebViewEngine.isDuplicateSamePagePopup("https://www.katworld.net/#pop", "https://katworld.net/"))
+        assertTrue(SystemWebViewEngine.isDuplicateSamePagePopup("https://katworld.net:443/post/", "https://katworld.net/post"))
+        assertFalse(SystemWebViewEngine.isDuplicateSamePagePopup("https://katworld.net/movie-1", "https://katworld.net/"))
+
+        // Rapid duplicate popup suppression within DUPLICATE_POPUP_WINDOW_MS
+        val lastKey = SystemWebViewEngine.normalizeUrlForDuplicateCheck("https://katworld.net/movie-1")
+        assertTrue(
+            SystemWebViewEngine.shouldSuppressRapidDuplicatePopup(
+                targetUrl = "https://www.katworld.net/movie-1/",
+                lastOpenedKey = lastKey,
+                lastOpenedAtMs = 10_000L,
+                nowMs = 10_500L
+            )
+        )
+        assertFalse(
+            SystemWebViewEngine.shouldSuppressRapidDuplicatePopup(
+                targetUrl = "https://katworld.net/movie-1",
+                lastOpenedKey = lastKey,
+                lastOpenedAtMs = 10_000L,
+                nowMs = 10_000L + SystemWebViewEngine.DUPLICATE_POPUP_WINDOW_MS
+            )
+        )
+        assertFalse(
+            SystemWebViewEngine.shouldSuppressRapidDuplicatePopup(
+                targetUrl = "https://katworld.net/movie-2",
+                lastOpenedKey = lastKey,
+                lastOpenedAtMs = 10_000L,
+                nowMs = 10_200L
+            )
+        )
+    }
 }

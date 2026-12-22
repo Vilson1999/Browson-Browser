@@ -57,6 +57,30 @@ object BlockerFilterCatalog {
     const val ASSET_DIAMOND_TRACKERS = "diamond_filters/diamond_trackers.txt"
     const val ASSET_DIAMOND_PRIVACY = "diamond_filters/diamond_privacy.txt"
 
+    const val ASSET_DIAMOND_ADS_SHARED_GZ = "diamond_filters/diamond_ads_shared.gzbin"
+    const val ASSET_DIAMOND_ADS_NH_GZ = "diamond_filters/diamond_ads_nh.gzbin"
+
+    fun assetChunksFor(assetPath: String): List<String> = when (assetPath) {
+        ASSET_DIAMOND_ADS_LITE -> listOf(ASSET_DIAMOND_ADS_SHARED_GZ, "diamond_filters/diamond_ads_lite.gzbin")
+        ASSET_DIAMOND_ADS_NORMAL -> listOf(ASSET_DIAMOND_ADS_SHARED_GZ, ASSET_DIAMOND_ADS_NH_GZ, "diamond_filters/diamond_ads_normal.gzbin")
+        ASSET_DIAMOND_ADS_HIGH -> listOf(ASSET_DIAMOND_ADS_SHARED_GZ, ASSET_DIAMOND_ADS_NH_GZ, "diamond_filters/diamond_ads_high.gzbin")
+        ASSET_DIAMOND_POPUPS -> listOf("diamond_filters/diamond_popups.gzbin")
+        ASSET_DIAMOND_TRACKERS -> listOf("diamond_filters/diamond_trackers.gzbin")
+        ASSET_DIAMOND_PRIVACY -> listOf("diamond_filters/diamond_privacy.gzbin")
+        else -> listOf(assetPath)
+    }
+
+    fun openAssetChunks(context: android.content.Context, assetPath: String): List<java.io.BufferedReader> =
+        assetChunksFor(assetPath).map { chunkPath ->
+            val stream = context.assets.open(chunkPath)
+            val decoded = if (chunkPath.endsWith(".gzbin", ignoreCase = true) || chunkPath.endsWith(".gz", ignoreCase = true)) {
+                java.util.zip.GZIPInputStream(stream)
+            } else {
+                stream
+            }
+            decoded.bufferedReader(Charsets.UTF_8)
+        }
+
     const val URL_DIAMOND_ADS_LITE = "asset://$ASSET_DIAMOND_ADS_LITE"
     const val URL_DIAMOND_ADS_NORMAL = "asset://$ASSET_DIAMOND_ADS_NORMAL"
     const val URL_DIAMOND_ADS_HIGH = "asset://$ASSET_DIAMOND_ADS_HIGH"

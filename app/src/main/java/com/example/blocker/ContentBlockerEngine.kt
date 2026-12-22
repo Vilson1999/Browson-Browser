@@ -1364,9 +1364,13 @@ object ContentBlockerEngine {
     private fun parseAssetDirect(ctx: Context, assetPath: String): ParsedFilterBucket? {
         parsedAssetBucketCache[assetPath]?.let { return it }
         val parsed = runCatching {
-            ctx.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
-                FilterListParser.parse(reader)
+            val merged = ParsedFilterBucket()
+            BlockerFilterCatalog.openAssetChunks(ctx, assetPath).forEach { reader ->
+                reader.use { r ->
+                    merged.mergeFrom(FilterListParser.parse(r))
+                }
             }
+            merged
         }.getOrNull() ?: return null
         // Cache lightweight & active assets so toggling trackers/popups doesn't re-parse,
         // and lazily keep HIGH-tier rules only while HIGH mode is selected.

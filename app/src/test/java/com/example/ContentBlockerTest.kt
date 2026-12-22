@@ -72,8 +72,9 @@ class ContentBlockerTest {
         // Verify all 6 Diamond asset files exist inside app assets and parse cleanly
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         BlockerFilterCatalog.ALL_UNIQUE_SOURCES.forEach { src ->
-            val parsed = context.assets.open(src.assetPath).bufferedReader(Charsets.UTF_8).use { reader ->
-                FilterListParser.parse(reader)
+            val parsed = com.example.blocker.ParsedFilterBucket()
+            BlockerFilterCatalog.openAssetChunks(context, src.assetPath).forEach { reader ->
+                reader.use { r -> parsed.mergeFrom(FilterListParser.parse(r)) }
             }
             assertTrue("Expected non-empty Diamond asset ${src.assetPath}", parsed.totalRuleCount >= 2_500)
         }

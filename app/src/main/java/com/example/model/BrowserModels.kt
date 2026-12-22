@@ -283,6 +283,100 @@ data class HistoryItem(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+private fun normalizeRecentHost(rawHost: String): String {
+    var host = rawHost.trim().lowercase()
+    for (prefix in listOf("www.", "mobile.", "m.")) {
+        if (host.startsWith(prefix)) {
+            val candidate = host.removePrefix(prefix)
+            if (candidate.contains('.')) {
+                host = candidate
+                break
+            }
+        }
+    }
+    return host
+}
+
+/**
+ * Returns the canonical host (plus non-default port) used to group all pages/searches/videos
+ * of a website into a single Recent entry (e.g., m.youtube.com/watch?v=x -> youtube.com).
+ */
+fun extractRecentSiteHostKey(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isBlank() || trimmed.equals("about:blank", ignoreCase = true)) return ""
+    val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
+    val scheme = parsed?.scheme?.lowercase().orEmpty()
+    val rawHost = parsed?.host
+        ?: trimmed.substringAfter("://", missingDelimiterValue = trimmed)
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore(':')
+    val host = normalizeRecentHost(rawHost)
+    if (host.isBlank()) return ""
+    val port = parsed?.port ?: -1
+    val portPart = when {
+        port <= 0 -> ""
+        scheme == "http" && port == 80 -> ""
+        scheme == "https" && port == 443 -> ""
+        else -> ":$port"
+    }
+    return "$host$portPart"
+}
+
+/**
+ * Converts any page URL on a website to its single home URL for Recent
+ * (e.g., https://m.youtube.com/watch?v=123 -> https://youtube.com).
+ */
+fun extractRecentSiteHomeUrl(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isBlank() || trimmed.equals("about:blank", ignoreCase = true)) return ""
+    val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
+    val scheme = when (parsed?.scheme?.lowercase()) {
+        "http" -> "http"
+        "https" -> "https"
+        else -> if (trimmed.startsWith("http://", ignoreCase = true)) "http" else "https"
+    }
+    val hostKey = extractRecentSiteHostKey(trimmed)
+    if (hostKey.isBlank()) return ""
+    return "$scheme://$hostKey"
+}
+
+/**
+ * Deduplicates browsing history into at most one Recent item per website, storing only
+ * the website's home URL (e.g. https://youtube.com) and clean domain label (e.g. youtube.com).
+ */
+fun buildUniqueRecentSiteItems(historyItems: List<HistoryItem>): List<HistoryItem> {
+    val byHostKey = LinkedHashMap<String, HistoryItem>()
+    for (item in historyItems) {
+        val hostKey = extractRecentSiteHostKey(item.url)
+        if (hostKey.isBlank()) continue
+        val homeUrl = extractRecentSiteHomeUrl(item.url)
+        if (homeUrl.isBlank()) continue
+        val existing = byHostKey[hostKey]
+        if (existing == null) {
+            byHostKey[hostKey] = item.copy(url = homeUrl, title = hostKey)
+        } else {
+            val preferredUrl = if (
+                homeUrl.startsWith("https://") || !existing.url.startsWith("https://")
+            ) {
+                homeUrl
+            } else {
+                existing.url
+            }
+            val latestTimestamp = maxOf(existing.timestamp, item.timestamp)
+            val preferredId = if (item.timestamp >= existing.timestamp) item.id else existing.id
+            byHostKey[hostKey] = existing.copy(
+                id = preferredId,
+                url = preferredUrl,
+                title = hostKey,
+                timestamp = latestTimestamp
+            )
+        }
+    }
+    return byHostKey.values.sortedByDescending { it.timestamp }
+}
+
 enum class DownloadCategory(val label: String, val extensions: List<String>) {
     ALL("all", emptyList()),
     IMAGES("images", listOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "heic", "heif", "avif", "tiff", "tif", "raw", "dng", "psd")),

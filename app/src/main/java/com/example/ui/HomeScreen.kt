@@ -85,6 +85,7 @@ import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.model.applyCustomItemOrder
 import com.example.model.buildHomeGridEntries
+import com.example.model.buildUniqueRecentSiteItems
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
@@ -621,7 +622,7 @@ fun HomeScreen(
             HomeFolderSection.BOOKMARK -> bookmarkFoldersOnHome.firstOrNull { it.id == folderId }
             HomeFolderSection.RECENT -> recentFolders.firstOrNull { it.id == folderId }
         }
-        val recentMap = remember(recentHistory) { recentHistory.distinctBy { it.url }.associateBy { it.url } }
+        val recentMap = remember(recentHistory) { buildUniqueRecentSiteItems(recentHistory).associateBy { it.url } }
         val isDarkTheme = appTheme.isDark || appTheme.isAmoled
         if (folder != null) {
             val visualItems = when (section) {
@@ -857,7 +858,7 @@ private fun RecentVisitedIconsSection(
     val dragState = rememberHomeGridDragState()
     val orderedUnique = remember(recentHistory, recentOrder) {
         applyCustomItemOrder(
-            items = recentHistory.distinctBy { it.url },
+            items = buildUniqueRecentSiteItems(recentHistory),
             customOrderKeys = recentOrder,
             keySelector = { it.url }
         )
