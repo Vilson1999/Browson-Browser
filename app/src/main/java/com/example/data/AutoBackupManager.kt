@@ -280,6 +280,42 @@ object AutoBackupManager {
             .ifBlank { DEFAULT_FOLDER_LABEL }
     }
 
+    fun resolveFolderLocationDisplay(
+        treeUriString: String?,
+        fallbackLabel: String = DEFAULT_FOLDER_LABEL
+    ): String {
+        if (treeUriString.isNullOrBlank()) {
+            return "Internal/$DEFAULT_RELATIVE_MEDIASTORE_PATH"
+        }
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(treeUriString, Charsets.UTF_8.name())
+        }.getOrDefault(treeUriString)
+        val treePart = when {
+            decoded.contains("/tree/") -> decoded.substringAfter("/tree/")
+            decoded.contains("/document/") -> decoded.substringAfter("/document/")
+            else -> ""
+        }.substringBefore('?').substringBefore("/document/").trim()
+
+        if (treePart.isNotEmpty() && treePart.contains(':')) {
+            val volume = treePart.substringBefore(':').trim()
+            val relPath = treePart.substringAfter(':').trim().trim('/')
+                .replace(Regex("/+"), "/")
+            val isPrimary = volume.equals("primary", ignoreCase = true)
+            val isHome = volume.equals("home", ignoreCase = true)
+            val basePrefix = when {
+                isPrimary -> "Internal"
+                isHome -> "Internal/Documents"
+                else -> "External"
+            }
+            return if (relPath.isNotEmpty()) "$basePrefix/$relPath" else basePrefix
+        }
+
+        val cleanedFallback = fallbackLabel.trim().trim('/')
+            .replace(Regex("/+"), "/")
+            .ifBlank { DEFAULT_FOLDER_LABEL }
+        return "Internal/$cleanedFallback"
+    }
+
     fun runAutoBackupNow(
         context: Context,
         uiState: BrowserUiState,

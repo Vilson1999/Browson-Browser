@@ -398,6 +398,7 @@ fun BrowsonTheme(
     useTopBarForStatusBar: Boolean = false,
     useToolbarForNavigationBar: Boolean = true,
     statusBarColorOverride: Color? = null,
+    navigationBarColorOverride: Color? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -601,7 +602,8 @@ fun BrowsonTheme(
             if (window != null) {
                 val activeStatusColor = statusBarColorOverride
                     ?: if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
-                val activeNavColor = if (useToolbarForNavigationBar) appThemeColors.toolbarBg else appThemeColors.background
+                val activeNavColor = navigationBarColorOverride
+                    ?: if (useToolbarForNavigationBar) appThemeColors.toolbarBg else appThemeColors.background
                 val windowBgArgb = appThemeColors.background.toArgb()
                 if ((window.decorView.background as? ColorDrawable)?.color != windowBgArgb) {
                     window.setBackgroundDrawable(ColorDrawable(windowBgArgb))

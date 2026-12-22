@@ -124,8 +124,15 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onAnimationTypeChange: (AnimationType) -> Unit,
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
-    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
+    onToggleFloatingAddressBar: (Boolean) -> Unit = {},
+    onOpenWallpaperFolder: () -> Unit = {}
 ) {
+    item(key = "appearance_wallpaper_folder") {
+        WallpaperSettingsFolderRow(
+            uiState = uiState,
+            onClick = onOpenWallpaperFolder
+        )
+    }
     item {
         UiDesignTierSelectorCard(
             selectedTier = uiState.uiDesignTier,

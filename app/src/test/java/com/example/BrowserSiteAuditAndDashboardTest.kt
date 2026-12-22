@@ -109,7 +109,7 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- DIAMOND NORMAL MODE (85%–90% ads + Trackers + Privacy + Popups) ---
+        // --- DIAMOND NORMAL MODE (90%–95% ads + Trackers + Privacy + Popups) ---
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
 
         // SarkariResult native ad networks (MGID, FundingChoices)
@@ -128,7 +128,7 @@ class BrowserSiteAuditAndDashboardTest {
             )?.category
         )
 
-        // --- DIAMOND HIGH MODE (92%–99% ads + Trackers + Privacy + Popups) ---
+        // --- DIAMOND HIGH MODE (95%–99% ads + Trackers + Privacy + Popups) ---
         ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
 
         // Vegamovies AdGuard extreme streaming networks

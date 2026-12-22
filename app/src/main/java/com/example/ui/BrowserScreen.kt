@@ -1419,8 +1419,6 @@ fun BrowserScreen(
         if (pageKey.isBlank()) return
         val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
         if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
-        val committedKey = SystemWebViewEngine.normalizePreviewPageKey(poolSession.lastCommittedUrlRef.get())
-        if (committedKey.isNotBlank() && committedKey != pageKey) return
 
         if (poolSession.previewLockedForCurrentPage &&
             poolSession.previewCapturedPageKey == pageKey &&
@@ -1447,15 +1445,13 @@ fun BrowserScreen(
                 poolSession.isDestroyed ||
                     poolSession.webView !== wv ||
                     poolSession.previewCaptureGeneration != captureGen ||
-                    currentCommittedTabId.get() != targetTabId ||
-                    wv.scrollY > 4
+                    currentCommittedTabId.get() != targetTabId
             }
         ) { preview ->
             if (preview != null && !preview.isRecycled &&
                 !poolSession.isDestroyed &&
                 poolSession.previewCaptureGeneration == captureGen &&
-                currentCommittedTabId.get() == targetTabId &&
-                wv.scrollY <= 4
+                currentCommittedTabId.get() == targetTabId
             ) {
                 val finishedKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
                 if (finishedKey.isNotBlank() && finishedKey != pageKey) {
@@ -1464,9 +1460,8 @@ fun BrowserScreen(
                 latestOnTabPreviewCapturedForPage(targetTabId, pageKey, preview)
                 poolSession.previewCapturedPageKey = pageKey
                 poolSession.pendingBackForwardPreviewUpdate = false
-                if (lockAfterSuccess) {
-                    poolSession.previewLockedForCurrentPage = true
-                }
+                poolSession.lastPreviewProgressCaptured = 100
+                poolSession.previewLockedForCurrentPage = true
             }
         }
     }
@@ -1480,7 +1475,6 @@ fun BrowserScreen(
         val progressPercent = (session.progress * 100f).toInt()
         if (progressPercent !in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100) return@LaunchedEffect
         val wv = session.webView
-        if (wv.scrollY > 4) return@LaunchedEffect
         val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }
             ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
         val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
@@ -1490,7 +1484,7 @@ fun BrowserScreen(
                 targetTabId = tabId,
                 view = wv,
                 rawUrl = resolvedUrl,
-                lockAfterSuccess = false
+                lockAfterSuccess = true
             )
         }
     }
@@ -1502,7 +1496,6 @@ fun BrowserScreen(
         delay(220L)
         if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
         val wv = session.webView
-        if (wv.scrollY > 4) return@LaunchedEffect
         val progressPercent = (session.progress * 100f).toInt()
         if (progressPercent < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return@LaunchedEffect
         val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }

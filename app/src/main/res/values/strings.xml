@@ -228,4 +228,28 @@
         <item quantity="one">Will clear %1$d selected item when closing app</item>
         <item quantity="other">Will clear %1$d selected items when closing app</item>
     </plurals>
+    <string name="settings_wallpaper">Wallpaper</string>
+    <string name="settings_wallpaper_desc">Home screen photo &amp; blurred bars</string>
+    <string name="wallpaper_enable_title">Home Screen Wallpaper</string>
+    <string name="wallpaper_enable_desc">Applies between notification &amp; navigation bars on Home only</string>
+    <string name="wallpaper_add_photo">Browse &amp; Add Photo</string>
+    <string name="wallpaper_supported_formats">Supports JPEG, JPG, and PNG images. Saved locally for next time.</string>
+    <string name="wallpaper_saved_title">Saved Wallpapers</string>
+    <string name="wallpaper_none_label">Default</string>
+    <string name="wallpaper_none_desc">No photo</string>
+    <string name="wallpaper_empty_title">No saved photos yet</string>
+    <string name="wallpaper_empty_desc">Tap Browse &amp; Add Photo to pick a JPEG, JPG, or PNG image for your Home screen.</string>
+    <string name="wallpaper_delete_desc">Delete wallpaper</string>
+    <string name="wallpaper_options_desc">Wallpaper options</string>
+    <string name="wallpaper_pin">Pin</string>
+    <string name="wallpaper_unpin">Unpin</string>
+    <string name="wallpaper_pinned_desc">Pinned wallpaper</string>
+    <string name="wallpaper_pinned_msg">Wallpaper pinned</string>
+    <string name="wallpaper_unpinned_msg">Wallpaper unpinned</string>
+    <string name="wallpaper_selected_desc">Selected wallpaper</string>
+    <string name="wallpaper_added_msg">Wallpaper added and applied</string>
+    <string name="wallpaper_removed_msg">Wallpaper removed</string>
+    <string name="wallpaper_error_unsupported">Only JPEG, JPG, and PNG images are supported.</string>
+    <string name="wallpaper_status_off">Off</string>
+    <string name="wallpaper_status_none">None selected</string>
 </resources>

@@ -1132,15 +1132,19 @@ object ContentBlockerEngine {
         val snap = snapshot
 
         val maxTotal = when (current.adBlockerMode) {
-            AdBlockerMode.LITE -> 80
-            AdBlockerMode.NORMAL -> 160
-            AdBlockerMode.HIGH -> 220
+            AdBlockerMode.LITE -> 140
+            AdBlockerMode.NORMAL -> 240
+            AdBlockerMode.HIGH -> 360
         }
         val selectors = ArrayList<String>(maxTotal)
         val seen = HashSet<String>()
 
         if (current.popupBlockerEnabled) {
-            val popupLimit = if (current.adBlockerMode == AdBlockerMode.LITE) 45 else 130
+            val popupLimit = when (current.adBlockerMode) {
+                AdBlockerMode.LITE -> 60
+                AdBlockerMode.NORMAL -> 130
+                AdBlockerMode.HIGH -> 160
+            }
             snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = popupLimit).forEach { sel ->
                 if (selectors.size < maxTotal && seen.add(sel)) {
                     selectors.add(sel)
@@ -1149,9 +1153,9 @@ object ContentBlockerEngine {
         }
         if (current.adBlockerEnabled) {
             val adsLimit = when (current.adBlockerMode) {
-                AdBlockerMode.LITE -> 45
-                AdBlockerMode.NORMAL -> 80
-                AdBlockerMode.HIGH -> 110
+                AdBlockerMode.LITE -> 90
+                AdBlockerMode.NORMAL -> 140
+                AdBlockerMode.HIGH -> 220
             }
             snap.adsBucket.cosmeticSelectorsForHost(pageHost, limit = adsLimit).forEach { sel ->
                 if (selectors.size < maxTotal && seen.add(sel)) {

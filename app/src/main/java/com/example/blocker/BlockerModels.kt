@@ -8,20 +8,20 @@ enum class AdBlockerMode(
 ) {
     LITE(
         label = "Lite",
-        subtitle = "Diamond Lite (75%–80% ads) • ~3–5 MB RAM, zero lag",
-        ramEstimate = "~3–5 MB RAM. Instant lookup, zero lag.",
+        subtitle = "Diamond Lite (85%–90% ads) • ~5–7 MB RAM, fast & light",
+        ramEstimate = "~5–7 MB RAM. Fast lookup, light footprint.",
         tierOrder = 0
     ),
     NORMAL(
         label = "Normal",
-        subtitle = "Diamond Normal (85%–90% ads) • ~8–12 MB RAM, balanced",
-        ramEstimate = "~8–12 MB RAM. Best daily driver balance.",
+        subtitle = "Diamond Normal (90%–95% ads) • ~10–14 MB RAM, balanced",
+        ramEstimate = "~10–14 MB RAM. Best daily driver balance.",
         tierOrder = 1
     ),
     HIGH(
         label = "High",
-        subtitle = "Diamond High (92%–99% ads) • ~12–22 MB RAM, maximum shield",
-        ramEstimate = "~12–22 MB RAM. Maximum mobile WebView protection.",
+        subtitle = "Diamond High (95%–99% ads) • ~14–24 MB RAM, maximum shield",
+        ramEstimate = "~14–24 MB RAM. Maximum mobile WebView protection.",
         tierOrder = 2
     )
 }

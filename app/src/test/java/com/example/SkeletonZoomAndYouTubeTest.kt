@@ -369,7 +369,10 @@ class SkeletonZoomAndYouTubeTest {
         // Native Shorts & thumbnail styling without heavy DOM rewrites
         assertTrue(script.contains(".shortsLockupViewModelHostThumbnailContainer"))
         assertTrue(script.contains("ytm-playlist-panel-video-renderer .video-thumbnail-container-compact"))
-        assertTrue(script.contains("width: 138px !important"))
+        assertTrue(script.contains("width: 150px !important"))
+        assertTrue(script.contains("aspect-ratio: 16 / 10 !important"))
+        assertTrue(script.contains("MAX_SHORTS_PER_SHELF = 20"))
+        assertTrue(script.contains("background-color: var(--yt-spec-base-background, #ffffff) !important"))
         assertTrue(script.contains(".yt-lockup-view-model__content-image"))
         assertTrue(script.contains("width: 123px !important"))
         assertTrue(script.contains("-webkit-line-clamp: 2 !important"))
@@ -814,8 +817,9 @@ class SkeletonZoomAndYouTubeTest {
         assertFalse(js.contains(".player-controls-bottom:has("))
         assertTrue(js.contains("flex-direction: column !important"))
         assertTrue(js.contains(".ytp-progress-bar-container"))
-        assertTrue(js.contains("flex-direction: row !important; align-items: flex-start !important; gap: 10px !important"))
-        assertTrue(js.contains("width: 138px !important"))
+        assertTrue(js.contains("flex-direction: row !important; align-items: flex-start !important; gap: 5px !important"))
+        assertTrue(js.contains("width: 150px !important"))
+        assertTrue(js.contains("aspect-ratio: 16 / 10 !important"))
         assertTrue(js.contains("width: 123px !important"))
         assertTrue(js.contains("left: 50% !important; right: auto !important; top: 50% !important; bottom: auto !important; transform: translate(-50%, -50%) !important;"))
     }

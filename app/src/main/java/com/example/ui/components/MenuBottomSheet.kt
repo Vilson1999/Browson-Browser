@@ -56,14 +56,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -145,7 +150,10 @@ fun MenuBottomSheet(
     val appTheme = LocalAppTheme.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 72.dp.toPx() }
+    val dismissThresholdPx = with(density) { 64.dp.toPx() }
+    val dismissVelocityPx = with(density) { 550.dp.toPx() }
+    val quickFlickMinDragPx = with(density) { 18.dp.toPx() }
+    val contentScrollState = rememberScrollState()
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
     val animatedOffsetY by animateFloatAsState(
@@ -158,6 +166,75 @@ fun MenuBottomSheet(
         label = "menu_sheet_drag_offset"
     )
     val effectiveOffsetY = (if (isDragging) dragOffsetY else animatedOffsetY).coerceAtLeast(0f)
+    val dismissProgress = (effectiveOffsetY / (dismissThresholdPx * 3f)).coerceIn(0f, 1f)
+
+    val sheetNestedScrollConnection = remember(
+        contentScrollState,
+        dismissThresholdPx,
+        dismissVelocityPx,
+        quickFlickMinDragPx
+    ) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val dy = available.y
+                if (dy < 0f && dragOffsetY > 0f) {
+                    val consumedY = dy.coerceAtLeast(-dragOffsetY)
+                    dragOffsetY = (dragOffsetY + consumedY).coerceAtLeast(0f)
+                    isDragging = dragOffsetY > 0f
+                    return Offset(0f, consumedY)
+                }
+                if (dy > 0f && contentScrollState.value == 0) {
+                    isDragging = true
+                    dragOffsetY = (dragOffsetY + dy).coerceAtLeast(0f)
+                    return Offset(0f, dy)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val dy = available.y
+                if (dy > 0f && contentScrollState.value == 0) {
+                    isDragging = true
+                    dragOffsetY = (dragOffsetY + dy).coerceAtLeast(0f)
+                    return Offset(0f, dy)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY <= 0f) return Velocity.Zero
+                val shouldDismiss = dragOffsetY >= dismissThresholdPx ||
+                    (dragOffsetY >= quickFlickMinDragPx && available.y >= dismissVelocityPx)
+                isDragging = false
+                if (shouldDismiss) {
+                    onDismiss()
+                } else {
+                    dragOffsetY = 0f
+                }
+                return available
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (isDragging || dragOffsetY > 0f) {
+                    val shouldDismiss = dragOffsetY >= dismissThresholdPx ||
+                        (dragOffsetY >= quickFlickMinDragPx && available.y >= dismissVelocityPx)
+                    isDragging = false
+                    if (shouldDismiss) {
+                        onDismiss()
+                    } else {
+                        dragOffsetY = 0f
+                    }
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     BackHandler { onDismiss() }
 
@@ -181,7 +258,7 @@ fun MenuBottomSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.45f * (1f - dismissProgress * 0.7f)))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -197,6 +274,7 @@ fun MenuBottomSheet(
                 .fillMaxWidth()
                 .widthIn(max = 390.dp)
                 .offset { IntOffset(0, effectiveOffsetY.roundToInt()) }
+                .nestedScroll(sheetNestedScrollConnection)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .testTag("tool_menu_bottom_sheet")
         ) {
@@ -244,7 +322,7 @@ fun MenuBottomSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
                         .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(contentScrollState)
                 ) {
             Row(
                 modifier = Modifier

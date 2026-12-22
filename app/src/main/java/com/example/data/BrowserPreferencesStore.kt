@@ -104,6 +104,9 @@ object BrowserPreferencesStore {
     private const val KEY_MEDIA_GRABBER_WISHLIST = "media_grabber_wishlist"
     private const val KEY_MEDIA_GRABBER_BLACKLIST = "media_grabber_blacklist"
     private const val KEY_DEVICE_RAM_DEFAULTS_APPLIED = "device_ram_defaults_applied"
+    private const val KEY_HOME_BG_WALLPAPER_ENABLED = "home_bg_wallpaper_enabled"
+    private const val KEY_HOME_BG_WALLPAPER_SELECTED_ID = "home_bg_wallpaper_selected_id"
+    private const val KEY_HOME_BG_WALLPAPERS_JSON = "home_bg_wallpapers_json"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -454,7 +457,13 @@ object BrowserPreferencesStore {
             ),
             clearDataOnExitSelection = com.example.ui.ClearDataSelection.decodeKeys(
                 p.getString(KEY_CLEAR_DATA_ON_EXIT_TYPES, null)
-            )
+            ),
+            homeWallpaperEnabled = safeBoolean(p, KEY_HOME_BG_WALLPAPER_ENABLED, current.homeWallpaperEnabled),
+            homeWallpapers = HomeWallpaperStore.decodeWallpapers(
+                safeString(p, KEY_HOME_BG_WALLPAPERS_JSON, null)
+            ),
+            selectedHomeWallpaperId = safeString(p, KEY_HOME_BG_WALLPAPER_SELECTED_ID, current.selectedHomeWallpaperId)
+                ?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -593,6 +602,13 @@ object BrowserPreferencesStore {
             putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
             putString(KEY_MEDIA_GRABBER_WISHLIST, encodeStringList(state.mediaGrabberWishlist))
             putString(KEY_MEDIA_GRABBER_BLACKLIST, encodeStringList(state.mediaGrabberBlacklist))
+            putBoolean(KEY_HOME_BG_WALLPAPER_ENABLED, state.homeWallpaperEnabled)
+            if (state.selectedHomeWallpaperId.isNullOrBlank()) {
+                remove(KEY_HOME_BG_WALLPAPER_SELECTED_ID)
+            } else {
+                putString(KEY_HOME_BG_WALLPAPER_SELECTED_ID, state.selectedHomeWallpaperId)
+            }
+            putString(KEY_HOME_BG_WALLPAPERS_JSON, HomeWallpaperStore.encodeWallpapers(state.homeWallpapers))
         }
     }
 

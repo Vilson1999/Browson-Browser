@@ -92,6 +92,8 @@ import com.example.sync.DeviceSyncOptions
 import com.example.sync.DeviceSyncState
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.SettingsIconToggleRow
+import com.example.ui.components.SettingsIconBadge
+import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
@@ -244,11 +246,29 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
     item {
         val appTheme = LocalAppTheme.current
         val opts = syncState.options
-        SettingsOptionCard(
-            title = "Online Sync Backup",
-            icon = Icons.Filled.Sync,
-            iconTint = appTheme.primary,
-            trailingContent = {
+        SettingsOptionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Sync,
+                    tint = appTheme.primary,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Online Sync Backup",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
                 Switch(
                     checked = syncState.enabled,
                     onCheckedChange = onToggleEnabled,
@@ -261,7 +281,8 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                         .testTag("sync_toggle_enabled")
                 )
             }
-        ) {
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(6.dp))
             SettingsIconToggleRow(
                 title = "Bookmarks",
                 subtitle = "Saved bookmarks & folders",
@@ -269,6 +290,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncBookmarks = checked) } },
                 icon = Icons.Filled.Bookmark,
                 iconTint = Color(0xFF2563EB),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_bookmarks")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -279,6 +301,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncHomeBookmarks = checked) } },
                 icon = Icons.Filled.Bookmarks,
                 iconTint = Color(0xFF10B981),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_home_bookmarks")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -289,6 +312,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncSpeedDials = checked) } },
                 icon = Icons.Filled.Dashboard,
                 iconTint = Color(0xFF0D9488),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_speed_dials")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -299,6 +323,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncSettings = checked) } },
                 icon = Icons.Filled.Tune,
                 iconTint = Color(0xFF7C3AED),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_settings")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -309,6 +334,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncHistory = checked) } },
                 icon = Icons.Filled.History,
                 iconTint = Color(0xFFD97706),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_history")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -319,6 +345,7 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 onCheckedChange = { checked -> onUpdateOptions { it.copy(syncPasswords = checked) } },
                 icon = Icons.Filled.Key,
                 iconTint = Color(0xFFE11D48),
+                enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_passwords")
             )
         }
@@ -632,24 +659,6 @@ private fun DeviceSyncHeroCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Show QR & Pair Code", fontWeight = FontWeight.SemiBold)
                     }
-                }
-
-                OutlinedButton(
-                    onClick = onGenerateOfflineCode,
-                    enabled = syncState.enabled && !syncState.isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("device_sync_generate_offline_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.WifiOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Create Offline Sync Code", fontWeight = FontWeight.Medium)
                 }
 
                 val offlineCode = syncState.offlineSyncCode

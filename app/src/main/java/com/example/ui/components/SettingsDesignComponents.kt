@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -229,7 +230,8 @@ fun SettingsIconToggleRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconTint: Color = LocalAppTheme.current.primary,
-    subtitle: String? = null
+    subtitle: String? = null,
+    enabled: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     val rowRadius = appTheme.iconContainerCornerRadius
@@ -237,10 +239,12 @@ fun SettingsIconToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
             .bouncyScale(bounce)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(rowRadius))
             .clickable(
+                enabled = enabled,
                 interactionSource = bounce.interactionSource,
                 indication = LocalIndication.current,
                 onClick = bounce.wrap { onCheckedChange(!checked) }
@@ -279,6 +283,7 @@ fun SettingsIconToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = if (appTheme.isMaterialDesignUi) {
                 SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,

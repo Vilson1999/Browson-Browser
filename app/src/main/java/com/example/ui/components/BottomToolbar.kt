@@ -1,9 +1,11 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -46,7 +48,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -83,13 +87,17 @@ fun BottomToolbar(
     onSwipeTab: (Int) -> Unit = {},
     isFloatingOverride: Boolean? = null,
     useUiDesignTierStyle: Boolean = false,
-    siteBarColorArgb: Int? = null
+    siteBarColorArgb: Int? = null,
+    wallpaperBlurBitmap: Bitmap? = null,
+    wallpaperTintColorArgb: Int? = null
 ) {
     val appTheme = LocalAppTheme.current
-    val hasSiteBarColor = siteBarColorArgb != null
-    val isLightSiteBar = siteBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
+    val hasWallpaperTint = wallpaperTintColorArgb != null
+    val effectiveBarColorArgb = wallpaperTintColorArgb ?: siteBarColorArgb
+    val hasSiteBarColor = effectiveBarColorArgb != null
+    val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
     val toolbarSurfaceBg = rememberThemeAwareColor(
-        targetValue = siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
+        targetValue = effectiveBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "bottom_toolbar_bg_color"
     )
@@ -168,8 +176,8 @@ fun BottomToolbar(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isFloating && includeNavigationBarsPadding) {
-                    Modifier.navigationBarsPadding()
+                if (hasWallpaperTint && isFloating) {
+                    Modifier.background(Color.Transparent)
                 } else {
                     Modifier
                 }
@@ -184,11 +192,40 @@ fun BottomToolbar(
 
         val effectiveBorderColor = when {
             !hasSiteBarColor -> appTheme.toolbarBorder.copy(alpha = if (isFloating) 0.80f else 0.65f)
-            isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
-            else -> Color.White.copy(alpha = 0.18f)
+            isLightSiteBar -> Color.Black.copy(alpha = 0.14f)
+            else -> Color.White.copy(alpha = 0.22f)
         }
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (isFloating) {
+            if (hasWallpaperTint) {
+                // Blurred wallpaper strip spanning toolbar + navigation bar area
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(0.dp))
+                ) {
+                    wallpaperBlurBitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(toolbarSurfaceBg.copy(alpha = if (isFloating) 0.68f else 0.72f))
+                    )
+                }
+            } else if (isFloating) {
                 val pillBackdropBg = if (appTheme.isDark) Color.Black else appTheme.background
                 Box(
                     modifier = Modifier
@@ -213,19 +250,31 @@ fun BottomToolbar(
             }
             Surface(
                 shape = toolbarShape,
-                color = if (isFloating) toolbarSurfaceBg.copy(alpha = 0.90f) else toolbarSurfaceBg,
+                color = when {
+                    hasWallpaperTint && isFloating -> toolbarSurfaceBg.copy(alpha = 0.48f)
+                    hasWallpaperTint -> Color.Transparent
+                    isFloating -> toolbarSurfaceBg.copy(alpha = 0.90f)
+                    else -> toolbarSurfaceBg
+                },
                 border = if (isFloating) {
                     BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
                 } else {
                     BorderStroke(0.5.dp, effectiveBorderColor)
                 },
                 tonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
-                shadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled) 0.dp else 1.dp,
+                shadowElevation = if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled || hasWallpaperTint) 0.dp else 1.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
+                        if (isFloating && includeNavigationBarsPadding) {
+                            Modifier.navigationBarsPadding()
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(
                         if (isFloating) {
-                            Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
+                            Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
                         } else {
                             Modifier
                         }

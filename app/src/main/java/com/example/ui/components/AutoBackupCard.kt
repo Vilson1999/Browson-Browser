@@ -240,14 +240,32 @@ internal fun LazyListScope.settingsAutoBackupSection(
         }
     }
 
-    // Auto Backup category card with inline header toggle
+    // Auto Backup heading card with master toggle and dependent category list
     item {
         val appTheme = LocalAppTheme.current
-        SettingsOptionCard(
-            title = "Auto Backup",
-            icon = Icons.Filled.Backup,
-            iconTint = statusAccent,
-            trailingContent = {
+        SettingsOptionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Backup,
+                    tint = statusAccent,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Auto Backup",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appTheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
                 Switch(
                     checked = config.enabled,
                     onCheckedChange = onToggleEnabled,
@@ -260,7 +278,8 @@ internal fun LazyListScope.settingsAutoBackupSection(
                         .testTag("auto_backup_header_toggle")
                 )
             }
-        ) {
+            HorizontalDivider(color = appTheme.cardBorder)
+            Spacer(modifier = Modifier.height(6.dp))
             SettingsIconToggleRow(
                 title = "Bookmarks",
                 subtitle = "Saved bookmarks",
@@ -268,6 +287,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onToggleBookmarks,
                 icon = Icons.Filled.Bookmark,
                 iconTint = Color(0xFF2563EB),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_bookmarks")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -278,6 +298,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onToggleHomeBookmarks,
                 icon = Icons.Filled.Bookmarks,
                 iconTint = Color(0xFF10B981),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_home_bookmarks")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -288,6 +309,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onToggleSpeedDials,
                 icon = Icons.Filled.Dashboard,
                 iconTint = Color(0xFF0D9488),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_speed_dials")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -298,6 +320,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onToggleSettings,
                 icon = Icons.Filled.Tune,
                 iconTint = Color(0xFF7C3AED),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_settings")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -308,6 +331,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onToggleHistory,
                 icon = Icons.Filled.History,
                 iconTint = Color(0xFFD97706),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_history")
             )
             HorizontalDivider(color = appTheme.cardBorder)
@@ -318,19 +342,22 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 onCheckedChange = onTogglePasswords,
                 icon = Icons.Filled.Key,
                 iconTint = Color(0xFFE11D48),
+                enabled = config.enabled,
                 modifier = Modifier.testTag("auto_backup_cat_passwords")
             )
         }
     }
 
-    // Schedule & Folder card matching SettingsOptionCard aesthetic
+    // Folder selection card (no heading)
     item {
         val appTheme = LocalAppTheme.current
-        SettingsOptionCard(
-            title = "Schedule & Folder",
-            icon = Icons.Filled.FolderOpen,
-            iconTint = statusAccent
-        ) {
+        val folderLocationText = remember(config.folderTreeUri, config.folderLabel) {
+            AutoBackupManager.resolveFolderLocationDisplay(
+                treeUriString = config.folderTreeUri,
+                fallbackLabel = config.folderLabel
+            )
+        }
+        SettingsOptionCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -357,13 +384,12 @@ internal fun LazyListScope.settingsAutoBackupSection(
                         modifier = Modifier.testTag("auto_backup_folder_label")
                     )
                     Text(
-                        text = if (config.folderTreeUri.isNullOrBlank()) {
-                            "Downloads/Browson/backup"
-                        } else {
-                            "Custom folder"
-                        },
+                        text = folderLocationText,
                         fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("auto_backup_folder_location")
                     )
                 }
             }
@@ -392,7 +418,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                             .height(48.dp)
                             .testTag("auto_backup_default_folder_btn")
                     ) {
-                        Text(AutoBackupManager.DEFAULT_FOLDER_LABEL, maxLines = 1)
+                        Text("Reset", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }

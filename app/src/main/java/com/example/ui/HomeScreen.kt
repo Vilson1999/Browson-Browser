@@ -1,9 +1,12 @@
 package com.example.ui
 
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -117,6 +120,10 @@ import com.example.ui.components.rememberHomeGridDragState
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.positionInRoot
 import kotlinx.coroutines.launch
 
@@ -172,6 +179,9 @@ fun HomeScreen(
     selectedPillType: Int = 0,
     onSelectPillType: (Int) -> Unit = {},
     isActive: Boolean = true,
+    wallpaperBitmap: Bitmap? = null,
+    wallpaperTopBlurBitmap: Bitmap? = null,
+    wallpaperDominantColorArgb: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -276,13 +286,58 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
                     .background(if (appTheme.uiGradientBrush != null) Color.Transparent else appTheme.background)
-            )
+            ) {
+                if (wallpaperDominantColorArgb != null) {
+                    wallpaperTopBlurBitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(wallpaperDominantColorArgb).copy(alpha = 0.72f))
+                    )
+                }
+            }
         }
 
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (wallpaperBitmap != null) {
+                Image(
+                    bitmap = wallpaperBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("home_screen_wallpaper_image")
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (appTheme.isDark || appTheme.isAmoled) {
+                                Color.Black.copy(alpha = 0.24f)
+                            } else {
+                                Color.White.copy(alpha = 0.22f)
+                            }
+                        )
+                )
+            }
             val widthClass = computeWindowWidthClass(maxWidth)
             val contentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = maxWidth)
             val gridColumns = adaptiveHomeGridColumns(widthClass)

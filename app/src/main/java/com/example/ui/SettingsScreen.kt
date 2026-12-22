@@ -100,6 +100,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     HOME_SCREEN(R.string.settings_home_screen),
     SEARCH(R.string.settings_search_engine),
     APPEARANCE(R.string.settings_appearance),
+    WALLPAPER(R.string.settings_wallpaper),
     TOOL_MENU(R.string.settings_tool_menu),
     TOOLBAR(R.string.settings_toolbar),
     TABS(R.string.settings_tabs),
@@ -284,7 +285,12 @@ fun SettingsScreen(
     onSaveDeviceSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
     onClearDeviceSyncPassphrase: () -> Unit = {},
     onClearSelectedBrowsingData: (ClearDataSelection) -> Unit = {},
-    onUpdateClearDataOnExitSelection: (ClearDataSelection) -> Unit = {}
+    onUpdateClearDataOnExitSelection: (ClearDataSelection) -> Unit = {},
+    onToggleHomeWallpaperEnabled: (Boolean) -> Unit = {},
+    onSelectHomeWallpaper: (String?) -> Unit = {},
+    onImportHomeWallpaper: (android.net.Uri, (Result<com.example.data.HomeWallpaperItem>) -> Unit) -> Unit = { _, _ -> },
+    onTogglePinHomeWallpaper: (String) -> Unit = {},
+    onDeleteHomeWallpaper: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -311,6 +317,7 @@ fun SettingsScreen(
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
+        SettingsMenuPage.WALLPAPER -> SettingsMenuPage.APPEARANCE
         SettingsMenuPage.MEDIA_GRABBER_WISHLIST,
         SettingsMenuPage.MEDIA_GRABBER_BLACKLIST -> SettingsMenuPage.MEDIA_VIDEOS
         else -> null
@@ -477,7 +484,16 @@ fun SettingsScreen(
                 onToggleAnimationsEnabled = onToggleAnimationsEnabled,
                 onToggleReduceAnimations = onToggleReduceAnimations,
                 onAnimationScaleChange = onAnimationScaleChange,
-                onAnimationTypeChange = onAnimationTypeChange
+                onAnimationTypeChange = onAnimationTypeChange,
+                onOpenWallpaperFolder = { currentSubPage = SettingsMenuPage.WALLPAPER }
+            )
+            SettingsMenuPage.WALLPAPER -> settingsWallpaperSubPage(
+                uiState = uiState,
+                onToggleWallpaperEnabled = onToggleHomeWallpaperEnabled,
+                onSelectWallpaper = onSelectHomeWallpaper,
+                onImportWallpaper = onImportHomeWallpaper,
+                onTogglePinWallpaper = onTogglePinHomeWallpaper,
+                onDeleteWallpaper = onDeleteHomeWallpaper
             )
             SettingsMenuPage.TOOL_MENU -> settingsToolMenuSubPage(
                 uiState = uiState,

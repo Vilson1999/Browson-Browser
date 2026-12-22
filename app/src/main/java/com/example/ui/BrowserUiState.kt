@@ -8,6 +8,7 @@ import com.example.data.SuggestionsPrivacyMode
 import com.example.dns.CustomDnsServer
 import com.example.downloads.BrowserDownloadManager
 import com.example.media.TabMediaPlaybackState
+import com.example.data.HomeWallpaperItem
 import com.example.model.AnimationType
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
@@ -290,8 +291,17 @@ data class BrowserUiState(
     val mediaGrabberWishlist: List<String> = emptyList(),
     val mediaGrabberBlacklist: List<String> = emptyList(),
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
-    val isRunningAutoBackup: Boolean = false
+    val isRunningAutoBackup: Boolean = false,
+    val homeWallpaperEnabled: Boolean = false,
+    val homeWallpapers: List<HomeWallpaperItem> = emptyList(),
+    val selectedHomeWallpaperId: String? = null
 ) {
+    val activeHomeWallpaper: HomeWallpaperItem?
+        get() = if (homeWallpaperEnabled && !selectedHomeWallpaperId.isNullOrBlank()) {
+            homeWallpapers.firstOrNull { it.id == selectedHomeWallpaperId }
+        } else {
+            null
+        }
     val activeCustomDns: CustomDnsServer?
         get() = customDnsServers.firstOrNull { it.id == activeCustomDnsId }
 

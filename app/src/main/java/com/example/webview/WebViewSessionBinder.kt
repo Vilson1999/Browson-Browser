@@ -287,7 +287,6 @@ object WebViewSessionBinder {
             if (poolSession !== session || poolSession.isDestroyed || poolSession.webView !== wv) return
             if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
             if ((poolSession.progress * 100f).toInt() < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return
-            if (wv.scrollY > 4) return
 
             val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
                 ?: poolSession.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
@@ -297,8 +296,6 @@ object WebViewSessionBinder {
             if (pageKey.isBlank()) return
             val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
             if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
-            val committedKey = SystemWebViewEngine.normalizePreviewPageKey(poolSession.lastCommittedUrlRef.get())
-            if (committedKey.isNotBlank() && committedKey != pageKey) return
 
             if (poolSession.previewLockedForCurrentPage &&
                 poolSession.previewCapturedPageKey == pageKey &&
@@ -328,15 +325,13 @@ object WebViewSessionBinder {
                         poolSession.isDestroyed ||
                         poolSession.webView !== wv ||
                         poolSession.previewCaptureGeneration != captureGen ||
-                        (ui()?.isCurrentCommittedTab(tabKey) == false) ||
-                        wv.scrollY > 4
+                        (ui()?.isCurrentCommittedTab(tabKey) == false)
                 }
             ) { preview ->
                 if (preview != null && !preview.isRecycled &&
                     !session.isDestroyed && !poolSession.isDestroyed &&
                     poolSession.previewCaptureGeneration == captureGen &&
-                    (ui()?.isCurrentCommittedTab(tabKey) != false) &&
-                    wv.scrollY <= 4
+                    (ui()?.isCurrentCommittedTab(tabKey) != false)
                 ) {
                     val finishedKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
                     if (finishedKey.isNotBlank() && finishedKey != pageKey) {
@@ -345,9 +340,8 @@ object WebViewSessionBinder {
                     persistent()?.onTabPreviewCapturedForPage(tabKey, pageKey, preview)
                     poolSession.previewCapturedPageKey = pageKey
                     poolSession.pendingBackForwardPreviewUpdate = false
-                    if (lockAfterSuccess) {
-                        poolSession.previewLockedForCurrentPage = true
-                    }
+                    poolSession.lastPreviewProgressCaptured = 100
+                    poolSession.previewLockedForCurrentPage = true
                 }
             }
         }
@@ -1987,27 +1981,31 @@ object WebViewSessionBinder {
                             }
                         }
                     }
-                    if (session.pendingBackForwardPreviewUpdate && url != null) {
-                        val bfPageKey = SystemWebViewEngine.normalizePreviewPageKey(url)
-                        if (bfPageKey.isNotBlank()) {
-                            session.previewCapturedPageKey = null
-                            session.previewLockedForCurrentPage = false
-                            persistent()?.onInvalidateTabPreview(tabKey)
-                            val gen = ++session.previewCaptureGeneration
-                            view?.postDelayed({
-                                if (!session.isDestroyed &&
-                                    session.previewCaptureGeneration == gen &&
-                                    (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS &&
-                                    view.scrollY <= 4
-                                ) {
-                                    captureTopPreviewForPage(
-                                        view = view,
-                                        rawUrl = url,
-                                        lockAfterSuccess = true
-                                    )
-                                }
-                            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
-                        }
+                    val historyPageKey = url?.let { SystemWebViewEngine.normalizePreviewPageKey(it) }.orEmpty()
+                    val spaPreviewChanged = baseChanged &&
+                        historyPageKey.isNotBlank() &&
+                        historyPageKey != session.previewCapturedPageKey
+                    if (url != null &&
+                        historyPageKey.isNotBlank() &&
+                        (session.pendingBackForwardPreviewUpdate || spaPreviewChanged)
+                    ) {
+                        session.previewCapturedPageKey = null
+                        session.previewLockedForCurrentPage = false
+                        session.lastPreviewProgressCaptured = 0
+                        persistent()?.onInvalidateTabPreview(tabKey)
+                        val gen = ++session.previewCaptureGeneration
+                        view?.postDelayed({
+                            if (!session.isDestroyed &&
+                                session.previewCaptureGeneration == gen &&
+                                (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
+                            ) {
+                                captureTopPreviewForPage(
+                                    view = view,
+                                    rawUrl = url,
+                                    lockAfterSuccess = true
+                                )
+                            }
+                        }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
                     }
                     if (baseChanged && targetUrl != previousHistoryUrl) {
                         val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
@@ -2330,16 +2328,11 @@ object WebViewSessionBinder {
                         val gen = ++session.previewCaptureGeneration
                         view?.postDelayed({
                             if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
-                                if (view.scrollY <= 4) {
-                                    captureTopPreviewForPage(
-                                        view = view,
-                                        rawUrl = targetUrl,
-                                        lockAfterSuccess = true
-                                    )
-                                } else if (session.previewCapturedPageKey == finishPageKey) {
-                                    session.previewLockedForCurrentPage = true
-                                    session.pendingBackForwardPreviewUpdate = false
-                                }
+                                captureTopPreviewForPage(
+                                    view = view,
+                                    rawUrl = targetUrl,
+                                    lockAfterSuccess = true
+                                )
                             }
                         }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
                     }
@@ -2850,7 +2843,6 @@ object WebViewSessionBinder {
                         session.hasPageCommitted &&
                         session.pageError == null &&
                         view != null &&
-                        view.scrollY <= 4 &&
                         SystemWebViewEngine.shouldCapturePreviewAtProgress(
                             progressPercent = newProgress,
                             lastCapturedProgress = session.lastPreviewProgressCaptured
@@ -2867,14 +2859,11 @@ object WebViewSessionBinder {
                             session.lastPreviewProgressCaptured = newProgress
                             val gen = session.previewCaptureGeneration
                             view.postDelayed({
-                                if (!session.isDestroyed &&
-                                    session.previewCaptureGeneration == gen &&
-                                    view.scrollY <= 4
-                                ) {
+                                if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
                                     captureTopPreviewForPage(
                                         view = view,
                                         rawUrl = progressUrl,
-                                        lockAfterSuccess = false
+                                        lockAfterSuccess = true
                                     )
                                 }
                             }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)

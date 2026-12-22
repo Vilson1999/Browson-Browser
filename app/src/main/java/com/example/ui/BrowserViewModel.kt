@@ -3,12 +3,15 @@ package com.example.ui
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BackupRestoreManager
 import com.example.data.BackupRestoreSummary
 import com.example.data.BrowserPreferencesStore
 import com.example.data.CustomSearchEngine
+import com.example.data.HomeWallpaperItem
+import com.example.data.HomeWallpaperStore
 import com.example.data.SavedLoginStore
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteRule
@@ -176,6 +179,7 @@ class BrowserViewModel(
 
     private val _tabPreviews = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val tabPreviews: StateFlow<Map<String, Bitmap>> = _tabPreviews.asStateFlow()
+    private val tabPreviewPageKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun attachPersistence(context: Context) {
         if (persistenceAttached) return
@@ -197,6 +201,9 @@ class BrowserViewModel(
                 appContext,
                 BrowserPreferencesStore.applyToState(state)
             )
+            val validWallpapers = HomeWallpaperStore.pruneMissingWallpapers(appContext, appliedBase.homeWallpapers)
+            val validSelectedWallpaperId = appliedBase.selectedHomeWallpaperId
+                ?.takeIf { id -> validWallpapers.any { it.id == id } }
             val applied = appliedBase.copy(
                 customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
                 visitedDomains = SiteSettingsStore.getVisitedDomains(),
@@ -205,7 +212,10 @@ class BrowserViewModel(
                 lockIncognito = SiteSettingsStore.isLockIncognitoEnabled(),
                 lockSavedLogins = SiteSettingsStore.isLockSavedLoginsEnabled(),
                 offlinePages = state.offlinePages,
-                historyItems = emptyList()
+                historyItems = emptyList(),
+                homeWallpapers = validWallpapers,
+                selectedHomeWallpaperId = validSelectedWallpaperId,
+                homeWallpaperEnabled = appliedBase.homeWallpaperEnabled && validSelectedWallpaperId != null
             ).also { restored ->
                 com.example.security.AppSecurityGuard.isEnabled = restored.appSecurityEnabled
                 WebViewDnsResolver.updateActiveConfig(
@@ -795,6 +805,22 @@ class BrowserViewModel(
             }
         }
         if (!didUpdateAnyState) return
+        val resolvedTargetTabId = sourceTabId ?: _uiState.value.activeTabId
+        val navPageKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(cleanUrl)
+        val activePreviewKey = tabPreviewPageKeys[resolvedTargetTabId]
+        if (navPageKey.isNotBlank() && activePreviewKey != navPageKey) {
+            tabPreviewPageKeys.remove(resolvedTargetTabId)
+            _tabPreviews.update { previews ->
+                if (resolvedTargetTabId in previews) previews - resolvedTargetTabId else previews
+            }
+            _uiState.update { state ->
+                if (resolvedTargetTabId in state.tabPreviews) {
+                    state.copy(tabPreviews = state.tabPreviews - resolvedTargetTabId)
+                } else {
+                    state
+                }
+            }
+        }
         syncBackgroundMediaHost()
         persistNormalTabs()
         if (shouldRecord) {
@@ -3177,6 +3203,8 @@ class BrowserViewModel(
             val keepIds = openIds + closedIds
             previewBitmapCache.removeTab(tabId)
             previewBitmapCache.retainTabs(keepIds)
+            tabPreviewPageKeys.remove(tabId)
+            tabPreviewPageKeys.keys.retainAll(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds && it != tabId } }
 
             val updated = if (state.isIncognitoMode) {
@@ -3326,6 +3354,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
             previewBitmapCache.retainTabs(openIds)
+            tabPreviewPageKeys.keys.retainAll(openIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in openIds } }
             state.copy(
                 closedTabsHistory = emptyList(),
@@ -3347,7 +3376,11 @@ class BrowserViewModel(
     }
 
     fun restoreTabPreviewIfCached(tabId: String, pageUrl: String?): Boolean {
+        val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
         val cached = getCachedTabPreview(tabId, pageUrl) ?: return false
+        if (key.isNotBlank()) {
+            tabPreviewPageKeys[tabId] = key
+        }
         _tabPreviews.update { previews -> previews + (tabId to cached) }
         return true
     }
@@ -3355,6 +3388,7 @@ class BrowserViewModel(
     fun invalidateTabPreview(tabId: String) {
         if (tabId.isBlank()) return
         previewBitmapCache.removeTab(tabId)
+        tabPreviewPageKeys.remove(tabId)
         _tabPreviews.update { previews ->
             if (tabId in previews) previews - tabId else previews
         }
@@ -3368,6 +3402,15 @@ class BrowserViewModel(
         val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
         if (key.isNotBlank()) {
             previewBitmapCache.put(tabId, key, preview)
+            val currentTab = (_uiState.value.tabs + _uiState.value.incognitoTabs)
+                .firstOrNull { it.id == tabId }
+            val currentTabKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(currentTab?.url)
+            if (currentTabKey.isNotBlank() && currentTabKey != key) {
+                return
+            }
+            tabPreviewPageKeys[tabId] = key
+        } else {
+            tabPreviewPageKeys.remove(tabId)
         }
         _tabPreviews.update { previews -> previews + (tabId to preview) }
     }
@@ -3388,6 +3431,7 @@ class BrowserViewModel(
                         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 )
                 val activeId = _uiState.value.activeTabId
+                tabPreviewPageKeys.keys.retainAll(setOf(activeId))
                 _tabPreviews.update { previews ->
                     val activePreview = previews[activeId]
                     if (activePreview != null) mapOf(activeId to activePreview) else emptyMap()
@@ -3647,6 +3691,114 @@ class BrowserViewModel(
 
     fun setSiteThemeColorBarEnabled(enabled: Boolean) {
         _uiState.update { it.copy(siteThemeColorBarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setHomeWallpaperEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            val targetId = if (enabled) {
+                state.selectedHomeWallpaperId ?: state.homeWallpapers.firstOrNull()?.id
+            } else {
+                state.selectedHomeWallpaperId
+            }
+            state.copy(
+                homeWallpaperEnabled = enabled && targetId != null,
+                selectedHomeWallpaperId = targetId
+            )
+        }
+        persistSettings()
+    }
+
+    fun selectHomeWallpaper(wallpaperId: String?) {
+        _uiState.update { state ->
+            if (wallpaperId.isNullOrBlank()) {
+                state.copy(
+                    homeWallpaperEnabled = false,
+                    selectedHomeWallpaperId = null
+                )
+            } else {
+                val exists = state.homeWallpapers.any { it.id == wallpaperId }
+                if (!exists) {
+                    state
+                } else {
+                    state.copy(
+                        homeWallpaperEnabled = true,
+                        selectedHomeWallpaperId = wallpaperId
+                    )
+                }
+            }
+        }
+        persistSettings()
+    }
+
+    fun importHomeWallpaper(
+        context: Context,
+        uri: Uri,
+        onComplete: (Result<HomeWallpaperItem>) -> Unit = {}
+    ) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = HomeWallpaperStore.importWallpaperFromUri(appCtx, uri)
+            withContext(Dispatchers.Main) {
+                result.onSuccess { item ->
+                    _uiState.update { state ->
+                        val updated = HomeWallpaperStore.sortWallpapersWithPinnedFirst(
+                            listOf(item) + state.homeWallpapers.filterNot { it.id == item.id }
+                        )
+                        state.copy(
+                            homeWallpapers = updated,
+                            selectedHomeWallpaperId = item.id,
+                            homeWallpaperEnabled = true
+                        )
+                    }
+                    persistSettings()
+                }
+                onComplete(result)
+            }
+        }
+    }
+
+    fun togglePinHomeWallpaper(wallpaperId: String) {
+        _uiState.update { state ->
+            val updated = HomeWallpaperStore.sortWallpapersWithPinnedFirst(
+                state.homeWallpapers.map { item ->
+                    if (item.id == wallpaperId) item.copy(isPinned = !item.isPinned) else item
+                }
+            )
+            state.copy(homeWallpapers = updated)
+        }
+        persistSettings()
+    }
+
+    fun deleteHomeWallpaper(context: Context, wallpaperId: String) {
+        val target = _uiState.value.homeWallpapers.firstOrNull { it.id == wallpaperId } ?: return
+        val appCtx = context.applicationContext
+        _uiState.update { state ->
+            val remaining = state.homeWallpapers.filterNot { it.id == wallpaperId }
+            val nextSelectedId = if (state.selectedHomeWallpaperId == wallpaperId) {
+                null
+            } else {
+                state.selectedHomeWallpaperId
+            }
+            state.copy(
+                homeWallpapers = remaining,
+                selectedHomeWallpaperId = nextSelectedId,
+                homeWallpaperEnabled = state.homeWallpaperEnabled && nextSelectedId != null
+            )
+        }
+        persistSettings()
+        viewModelScope.launch(Dispatchers.IO) {
+            HomeWallpaperStore.deleteWallpaperFile(appCtx, target)
+        }
+    }
+
+    fun clearActiveHomeWallpaper() {
+        _uiState.update {
+            it.copy(
+                homeWallpaperEnabled = false,
+                selectedHomeWallpaperId = null
+            )
+        }
         persistSettings()
     }
 
@@ -4226,6 +4378,7 @@ class BrowserViewModel(
         SiteSettingsStore.clearVisitedDomains()
         com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
         previewBitmapCache.clear()
+        tabPreviewPageKeys.clear()
         _tabPreviews.value = emptyMap()
         _uiState.update {
             it.copy(
@@ -4274,6 +4427,7 @@ class BrowserViewModel(
             WebViewDnsResolver.clearCache()
             com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
             previewBitmapCache.clear()
+            tabPreviewPageKeys.clear()
             _tabPreviews.value = emptyMap()
         }
         if (selection.siteData) {
@@ -4453,6 +4607,7 @@ class BrowserViewModel(
                 isLoadingSuggestions = false,
                 uiGradientId = null,
                 customPrimaryHex = null,
+                homeWallpaperEnabled = false,
                 showSpeedDialsOnHome = true,
                 showBookmarksOnHome = true,
                 showRecentOnHome = true,
@@ -5282,6 +5437,7 @@ class BrowserViewModel(
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
+            tabPreviewPageKeys.keys.retainAll(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
             val closedGroupIds = toClose.map { it.id }.toSet()
             val nextMediaMap = updated.playingMediaByTab - closedGroupIds
@@ -5405,6 +5561,7 @@ class BrowserViewModel(
             val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
             val keepIds = openIds + closedIds
             previewBitmapCache.retainTabs(keepIds)
+            tabPreviewPageKeys.keys.retainAll(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
             val closedAllSet = toClose.map { it.id }.toSet()
             val remainingMedia = updated.playingMediaByTab - closedAllSet

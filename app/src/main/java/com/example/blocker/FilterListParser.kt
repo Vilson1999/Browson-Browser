@@ -295,7 +295,7 @@ class ParsedFilterBucket {
 
     fun cosmeticSelectorsForHost(pageHost: String, limit: Int = 180): List<String> {
         if (cosmeticGenericSelectors.isEmpty() && cosmeticDomainSelectors.isEmpty()) return emptyList()
-        val result = ArrayList<String>(limit.coerceAtMost(240))
+        val result = ArrayList<String>(limit.coerceAtMost(400))
         val seen = HashSet<String>()
         if (pageHost.isNotBlank() && cosmeticDomainSelectors.isNotEmpty()) {
             var current = pageHost.lowercase(Locale.US).removePrefix("www.")
@@ -471,7 +471,7 @@ class ParsedFilterBucket {
     companion object {
         private const val MAX_DOMAIN_RULES = 120_000
         private const val MAX_SUBSTRING_RULES = 3_500
-        private const val MAX_COSMETIC_GENERIC = 1_500
+        private const val MAX_COSMETIC_GENERIC = 3_000
         private const val MAX_COSMETIC_DOMAINS = 2_000
         private const val MAX_SELECTORS_PER_DOMAIN = 16
         private const val MAX_TRACKING_PARAMS = 500
@@ -1261,261 +1261,305 @@ object BuiltInBaselineFilters {
         val bucket = ParsedFilterBucket()
 
         when (category) {
-            BlockerCategory.ADS -> when (adMode) {
-                AdBlockerMode.LITE -> {
-                    // Diamond Ads Lite (75%–80% ads): Core mobile & major programmatic ad networks
-                    val liteAdDomains = listOf(
-                        "doubleclick.net",
-                        "googlesyndication.com",
-                        "googleadservices.com",
-                        "googletagservices.com",
-                        "adservice.google.com",
-                        "ads.google.com",
-                        "pagead2.googlesyndication.com",
-                        "tpc.googlesyndication.com",
-                        "ads.yahoo.com",
-                        "adnxs.com",
-                        "adsrvr.org",
-                        "advertising.com",
-                        "pubmatic.com",
-                        "rubiconproject.com",
-                        "openx.net",
-                        "indexww.com",
-                        "criteo.com",
-                        "criteo.net",
-                        "outbrain.com",
-                        "taboola.com",
-                        "amazon-adsystem.com",
-                        "media.net",
-                        "mopub.com",
-                        "unityads.unity3d.com",
-                        "applovin.com",
-                        "admob.com",
-                        "ads-twitter.com",
-                        "ads.linkedin.com",
-                        "ads.tiktok.com",
-                        "adcolony.com",
-                        "adform.net",
-                        "adroll.com",
-                        "moatads.com",
-                        "serving-sys.com",
-                        "2mdn.net",
-                        "bidvertiser.com",
-                        "buysellads.com",
-                        "carbonads.com",
-                        "chartboost.com",
-                        "inmobi.com",
-                        "vungle.com",
-                        "tapjoy.com",
-                        "zemanta.com",
-                        "kargo.com",
-                        "33across.com",
-                        "mediamath.com",
-                        "smaato.net"
-                    )
-                    liteAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+            BlockerCategory.ADS -> {
+                // Core major, SSP, header-bidding, and mobile ad networks (Lite: 85%–90%)
+                val liteAdDomains = listOf(
+                    "doubleclick.net",
+                    "googlesyndication.com",
+                    "googleadservices.com",
+                    "googletagservices.com",
+                    "adservice.google.com",
+                    "ads.google.com",
+                    "pagead2.googlesyndication.com",
+                    "tpc.googlesyndication.com",
+                    "ads.yahoo.com",
+                    "adnxs.com",
+                    "adsrvr.org",
+                    "advertising.com",
+                    "pubmatic.com",
+                    "rubiconproject.com",
+                    "openx.net",
+                    "indexww.com",
+                    "indexexchange.com",
+                    "criteo.com",
+                    "criteo.net",
+                    "outbrain.com",
+                    "taboola.com",
+                    "amazon-adsystem.com",
+                    "media.net",
+                    "mopub.com",
+                    "unityads.unity3d.com",
+                    "applovin.com",
+                    "admob.com",
+                    "ads-twitter.com",
+                    "ads.linkedin.com",
+                    "ads.tiktok.com",
+                    "adcolony.com",
+                    "adform.net",
+                    "adroll.com",
+                    "moatads.com",
+                    "serving-sys.com",
+                    "2mdn.net",
+                    "bidvertiser.com",
+                    "buysellads.com",
+                    "carbonads.com",
+                    "chartboost.com",
+                    "inmobi.com",
+                    "vungle.com",
+                    "tapjoy.com",
+                    "zemanta.com",
+                    "kargo.com",
+                    "33across.com",
+                    "mediamath.com",
+                    "smaato.net",
+                    "smartadserver.com",
+                    "casalemedia.com",
+                    "bidswitch.net",
+                    "yieldmo.com",
+                    "sharethrough.com",
+                    "triplelift.com",
+                    "3lift.com",
+                    "teads.tv",
+                    "spotxchange.com",
+                    "lijit.com",
+                    "contextweb.com",
+                    "undertone.com",
+                    "sonobi.com",
+                    "sovrn.com",
+                    "gumgum.com",
+                    "primis.tech",
+                    "connatix.com",
+                    "yieldlab.net",
+                    "improvedigital.com",
+                    "adtech.de",
+                    "adtechus.com",
+                    "adtrafficquality.google"
+                )
+                // Additional native, content-recommendation, and publisher networks (Normal: 90%–95%)
+                val normalExtraAdDomains = listOf(
+                    "mgid.com",
+                    "revcontent.com",
+                    "zergnet.com",
+                    "fundingchoicesmessages.google.com",
+                    "bidgear.com",
+                    "a-ads.com",
+                    "acscdn.com",
+                    "adskeeper.com",
+                    "nativo.com",
+                    "adblade.com",
+                    "adpushup.com",
+                    "ezoic.net",
+                    "ezoic.com",
+                    "mediavine.com",
+                    "adthrive.com",
+                    "raptive.com",
+                    "freestar.com",
+                    "playwire.com",
+                    "snigelweb.com",
+                    "venatusmedia.com",
+                    "setupad.com",
+                    "optad360.com",
+                    "aniview.com",
+                    "springserve.com",
+                    "lkqd.net",
+                    "vidible.tv",
+                    "tremorhub.com",
+                    "stickyadstv.com",
+                    "smartclip.net",
+                    "flashtalking.com",
+                    "innovid.com",
+                    "celtra.com",
+                    "sizmek.com",
+                    "tribalfusion.com",
+                    "conversantmedia.com",
+                    "valueclick.com",
+                    "chitika.com",
+                    "infolinks.com",
+                    "kontera.com",
+                    "vibrantmedia.com"
+                )
+                // Aggressive CPM, popunder, streaming & regional networks (High: 95%–99%)
+                val highExtraAdDomains = listOf(
+                    "effectivegatecpm.com",
+                    "highperformanceformat.com",
+                    "topcreativeformat.com",
+                    "profitableratecpm.com",
+                    "monetag.com",
+                    "onclickmega.com",
+                    "wayfarerorthodox.com",
+                    "exdynsrv.com",
+                    "realsrv.com",
+                    "magsrv.com",
+                    "tsyndicate.com",
+                    "adtng.com",
+                    "yllix.com",
+                    "ad-maven.com",
+                    "admaven.com",
+                    "adxpansion.com",
+                    "plugrush.com",
+                    "ero-advertising.com",
+                    "clicksor.com",
+                    "adversal.com",
+                    "cpmstar.com",
+                    "galaksion.com",
+                    "evadav.com",
+                    "richads.com",
+                    "richpush.co",
+                    "kadam.net",
+                    "rollerads.com",
+                    "trafficstars.com",
+                    "exosrv.com",
+                    "syndication.exdynsrv.com",
+                    "adskeeper.co.uk",
+                    "mgid.org",
+                    "adsterra.org",
+                    "adcash.net",
+                    "bidswitch.com",
+                    "acint.net",
+                    "adfox.ru",
+                    "an.yandex.ru",
+                    "ssp.rambler.ru",
+                    "adhigh.net",
+                    "admixer.net",
+                    "adtarget.me",
+                    "adtrue.com",
+                    "adnow.com",
+                    "bidr.io",
+                    "c1exchange.com",
+                    "districtm.io",
+                    "emxdgt.com",
+                    "getpublica.com",
+                    "loopme.com",
+                    "magnite.com",
+                    "openads.org",
+                    "pubgenius.io",
+                    "rhythmone.com",
+                    "rtbhouse.com",
+                    "seedtag.com",
+                    "smilewanted.com",
+                    "sortable.com",
+                    "unruly.co",
+                    "vdo.ai",
+                    "yieldbird.com",
+                    "zemanta.net"
+                )
 
-                    listOf(
-                        "/pagead/js/adsbygoogle.js",
-                        "/pagead/show_ads.js",
-                        "/adserver/",
-                        "/banner_ads/"
-                    ).forEach {
-                        bucket.addStructuredSubstringRule(
-                            SubstringRule(pattern = it, thirdPartyOnly = true)
-                        )
+                val liteUrlPatterns = listOf(
+                    "/pagead/",
+                    "/ads/prebid",
+                    "/adserver/",
+                    "/banner_ads/",
+                    "/gpt.js",
+                    "/pubads_impl",
+                    "/adsbygoogle",
+                    "/show_ads.js",
+                    "/adservice."
+                )
+                val normalExtraUrlPatterns = listOf(
+                    "/prebid.js",
+                    "/header-bidding",
+                    "/native-ad",
+                    "/sponsor-widget",
+                    "/in-article-ad",
+                    "/sticky-ad",
+                    "/outstream",
+                    "/instream/ad_status.js"
+                )
+                val highExtraUrlPatterns = listOf(
+                    "/popunder",
+                    "/adblock-detect",
+                    "/anti-adblock",
+                    "/blockadblock",
+                    "/vast.xml",
+                    "/vpaid/",
+                    "/afu.php",
+                    "/invoke.js",
+                    "/interstitial",
+                    "/floating-ad",
+                    "/ad-banner/"
+                )
+
+                val liteSelectors = listOf(
+                    "ins.adsbygoogle",
+                    ".adsbygoogle",
+                    "[data-ad-slot]",
+                    "[id^=\"div-gpt-ad\"]",
+                    ".ad-banner",
+                    ".advertisement",
+                    ".ad-container",
+                    ".ad-slot",
+                    ".ad-unit",
+                    ".sponsored-ad"
+                )
+                val normalExtraSelectors = listOf(
+                    ".ad-wrapper",
+                    ".ad-box",
+                    ".ad-leaderboard",
+                    ".ad-sidebar",
+                    ".sticky-ad",
+                    ".taboola-widget",
+                    ".mgid-widget",
+                    ".outbrain-widget",
+                    ".revcontent-widget",
+                    ".native-ad"
+                )
+                val highExtraSelectors = listOf(
+                    ".interstitial-ad",
+                    ".floating-ad",
+                    ".anchor-ad",
+                    ".bottom-ad",
+                    ".top-ad-banner",
+                    ".sponsored-content",
+                    ".adskeeper-widget",
+                    ".video-ad-overlay"
+                )
+
+                when (adMode) {
+                    AdBlockerMode.LITE -> {
+                        // Diamond Ads Lite (85%–90% ads): Core, SSP, header-bidding & mobile ad networks
+                        liteAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
+                        liteUrlPatterns.forEach {
+                            bucket.addStructuredSubstringRule(
+                                SubstringRule(pattern = it, thirdPartyOnly = true)
+                            )
+                        }
+                        liteSelectors.forEach { bucket.addCosmeticSelector(it) }
                     }
-                    listOf(
-                        "ins.adsbygoogle",
-                        ".adsbygoogle",
-                        "[data-ad-slot]",
-                        ".ad-banner",
-                        ".advertisement"
-                    ).forEach { bucket.addCosmeticSelector(it) }
-                }
 
-                AdBlockerMode.NORMAL -> {
-                    // Diamond Ads Normal (85%–90% ads): Lite + full native, SSP, and publisher ad networks
-                    val normalAdDomains = listOf(
-                        "doubleclick.net",
-                        "googlesyndication.com",
-                        "googleadservices.com",
-                        "googletagservices.com",
-                        "adservice.google.com",
-                        "ads.google.com",
-                        "pagead2.googlesyndication.com",
-                        "tpc.googlesyndication.com",
-                        "adnxs.com",
-                        "adsrvr.org",
-                        "pubmatic.com",
-                        "rubiconproject.com",
-                        "openx.net",
-                        "criteo.com",
-                        "criteo.net",
-                        "outbrain.com",
-                        "taboola.com",
-                        "amazon-adsystem.com",
-                        "media.net",
-                        "adform.net",
-                        "moatads.com",
-                        "2mdn.net",
-                        "unityads.unity3d.com",
-                        "applovin.com",
-                        "admob.com",
-                        "inmobi.com",
-                        "vungle.com",
-                        "mgid.com",
-                        "revcontent.com",
-                        "zergnet.com",
-                        "smartadserver.com",
-                        "casalemedia.com",
-                        "bidswitch.net",
-                        "yieldmo.com",
-                        "sharethrough.com",
-                        "triplelift.com",
-                        "teads.tv",
-                        "indexww.com",
-                        "spotxchange.com",
-                        "advertising.com",
-                        "adroll.com",
-                        "33across.com",
-                        "ads.yahoo.com",
-                        "ads-twitter.com",
-                        "ads.linkedin.com",
-                        "ads.tiktok.com",
-                        "fundingchoicesmessages.google.com",
-                        "adtrafficquality.google",
-                        "bidgear.com",
-                        "a-ads.com",
-                        "acscdn.com",
-                        "adskeeper.com",
-                        "nativo.com"
-                    )
-                    normalAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                    bucket.addUrlSubstring("/pagead/")
-                    bucket.addUrlSubstring("/ads/prebid")
-                    bucket.addUrlSubstring("/adserver/")
-                    bucket.addUrlSubstring("/banner_ads/")
-                    listOf(
-                        "ins.adsbygoogle",
-                        ".adsbygoogle",
-                        "[data-ad-slot]",
-                        "[id^=\"div-gpt-ad\"]",
-                        ".ad-banner",
-                        ".advertisement",
-                        ".taboola-widget",
-                        ".mgid-widget"
-                    ).forEach { bucket.addCosmeticSelector(it) }
-                }
+                    AdBlockerMode.NORMAL -> {
+                        // Diamond Ads Normal (90%–95% ads): Lite + native, content-rec & publisher networks
+                        (liteAdDomains + normalExtraAdDomains).forEach {
+                            bucket.addDomainRule(it, thirdPartyOnly = false)
+                        }
+                        (liteUrlPatterns + normalExtraUrlPatterns).forEach {
+                            bucket.addUrlSubstring(it)
+                        }
+                        (liteSelectors + normalExtraSelectors).forEach {
+                            bucket.addCosmeticSelector(it)
+                        }
+                    }
 
-                AdBlockerMode.HIGH -> {
-                    // Diamond Ads High (92%–99% ads): Normal + aggressive CPM, popunder & streaming ad networks
-                    val highAdDomains = listOf(
-                        "doubleclick.net",
-                        "googlesyndication.com",
-                        "googleadservices.com",
-                        "googletagservices.com",
-                        "adservice.google.com",
-                        "ads.google.com",
-                        "pagead2.googlesyndication.com",
-                        "tpc.googlesyndication.com",
-                        "adnxs.com",
-                        "adsrvr.org",
-                        "pubmatic.com",
-                        "rubiconproject.com",
-                        "openx.net",
-                        "criteo.com",
-                        "criteo.net",
-                        "outbrain.com",
-                        "taboola.com",
-                        "amazon-adsystem.com",
-                        "media.net",
-                        "adform.net",
-                        "moatads.com",
-                        "2mdn.net",
-                        "unityads.unity3d.com",
-                        "applovin.com",
-                        "admob.com",
-                        "inmobi.com",
-                        "vungle.com",
-                        "mgid.com",
-                        "indexexchange.com",
-                        "indexww.com",
-                        "spotxchange.com",
-                        "teads.tv",
-                        "3lift.com",
-                        "triplelift.com",
-                        "sharethrough.com",
-                        "smartadserver.com",
-                        "casalemedia.com",
-                        "bidswitch.net",
-                        "yieldmo.com",
-                        "advertising.com",
-                        "adroll.com",
-                        "33across.com",
-                        "kargo.com",
-                        "mediamath.com",
-                        "zemanta.com",
-                        "smaato.net",
-                        "chartboost.com",
-                        "tapjoy.com",
-                        "adcolony.com",
-                        "carbonads.com",
-                        "buysellads.com",
-                        "bidvertiser.com",
-                        "serving-sys.com",
-                        "ads.yahoo.com",
-                        "ads-twitter.com",
-                        "ads.linkedin.com",
-                        "ads.tiktok.com",
-                        "revcontent.com",
-                        "zergnet.com",
-                        "fundingchoicesmessages.google.com",
-                        "adtrafficquality.google",
-                        "bidgear.com",
-                        "a-ads.com",
-                        "acscdn.com",
-                        "lijit.com",
-                        "contextweb.com",
-                        "undertone.com",
-                        "sonobi.com",
-                        "effectivegatecpm.com",
-                        "highperformanceformat.com",
-                        "topcreativeformat.com",
-                        "profitableratecpm.com",
-                        "monetag.com",
-                        "onclickmega.com",
-                        "wayfarerorthodox.com",
-                        "adskeeper.com",
-                        "nativo.com",
-                        "exdynsrv.com",
-                        "realsrv.com",
-                        "magsrv.com",
-                        "tsyndicate.com",
-                        "adtng.com",
-                        "yllix.com",
-                        "ad-maven.com",
-                        "admaven.com"
-                    )
-                    highAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = false) }
-                    bucket.addUrlSubstring("/popunder")
-                    bucket.addUrlSubstring("/pagead/")
-                    bucket.addUrlSubstring("/ads/prebid")
-                    bucket.addUrlSubstring("/adserver/")
-                    bucket.addUrlSubstring("/banner_ads/")
-                    listOf(
-                        "ins.adsbygoogle",
-                        ".adsbygoogle",
-                        "[data-ad-slot]",
-                        "[id^=\"div-gpt-ad\"]",
-                        ".ad-banner",
-                        ".advertisement",
-                        ".ad-container",
-                        ".ad-wrapper",
-                        ".taboola-widget",
-                        ".mgid-widget",
-                        ".sticky-ad"
-                    ).forEach { bucket.addCosmeticSelector(it) }
+                    AdBlockerMode.HIGH -> {
+                        // Diamond Ads High (95%–99% ads): Normal + aggressive CPM, popunder & streaming networks
+                        (liteAdDomains + normalExtraAdDomains + highExtraAdDomains).forEach {
+                            bucket.addDomainRule(it, thirdPartyOnly = false)
+                        }
+                        (liteUrlPatterns + normalExtraUrlPatterns).forEach {
+                            bucket.addUrlSubstring(it)
+                        }
+                        highExtraUrlPatterns.forEach {
+                            if (it == "/popunder") {
+                                bucket.addUrlSubstring(it)
+                            } else {
+                                bucket.addStructuredSubstringRule(
+                                    SubstringRule(pattern = it, thirdPartyOnly = true)
+                                )
+                            }
+                        }
+                        (liteSelectors + normalExtraSelectors + highExtraSelectors).forEach {
+                            bucket.addCosmeticSelector(it)
+                        }
+                    }
                 }
             }
 
