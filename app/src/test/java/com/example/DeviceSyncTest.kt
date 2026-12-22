@@ -339,14 +339,12 @@ class DeviceSyncTest {
         val autoBackupTags = listOf(
             "auto_backup_card",
             "auto_backup_header_toggle",
-            "auto_backup_enabled_switch",
             "auto_backup_cat_bookmarks",
             "auto_backup_cat_home_bookmarks",
             "auto_backup_cat_speed_dials",
             "auto_backup_cat_settings",
             "auto_backup_cat_history",
             "auto_backup_cat_passwords",
-            "auto_backup_freq_on_exit",
             "auto_backup_folder_label",
             "auto_backup_choose_folder_btn"
         )
@@ -456,13 +454,13 @@ class DeviceSyncTest {
         composeRule.waitForIdle()
         assertNotEquals(lightColor, sampledPillColor)
 
-        composeRule.onNodeWithTag("device_sync_enabled_switch").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertFalse(syncState.enabled)
-
         val list = composeRule.onNodeWithTag("settings_subpage_list")
         list.performScrollToNode(hasTestTag("sync_toggle_enabled"))
         composeRule.onNodeWithTag("sync_toggle_enabled").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertFalse(syncState.enabled)
+
+        composeRule.onNodeWithTag("sync_toggle_enabled").performClick()
         composeRule.waitForIdle()
         assertTrue(syncState.enabled)
 

@@ -247,21 +247,10 @@ class MenuLongPressAndUiCleanupTest {
         assertTrue(kotlin.math.abs(trackerWidth - privacyWidth) < 2f)
         assertTrue(adsWidth + trackerWidth + privacyWidth > rowWidth * 0.8f)
 
-        val closeBgBounds = composeRule.onNodeWithTag("tool_menu_close_button_background", useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
-        val closeBgWidth = closeBgBounds.right.value - closeBgBounds.left.value
-        val closeBgHeight = closeBgBounds.bottom.value - closeBgBounds.top.value
-        val adsHeight = adsBounds.bottom.value - adsBounds.top.value
-        assertTrue(kotlin.math.abs(closeBgWidth - 40f) < 1f)
-        assertTrue(kotlin.math.abs(closeBgHeight - 40f) < 1f)
-        assertTrue(kotlin.math.abs(closeBgHeight - adsHeight) < 1f)
-
-        val closeIconBounds = composeRule.onNodeWithTag("tool_menu_close_button_icon", useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
-        val closeIconWidth = closeIconBounds.right.value - closeIconBounds.left.value
-        val closeIconHeight = closeIconBounds.bottom.value - closeIconBounds.top.value
-        assertTrue(kotlin.math.abs(closeIconWidth - 22f) < 1f)
-        assertTrue(kotlin.math.abs(closeIconHeight - 22f) < 1f)
+        val settingsBounds = composeRule.onNodeWithTag("tool_menu_bottom_settings").getUnclippedBoundsInRoot()
+        val closeBounds = composeRule.onNodeWithTag("tool_menu_close_button").getUnclippedBoundsInRoot()
+        assertTrue(closeBounds.left >= settingsBounds.right)
+        composeRule.onNodeWithTag("tool_menu_bottom_clear_data").assertDoesNotExist()
 
         composeRule.onNodeWithTag("tool_menu_bottom_bookmark").performClick()
         composeRule.onNodeWithTag("tool_menu_bottom_speed_dial").performClick()

@@ -649,20 +649,6 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
                 icon = Icons.Filled.Code,
                 iconTint = Color(0xFF6366F1)
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            BouncyButton(
-                onClick = {
-                    onClearBrowsingData()
-                    AppNotificationBus.show("History, cache, DNS cache & cookies cleared")
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A), contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Clear Browsing Data & Cache Now", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
         }
     }
 }

@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -229,7 +231,6 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
     item {
         DeviceSyncHeroCard(
             syncState = syncState,
-            onToggleEnabled = onToggleEnabled,
             onStartHostSession = onStartHostSession,
             onStopHostSession = onStopHostSession,
             onGenerateOfflineCode = onGenerateOfflineCode,
@@ -244,20 +245,23 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
         val appTheme = LocalAppTheme.current
         val opts = syncState.options
         SettingsOptionCard(
-            title = "Sync Categories",
+            title = "Online Sync Backup",
             icon = Icons.Filled.Sync,
-            iconTint = appTheme.primary
+            iconTint = appTheme.primary,
+            trailingContent = {
+                Switch(
+                    checked = syncState.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = appTheme.primary
+                    ),
+                    modifier = Modifier
+                        .semantics { contentDescription = "Toggle Online Sync Backup" }
+                        .testTag("sync_toggle_enabled")
+                )
+            }
         ) {
-            SettingsIconToggleRow(
-                title = "Enable Device Sync",
-                subtitle = "Device-to-device QR & code sync",
-                checked = syncState.enabled,
-                onCheckedChange = onToggleEnabled,
-                icon = Icons.Filled.Devices,
-                iconTint = Color(0xFF10B981),
-                modifier = Modifier.testTag("sync_toggle_enabled")
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Bookmarks",
                 subtitle = "Saved bookmarks & folders",
@@ -371,7 +375,6 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
 @Composable
 private fun DeviceSyncHeroCard(
     syncState: DeviceSyncState,
-    onToggleEnabled: (Boolean) -> Unit,
     onStartHostSession: (DeviceSyncDirection) -> Unit,
     onStopHostSession: () -> Unit,
     onGenerateOfflineCode: () -> Unit,
@@ -469,15 +472,6 @@ private fun DeviceSyncHeroCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Switch(
-                    checked = syncState.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = appTheme.primary
-                    ),
-                    modifier = Modifier.testTag("device_sync_enabled_switch")
-                )
             }
 
             // Status / Last sync chip

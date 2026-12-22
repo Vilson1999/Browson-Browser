@@ -281,21 +281,24 @@ class ExampleUnitTest {
     val tool = com.example.model.BrowserToolCatalog.getTool("media_grab")
     assertEquals("Media Grabber", tool.label)
     assertTrue("media_grab" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
-    assertTrue("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertFalse("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertTrue("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
     assertEquals(
       com.example.ui.SettingsMenuPage.MEDIA_VIDEOS,
       com.example.model.BrowserToolCatalog.settingsPageForTool("media_grab")
     )
 
     val viewModel = com.example.ui.BrowserViewModel()
-    assertTrue("media_grab" in viewModel.uiState.value.activeToolMenuIds)
-    viewModel.removeToolFromMenu("media_grab")
     assertFalse("media_grab" in viewModel.uiState.value.activeToolMenuIds)
     assertTrue("media_grab" in viewModel.uiState.value.availableToolMenuIds)
 
     viewModel.addToolToMenu("media_grab")
     assertTrue("media_grab" in viewModel.uiState.value.activeToolMenuIds)
     assertFalse("media_grab" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.removeToolFromMenu("media_grab")
+    assertFalse("media_grab" in viewModel.uiState.value.activeToolMenuIds)
+    assertTrue("media_grab" in viewModel.uiState.value.availableToolMenuIds)
 
     viewModel.navigateToUrl("https://example.com/video")
     viewModel.requestOpenMediaGrabber()
@@ -307,21 +310,24 @@ class ExampleUnitTest {
     val tool = com.example.model.BrowserToolCatalog.getTool("page_element")
     assertEquals("Page Element", tool.label)
     assertTrue("page_element" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
-    assertTrue("page_element" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertFalse("page_element" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
+    assertTrue("page_element" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
     assertEquals(
       com.example.ui.SettingsMenuPage.PAGE_ELEMENTS,
       com.example.model.BrowserToolCatalog.settingsPageForTool("page_element")
     )
 
     val viewModel = com.example.ui.BrowserViewModel()
-    assertTrue("page_element" in viewModel.uiState.value.activeToolMenuIds)
-    viewModel.removeToolFromMenu("page_element")
     assertFalse("page_element" in viewModel.uiState.value.activeToolMenuIds)
     assertTrue("page_element" in viewModel.uiState.value.availableToolMenuIds)
 
     viewModel.addToolToMenu("page_element")
     assertTrue("page_element" in viewModel.uiState.value.activeToolMenuIds)
     assertFalse("page_element" in viewModel.uiState.value.availableToolMenuIds)
+
+    viewModel.removeToolFromMenu("page_element")
+    assertFalse("page_element" in viewModel.uiState.value.activeToolMenuIds)
+    assertTrue("page_element" in viewModel.uiState.value.availableToolMenuIds)
 
     viewModel.navigateToUrl("https://example.com/article")
     viewModel.requestTogglePageElementZapper()

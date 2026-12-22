@@ -163,6 +163,7 @@ fun SettingsOptionCard(
     icon: ImageVector? = null,
     iconTint: Color = LocalAppTheme.current.primary,
     subtitle: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
@@ -207,6 +208,10 @@ fun SettingsOptionCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    if (trailingContent != null) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        trailingContent()
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))

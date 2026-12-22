@@ -103,8 +103,8 @@ object BrowserToolCatalog {
         "history", "downloads", "bookmarks",
         "ad_block", "adult_block", "dns",
         "find", "translate",
-        "zoom", "save_offline", "media_grab",
-        "page_element", "clear_data"
+        "zoom", "save_offline", "save_page_offline",
+        "pill_ui", "color_topbar"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS

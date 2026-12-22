@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Security
@@ -58,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,7 +66,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -307,34 +306,6 @@ fun MenuBottomSheet(
                         }
                     )
                 }
-                val closeBgShape = RoundedCornerShape(10.dp)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .bouncyClickable(role = Role.Button, pressedScale = 0.86f, onClick = onCloseApp)
-                        .testTag("tool_menu_close_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(closeBgShape)
-                            .background(closeAppBg)
-                            .border(1.dp, closeAppColor.copy(alpha = 0.34f), closeBgShape)
-                            .testTag("tool_menu_close_button_background"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_power_bold),
-                            contentDescription = stringResource(R.string.tool_close_app),
-                            tint = closeAppColor,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .testTag("tool_menu_close_button_icon")
-                        )
-                    }
-                }
             }
             val visibleToolIds = activeToolIds.filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS }
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,13 +424,7 @@ fun MenuBottomSheet(
                 alpha = if (useDarkThemeStyle) 0.28f else 0.32f
             )
 
-            val clearDataIconTint = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
-            val clearDataBg = when {
-                appTheme.isAmoled -> ClearDataBgAmoled
-                appTheme.isDark -> ClearDataBgDark
-                else -> ClearDataBgLight
-            }
-            val clearDataBorder = clearDataIconTint.copy(alpha = 0.32f)
+            val closeAppBorder = closeAppColor.copy(alpha = 0.34f)
 
             val settingsIconTint = if (appTheme.isDark) SettingsIconDark else SettingsIconLight
             val settingsBg = when {
@@ -516,17 +481,6 @@ fun MenuBottomSheet(
                     }
                 )
                 BottomActionPill(
-                    icon = Icons.Filled.DeleteSweep,
-                    contentDescription = stringResource(R.string.tool_clear_data),
-                    backgroundColor = clearDataBg,
-                    borderColor = clearDataBorder,
-                    iconTint = clearDataIconTint,
-                    highlightIconOnClick = false,
-                    testTag = "tool_menu_bottom_clear_data",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenClearData
-                )
-                BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
                     backgroundColor = settingsBg,
@@ -536,6 +490,17 @@ fun MenuBottomSheet(
                     testTag = "tool_menu_bottom_settings",
                     modifier = Modifier.weight(1f),
                     onClick = onOpenSettings
+                )
+                BottomActionPill(
+                    painter = painterResource(R.drawable.ic_power_bold),
+                    contentDescription = stringResource(R.string.tool_close_app),
+                    backgroundColor = closeAppBg,
+                    borderColor = closeAppBorder,
+                    iconTint = closeAppColor,
+                    highlightIconOnClick = false,
+                    testTag = "tool_menu_close_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = onCloseApp
                 )
                     }
                 }
@@ -694,7 +659,6 @@ private fun ToolMenuPill(
 
 @Composable
 private fun BottomActionPill(
-    icon: ImageVector,
     contentDescription: String,
     backgroundColor: Color,
     borderColor: Color,
@@ -702,6 +666,8 @@ private fun BottomActionPill(
     highlightIconOnClick: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    painter: Painter? = null,
     onClick: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
@@ -737,6 +703,19 @@ private fun BottomActionPill(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = animatedIconTint, modifier = Modifier.size(21.dp))
+        when {
+            painter != null -> Icon(
+                painter = painter,
+                contentDescription = contentDescription,
+                tint = animatedIconTint,
+                modifier = Modifier.size(21.dp)
+            )
+            icon != null -> Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = animatedIconTint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
     }
 }

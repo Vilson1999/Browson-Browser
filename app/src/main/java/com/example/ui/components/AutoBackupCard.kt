@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -159,15 +160,6 @@ internal fun LazyListScope.settingsAutoBackupSection(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Switch(
-                        checked = config.enabled,
-                        onCheckedChange = onToggleEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = statusAccent
-                        ),
-                        modifier = Modifier.testTag("auto_backup_header_toggle")
-                    )
                 }
 
                 if (config.lastBackupStatus.isNotBlank() || lastTimeLabel.isNotBlank()) {
@@ -248,24 +240,27 @@ internal fun LazyListScope.settingsAutoBackupSection(
         }
     }
 
-    // Auto Backup Options card matching Google Sync Options toggle list verbatim
+    // Auto Backup category card with inline header toggle
     item {
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(
-            title = "Auto Backup Options",
+            title = "Auto Backup",
             icon = Icons.Filled.Backup,
-            iconTint = statusAccent
+            iconTint = statusAccent,
+            trailingContent = {
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = statusAccent
+                    ),
+                    modifier = Modifier
+                        .semantics { contentDescription = "Toggle Auto Backup" }
+                        .testTag("auto_backup_header_toggle")
+                )
+            }
         ) {
-            SettingsIconToggleRow(
-                title = "Enable Auto Backup",
-                subtitle = "Save on app exit",
-                checked = config.enabled,
-                onCheckedChange = onToggleEnabled,
-                icon = Icons.Filled.Autorenew,
-                iconTint = Color(0xFF10B981),
-                modifier = Modifier.testTag("auto_backup_enabled_switch")
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Bookmarks",
                 subtitle = "Saved bookmarks",
@@ -336,41 +331,6 @@ internal fun LazyListScope.settingsAutoBackupSection(
             icon = Icons.Filled.FolderOpen,
             iconTint = statusAccent
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(statusAccent.copy(alpha = 0.08f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Schedule,
-                    contentDescription = null,
-                    tint = statusAccent,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = AutoBackupFrequency.ON_EXIT.label,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appTheme.onSurface,
-                        modifier = Modifier.testTag("auto_backup_freq_on_exit")
-                    )
-                    Text(
-                        text = "Runs when leaving app",
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = appTheme.cardBorder)
-            Spacer(modifier = Modifier.height(10.dp))
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
