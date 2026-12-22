@@ -78,7 +78,8 @@ class AskForDownloadTest {
         composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_file_icon").assertIsDisplayed()
         composeRule.onNodeWithText("5.0 MB").assertIsDisplayed()
-        composeRule.onNodeWithText("Downloads").assertIsDisplayed()
+        composeRule.onNodeWithText("Download location").assertDoesNotExist()
+        composeRule.onNodeWithText("internal/download/browson").assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_cancel_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_confirm_btn").assertIsDisplayed()
 

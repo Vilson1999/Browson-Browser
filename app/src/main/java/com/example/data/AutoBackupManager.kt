@@ -44,6 +44,7 @@ data class AutoBackupConfig(
     val includeSpeedDials: Boolean = true,
     val includeBookmarks: Boolean = true,
     val includeHomeBookmarks: Boolean = true,
+    val includeHistory: Boolean = true,
     val includePasswords: Boolean = true,
     val keepCopies: Int = AutoBackupManager.DEFAULT_KEEP_COPIES,
     val lastBackupAtMillis: Long = 0L,
@@ -70,6 +71,7 @@ object AutoBackupManager {
     private const val KEY_INCLUDE_SPEED_DIALS = "include_speed_dials"
     private const val KEY_INCLUDE_BOOKMARKS = "include_bookmarks"
     private const val KEY_INCLUDE_HOME_BOOKMARKS = "include_home_bookmarks"
+    private const val KEY_INCLUDE_HISTORY = "include_history"
     private const val KEY_INCLUDE_PASSWORDS = "include_passwords"
     private const val KEY_KEEP_COPIES = "keep_copies"
     private const val KEY_LAST_BACKUP_AT = "last_backup_at_millis"
@@ -129,6 +131,7 @@ object AutoBackupManager {
             includeSpeedDials = p.getBoolean(KEY_INCLUDE_SPEED_DIALS, true),
             includeBookmarks = p.getBoolean(KEY_INCLUDE_BOOKMARKS, true),
             includeHomeBookmarks = p.getBoolean(KEY_INCLUDE_HOME_BOOKMARKS, true),
+            includeHistory = p.getBoolean(KEY_INCLUDE_HISTORY, true),
             includePasswords = p.getBoolean(KEY_INCLUDE_PASSWORDS, true),
             keepCopies = p.getInt(KEY_KEEP_COPIES, DEFAULT_KEEP_COPIES).coerceIn(1, 10),
             lastBackupAtMillis = p.getLong(KEY_LAST_BACKUP_AT, 0L).coerceAtLeast(0L),
@@ -162,6 +165,7 @@ object AutoBackupManager {
             putBoolean(KEY_INCLUDE_SPEED_DIALS, sanitized.includeSpeedDials)
             putBoolean(KEY_INCLUDE_BOOKMARKS, sanitized.includeBookmarks)
             putBoolean(KEY_INCLUDE_HOME_BOOKMARKS, sanitized.includeHomeBookmarks)
+            putBoolean(KEY_INCLUDE_HISTORY, sanitized.includeHistory)
             putBoolean(KEY_INCLUDE_PASSWORDS, sanitized.includePasswords)
             putInt(KEY_KEEP_COPIES, sanitized.keepCopies)
             putLong(KEY_LAST_BACKUP_AT, sanitized.lastBackupAtMillis)
@@ -245,6 +249,7 @@ object AutoBackupManager {
         if (config.includeSpeedDials) add(MasterBackupSection.SPEED_DIALS)
         if (config.includeBookmarks) add(MasterBackupSection.BOOKMARKS)
         if (config.includeHomeBookmarks) add(MasterBackupSection.HOME_BOOKMARKS)
+        if (config.includeHistory) add(MasterBackupSection.HISTORY)
         if (config.includePasswords) add(MasterBackupSection.PASSWORDS)
     }
 

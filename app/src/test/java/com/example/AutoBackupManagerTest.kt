@@ -23,12 +23,13 @@ class AutoBackupManagerTest {
     }
 
     @Test
-    fun selectedSections_mapsAllFiveCategories() {
+    fun selectedSections_mapsAllSixCategories() {
         val all = AutoBackupConfig(
             includeSettings = true,
             includeSpeedDials = true,
             includeBookmarks = true,
             includeHomeBookmarks = true,
+            includeHistory = true,
             includePasswords = true
         )
         assertEquals(
@@ -37,6 +38,7 @@ class AutoBackupManagerTest {
                 MasterBackupSection.SPEED_DIALS,
                 MasterBackupSection.BOOKMARKS,
                 MasterBackupSection.HOME_BOOKMARKS,
+                MasterBackupSection.HISTORY,
                 MasterBackupSection.PASSWORDS
             ),
             AutoBackupManager.selectedSections(all)
@@ -47,12 +49,14 @@ class AutoBackupManagerTest {
             includeSpeedDials = true,
             includeBookmarks = false,
             includeHomeBookmarks = true,
+            includeHistory = true,
             includePasswords = true
         )
         assertEquals(
             setOf(
                 MasterBackupSection.SPEED_DIALS,
                 MasterBackupSection.HOME_BOOKMARKS,
+                MasterBackupSection.HISTORY,
                 MasterBackupSection.PASSWORDS
             ),
             AutoBackupManager.selectedSections(subset)
@@ -63,6 +67,7 @@ class AutoBackupManagerTest {
             includeSpeedDials = false,
             includeBookmarks = false,
             includeHomeBookmarks = false,
+            includeHistory = false,
             includePasswords = false
         )
         assertTrue(AutoBackupManager.selectedSections(none).isEmpty())
@@ -88,6 +93,7 @@ class AutoBackupManagerTest {
                     includeSpeedDials = false,
                     includeBookmarks = false,
                     includeHomeBookmarks = false,
+                    includeHistory = false,
                     includePasswords = false,
                     hasPassphrase = true
                 ),

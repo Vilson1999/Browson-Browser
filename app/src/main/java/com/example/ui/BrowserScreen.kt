@@ -238,6 +238,7 @@ fun BrowserScreen(
         onTabPreviewCaptured(tabId, bmp)
     },
     onRestoreCachedTabPreview: (tabId: String, pageUrl: String) -> Boolean = { _, _ -> false },
+    onInvalidateTabPreview: (tabId: String) -> Unit = {},
     searchSuggestionsEnabled: Boolean = true,
     searchSuggestions: List<String> = emptyList(),
     onSuggestionQueryChange: (String) -> Unit = {},
@@ -411,6 +412,7 @@ fun BrowserScreen(
     val latestOnTabPreviewCaptured by rememberUpdatedState(onTabPreviewCaptured)
     val latestOnTabPreviewCapturedForPage by rememberUpdatedState(onTabPreviewCapturedForPage)
     val latestOnRestoreCachedTabPreview by rememberUpdatedState(onRestoreCachedTabPreview)
+    val latestOnInvalidateTabPreview by rememberUpdatedState(onInvalidateTabPreview)
     val latestCapturePreviewSignal by rememberUpdatedState(capturePreviewSignal)
     val latestIsScreenActive by rememberUpdatedState(isScreenActive)
     val latestOnEnqueueDownload by rememberUpdatedState(onEnqueueDownload)
@@ -927,6 +929,10 @@ fun BrowserScreen(
                 latestOnTabPreviewCapturedForPage(tabId, pageUrl, bitmap)
             }
 
+            override fun onInvalidateTabPreview(tabId: String) {
+                latestOnInvalidateTabPreview(tabId)
+            }
+
             override fun savedLoginsForSite(url: String): List<SavedLoginEntry> =
                 latestSavedLoginsForSite(url)
 
@@ -1411,6 +1417,10 @@ fun BrowserScreen(
             ?: return
         val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
         if (pageKey.isBlank()) return
+        val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
+        if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
+        val committedKey = SystemWebViewEngine.normalizePreviewPageKey(poolSession.lastCommittedUrlRef.get())
+        if (committedKey.isNotBlank() && committedKey != pageKey) return
 
         if (poolSession.previewLockedForCurrentPage &&
             poolSession.previewCapturedPageKey == pageKey &&
@@ -1444,8 +1454,13 @@ fun BrowserScreen(
             if (preview != null && !preview.isRecycled &&
                 !poolSession.isDestroyed &&
                 poolSession.previewCaptureGeneration == captureGen &&
+                currentCommittedTabId.get() == targetTabId &&
                 wv.scrollY <= 4
             ) {
+                val finishedKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
+                if (finishedKey.isNotBlank() && finishedKey != pageKey) {
+                    return@captureTopTabPreviewBitmap
+                }
                 latestOnTabPreviewCapturedForPage(targetTabId, pageKey, preview)
                 poolSession.previewCapturedPageKey = pageKey
                 poolSession.pendingBackForwardPreviewUpdate = false
@@ -1476,6 +1491,33 @@ fun BrowserScreen(
                 view = wv,
                 rawUrl = resolvedUrl,
                 lockAfterSuccess = false
+            )
+        }
+    }
+
+    LaunchedEffect(effectiveTabKey, isScreenActive, activeSession) {
+        if (!isScreenActive) return@LaunchedEffect
+        val session = activeSession ?: return@LaunchedEffect
+        val tabId = effectiveTabKey
+        delay(220L)
+        if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
+        val wv = session.webView
+        if (wv.scrollY > 4) return@LaunchedEffect
+        val progressPercent = (session.progress * 100f).toInt()
+        if (progressPercent < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return@LaunchedEffect
+        val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }
+            ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+        val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
+        if (pageKey.isBlank()) return@LaunchedEffect
+        if (session.previewCapturedPageKey != pageKey ||
+            session.pendingBackForwardPreviewUpdate ||
+            !session.previewLockedForCurrentPage
+        ) {
+            captureTopPreviewForPage(
+                targetTabId = tabId,
+                view = wv,
+                rawUrl = resolvedUrl,
+                lockAfterSuccess = true
             )
         }
     }
@@ -1704,6 +1746,7 @@ fun BrowserScreen(
         } else {
             null
         }
+        latestOnInvalidateTabPreview(effectiveTabKey)
         session?.markBackForwardNavigationPending(
             targetUrlKey = targetKey,
             savedScrollY = cachedEntry?.scrollY ?: 0

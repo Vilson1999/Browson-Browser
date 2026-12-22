@@ -888,11 +888,10 @@ class WholeBrowserAuditTest {
     }
 
     @Test
-    fun `per site shield sheet triggers adblock reset clear cookies and privacy dashboard`() {
+    fun `per site shield sheet triggers adblock reset clear cookies and omits removed menus`() {
         var globalAd = true
         var resetSite = false
         var clearedCookies = false
-        var dashboardOpened = false
 
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -923,7 +922,7 @@ class WholeBrowserAuditTest {
                     onClearSiteData = { clearedCookies = true },
                     onDnsProviderChange = {},
                     onSelectCustomDns = {},
-                    onOpenPrivacyDashboard = { dashboardOpened = true },
+                    onOpenPrivacyDashboard = {},
                     onDismiss = {}
                 )
             }
@@ -932,12 +931,20 @@ class WholeBrowserAuditTest {
         composeRule.onNodeWithTag("shield_global_adblock_switch").performClick()
         composeRule.onNodeWithTag("site_reset_overrides_btn").performScrollTo().performClick()
         composeRule.onNodeWithTag("site_clear_cookies_btn").performScrollTo().performClick()
-        composeRule.onNodeWithTag("dialog_open_privacy_dashboard").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("site_desktop_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("site_theme_auto").assertDoesNotExist()
+        composeRule.onNodeWithTag("site_theme_dark").assertDoesNotExist()
+        composeRule.onNodeWithTag("site_theme_light").assertDoesNotExist()
+        composeRule.onNodeWithTag("dialog_open_privacy_dashboard").assertDoesNotExist()
+        composeRule.onNodeWithText("Site zoom", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Page Theme").assertDoesNotExist()
+        composeRule.onNodeWithText("DNS Protection", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Last lookup:", substring = true).assertDoesNotExist()
 
         assertFalse(globalAd)
         assertTrue(resetSite)
         assertTrue(clearedCookies)
-        assertTrue(dashboardOpened)
     }
 
     @Test

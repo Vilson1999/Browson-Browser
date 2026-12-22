@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
@@ -255,6 +256,19 @@ fun LazyListScope.settingsRootItems(
             trailingValue = if (uiState.appSecurityEnabled) "On" else "Off",
             onClick = { onOpenSubPage(SettingsMenuPage.PRIVACY_SECURITY) },
             testTag = "settings_menu_security"
+        )
+    }
+
+    item {
+        val exitCount = uiState.clearDataOnExitSelection.selectedCount
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_clear_data),
+            subtitle = stringResource(R.string.settings_clear_data_desc),
+            icon = Icons.Filled.DeleteSweep,
+            iconTint = Color(0xFFDC2626),
+            trailingValue = if (exitCount > 0) "$exitCount on exit" else "Manual",
+            onClick = { onOpenSubPage(SettingsMenuPage.CLEAR_DATA) },
+            testTag = "settings_menu_clear_data"
         )
     }
 

@@ -64,7 +64,6 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -1292,7 +1291,6 @@ class BrowserDownloadManager(
     }
 
     private fun openDirectOutputSink(dest: DirectDestination, resumeAtBytes: Long): DirectOutputSink {
-        val diskBufferSize = 256 * 1024
         if (dest.uri != null) {
             val rwPfd = runCatching { appContext.contentResolver.openFileDescriptor(dest.uri, "rw") }.getOrNull()
             if (rwPfd != null) {
@@ -1304,21 +1302,19 @@ class BrowserDownloadManager(
                     channel.truncate(0L)
                     channel.position(0L)
                 }
-                val bos = BufferedOutputStream(fos, diskBufferSize)
                 return DirectOutputSink(
-                    writeBlock = { buf, len -> bos.write(buf, 0, len) },
-                    flushBlock = { bos.flush() },
-                    closeables = listOf(bos, fos, rwPfd)
+                    writeBlock = { buf, len -> fos.write(buf, 0, len) },
+                    flushBlock = { fos.flush() },
+                    closeables = listOf(fos, rwPfd)
                 )
             }
             val mode = if (resumeAtBytes > 0L) "wa" else "w"
             val os = appContext.contentResolver.openOutputStream(dest.uri, mode)
                 ?: throw IOException("Unable to open destination file stream")
-            val bos = BufferedOutputStream(os, diskBufferSize)
             return DirectOutputSink(
-                writeBlock = { buf, len -> bos.write(buf, 0, len) },
-                flushBlock = { bos.flush() },
-                closeables = listOf(bos, os)
+                writeBlock = { buf, len -> os.write(buf, 0, len) },
+                flushBlock = { os.flush() },
+                closeables = listOf(os)
             )
         }
         val targetFile = dest.fallbackFile ?: throw IOException("Missing destination file")
@@ -1334,11 +1330,10 @@ class BrowserDownloadManager(
             )
         }
         val fos = FileOutputStream(targetFile, false)
-        val bos = BufferedOutputStream(fos, diskBufferSize)
         return DirectOutputSink(
-            writeBlock = { buf, len -> bos.write(buf, 0, len) },
-            flushBlock = { bos.flush() },
-            closeables = listOf(bos, fos)
+            writeBlock = { buf, len -> fos.write(buf, 0, len) },
+            flushBlock = { fos.flush() },
+            closeables = listOf(fos)
         )
     }
 

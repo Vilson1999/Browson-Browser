@@ -101,13 +101,13 @@ jobs:
           ROBO_JAR="android-all-instrumented-16-robolectric-13921718-i7.jar"
           mkdir -p "$ROBO_DIR/$ROBO_REL_DIR"
           if [ ! -s "$ROBO_DIR/$ROBO_JAR" ]; then
-            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 3 \
+            curl -fL --connect-timeout 10 --max-time 60 --retry 2 --retry-delay 2 \
               "https://maven-central.storage-download.googleapis.com/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || \
-            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 5 \
+            curl -fL --connect-timeout 10 --max-time 60 --retry 2 --retry-delay 2 \
               "https://repo.maven.apache.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || \
-            curl -fL --connect-timeout 15 --max-time 90 --retry 3 --retry-delay 5 \
+            curl -fL --connect-timeout 10 --max-time 60 --retry 2 --retry-delay 2 \
               "https://repo1.maven.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || rm -f "$ROBO_DIR/$ROBO_JAR"
           fi
@@ -215,7 +215,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          git fetch --tags --depth=1 --force >/dev/null 2>&1 || true
+          git fetch --tags --force --no-recurse-submodules >/dev/null 2>&1 || true
 
           BASE_VER=$(grep -A1 -E 'resolvedVersionName|versionName' app/build.gradle.kts | sed -n 's/.*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' | head -n 1)
           BASE_VER="${BASE_VER:-1.1.0}"
@@ -280,15 +280,15 @@ jobs:
               -storepass "${KEY_STORE_PASSWORD}" \
               -alias "${KEY_ALIAS}" \
               -destalias "upload" \
-              -keypass "${KEY_PASSWORD}" || \
+              -keypass "${KEY_PASSWORD}" < /dev/null || \
             keytool -changealias \
               -noprompt \
               -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
               -storepass "${KEY_STORE_PASSWORD}" \
               -alias "${KEY_ALIAS}" \
-              -destalias "upload"
+              -destalias "upload" < /dev/null
           fi
-          keytool -list -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "${KEY_STORE_PASSWORD}" -alias "upload" >/dev/null
+          keytool -list -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "${KEY_STORE_PASSWORD}" -alias "upload" < /dev/null >/dev/null
 
           echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=${KEY_STORE_PASSWORD}" >> "$GITHUB_ENV"

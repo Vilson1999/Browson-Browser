@@ -259,6 +259,32 @@ internal object WebViewBinderHelpers {
                 var activeMediaEl = null;
                 var lastReportedPlaying = false;
                 var recheckTimer = null;
+                var readProgress = function(el) {
+                    if (!el) return { positionMs: 0, durationMs: 0 };
+                    var cur = (typeof el.currentTime === 'number' && isFinite(el.currentTime) && el.currentTime > 0)
+                        ? Math.floor(el.currentTime * 1000) : 0;
+                    var dur = (typeof el.duration === 'number' && isFinite(el.duration) && el.duration > 0)
+                        ? Math.floor(el.duration * 1000) : 0;
+                    return { positionMs: cur, durationMs: dur };
+                };
+                var lastProgressSentAt = 0;
+                var notifyProgress = function(targetEl, force) {
+                    try {
+                        var el = targetEl || activeMediaEl;
+                        if (!el || !lastReportedPlaying) return;
+                        if (!window.BrowsonSecureBridge || typeof window.BrowsonSecureBridge.postMessage !== 'function') return;
+                        var now = Date.now();
+                        if (!force && now - lastProgressSentAt < 1500) return;
+                        var prog = readProgress(el);
+                        if (prog.durationMs <= 0 && !force) return;
+                        lastProgressSentAt = now;
+                        window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                            type: 'video_playback_progress',
+                            positionMs: prog.positionMs,
+                            durationMs: prog.durationMs
+                        }));
+                    } catch (e) {}
+                };
                 var notify = function(playing, targetEl) {
                     try {
                         var nextPlaying = !!playing;
@@ -273,6 +299,10 @@ internal object WebViewBinderHelpers {
                             activeMediaEl = null;
                         }
                         var meta = collectMetadata(targetEl || activeMediaEl);
+                        var prog = readProgress(targetEl || activeMediaEl);
+                        if (nextPlaying && prog.durationMs > 0) {
+                            lastProgressSentAt = Date.now();
+                        }
                         if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
                             window.BrowsonSecureBridge.postMessage(JSON.stringify({
                                 type: 'video_playback_changed',
@@ -282,7 +312,9 @@ internal object WebViewBinderHelpers {
                                 artist: meta.artist || '',
                                 posterUrl: meta.posterUrl || '',
                                 siteIconUrl: meta.siteIconUrl || '',
-                                isShorts: !!meta.isShorts
+                                isShorts: !!meta.isShorts,
+                                positionMs: prog.positionMs,
+                                durationMs: prog.durationMs
                             }));
                         } else if (window.BrowsonVideoBridge && window.BrowsonVideoBridge.onVideoPlaybackChangedWithMetadata) {
                             window.BrowsonVideoBridge.onVideoPlaybackChangedWithMetadata(
@@ -386,6 +418,24 @@ internal object WebViewBinderHelpers {
                         }
                     }, 350);
                 };
+                var onMediaTimeUpdateEvent = function(e) {
+                    var target = e && e.target;
+                    var tag = target && target.tagName;
+                    if (tag === 'VIDEO' || tag === 'AUDIO') {
+                        if (target === activeMediaEl || (lastReportedPlaying && isRealPlayableMedia(target, false))) {
+                            notifyProgress(target, false);
+                        }
+                    }
+                };
+                var onMediaSeekedEvent = function(e) {
+                    var target = e && e.target;
+                    var tag = target && target.tagName;
+                    if (tag === 'VIDEO' || tag === 'AUDIO') {
+                        if (target === activeMediaEl || (lastReportedPlaying && isRealPlayableMedia(target, false))) {
+                            notifyProgress(target, true);
+                        }
+                    }
+                };
                 var bindElementListeners = function(el) {
                     if (!el || el.__browsonMediaTracked) return;
                     try {
@@ -395,6 +445,8 @@ internal object WebViewBinderHelpers {
                         el.addEventListener('volumechange', onMediaVolumeEvent, false);
                         el.addEventListener('pause', onMediaStopEvent, false);
                         el.addEventListener('ended', onMediaStopEvent, false);
+                        el.addEventListener('timeupdate', onMediaTimeUpdateEvent, false);
+                        el.addEventListener('seeked', onMediaSeekedEvent, false);
                         if (!el.isConnected && trackedDetachedMedia.indexOf(el) === -1 && trackedDetachedMedia.length < 16) {
                             trackedDetachedMedia.push(el);
                         }
@@ -413,6 +465,8 @@ internal object WebViewBinderHelpers {
                 document.addEventListener('volumechange', onMediaVolumeEvent, true);
                 document.addEventListener('pause', onMediaStopEvent, true);
                 document.addEventListener('ended', onMediaStopEvent, true);
+                document.addEventListener('timeupdate', onMediaTimeUpdateEvent, true);
+                document.addEventListener('seeked', onMediaSeekedEvent, true);
                 var initial = hasAnyPlaying();
                 if (initial) {
                     notify(true, initial);

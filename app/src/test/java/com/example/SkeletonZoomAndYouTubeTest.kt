@@ -33,11 +33,15 @@ import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.view.Gravity
 import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.example.media.WebMediaSessionController
 import com.example.ui.components.TabsBottomSheet
@@ -1063,6 +1067,21 @@ class SkeletonZoomAndYouTubeTest {
         val posterDrawable1 = inflated.findViewById<ImageView>(R.id.media_notif_poster).drawable as? BitmapDrawable
         assertNotNull(posterDrawable1)
         assertEquals(Color.RED, posterDrawable1!!.bitmap.getPixel(0, 0))
+        val controlsRow = inflated.findViewById<LinearLayout>(R.id.media_notif_controls_row)
+        assertNotNull(controlsRow)
+        assertEquals(Gravity.START or Gravity.CENTER_VERTICAL, controlsRow.gravity)
+        assertEquals(R.id.media_notif_play_pause, controlsRow.getChildAt(0).id)
+        assertEquals(R.id.media_notif_next, controlsRow.getChildAt(1).id)
+        assertNotNull(inflated.findViewById<ImageButton>(R.id.media_notif_close))
+        val progressBar = inflated.findViewById<ProgressBar>(R.id.media_notif_progress)
+        assertNotNull(progressBar)
+        assertEquals(WebMediaSessionController.PROGRESS_MAX, progressBar.max)
+        assertEquals(0, progressBar.progress)
+
+        controller.updateProgress(positionMs = 60_000L, durationMs = 120_000L)
+        val progressedNotification = Shadows.shadowOf(nm).getNotification(WebMediaSessionController.NOTIFICATION_ID)!!
+        val progressedView = progressedNotification.contentView.apply(app, FrameLayout(app))
+        assertEquals(500, progressedView.findViewById<ProgressBar>(R.id.media_notif_progress).progress)
 
         // 2. Non-YouTube media with blank title and no poster, but site icon available -> falls back to domain and site icon, hides YouTube logo
         controller.updatePlayback(

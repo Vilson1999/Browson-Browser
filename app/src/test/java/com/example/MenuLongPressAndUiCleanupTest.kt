@@ -87,11 +87,20 @@ class MenuLongPressAndUiCleanupTest {
     @Test
     fun `removed items are excluded from tool menu catalog, MenuBottomSheet, and persisted preferences`() {
         val removedFromToolMenu = listOf(
-            "share", "dark_mode", "incognito", "view_source",
+            "dark_mode", "incognito", "view_source",
             "new_tab", "home", "nav_back", "nav_forward",
             "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard",
             "desktop", "reader"
         )
+
+        val addedToolMenuIds = listOf(
+            "popup_block", "tracker_block", "share", "copy_link",
+            "media_play", "pill_ui", "amoled_mode", "color_topbar", "https_only",
+            "save_page_offline", "find"
+        )
+        addedToolMenuIds.forEach { id ->
+            assertTrue("Expected in ALLOWED_TOOL_MENU_IDS: $id", id in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
+        }
 
         removedFromToolMenu.forEach { id ->
             assertFalse("Unexpected in ALLOWED_TOOL_MENU_IDS: $id", id in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)

@@ -103,6 +103,52 @@ data class ClearDataSelection(
 
     val hasAnySelection: Boolean
         get() = selectedCount > 0
+
+    fun encodeKeys(): String = buildList {
+        if (history) add("history")
+        if (cache) add("cache")
+        if (downloads) add("downloads")
+        if (cookies) add("cookies")
+        if (recentSearches) add("recentSearches")
+        if (formData) add("formData")
+        if (siteData) add("siteData")
+    }.joinToString(",")
+
+    companion object {
+        val NONE = ClearDataSelection(
+            history = false,
+            cache = false,
+            downloads = false,
+            cookies = false,
+            recentSearches = false,
+            formData = false,
+            siteData = false
+        )
+
+        val ALL = ClearDataSelection(
+            history = true,
+            cache = true,
+            downloads = true,
+            cookies = true,
+            recentSearches = true,
+            formData = true,
+            siteData = true
+        )
+
+        fun decodeKeys(raw: String?): ClearDataSelection {
+            if (raw.isNullOrBlank()) return NONE
+            val tokens = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            return ClearDataSelection(
+                history = "history" in tokens,
+                cache = "cache" in tokens,
+                downloads = "downloads" in tokens,
+                cookies = "cookies" in tokens,
+                recentSearches = "recentSearches" in tokens,
+                formData = "formData" in tokens,
+                siteData = "siteData" in tokens
+            )
+        }
+    }
 }
 
 enum class BrowserDestination {
@@ -283,6 +329,7 @@ data class BrowserUiState(
     val frozenTabIds: Set<String> = emptySet(),
     val smartCacheEnabled: Boolean = true,
     val clearUnnecessaryCacheOnExit: Boolean = true,
+    val clearDataOnExitSelection: ClearDataSelection = ClearDataSelection.NONE,
     val smartCacheStats: com.example.webview.SmartCacheStats = com.example.webview.SmartCacheStats(),
     val lastCacheCleanupMessage: String? = null,
     val webpageThemeOverrides: Map<String, WebpageThemeOverride> = emptyMap(),
@@ -934,6 +981,7 @@ class BrowserViewModel(
             )
             recomputeTabPolicy(updated, bumpedTabId = state.activeTabId, unfreezeTabId = state.activeTabId)
         }
+        invalidateTabPreview(_uiState.value.activeTabId)
         syncBackgroundMediaHost()
         persistNormalTabs()
         appContextRef?.let { ctx ->
@@ -1142,6 +1190,7 @@ class BrowserViewModel(
             )
             recomputeTabPolicy(updated, unfreezeTabId = state.activeTabId)
         }
+        invalidateTabPreview(tabLeavingWeb)
         syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             val currentTabId = _uiState.value.activeTabId
@@ -3400,6 +3449,11 @@ class BrowserViewModel(
                 previousActiveTabId = prevActiveId
             )
         }
+        val prevActiveIdForPreview = state.activeTabId
+        if (prevActiveIdForPreview != tabId) {
+            invalidateTabPreview(tabId)
+            BackgroundYouTubeMediaHost.webViewPool.peek(tabId)?.invalidatePreviewForFreshCapture()
+        }
         pausedPreviousTabId?.let { BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(it) }
         syncBackgroundMediaHost()
         if (!tab.isIncognito) persistNormalTabs()
@@ -3423,11 +3477,12 @@ class BrowserViewModel(
             } else {
                 state.closedTabsHistory
             }
-            val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
-            val closedIds = updatedClosedHistory.map { it.tab.id }.toSet()
+            val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet() - tabId
+            val closedIds = updatedClosedHistory.map { it.tab.id }.toSet() - tabId
             val keepIds = openIds + closedIds
+            previewBitmapCache.removeTab(tabId)
             previewBitmapCache.retainTabs(keepIds)
-            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds && it != tabId } }
 
             val updated = if (state.isIncognitoMode) {
                 val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
@@ -3528,6 +3583,7 @@ class BrowserViewModel(
             )
         }
         BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        invalidateTabPreview(tabId)
         syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
             viewModelScope.launch(Dispatchers.IO) {
@@ -3599,6 +3655,17 @@ class BrowserViewModel(
         val cached = getCachedTabPreview(tabId, pageUrl) ?: return false
         _tabPreviews.update { previews -> previews + (tabId to cached) }
         return true
+    }
+
+    fun invalidateTabPreview(tabId: String) {
+        if (tabId.isBlank()) return
+        previewBitmapCache.removeTab(tabId)
+        _tabPreviews.update { previews ->
+            if (tabId in previews) previews - tabId else previews
+        }
+        _uiState.update { state ->
+            if (tabId in state.tabPreviews) state.copy(tabPreviews = state.tabPreviews - tabId) else state
+        }
     }
 
     fun updateTabPreview(tabId: String, preview: Bitmap, pageUrl: String? = null) {
@@ -4266,6 +4333,7 @@ class BrowserViewModel(
         tabFreezeTickerJob = null
         flushPendingScrollPersist()
         triggerAutoBackupIfDue(isAppExit = true, runSynchronously = true)
+        clearSelectedBrowsingDataOnExit(sync = true)
         val mgr = downloadManager
         if (mgr != null) {
             mgr.shutdownForAppExit()
@@ -4487,7 +4555,25 @@ class BrowserViewModel(
         }
     }
 
-    fun clearSelectedBrowsingData(selection: ClearDataSelection) {
+    fun setClearDataOnExitSelection(selection: ClearDataSelection) {
+        _uiState.update { state ->
+            if (state.clearDataOnExitSelection == selection) state
+            else state.copy(clearDataOnExitSelection = selection)
+        }
+        persistSettings()
+    }
+
+    fun clearSelectedBrowsingDataOnExit(sync: Boolean = true): ClearDataSelection {
+        val selection = _uiState.value.clearDataOnExitSelection
+        if (!selection.hasAnySelection) return selection
+        clearSelectedBrowsingData(selection, runSyncForExit = sync)
+        return selection
+    }
+
+    fun clearSelectedBrowsingData(
+        selection: ClearDataSelection,
+        runSyncForExit: Boolean = false
+    ) {
         if (!selection.hasAnySelection) return
         if (selection.cache) {
             WebViewDnsResolver.clearCache()
@@ -4508,6 +4594,7 @@ class BrowserViewModel(
             runCatching {
                 val cm = android.webkit.CookieManager.getInstance()
                 cm.removeAllCookies { cm.flush() }
+                if (runSyncForExit) cm.flush()
             }
         }
         if (selection.formData) {
@@ -4522,25 +4609,40 @@ class BrowserViewModel(
                 }
             }
         }
-        if (selection.downloads) {
-            val mgr = downloadManager
-            if (mgr != null) {
-                viewModelScope.launch(Dispatchers.IO) { mgr.clearAll(deleteCompletedFiles = true) }
-            } else {
-                viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteAll() }
+        val runDbAndDiskCleanup: suspend () -> Unit = {
+            if (selection.downloads) {
+                val mgr = downloadManager
+                if (mgr != null) {
+                    mgr.clearAll(deleteCompletedFiles = true)
+                } else {
+                    downloadRepository?.deleteAll()
+                }
             }
-        }
-        if (selection.history) {
-            viewModelScope.launch(Dispatchers.IO) {
+            if (selection.history) {
                 historyRepository?.clearAll()
             }
-        }
-        if (selection.cache) {
-            appContextRef?.let { ctx ->
-                viewModelScope.launch(Dispatchers.IO) {
+            if (selection.cache) {
+                appContextRef?.let { ctx ->
                     com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
                     com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
-                    refreshSmartCacheStatsInternal(ctx)
+                    if (!runSyncForExit) {
+                        refreshSmartCacheStatsInternal(ctx)
+                    }
+                }
+            }
+        }
+        if (selection.downloads || selection.history || selection.cache) {
+            if (runSyncForExit) {
+                runCatching {
+                    runBlocking(Dispatchers.IO) {
+                        withTimeoutOrNull(1200L) {
+                            runDbAndDiskCleanup()
+                        }
+                    }
+                }
+            } else {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runDbAndDiskCleanup()
                 }
             }
         }
@@ -4555,7 +4657,7 @@ class BrowserViewModel(
                 visitedDomains = if (selection.siteData) SiteSettingsStore.getVisitedDomains() else state.visitedDomains,
                 adsBlockedCount = if (selection.cache) 0 else state.adsBlockedCount,
                 dnsBlockedCount = if (selection.cache) 0 else state.dnsBlockedCount,
-                clearDataEvent = if (selection.history || selection.cache || selection.cookies || selection.formData) {
+                clearDataEvent = if (!runSyncForExit && (selection.history || selection.cache || selection.cookies || selection.formData)) {
                     nextSeq to selection
                 } else {
                     state.clearDataEvent
@@ -4563,10 +4665,14 @@ class BrowserViewModel(
             )
         }
         if (selection.history) {
-            BrowserPreferencesStore.saveHomeRecentFolders(emptyList())
-            BrowserPreferencesStore.saveHomeRecentOrder(emptyList())
+            BrowserPreferencesStore.saveHomeRecentFolders(emptyList(), sync = runSyncForExit)
+            BrowserPreferencesStore.saveHomeRecentOrder(emptyList(), sync = runSyncForExit)
         }
-        persistSettings()
+        if (runSyncForExit) {
+            BrowserPreferencesStore.saveSettings(_uiState.value, sync = true)
+        } else {
+            persistSettings()
+        }
     }
 
     fun clearSiteDataForDomain(domain: String) {
@@ -4716,6 +4822,7 @@ class BrowserViewModel(
                 timedFrozenTabIds = emptySet(),
                 smartCacheEnabled = true,
                 clearUnnecessaryCacheOnExit = true,
+                clearDataOnExitSelection = ClearDataSelection.NONE,
                 lastCacheCleanupMessage = null
             ).let { resetState ->
                 recomputeTabPolicy(resetState, bumpedTabId = resetState.activeTabId, unfreezeTabId = resetState.activeTabId)
@@ -6161,7 +6268,8 @@ class BrowserViewModel(
         includeSpeedDials: Boolean? = null,
         includeBookmarks: Boolean? = null,
         includePasswords: Boolean? = null,
-        includeHomeBookmarks: Boolean? = null
+        includeHomeBookmarks: Boolean? = null,
+        includeHistory: Boolean? = null
     ) {
         updateAndPersistAutoBackupConfig { cfg ->
             cfg.copy(
@@ -6169,7 +6277,8 @@ class BrowserViewModel(
                 includeSpeedDials = includeSpeedDials ?: cfg.includeSpeedDials,
                 includeBookmarks = includeBookmarks ?: cfg.includeBookmarks,
                 includePasswords = includePasswords ?: cfg.includePasswords,
-                includeHomeBookmarks = includeHomeBookmarks ?: cfg.includeHomeBookmarks
+                includeHomeBookmarks = includeHomeBookmarks ?: cfg.includeHomeBookmarks,
+                includeHistory = includeHistory ?: cfg.includeHistory
             )
         }
     }

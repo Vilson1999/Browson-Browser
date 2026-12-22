@@ -44,6 +44,7 @@ object BackgroundYouTubeMediaHost {
     val webViewPool: TabWebViewPool = TabWebViewPool()
 
     private val playingTabs = ConcurrentHashMap<String, TabMediaPlaybackState>()
+    private val mediaProgressByTab = ConcurrentHashMap<String, Pair<Long, Long>>()
     private val posterCache = ConcurrentHashMap<String, Bitmap>()
     private val artworkUrlBitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val inFlightArtworkUrls: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
@@ -91,6 +92,9 @@ object BackgroundYouTubeMediaHost {
 
     @Volatile
     private var lastNotificationSignature: String? = null
+
+    @Volatile
+    private var lastDisplayedTabId: String? = null
 
     interface HostEventListener {
         fun onHostMediaPlaybackChanged(
@@ -232,7 +236,9 @@ object BackgroundYouTubeMediaHost {
         mediaTitle: String = "",
         artist: String = "",
         artworkUrl: String = "",
-        siteIconUrl: String = ""
+        siteIconUrl: String = "",
+        positionMs: Long = 0L,
+        durationMs: Long = 0L
     ) {
         context?.applicationContext?.let { activeAppContext = it }
         if (tabId.isBlank()) return
@@ -249,9 +255,15 @@ object BackgroundYouTubeMediaHost {
                 artworkUrl = artworkUrl.ifBlank { prev?.artworkUrl.orEmpty() },
                 siteIconUrl = siteIconUrl.ifBlank { prev?.siteIconUrl.orEmpty() }
             )
+            if (durationMs > 0L) {
+                mediaProgressByTab[tabId] = positionMs.coerceAtLeast(0L) to durationMs
+            } else if (prev == null) {
+                mediaProgressByTab.remove(tabId)
+            }
             lastControlledTabId = tabId
         } else {
             playingTabs.remove(tabId)
+            mediaProgressByTab.remove(tabId)
         }
 
         val listener = hostListenerRef?.get()
@@ -275,6 +287,23 @@ object BackgroundYouTubeMediaHost {
             }
             recomputeDetachedKeepAlive()
             recomputeHostKeepAliveAndNotification()
+        }
+    }
+
+    fun onSessionMediaProgress(
+        tabId: String,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (tabId.isBlank() || durationMs < 0L || positionMs < 0L) return
+        if (durationMs > 0L) {
+            mediaProgressByTab[tabId] = positionMs to durationMs
+        }
+        val activeDisplayId = lastDisplayedTabId
+        if (tabId == activeDisplayId) {
+            runCatching {
+                mediaSessionController?.updateProgress(positionMs, durationMs)
+            }
         }
     }
 
@@ -425,8 +454,10 @@ object BackgroundYouTubeMediaHost {
             webViewPool.pauseSessionMedia(tabId)
         }
         playingTabs.clear()
+        mediaProgressByTab.clear()
         _keepAliveTabIds.value = emptySet()
         lastControlledTabId = null
+        lastDisplayedTabId = null
         currentForegroundVideoPlaying = false
         lastNotificationSignature = null
         mediaSessionController?.hide()
@@ -511,6 +542,8 @@ object BackgroundYouTubeMediaHost {
                 fetchArtworkBitmapAsync(fallbackSiteIconUrl)
             }
 
+            lastDisplayedTabId = displayMedia.tabId
+            val progressPair = mediaProgressByTab[displayMedia.tabId]
             val signature = "${displayMedia.tabId}|$resolvedTitle|$resolvedSubtitle|$isYouTube|${posterBitmap?.hashCode() ?: 0}|${siteIconBitmap?.hashCode() ?: 0}"
             if (signature != lastNotificationSignature) {
                 lastNotificationSignature = signature
@@ -521,11 +554,14 @@ object BackgroundYouTubeMediaHost {
                         subtitle = resolvedSubtitle,
                         posterBitmap = posterBitmap,
                         siteIconBitmap = siteIconBitmap,
-                        isYouTube = isYouTube
+                        isYouTube = isYouTube,
+                        positionMs = progressPair?.first ?: 0L,
+                        durationMs = progressPair?.second ?: 0L
                     )
                 }
             }
         } else {
+            lastDisplayedTabId = null
             if (lastNotificationSignature != null) {
                 lastNotificationSignature = null
                 runCatching {

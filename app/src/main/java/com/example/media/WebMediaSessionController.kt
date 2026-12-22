@@ -42,6 +42,9 @@ class WebMediaSessionController(
     private var lastScaledArtwork: Bitmap? = null
     private var lastIsYouTube: Boolean = false
     private var isPausedState: Boolean = false
+    private var lastPositionMs: Long = 0L
+    private var lastDurationMs: Long = 0L
+    private var lastProgressPermille: Int = -1
     @Volatile
     private var isReleased: Boolean = false
 
@@ -55,7 +58,9 @@ class WebMediaSessionController(
         subtitle: String,
         posterBitmap: Bitmap? = null,
         siteIconBitmap: Bitmap? = null,
-        isYouTube: Boolean = false
+        isYouTube: Boolean = false,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L
     ) {
         if (isReleased) return
         if (!isPlayingWebVideo) {
@@ -66,33 +71,87 @@ class WebMediaSessionController(
         val cleanTitle = title.trim().ifBlank { cleanSubtitle }
         val nextPoster = posterBitmap?.takeIf { !it.isRecycled }
         val nextSiteIcon = siteIconBitmap?.takeIf { !it.isRecycled }
+        val isSameTrack = cleanTitle == lastTitle && cleanSubtitle == lastSubtitle && isYouTube == lastIsYouTube
+        val resolvedDurationMs = if (durationMs > 0L) durationMs else if (isSameTrack) lastDurationMs else 0L
+        val resolvedPositionMs = if (durationMs > 0L || positionMs > 0L) {
+            positionMs.coerceAtLeast(0L)
+        } else if (isSameTrack) {
+            lastPositionMs
+        } else {
+            0L
+        }
+        val nextPermille = computeProgressPermille(resolvedPositionMs, resolvedDurationMs)
         val artworkUnchanged = nextPoster === lastPosterBitmap && nextSiteIcon === lastSiteIconBitmap
-        if (isCurrentlyShowing && !isPausedState &&
-            cleanTitle == lastTitle &&
-            cleanSubtitle == lastSubtitle &&
-            isYouTube == lastIsYouTube &&
-            artworkUnchanged
-        ) {
+        val progressUnchanged = nextPermille == lastProgressPermille && resolvedDurationMs == lastDurationMs
+        if (isCurrentlyShowing && !isPausedState && isSameTrack && artworkUnchanged && progressUnchanged) {
             return
         }
         isPausedState = false
         lastPosterBitmap = nextPoster
         lastSiteIconBitmap = nextSiteIcon
         lastIsYouTube = isYouTube
+        lastPositionMs = resolvedPositionMs
+        lastDurationMs = resolvedDurationMs
+        lastProgressPermille = nextPermille
         val resolvedArtwork = lastPosterBitmap ?: lastSiteIconBitmap
         ensureSession()
-        updateSessionMetadataAndState(cleanTitle, cleanSubtitle, isPlaying = true, artworkBitmap = resolvedArtwork)
+        updateSessionMetadataAndState(
+            title = cleanTitle,
+            subtitle = cleanSubtitle,
+            isPlaying = true,
+            artworkBitmap = resolvedArtwork,
+            positionMs = resolvedPositionMs,
+            durationMs = resolvedDurationMs
+        )
         postNotification(
             title = cleanTitle,
             subtitle = cleanSubtitle,
             isPlaying = true,
             posterBitmap = lastPosterBitmap,
             siteIconBitmap = lastSiteIconBitmap,
-            isYouTube = isYouTube
+            isYouTube = isYouTube,
+            progressPermille = nextPermille
         )
         lastTitle = cleanTitle
         lastSubtitle = cleanSubtitle
         isCurrentlyShowing = true
+    }
+
+    fun updateProgress(positionMs: Long, durationMs: Long) {
+        if (isReleased || !isCurrentlyShowing || isPausedState) return
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val nextPermille = computeProgressPermille(safePos, safeDur)
+        if (nextPermille == lastProgressPermille && safeDur == lastDurationMs) return
+        val durationChanged = safeDur != lastDurationMs
+        lastPositionMs = safePos
+        lastDurationMs = safeDur
+        lastProgressPermille = nextPermille
+        val resolvedArtwork = lastPosterBitmap?.takeIf { !it.isRecycled }
+            ?: lastSiteIconBitmap?.takeIf { !it.isRecycled }
+        val resolvedSubtitle = lastSubtitle.ifBlank { "Browson" }
+        val resolvedTitle = lastTitle.ifBlank { resolvedSubtitle }
+        if (durationChanged) {
+            updateSessionMetadataAndState(
+                title = resolvedTitle,
+                subtitle = resolvedSubtitle,
+                isPlaying = true,
+                artworkBitmap = resolvedArtwork,
+                positionMs = safePos,
+                durationMs = safeDur
+            )
+        } else {
+            updateSessionPlaybackPosition(isPlaying = true, positionMs = safePos, durationMs = safeDur)
+        }
+        postNotification(
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
+            isPlaying = true,
+            posterBitmap = lastPosterBitmap?.takeIf { !it.isRecycled },
+            siteIconBitmap = lastSiteIconBitmap?.takeIf { !it.isRecycled },
+            isYouTube = lastIsYouTube,
+            progressPermille = nextPermille
+        )
     }
 
     fun setPausedDisplay() {
@@ -106,7 +165,9 @@ class WebMediaSessionController(
             title = resolvedTitle,
             subtitle = resolvedSubtitle,
             isPlaying = false,
-            artworkBitmap = resolvedArtwork
+            artworkBitmap = resolvedArtwork,
+            positionMs = lastPositionMs,
+            durationMs = lastDurationMs
         )
         postNotification(
             title = resolvedTitle,
@@ -114,7 +175,8 @@ class WebMediaSessionController(
             isPlaying = false,
             posterBitmap = lastPosterBitmap?.takeIf { !it.isRecycled },
             siteIconBitmap = lastSiteIconBitmap?.takeIf { !it.isRecycled },
-            isYouTube = lastIsYouTube
+            isYouTube = lastIsYouTube,
+            progressPermille = lastProgressPermille.coerceAtLeast(0)
         )
     }
 
@@ -122,6 +184,9 @@ class WebMediaSessionController(
         MediaPlaybackForegroundService.stop(appContext, clearNotificationState = true)
         runCatching { NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID) }
         isCurrentlyShowing = false
+        lastPositionMs = 0L
+        lastDurationMs = 0L
+        lastProgressPermille = -1
         mediaSession?.isActive = false
     }
 
@@ -174,22 +239,50 @@ class WebMediaSessionController(
         mediaSession = session
     }
 
+    private fun computeProgressPermille(positionMs: Long, durationMs: Long): Int {
+        if (durationMs <= 0L) return 0
+        return ((positionMs.coerceIn(0L, durationMs).toDouble() / durationMs.toDouble()) * PROGRESS_MAX)
+            .toInt()
+            .coerceIn(0, PROGRESS_MAX)
+    }
+
     private fun updateSessionMetadataAndState(
         title: String,
         subtitle: String,
         isPlaying: Boolean,
-        artworkBitmap: Bitmap? = null
+        artworkBitmap: Bitmap? = null,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L
     ) {
         val session = mediaSession ?: return
         runCatching {
             val metadataBuilder = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+            if (durationMs > 0L) {
+                metadataBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            }
             if (artworkBitmap != null && !artworkBitmap.isRecycled) {
                 metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap)
                 metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artworkBitmap)
             }
             session.setMetadata(metadataBuilder.build())
+            updateSessionPlaybackPosition(isPlaying, positionMs, durationMs)
+        }
+    }
+
+    private fun updateSessionPlaybackPosition(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val session = mediaSession ?: return
+        runCatching {
+            val statePosition = if (durationMs > 0L) {
+                positionMs.coerceIn(0L, durationMs)
+            } else {
+                PlaybackState.PLAYBACK_POSITION_UNKNOWN
+            }
             val state = PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY or
@@ -201,7 +294,7 @@ class WebMediaSessionController(
                 )
                 .setState(
                     if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                    statePosition,
                     if (isPlaying) 1f else 0f
                 )
                 .build()
@@ -216,7 +309,8 @@ class WebMediaSessionController(
         isPlaying: Boolean,
         posterBitmap: Bitmap? = null,
         siteIconBitmap: Bitmap? = null,
-        isYouTube: Boolean = false
+        isYouTube: Boolean = false,
+        progressPermille: Int = 0
     ) {
         val hasNotifPerm = canPostNotifications(appContext)
         ensureChannel(appContext)
@@ -230,7 +324,6 @@ class WebMediaSessionController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val prevIntent = buildActionPendingIntent(ACTION_PREVIOUS, REQ_PREV)
         val toggleIntent = buildActionPendingIntent(ACTION_TOGGLE_PLAY, REQ_TOGGLE)
         val nextIntent = buildActionPendingIntent(ACTION_NEXT, REQ_NEXT)
         val dismissIntent = buildActionPendingIntent(ACTION_DISMISS, REQ_DISMISS)
@@ -238,6 +331,7 @@ class WebMediaSessionController(
         val resolvedArtwork = scaleBitmapForRemoteViews(
             posterBitmap?.takeIf { !it.isRecycled } ?: siteIconBitmap?.takeIf { !it.isRecycled }
         )
+        val safeProgress = progressPermille.coerceIn(0, PROGRESS_MAX)
 
         val remoteViews = RemoteViews(appContext.packageName, R.layout.notification_media_player).apply {
             setTextViewText(R.id.media_notif_title, title)
@@ -257,10 +351,10 @@ class WebMediaSessionController(
                 R.id.media_notif_play_pause,
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             )
+            setProgressBar(R.id.media_notif_progress, PROGRESS_MAX, safeProgress, false)
             setOnClickPendingIntent(R.id.media_notif_poster, openIntent)
             setOnClickPendingIntent(R.id.media_notif_youtube_logo, openIntent)
             setOnClickPendingIntent(R.id.media_notif_title, openIntent)
-            setOnClickPendingIntent(R.id.media_notif_prev, prevIntent)
             setOnClickPendingIntent(R.id.media_notif_play_pause, toggleIntent)
             setOnClickPendingIntent(R.id.media_notif_next, nextIntent)
             setOnClickPendingIntent(R.id.media_notif_close, dismissIntent)
@@ -349,10 +443,10 @@ class WebMediaSessionController(
         const val ACTION_NEXT = "com.example.MEDIA_ACTION_NEXT"
         const val ACTION_DISMISS = "com.example.MEDIA_ACTION_DISMISS"
         const val NOTIFICATION_ID = 42081
+        const val PROGRESS_MAX = 1000
         private const val REQ_OPEN = 4201
         private const val REQ_TOGGLE = 4202
         private const val REQ_DISMISS = 4204
-        private const val REQ_PREV = 4205
         private const val REQ_NEXT = 4206
 
         internal fun buildFallbackForegroundNotification(

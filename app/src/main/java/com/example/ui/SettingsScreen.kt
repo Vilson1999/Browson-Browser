@@ -91,6 +91,7 @@ import com.example.ui.components.MediaGrabberAddSiteDialog
 import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.computeWindowWidthClass
+import com.example.ui.components.settingsAutoBackupSection
 import com.example.ui.components.settingsRootItems
 import com.example.ui.theme.LocalAppTheme
 
@@ -108,6 +109,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     DNS(R.string.settings_dns),
     SAVED_LOGINS(R.string.settings_saved_logins),
     PRIVACY_SECURITY(R.string.settings_security),
+    CLEAR_DATA(R.string.settings_clear_data),
     BROWSER_CONTROLS(R.string.settings_accessibility),
     WEBPAGE_ZOOM(R.string.settings_webpage_zoom),
     PAGE_ELEMENTS(R.string.settings_page_elements),
@@ -263,6 +265,7 @@ fun SettingsScreen(
     onSelectAutoBackupFrequency: (com.example.data.AutoBackupFrequency) -> Unit = {},
     onToggleAutoBackupCategory: (settings: Boolean?, speedDials: Boolean?, bookmarks: Boolean?, passwords: Boolean?) -> Unit = { _, _, _, _ -> },
     onToggleAutoBackupHomeBookmarks: (Boolean) -> Unit = {},
+    onToggleAutoBackupHistory: (Boolean) -> Unit = {},
     onChooseAutoBackupFolder: () -> Unit = {},
     onResetAutoBackupFolder: () -> Unit = {},
     onSaveAutoBackupPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
@@ -278,7 +281,9 @@ fun SettingsScreen(
     onUpdateDeviceSyncName: (String) -> Result<String> = { Result.success(it) },
     onUpdateDeviceSyncOptions: ((com.example.sync.DeviceSyncOptions) -> com.example.sync.DeviceSyncOptions) -> Unit = {},
     onSaveDeviceSyncPassphrase: (String) -> Result<Unit> = { Result.success(Unit) },
-    onClearDeviceSyncPassphrase: () -> Unit = {}
+    onClearDeviceSyncPassphrase: () -> Unit = {},
+    onClearSelectedBrowsingData: (ClearDataSelection) -> Unit = {},
+    onUpdateClearDataOnExitSelection: (ClearDataSelection) -> Unit = {}
 ) {
     val context = LocalContext.current
     val blockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
@@ -388,28 +393,55 @@ fun SettingsScreen(
 
     fun LazyListScope.renderSubPageContent(page: SettingsMenuPage) {
         when (page) {
-            SettingsMenuPage.ACCOUNT_SYNC -> settingsDeviceSyncSubPage(
-                syncState = syncState,
-                onStartHostSession = onStartDeviceSyncHost,
-                onStopHostSession = onStopDeviceSyncHost,
-                onGenerateOfflineCode = onGenerateOfflineSyncCode,
-                onOpenQrScanner = { showDeviceSyncQrScanner = true },
-                onSubmitSyncCode = onSubmitDeviceSyncCode,
-                onSelectDirection = onSelectDeviceSyncDirection,
-                onOpenEditDeviceName = {
-                    deviceSyncNameInput = syncState.deviceName
-                    showDeviceSyncNameDialog = true
-                },
-                onUpdateOptions = onUpdateDeviceSyncOptions,
-                onOpenPassphraseDialog = {
-                    deviceSyncPassphraseInput = ""
-                    showDeviceSyncPassphraseDialog = true
-                },
-                onClearPassphrase = {
-                    onClearDeviceSyncPassphrase()
-                    AppNotificationBus.show("Sync password removed")
-                }
-            )
+            SettingsMenuPage.ACCOUNT_SYNC -> {
+                settingsDeviceSyncSubPage(
+                    syncState = syncState,
+                    onStartHostSession = onStartDeviceSyncHost,
+                    onStopHostSession = onStopDeviceSyncHost,
+                    onGenerateOfflineCode = onGenerateOfflineSyncCode,
+                    onOpenQrScanner = { showDeviceSyncQrScanner = true },
+                    onSubmitSyncCode = onSubmitDeviceSyncCode,
+                    onSelectDirection = onSelectDeviceSyncDirection,
+                    onOpenEditDeviceName = {
+                        deviceSyncNameInput = syncState.deviceName
+                        showDeviceSyncNameDialog = true
+                    },
+                    onUpdateOptions = onUpdateDeviceSyncOptions,
+                    onOpenPassphraseDialog = {
+                        deviceSyncPassphraseInput = ""
+                        showDeviceSyncPassphraseDialog = true
+                    },
+                    onClearPassphrase = {
+                        onClearDeviceSyncPassphrase()
+                        AppNotificationBus.show("Sync password removed")
+                    }
+                )
+                settingsAutoBackupSection(
+                    config = uiState.autoBackupConfig,
+                    isRunningBackup = uiState.isRunningAutoBackup,
+                    onToggleEnabled = onToggleAutoBackupEnabled,
+                    onSelectFrequency = onSelectAutoBackupFrequency,
+                    onToggleSettings = { onToggleAutoBackupCategory(it, null, null, null) },
+                    onToggleSpeedDials = { onToggleAutoBackupCategory(null, it, null, null) },
+                    onToggleBookmarks = { onToggleAutoBackupCategory(null, null, it, null) },
+                    onToggleHomeBookmarks = onToggleAutoBackupHomeBookmarks,
+                    onToggleHistory = onToggleAutoBackupHistory,
+                    onTogglePasswords = { onToggleAutoBackupCategory(null, null, null, it) },
+                    onChooseFolder = onChooseAutoBackupFolder,
+                    onResetDefaultFolder = onResetAutoBackupFolder,
+                    onSetPassphrase = {
+                        autoBackupEnableAfterPassphrase = false
+                        autoBackupPassphraseInput = ""
+                        showAutoBackupPassphraseDialog = true
+                    },
+                    onClearPassphrase = {
+                        onClearAutoBackupPassphrase()
+                        AppNotificationBus.show("Auto backup password removed")
+                    },
+                    onBackupNow = onRunAutoBackupNow,
+                    onRestoreLatest = onRestoreLatestAutoBackup
+                )
+            }
             SettingsMenuPage.SEARCH -> settingsSearchSubPage(
                 uiState = uiState,
                 onToggleSearchSuggestions = onToggleSearchSuggestions,
@@ -543,6 +575,11 @@ fun SettingsScreen(
                 onToggleBlockThirdPartyCookies = onToggleBlockThirdPartyCookies,
                 onToggleJavaScript = onToggleJavaScript,
                 onClearBrowsingData = onClearBrowsingData
+            )
+            SettingsMenuPage.CLEAR_DATA -> settingsClearDataSubPage(
+                uiState = uiState,
+                onClearSelectedBrowsingData = onClearSelectedBrowsingData,
+                onUpdateClearDataOnExitSelection = onUpdateClearDataOnExitSelection
             )
             SettingsMenuPage.BROWSER_CONTROLS -> settingsBrowserControlsSubPage(
                 uiState = uiState,

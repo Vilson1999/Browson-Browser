@@ -296,4 +296,10 @@
     <string name="clear_data_confirm">Clear</string>
     <string name="clear_data_confirm_count">Clear (%1$d)</string>
     <string name="clear_data_cleared">Selected data cleared</string>
+    <string name="settings_clear_data">Clear Data</string>
+    <string name="settings_clear_data_desc">History, cache, cookies &amp; on exit</string>
+    <string name="clear_data_on_exit_title">On Exit</string>
+    <string name="clear_data_on_exit_desc">Automatically clear selected items when closing with the Close button</string>
+    <string name="clear_data_on_exit_none">Nothing selected to clear on exit</string>
+    <string name="clear_data_on_exit_count">Will clear %1$d selected item(s) when closing app</string>
 </resources>

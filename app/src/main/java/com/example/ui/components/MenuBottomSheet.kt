@@ -96,11 +96,6 @@ import com.example.ui.theme.SpeedDialAddBgAmoled
 import com.example.ui.theme.SpeedDialAddBgDark
 import com.example.ui.theme.SpeedDialAddBgLight
 import com.example.ui.theme.SpeedDialAddIconDark
-import com.example.ui.theme.ThemeAutoBgAmoled
-import com.example.ui.theme.ThemeAutoBgDark
-import com.example.ui.theme.ThemeAutoBgLight
-import com.example.ui.theme.ThemeAutoIconDark
-import com.example.ui.theme.ThemeAutoIconLight
 import com.example.ui.theme.ThemeMoonBgAmoled
 import com.example.ui.theme.ThemeMoonBgDark
 import com.example.ui.theme.ThemeMoonIconDark
@@ -125,8 +120,15 @@ fun MenuBottomSheet(
     desktopMode: Boolean = false,
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
+    popupBlockEnabled: Boolean = true,
+    trackerBlockEnabled: Boolean = true,
     adultBlockEnabled: Boolean = true,
     dnsEnabled: Boolean = true,
+    httpsOnlyEnabled: Boolean = false,
+    backgroundMediaPlaybackEnabled: Boolean = true,
+    pillUiEnabled: Boolean = false,
+    amoledModeEnabled: Boolean = false,
+    colorTopbarEnabled: Boolean = true,
     isFullscreen: Boolean = false,
     blockThirdPartyCookies: Boolean = false,
     forceDarkWeb: Boolean = false,
@@ -349,8 +351,15 @@ fun MenuBottomSheet(
                                 "desktop" -> desktopMode
                                 "incognito" -> isIncognito
                                 "ad_block" -> adBlockEnabled
+                                "popup_block" -> popupBlockEnabled
+                                "tracker_block" -> trackerBlockEnabled
                                 "adult_block" -> adultBlockEnabled
                                 "dns" -> dnsEnabled
+                                "https_only" -> httpsOnlyEnabled
+                                "media_play" -> backgroundMediaPlaybackEnabled
+                                "pill_ui" -> pillUiEnabled
+                                "amoled_mode" -> amoledModeEnabled
+                                "color_topbar" -> colorTopbarEnabled
                                 "full_screen" -> isFullscreen
                                 "cookie" -> blockThirdPartyCookies
                                 "night_light" -> if (isViewingWeb) isForceWebThemeActive else forceDarkWeb
@@ -432,22 +441,16 @@ fun MenuBottomSheet(
             }
             val speedDialBorder = speedDialIconTint.copy(alpha = if (appTheme.isAmoled) 0.30f else 0.28f)
 
-            val themeIconTint = when (themeMode) {
-                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeAutoIconDark else ThemeAutoIconLight
-                ThemeMode.DARK -> ThemeMoonIconDark
-                ThemeMode.LIGHT -> ThemeSunIconLight
-            }
-            val themeBg = when (themeMode) {
-                ThemeMode.SYSTEM -> when {
-                    appTheme.isAmoled -> ThemeAutoBgAmoled
-                    appTheme.isDark -> ThemeAutoBgDark
-                    else -> ThemeAutoBgLight
-                }
-                ThemeMode.DARK -> if (appTheme.isAmoled) ThemeMoonBgAmoled else ThemeMoonBgDark
-                ThemeMode.LIGHT -> ThemeSunBgLight
+            val useDarkThemeStyle = themeMode == ThemeMode.DARK ||
+                (themeMode == ThemeMode.SYSTEM && appTheme.isDark)
+            val themeIconTint = if (useDarkThemeStyle) ThemeMoonIconDark else ThemeSunIconLight
+            val themeBg = if (useDarkThemeStyle) {
+                if (appTheme.isAmoled) ThemeMoonBgAmoled else ThemeMoonBgDark
+            } else {
+                ThemeSunBgLight
             }
             val themeBorder = themeIconTint.copy(
-                alpha = if (themeMode == ThemeMode.LIGHT) 0.32f else 0.28f
+                alpha = if (useDarkThemeStyle) 0.28f else 0.32f
             )
 
             val clearDataIconTint = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
@@ -542,7 +545,8 @@ fun MenuBottomSheet(
 }
 
 private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
-    "incognito", "ad_block", "adult_block", "dns",
+    "incognito", "ad_block", "popup_block", "tracker_block", "adult_block", "dns",
+    "https_only", "media_play", "pill_ui", "amoled_mode", "color_topbar",
     "full_screen", "cookie", "night_light", "dark_mode"
 )
 

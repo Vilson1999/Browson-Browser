@@ -308,7 +308,7 @@ fun ClearDataDialog(
 }
 
 @Composable
-private fun ClearDataCheckRow(
+internal fun ClearDataCheckRow(
     icon: ImageVector,
     title: String,
     subtitle: String,

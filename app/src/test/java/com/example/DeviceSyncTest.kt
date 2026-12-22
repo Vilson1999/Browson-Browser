@@ -334,7 +334,22 @@ class DeviceSyncTest {
         assertFalse(syncState.options.syncHistory)
         assertFalse(syncState.options.syncPasswords)
 
-        composeRule.onNodeWithTag("auto_backup_enabled_switch").assertDoesNotExist()
-        composeRule.onNodeWithTag("auto_backup_card").assertDoesNotExist()
+        val autoBackupTags = listOf(
+            "auto_backup_card",
+            "auto_backup_enabled_switch",
+            "auto_backup_cat_bookmarks",
+            "auto_backup_cat_home_bookmarks",
+            "auto_backup_cat_speed_dials",
+            "auto_backup_cat_settings",
+            "auto_backup_cat_history",
+            "auto_backup_cat_passwords",
+            "auto_backup_freq_on_exit",
+            "auto_backup_folder_label",
+            "auto_backup_choose_folder_btn"
+        )
+        autoBackupTags.forEach { tag ->
+            list.performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
     }
 }

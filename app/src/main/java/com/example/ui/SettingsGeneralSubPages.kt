@@ -120,6 +120,11 @@ import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.bouncyClickable
+import com.example.ui.theme.ClearDataBgAmoled
+import com.example.ui.theme.ClearDataBgDark
+import com.example.ui.theme.ClearDataBgLight
+import com.example.ui.theme.ClearDataRedDark
+import com.example.ui.theme.ClearDataRedLight
 import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -2156,10 +2161,19 @@ private fun ReorderableToolGrid(
                                 tonalElevation = 0.dp,
                                 shadowElevation = 0.dp
                             ) {
+                                val isClearDataTool = tool.id == "clear_data"
                                 val iconBadgeBg = when {
+                                    isClearDataTool && appTheme.isAmoled -> ClearDataBgAmoled
+                                    isClearDataTool && appTheme.isDark -> ClearDataBgDark
+                                    isClearDataTool -> ClearDataBgLight
                                     appTheme.isAmoled -> Color(0xFF202026)
                                     appTheme.isDark -> appTheme.surface
                                     else -> appTheme.surface
+                                }
+                                val iconTint = if (isClearDataTool) {
+                                    if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
+                                } else {
+                                    primaryTextColor
                                 }
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
@@ -2175,7 +2189,7 @@ private fun ReorderableToolGrid(
                                         Icon(
                                             imageVector = tool.icon,
                                             contentDescription = null,
-                                            tint = primaryTextColor,
+                                            tint = iconTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }

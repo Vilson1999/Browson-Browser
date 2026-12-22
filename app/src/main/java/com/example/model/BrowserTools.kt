@@ -7,27 +7,36 @@ import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Https
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.RoundedCorner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -44,8 +53,10 @@ object BrowserToolCatalog {
         BrowserTool("bookmarks", Icons.Filled.BookmarkBorder, "Bookmarks"),
         BrowserTool("desktop", Icons.Filled.DesktopWindows, "PC Mode"),
         BrowserTool("save_offline", Icons.Filled.OfflinePin, "Offline page"),
+        BrowserTool("save_page_offline", Icons.Filled.DownloadForOffline, "Save offline"),
         BrowserTool("find", Icons.Filled.Search, "Find in page"),
         BrowserTool("share", Icons.Filled.Share, "Share"),
+        BrowserTool("copy_link", Icons.Filled.ContentCopy, "Copy link"),
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
         BrowserTool("translate", Icons.Filled.Translate, "Translate"),
         BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito"),
@@ -53,13 +64,20 @@ object BrowserToolCatalog {
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),
+        BrowserTool("popup_block", Icons.Filled.WebAssetOff, "Pop block"),
+        BrowserTool("tracker_block", Icons.Filled.TrackChanges, "Tracker block"),
         BrowserTool("adult_block", Icons.Filled.NoAdultContent, "Block Adult"),
         BrowserTool("dns", Icons.Filled.Dns, "DNS"),
+        BrowserTool("https_only", Icons.Filled.Https, "HTTPS only"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
         BrowserTool("cookie", Icons.Filled.Cookie, "Block 3rd-party cookies"),
         BrowserTool("view_source", Icons.Filled.Code, "View source"),
         BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark/light"),
+        BrowserTool("amoled_mode", Icons.Filled.Contrast, "AMOLED mode"),
+        BrowserTool("pill_ui", Icons.Filled.RoundedCorner, "Pill UI"),
+        BrowserTool("color_topbar", Icons.Filled.Palette, "Color topbar"),
+        BrowserTool("media_play", Icons.Filled.PlayCircle, "Media play"),
         BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Media Grabber"),
         BrowserTool("page_element", Icons.Filled.LayersClear, "Page Element"),
         BrowserTool("new_tab", Icons.Filled.AddBox, "New tab"),
@@ -72,9 +90,12 @@ object BrowserToolCatalog {
     )
 
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
-        "history", "downloads", "bookmarks", "save_offline",
+        "history", "downloads", "bookmarks", "save_offline", "save_page_offline",
         "find", "translate", "print", "clear_data",
-        "zoom", "ad_block", "adult_block", "dns", "full_screen", "cookie", "night_light",
+        "share", "copy_link",
+        "zoom", "ad_block", "popup_block", "tracker_block", "adult_block", "dns",
+        "https_only", "full_screen", "cookie", "night_light",
+        "amoled_mode", "pill_ui", "color_topbar", "media_play",
         "media_grab", "page_element"
     )
 
@@ -83,7 +104,7 @@ object BrowserToolCatalog {
         "ad_block", "adult_block", "dns",
         "find", "translate",
         "zoom", "save_offline", "media_grab",
-        "page_element"
+        "page_element", "clear_data"
     )
 
     val DEFAULT_AVAILABLE_IDS: List<String> = ALL_TOOLS
@@ -107,14 +128,15 @@ object BrowserToolCatalog {
     }
 
     fun settingsPageForTool(id: String): com.example.ui.SettingsMenuPage? = when (id) {
-        "ad_block", "adult_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
+        "ad_block", "popup_block", "tracker_block", "adult_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
         "dns" -> com.example.ui.SettingsMenuPage.DNS
-        "privacy_dashboard", "cookie", "incognito", "clear_data" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
+        "privacy_dashboard", "cookie", "incognito", "https_only" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
+        "clear_data" -> com.example.ui.SettingsMenuPage.CLEAR_DATA
         "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER
         "zoom" -> com.example.ui.SettingsMenuPage.WEBPAGE_ZOOM
-        "dark_mode", "night_light" -> com.example.ui.SettingsMenuPage.APPEARANCE
+        "dark_mode", "night_light", "amoled_mode", "pill_ui", "color_topbar" -> com.example.ui.SettingsMenuPage.APPEARANCE
         "desktop", "full_screen" -> com.example.ui.SettingsMenuPage.BROWSER_CONTROLS
-        "media_grab" -> com.example.ui.SettingsMenuPage.MEDIA_VIDEOS
+        "media_grab", "media_play" -> com.example.ui.SettingsMenuPage.MEDIA_VIDEOS
         "page_element" -> com.example.ui.SettingsMenuPage.PAGE_ELEMENTS
         "home" -> com.example.ui.SettingsMenuPage.HOME_SCREEN
         else -> null

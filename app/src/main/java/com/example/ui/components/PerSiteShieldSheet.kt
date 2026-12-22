@@ -21,22 +21,16 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.SiteRule
 import com.example.dns.CustomDnsServer
-import com.example.model.WebpageThemeOverride
 import com.example.network.DnsProvider
 import com.example.ui.theme.LocalAppTheme
 import java.text.DateFormat
@@ -137,8 +130,6 @@ fun PerSiteShieldSheet(
     val effectiveHost = host.ifBlank { "this page" }
     val siteAdBlock = siteRule?.adBlockEnabled ?: globalAdBlockEnabled
     val siteJs = siteRule?.javaScriptEnabled ?: globalJavaScriptEnabled
-    val siteDesktop = siteRule?.desktopMode ?: globalDesktopMode
-    val siteZoom = siteRule?.zoomPercent ?: globalZoomPercent
     var showCertificateDetails by remember { mutableStateOf(certificateSummary?.lastTlsError != null) }
 
     AlertDialog(
@@ -392,93 +383,6 @@ fun PerSiteShieldSheet(
                                     onUpdateSiteRule { it.copy(javaScriptEnabled = enabled) }
                                 }
                             )
-                            SiteSwitchRow(
-                                icon = Icons.Filled.DesktopWindows,
-                                label = "Desktop mode on this site",
-                                checked = siteDesktop,
-                                testTag = "site_desktop_switch",
-                                onCheckedChange = { enabled ->
-                                    onUpdateSiteRule { it.copy(desktopMode = enabled) }
-                                }
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ZoomIn,
-                                        contentDescription = null,
-                                        tint = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Site zoom ($siteZoom%)",
-                                        fontSize = 13.sp,
-                                        color = appTheme.onSurface
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    BouncyIconButton(
-                                        onClick = {
-                                            val next = (siteZoom - 10).coerceAtLeast(70)
-                                            onUpdateSiteRule { it.copy(zoomPercent = next) }
-                                        }
-                                    ) {
-                                        Icon(Icons.Filled.ZoomOut, contentDescription = "Decrease site zoom")
-                                    }
-                                    BouncyIconButton(
-                                        onClick = {
-                                            val next = (siteZoom + 10).coerceAtMost(150)
-                                            onUpdateSiteRule { it.copy(zoomPercent = next) }
-                                        }
-                                    ) {
-                                        Icon(Icons.Filled.ZoomIn, contentDescription = "Increase site zoom")
-                                    }
-                                }
-                            }
-
-                            val siteTheme = siteRule?.webpageThemeOverride ?: WebpageThemeOverride.AUTO
-                            HorizontalDivider(color = appTheme.cardBorder)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Page Theme",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = appTheme.onSurfaceVariant
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        WebpageThemeOverride.AUTO to "Auto" to "site_theme_auto",
-                                        WebpageThemeOverride.FORCE_DARK to "Dark" to "site_theme_dark",
-                                        WebpageThemeOverride.FORCE_LIGHT to "Light" to "site_theme_light"
-                                    ).forEach { (modeAndLabel, tag) ->
-                                        val (mode, label) = modeAndLabel
-                                        FilterChip(
-                                            selected = siteTheme == mode,
-                                            onClick = {
-                                                onUpdateSiteRule { rule ->
-                                                    rule.copy(
-                                                        webpageThemeOverride = mode.takeUnless { it == WebpageThemeOverride.AUTO }
-                                                    )
-                                                }
-                                            },
-                                            label = { Text(label, fontSize = 12.sp, maxLines = 1) },
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag(tag)
-                                        )
-                                    }
-                                }
-                            }
 
                             HorizontalDivider(color = appTheme.cardBorder)
                             Text(
@@ -595,64 +499,6 @@ fun PerSiteShieldSheet(
                             }
                         }
                     }
-                }
-
-                // DNS quick selector
-                Text(
-                    text = "DNS Protection (${activeCustomDns?.name ?: dnsProvider.label})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = appTheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DnsProvider.entries.filter { it != DnsProvider.SYSTEM }.forEach { provider ->
-                        val selected = activeCustomDns == null && provider == dnsProvider
-                        val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
-                        FilterChip(
-                            selected = selected,
-                            onClick = chipBounce.wrap { onDnsProviderChange(provider) },
-                            interactionSource = chipBounce.interactionSource,
-                            modifier = Modifier.bouncyScale(chipBounce),
-                            label = { Text(provider.label, fontSize = 11.sp) }
-                        )
-                    }
-                    customDnsServers.forEach { custom ->
-                        val selected = activeCustomDns?.id == custom.id
-                        val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
-                        FilterChip(
-                            selected = selected,
-                            onClick = chipBounce.wrap { onSelectCustomDns(custom.id) },
-                            interactionSource = chipBounce.interactionSource,
-                            modifier = Modifier.bouncyScale(chipBounce),
-                            leadingIcon = {
-                                Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(14.dp))
-                            },
-                            label = { Text(custom.name, fontSize = 11.sp) }
-                        )
-                    }
-                }
-                if (!lastResolvedHost.isNullOrBlank()) {
-                    Text(
-                        text = "Last lookup: $lastResolvedHost -> ${lastResolvedIp ?: "..."} (${lastDnsLatencyMs}ms)",
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant
-                    )
-                }
-
-                BouncyButton(
-                    onClick = onOpenPrivacyDashboard,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_open_privacy_dashboard"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = appTheme.primary)
-                ) {
-                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("Open Privacy Dashboard", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         },

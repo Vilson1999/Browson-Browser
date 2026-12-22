@@ -161,6 +161,8 @@ fun BrowserSecondaryDestinationHost(
             onToggleTextWrap = { viewModel.setTextWrapEnabled(it) },
             onToggleFullscreen = { viewModel.toggleFullscreen() },
             onClearBrowsingData = { viewModel.clearBrowsingData() },
+            onClearSelectedBrowsingData = { viewModel.clearSelectedBrowsingData(it) },
+            onUpdateClearDataOnExitSelection = { viewModel.setClearDataOnExitSelection(it) },
             onResetAllSettings = {
                 ContentBlockerEngine.resetToDefaults()
                 viewModel.resetAllSettings()
@@ -268,6 +270,9 @@ fun BrowserSecondaryDestinationHost(
             },
             onToggleAutoBackupHomeBookmarks = { checked ->
                 viewModel.setAutoBackupCategories(includeHomeBookmarks = checked)
+            },
+            onToggleAutoBackupHistory = { checked ->
+                viewModel.setAutoBackupCategories(includeHistory = checked)
             },
             onChooseAutoBackupFolder = onChooseAutoBackupFolder,
             onResetAutoBackupFolder = {

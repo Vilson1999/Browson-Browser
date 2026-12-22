@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +89,9 @@ import com.example.model.PendingDownloadRequest
 import com.example.security.AppSecurityGuard
 import com.example.security.DownloadRiskLevel
 import com.example.ui.theme.LocalAppTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,7 +106,8 @@ fun AskForDownloadSheet(
     onDownload: (editedFileName: String) -> Unit,
     modifier: Modifier = Modifier,
     appSecurityEnabled: Boolean = true,
-    onSelectStreamOption: (String?) -> Unit = {}
+    onSelectStreamOption: (String?) -> Unit = {},
+    selectedTreeUri: String? = null
 ) {
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
@@ -147,6 +152,48 @@ fun AskForDownloadSheet(
     val availableBytes = remember(selectedDirectoryType, isCustomTreeSelected) {
         val dir = BrowserDownloadManager.getDownloadsDirectoryForType(context, selectedDirectoryType)
         BrowserDownloadManager.availableStorageBytes(dir)
+    }
+    val initialLocationDisplay = remember(
+        selectedDirectoryType,
+        selectedTreeUri,
+        selectedLocationLabel,
+        isCustomTreeSelected
+    ) {
+        if (isCustomTreeSelected && selectedTreeUri.isNullOrBlank()) {
+            val cleaned = selectedLocationLabel.trim('/').lowercase(Locale.US).replace(Regex("/+"), "/")
+            when {
+                cleaned.startsWith("internal/") || cleaned.startsWith("external/") -> cleaned
+                cleaned.isBlank() || cleaned == "custom folder" -> "external"
+                else -> "external/$cleaned"
+            }
+        } else {
+            BrowserDownloadManager.formatStorageLocationPreview(
+                directoryType = selectedDirectoryType,
+                treeUri = selectedTreeUri,
+                locationLabel = selectedLocationLabel
+            )
+        }
+    }
+    val resolvedLocationDisplay by produceState(
+        initialValue = initialLocationDisplay,
+        context,
+        selectedDirectoryType,
+        selectedTreeUri,
+        selectedLocationLabel,
+        isCustomTreeSelected
+    ) {
+        if (!isCustomTreeSelected || !selectedTreeUri.isNullOrBlank()) {
+            value = withContext(Dispatchers.IO) {
+                BrowserDownloadManager.formatStorageLocationDisplay(
+                    context = context,
+                    directoryType = selectedDirectoryType,
+                    treeUri = selectedTreeUri,
+                    locationLabel = selectedLocationLabel
+                )
+            }
+        } else {
+            value = initialLocationDisplay
+        }
     }
     val isLowStorage = !isStreamConversion &&
         request.contentLength > 0L &&
@@ -398,17 +445,11 @@ fun AskForDownloadSheet(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Download location",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = appTheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = selectedLocationLabel,
-                                fontSize = 14.sp,
+                                text = resolvedLocationDisplay,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = appTheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("ask_download_location_text")
                             )

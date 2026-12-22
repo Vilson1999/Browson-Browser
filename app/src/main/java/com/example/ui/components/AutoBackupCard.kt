@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
@@ -67,6 +68,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
     onToggleSpeedDials: (Boolean) -> Unit,
     onToggleBookmarks: (Boolean) -> Unit,
     onToggleHomeBookmarks: (Boolean) -> Unit = {},
+    onToggleHistory: (Boolean) -> Unit = {},
     onTogglePasswords: (Boolean) -> Unit,
     onChooseFolder: () -> Unit,
     onResetDefaultFolder: () -> Unit,
@@ -80,6 +82,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
         config.includeSpeedDials ||
         config.includeBookmarks ||
         config.includeHomeBookmarks ||
+        config.includeHistory ||
         config.includePasswords
 
     item {
@@ -281,6 +284,16 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 icon = Icons.Filled.Tune,
                 iconTint = Color(0xFF7C3AED),
                 modifier = Modifier.testTag("auto_backup_cat_settings")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "History",
+                subtitle = "Visited pages & recent searches",
+                checked = config.includeHistory,
+                onCheckedChange = onToggleHistory,
+                icon = Icons.Filled.History,
+                iconTint = Color(0xFFD97706),
+                modifier = Modifier.testTag("auto_backup_cat_history")
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(

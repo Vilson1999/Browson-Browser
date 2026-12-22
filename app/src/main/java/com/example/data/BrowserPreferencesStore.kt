@@ -96,6 +96,7 @@ object BrowserPreferencesStore {
     private const val KEY_TAB_FREEZE_TIMEOUT_MINUTES = "tab_freeze_timeout_minutes"
     private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
     private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
+    private const val KEY_CLEAR_DATA_ON_EXIT_TYPES = "clear_data_on_exit_types"
     private const val KEY_PAGE_MEDIA_SNIFFING_ENABLED = "page_media_sniffing_enabled"
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
     private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
@@ -450,6 +451,9 @@ object BrowserPreferencesStore {
                 p,
                 KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT,
                 current.clearUnnecessaryCacheOnExit
+            ),
+            clearDataOnExitSelection = com.example.ui.ClearDataSelection.decodeKeys(
+                p.getString(KEY_CLEAR_DATA_ON_EXIT_TYPES, null)
             )
         )
     }
@@ -582,6 +586,7 @@ object BrowserPreferencesStore {
             )
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
+            putString(KEY_CLEAR_DATA_ON_EXIT_TYPES, state.clearDataOnExitSelection.encodeKeys())
             putBoolean(KEY_PAGE_MEDIA_SNIFFING_ENABLED, state.pageMediaSniffingEnabled)
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
             putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)

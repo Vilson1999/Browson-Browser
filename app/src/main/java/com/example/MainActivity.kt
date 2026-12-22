@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -276,8 +278,18 @@ class MainActivity : FragmentActivity() {
                 explicitAppExitRequested = true
                 val state = viewModel.uiState.value
                 val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
+                val exitClearSelection = state.clearDataOnExitSelection
                 tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
                 viewModel.shutdownAppCompletely()
+                if (exitClearSelection.history || exitClearSelection.cache || exitClearSelection.cookies || exitClearSelection.formData) {
+                    tabWebViewPool.clearSelectiveData(
+                        context = applicationContext,
+                        clearHistory = exitClearSelection.history,
+                        clearCache = exitClearSelection.cache,
+                        clearCookies = exitClearSelection.cookies,
+                        clearFormData = exitClearSelection.formData
+                    )
+                }
                 DownloadForegroundService.stop(applicationContext)
                 MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
                 SystemWebViewEngine.flushCookies(force = true)
@@ -317,8 +329,15 @@ class MainActivity : FragmentActivity() {
                 val keepMenuOpen = toolId in setOf(
                     "desktop",
                     "ad_block",
+                    "popup_block",
+                    "tracker_block",
                     "adult_block",
                     "dns",
+                    "https_only",
+                    "media_play",
+                    "pill_ui",
+                    "amoled_mode",
+                    "color_topbar",
                     "dark_mode",
                     "night_light",
                     "cookie",
@@ -351,6 +370,16 @@ class MainActivity : FragmentActivity() {
                         viewModel.setAdBlockEnabled(next)
                         showToolStatusPill(if (next) "Ad Blocker on" else "Ad Blocker off")
                     }
+                    "popup_block" -> {
+                        val next = !ContentBlockerEngine.state.value.popupBlockerEnabled
+                        ContentBlockerEngine.setPopupBlockerEnabled(next)
+                        showToolStatusPill(if (next) "Pop block on" else "Pop block off")
+                    }
+                    "tracker_block" -> {
+                        val next = !ContentBlockerEngine.state.value.trackerBlockerEnabled
+                        ContentBlockerEngine.setTrackerBlockerEnabled(next)
+                        showToolStatusPill(if (next) "Tracker block on" else "Tracker block off")
+                    }
                     "adult_block" -> {
                         val next = !ContentBlockerEngine.state.value.adultBlockerEnabled
                         ContentBlockerEngine.setAdultBlockerEnabled(next)
@@ -360,6 +389,32 @@ class MainActivity : FragmentActivity() {
                         val next = !uiState.dnsEnabled
                         viewModel.setDnsEnabled(next)
                         showToolStatusPill(if (next) "DNS on (${uiState.activeDnsLabel})" else "DNS off")
+                    }
+                    "https_only" -> {
+                        val next = !uiState.httpsOnlyMode
+                        viewModel.setHttpsOnlyMode(next)
+                        showToolStatusPill(if (next) "HTTPS only on" else "HTTPS only off")
+                    }
+                    "media_play" -> {
+                        val next = !uiState.backgroundMediaPlaybackEnabled
+                        viewModel.setBackgroundMediaPlaybackEnabled(next)
+                        showToolStatusPill(if (next) "Background media on" else "Background media off")
+                    }
+                    "pill_ui" -> {
+                        val next = !(uiState.floatingAddressBarEnabled && uiState.floatingToolbarEnabled)
+                        viewModel.setFloatingAddressBarEnabled(next)
+                        viewModel.setFloatingToolbarEnabled(next)
+                        showToolStatusPill(if (next) "Pill UI on" else "Pill UI off")
+                    }
+                    "amoled_mode" -> {
+                        val next = !uiState.amoledMode
+                        viewModel.setAmoledMode(next)
+                        showToolStatusPill(if (next) "AMOLED mode on" else "AMOLED mode off")
+                    }
+                    "color_topbar" -> {
+                        val next = !uiState.siteThemeColorBarEnabled
+                        viewModel.setSiteThemeColorBarEnabled(next)
+                        showToolStatusPill(if (next) "Color topbar on" else "Color topbar off")
                     }
                     "privacy_dashboard" -> viewModel.openPrivacyDashboardScreen()
                     "full_screen" -> viewModel.toggleFullscreen()
@@ -411,6 +466,16 @@ class MainActivity : FragmentActivity() {
                             url = uiState.currentUrl.ifBlank { "https://www.google.com" }
                         )
                     }
+                    "copy_link" -> {
+                        val targetUrl = uiState.currentUrl.trim()
+                        if (uiState.isViewingWeb && targetUrl.isNotBlank()) {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Page URL", targetUrl))
+                            showToolStatusPill("Link copied")
+                        } else {
+                            showToolStatusPill("Open a web page to copy link")
+                        }
+                    }
                     "translate" -> {
                         val translated = SystemWebViewEngine.buildTranslateUrl(uiState.currentUrl, "en")
                         if (translated.isNotBlank()) {
@@ -421,9 +486,13 @@ class MainActivity : FragmentActivity() {
                     }
                     "print" -> {
                         if (uiState.isViewingWeb) viewModel.requestPrintPage()
-                        else showToolStatusPill("Open a web page to save PDF")
+                        else showToolStatusPill("Open a web page to print")
                     }
                     "save_offline" -> viewModel.openOfflineReadingScreen()
+                    "save_page_offline" -> {
+                        if (uiState.isViewingWeb) viewModel.requestSaveOfflinePage()
+                        else showToolStatusPill("Open a web page to save offline")
+                    }
                     "media_grab" -> {
                         if (uiState.isViewingWeb) viewModel.requestOpenMediaGrabber()
                         else showToolStatusPill("Open a web page for Media Grabber")
@@ -817,6 +886,15 @@ class MainActivity : FragmentActivity() {
                                     lastWebTabId = uiState.activeTabId
                                     lastWebTabNavId = uiState.activeTabNavId
                                     lastWebTabIncognito = uiState.isIncognitoMode
+                                } else if (lastWebTabId.isNotBlank()) {
+                                    val stillOpen = uiState.tabs.any { it.id == lastWebTabId } ||
+                                        uiState.incognitoTabs.any { it.id == lastWebTabId }
+                                    if (!stillOpen) {
+                                        lastWebTabUrl = ""
+                                        lastWebTabId = ""
+                                        lastWebTabNavId = 0L
+                                        lastWebTabIncognito = false
+                                    }
                                 }
 
                                 val selectedHomePillState = remember {
@@ -961,6 +1039,7 @@ class MainActivity : FragmentActivity() {
                                         onTabPreviewCaptured = { tabId, bmp -> viewModel.updateTabPreview(tabId, bmp) },
                                         onTabPreviewCapturedForPage = { tabId, pageUrl, bmp -> viewModel.updateTabPreview(tabId, bmp, pageUrl) },
                                         onRestoreCachedTabPreview = { tabId, pageUrl -> viewModel.restoreTabPreviewIfCached(tabId, pageUrl) },
+                                        onInvalidateTabPreview = { tabId -> viewModel.invalidateTabPreview(tabId) },
                                         searchSuggestionsEnabled = uiState.searchSuggestionsEnabled,
                                         searchSuggestions = uiState.searchSuggestions,
                                         onSuggestionQueryChange = { viewModel.requestSearchSuggestions(it) },
@@ -1480,8 +1559,15 @@ class MainActivity : FragmentActivity() {
                             desktopMode = uiState.desktopMode,
                             isIncognito = uiState.isIncognitoMode,
                             adBlockEnabled = uiState.adBlockEnabled,
+                            popupBlockEnabled = menuBlockerState.popupBlockerEnabled,
+                            trackerBlockEnabled = menuBlockerState.trackerBlockerEnabled,
                             adultBlockEnabled = menuBlockerState.adultBlockerEnabled,
                             dnsEnabled = uiState.dnsEnabled,
+                            httpsOnlyEnabled = uiState.httpsOnlyMode,
+                            backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
+                            pillUiEnabled = uiState.floatingAddressBarEnabled && uiState.floatingToolbarEnabled,
+                            amoledModeEnabled = uiState.amoledMode,
+                            colorTopbarEnabled = uiState.siteThemeColorBarEnabled,
                             isFullscreen = uiState.isFullscreen,
                             blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                             forceDarkWeb = uiState.forceDarkWeb,
@@ -1552,6 +1638,7 @@ class MainActivity : FragmentActivity() {
                             selectedLocationLabel = uiState.downloadLocationLabel,
                             selectedDirectoryType = uiState.downloadDirectoryType,
                             isCustomTreeSelected = !uiState.downloadTreeUri.isNullOrBlank(),
+                            selectedTreeUri = uiState.downloadTreeUri,
                             onSelectPresetLocation = { preset ->
                                 viewModel.selectDownloadPresetLocation(preset)
                             },

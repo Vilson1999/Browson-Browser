@@ -136,6 +136,7 @@ interface TabWebViewPersistentCallbacks {
     fun onWebpageNativeThemeDetected(tabId: String, isNativeDark: Boolean)
     fun onRestoreCachedTabPreview(tabId: String, pageUrl: String): Boolean
     fun onTabPreviewCapturedForPage(tabId: String, pageUrl: String, bitmap: Bitmap)
+    fun onInvalidateTabPreview(tabId: String) {}
     fun savedLoginsForSite(url: String): List<com.example.model.SavedLoginEntry>
     fun onLoginCredentialsSubmitted(url: String, username: String, password: String)
     fun onEnqueueDownload(url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long): Boolean
@@ -447,6 +448,14 @@ class TabWebViewSession(
         pendingHttpAuthHandler = null
     }
 
+    fun invalidatePreviewForFreshCapture() {
+        previewCapturedPageKey = null
+        previewLockedForCurrentPage = false
+        pendingBackForwardPreviewUpdate = true
+        lastPreviewProgressCaptured = 0
+        previewCaptureGeneration++
+    }
+
     fun markBackForwardNavigationPending(
         targetUrlKey: String? = null,
         savedScrollY: Int = 0
@@ -456,6 +465,7 @@ class TabWebViewSession(
         pendingBackForwardTargetKey = targetUrlKey
         pendingBackForwardScrollY = savedScrollY.coerceAtLeast(0)
         forceSmartCacheServeOnce = false
+        previewCapturedPageKey = null
         previewLockedForCurrentPage = false
         lastPreviewProgressCaptured = 0
         previewCaptureGeneration++
@@ -2489,23 +2499,22 @@ object SystemWebViewEngine {
             return
         }
 
-        val fallbackDraw = {
-            if (shouldCancel() || webView.scrollY > 4) {
-                onCaptured(null)
-            } else {
-                val drawn = captureTabPreviewBitmap(
-                    webView = webView,
-                    maxWidthPx = maxWidthPx,
-                    jpegQuality = jpegQuality,
-                    backgroundColor = backgroundColor,
-                    requireAtTop = true
-                )
-                val valid = drawn?.takeIf { !isBitmapVisuallyBlank(it) }
-                if (valid == null && drawn != null && !drawn.isRecycled) {
-                    drawn.recycle()
-                }
-                onCaptured(valid)
-            }
+        // Always prefer drawing directly from this specific WebView instance first so stale
+        // window pixels from a closed or previously displayed tab can never bleed into the snapshot.
+        val directDraw = captureTabPreviewBitmap(
+            webView = webView,
+            maxWidthPx = maxWidthPx,
+            jpegQuality = jpegQuality,
+            backgroundColor = backgroundColor,
+            requireAtTop = true
+        )
+        val validDirect = directDraw?.takeIf { !isBitmapVisuallyBlank(it) }
+        if (validDirect != null) {
+            onCaptured(validDirect)
+            return
+        }
+        if (directDraw != null && !directDraw.isRecycled) {
+            directDraw.recycle()
         }
 
         val hostWindow = if (allowPixelCopy &&
@@ -2560,7 +2569,7 @@ object SystemWebViewEngine {
                                 } else if (!copyBitmap.isRecycled) {
                                     copyBitmap.recycle()
                                 }
-                                fallbackDraw()
+                                onCaptured(null)
                             },
                             Handler(Looper.getMainLooper())
                         )
@@ -2572,7 +2581,7 @@ object SystemWebViewEngine {
             }
         }
 
-        fallbackDraw()
+        onCaptured(null)
     }
 
     fun resolveDesktopUrlIfMobileSubdomain(currentUrl: String?): String? {

@@ -103,7 +103,7 @@ class AppUpgradeAndBlockerUiTest {
             BrowserToolCatalog.ALL_TOOLS.map { it.id }
                 .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS && it !in restored.activeToolMenuIds }
         ))
-        listOf("share", "dark_mode", "incognito", "view_source", "new_tab", "home", "nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard")
+        listOf("dark_mode", "incognito", "view_source", "new_tab", "home", "nav_back", "nav_forward", "nav_home", "nav_tabs", "nav_menu", "privacy_dashboard")
             .forEach { removedId ->
                 assertFalse("Removed tool $removedId must not remain in activeToolMenuIds", removedId in restored.activeToolMenuIds)
                 assertFalse("Removed tool $removedId must not remain in availableToolMenuIds", removedId in restored.availableToolMenuIds)

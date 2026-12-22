@@ -54,6 +54,19 @@ internal class PreviewBitmapCache(
     }
 
     @Synchronized
+    fun removeTab(tabId: String) {
+        if (tabId.isBlank()) return
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val item = iterator.next()
+            if (item.value.tabId == tabId) {
+                totalBytes = (totalBytes - item.value.byteSize).coerceAtLeast(0)
+                iterator.remove()
+            }
+        }
+    }
+
+    @Synchronized
     fun trimToMaxBytes(targetBytes: Int) {
         trimToMaxBytesLocked(targetBytes.coerceAtLeast(0))
     }

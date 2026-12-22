@@ -2,4 +2,6 @@
 <resources>
     <color name="media_notif_icon_tint">#FF1F2937</color>
     <color name="media_notif_secondary_tint">#FF4B5563</color>
+    <color name="media_notif_progress_track">#261F2937</color>
+    <color name="media_notif_progress_fill">#FF10B981</color>
 </resources>
