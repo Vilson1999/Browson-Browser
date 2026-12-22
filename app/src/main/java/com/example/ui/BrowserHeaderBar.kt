@@ -33,9 +33,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TouchApp
@@ -58,6 +56,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -324,10 +323,12 @@ internal fun BrowserHeaderBar(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                            painter = painterResource(
+                                if (isLoading) R.drawable.ic_close_bold else R.drawable.ic_refresh_bold
+                            ),
                             contentDescription = if (isLoading) "Stop Loading" else "Reload Page",
-                            tint = barSecondaryContentColor,
-                            modifier = Modifier.size(19.dp)
+                            tint = barPrimaryContentColor,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -340,10 +341,10 @@ internal fun BrowserHeaderBar(
                             .testTag("browser_more_options_button")
                     ) {
                         Icon(
-                            Icons.Filled.MoreVert,
+                            painter = painterResource(R.drawable.ic_more_vert_bold),
                             contentDescription = "More Options",
-                            tint = barSecondaryContentColor,
-                            modifier = Modifier.size(20.dp)
+                            tint = barPrimaryContentColor,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 

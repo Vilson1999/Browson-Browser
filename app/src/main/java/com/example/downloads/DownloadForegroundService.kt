@@ -153,6 +153,7 @@ class DownloadForegroundService : Service() {
                 lock.acquire()
             }
         }
+        lastLockRenewMs = System.currentTimeMillis()
     }
 
     private fun releaseLocks() {

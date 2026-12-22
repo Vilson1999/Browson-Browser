@@ -49,7 +49,7 @@ object BrowserToolCatalog {
         BrowserTool("dark_mode", Icons.Filled.DarkMode, "Dark mode"),
         BrowserTool("translate", Icons.Filled.Translate, "Translate"),
         BrowserTool("incognito", Icons.Filled.VisibilityOff, "Incognito"),
-        BrowserTool("print", Icons.Filled.Print, "Save as PDF"),
+        BrowserTool("print", Icons.Filled.Print, "Print"),
         BrowserTool("clear_data", Icons.Filled.DeleteSweep, "Clear data"),
         BrowserTool("zoom", Icons.Filled.ZoomIn, "Page zoom"),
         BrowserTool("ad_block", Icons.Filled.Shield, "Ad Blocker"),

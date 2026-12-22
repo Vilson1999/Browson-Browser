@@ -141,6 +141,7 @@ import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
 import com.example.ui.components.BrowserWindowWidthClass
+import com.example.ui.components.ClearDataDialog
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
 import com.example.ui.components.EditSpeedDialDialog
@@ -268,6 +269,7 @@ class MainActivity : FragmentActivity() {
                 coroutineScope = lifecycleScope
             )
             var showQrScanner by remember { mutableStateOf(false) }
+            var showClearDataDialog by remember { mutableStateOf(false) }
             var showCloseAppDownloadWarning by remember { mutableStateOf(false) }
             fun performAppExit() {
                 showCloseAppDownloadWarning = false
@@ -366,8 +368,7 @@ class MainActivity : FragmentActivity() {
                         else showToolStatusPill("Open a web page to find")
                     }
                     "clear_data" -> {
-                        viewModel.clearBrowsingData()
-                        showToolStatusPill("Cache & history cleared")
+                        showClearDataDialog = true
                     }
                     "dark_mode" -> {
                         val nextMode = when (uiState.themeMode) {
@@ -905,6 +906,7 @@ class MainActivity : FragmentActivity() {
                                         findInPageRequested = uiState.findInPageRequested,
                                         onFindInPageHandled = { viewModel.requestFindInPage(false) },
                                         clearCacheTrigger = uiState.clearCacheTrigger,
+                                        clearDataEvent = uiState.clearDataEvent,
                                         hideAddressBarOnScroll = uiState.hideAddressBarOnScroll,
                                         hideToolbarOnScroll = uiState.hideToolbarOnScroll,
                                         areBarsVisible = uiState.areWebBarsVisible,
@@ -1422,7 +1424,16 @@ class MainActivity : FragmentActivity() {
                         val menuBlockerState by ContentBlockerEngine.state.collectAsStateWithLifecycle()
                         MenuBottomSheet(
                             themeMode = uiState.themeMode,
-                            onThemeModeChange = { viewModel.setThemeMode(it) },
+                            onThemeModeChange = { nextMode ->
+                                viewModel.setThemeMode(nextMode)
+                                showToolStatusPill(
+                                    when (nextMode) {
+                                        ThemeMode.SYSTEM -> "Auto theme on"
+                                        ThemeMode.LIGHT -> "Light theme on"
+                                        ThemeMode.DARK -> "Dark theme on"
+                                    }
+                                )
+                            },
                             onAddBookmark = {
                                 viewModel.closeMenuSheet()
                                 val targetUrl = uiState.currentUrl.trim()
@@ -1455,6 +1466,10 @@ class MainActivity : FragmentActivity() {
                             },
                             onOpenSettings = { viewModel.openSettingsScreen() },
                             onOpenBookmarks = { viewModel.openBookmarkScreen() },
+                            onOpenClearData = {
+                                viewModel.closeMenuSheet()
+                                showClearDataDialog = true
+                            },
                             onToolSelected = ::handleToolAction,
                             onToolLongPress = { toolId ->
                                 BrowserToolCatalog.settingsPageForTool(toolId)?.let { page ->
@@ -1496,6 +1511,17 @@ class MainActivity : FragmentActivity() {
                             activeDownloadCount = viewModel.activeDownloadCount(uiState.downloadItems).coerceAtLeast(1),
                             onStay = { showCloseAppDownloadWarning = false },
                             onExit = { performAppExit() }
+                        )
+                    }
+
+                    if (showClearDataDialog) {
+                        ClearDataDialog(
+                            onDismiss = { showClearDataDialog = false },
+                            onConfirmClear = { selection ->
+                                showClearDataDialog = false
+                                viewModel.clearSelectedBrowsingData(selection)
+                                AppNotificationBus.show(getString(R.string.clear_data_cleared))
+                            }
                         )
                     }
 
@@ -1941,6 +1967,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         viewModel.trimMemory(level)
+        com.example.media.BackgroundYouTubeMediaHost.trimMemory(level)
     }
 
     private fun resolveKeepAliveMediaTabIds(state: com.example.ui.BrowserUiState): Set<String> {

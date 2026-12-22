@@ -203,6 +203,7 @@ fun BrowserScreen(
     findInPageRequested: Boolean = false,
     onFindInPageHandled: () -> Unit = {},
     clearCacheTrigger: Int = 0,
+    clearDataEvent: Pair<Int, ClearDataSelection>? = null,
     hideAddressBarOnScroll: Boolean = true,
     hideToolbarOnScroll: Boolean = true,
     areBarsVisible: Boolean = true,
@@ -1913,6 +1914,25 @@ fun BrowserScreen(
                     webViewInstance?.clearCache(true)
                     webViewInstance?.clearHistory()
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(clearDataEvent?.first) {
+        val event = clearDataEvent ?: return@LaunchedEffect
+        val sel = event.second
+        runCatching {
+            pool.clearSelectiveData(
+                context = context,
+                clearHistory = sel.history,
+                clearCache = sel.cache,
+                clearCookies = sel.cookies,
+                clearFormData = sel.formData
+            )
+            if (activeSession?.isDestroyed != true) {
+                if (sel.cache) webViewInstance?.clearCache(true)
+                if (sel.history) webViewInstance?.clearHistory()
+                if (sel.formData) webViewInstance?.clearFormData()
             }
         }
     }

@@ -81,6 +81,30 @@ enum class ThemeMode {
     SYSTEM, DARK, LIGHT
 }
 
+data class ClearDataSelection(
+    val history: Boolean = true,
+    val cache: Boolean = true,
+    val downloads: Boolean = false,
+    val cookies: Boolean = true,
+    val recentSearches: Boolean = true,
+    val formData: Boolean = false,
+    val siteData: Boolean = false
+) {
+    val selectedCount: Int
+        get() = listOf(
+            history,
+            cache,
+            downloads,
+            cookies,
+            recentSearches,
+            formData,
+            siteData
+        ).count { it }
+
+    val hasAnySelection: Boolean
+        get() = selectedCount > 0
+}
+
 enum class BrowserDestination {
     NONE,
     SETTINGS,
@@ -182,6 +206,7 @@ data class BrowserUiState(
     val isFullscreen: Boolean = false,
     val findInPageRequested: Boolean = false,
     val clearCacheTrigger: Int = 0,
+    val clearDataEvent: Pair<Int, ClearDataSelection>? = null,
     val dnsEnabled: Boolean = true,
     val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     val customDnsServers: List<CustomDnsServer> = emptyList(),
@@ -4460,6 +4485,88 @@ class BrowserViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             historyRepository?.clearAll()
         }
+    }
+
+    fun clearSelectedBrowsingData(selection: ClearDataSelection) {
+        if (!selection.hasAnySelection) return
+        if (selection.cache) {
+            WebViewDnsResolver.clearCache()
+            com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
+            previewBitmapCache.clear()
+            _tabPreviews.value = emptyMap()
+        }
+        if (selection.siteData) {
+            SiteSettingsStore.clearVisitedDomains()
+            runCatching {
+                android.webkit.GeolocationPermissions.getInstance().clearAll()
+            }
+        }
+        if (selection.cookies) {
+            runCatching {
+                android.webkit.WebStorage.getInstance().deleteAllData()
+            }
+            runCatching {
+                val cm = android.webkit.CookieManager.getInstance()
+                cm.removeAllCookies { cm.flush() }
+            }
+        }
+        if (selection.formData) {
+            appContextRef?.let { ctx ->
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val webDb = android.webkit.WebViewDatabase.getInstance(ctx)
+                    @Suppress("DEPRECATION")
+                    webDb?.clearFormData()
+                    @Suppress("DEPRECATION")
+                    webDb?.clearHttpAuthUsernamePassword()
+                }
+            }
+        }
+        if (selection.downloads) {
+            val mgr = downloadManager
+            if (mgr != null) {
+                viewModelScope.launch(Dispatchers.IO) { mgr.clearAll(deleteCompletedFiles = true) }
+            } else {
+                viewModelScope.launch(Dispatchers.IO) { downloadRepository?.deleteAll() }
+            }
+        }
+        if (selection.history) {
+            viewModelScope.launch(Dispatchers.IO) {
+                historyRepository?.clearAll()
+            }
+        }
+        if (selection.cache) {
+            appContextRef?.let { ctx ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                    refreshSmartCacheStatsInternal(ctx)
+                }
+            }
+        }
+        _uiState.update { state ->
+            val nextSeq = (state.clearDataEvent?.first ?: 0) + 1
+            state.copy(
+                historyItems = if (selection.history) emptyList() else state.historyItems,
+                homeRecentFolders = if (selection.history) emptyList() else state.homeRecentFolders,
+                homeRecentOrder = if (selection.history) emptyList() else state.homeRecentOrder,
+                recentSearches = if (selection.recentSearches) emptyList() else state.recentSearches,
+                downloadItems = if (selection.downloads) emptyList() else state.downloadItems,
+                visitedDomains = if (selection.siteData) SiteSettingsStore.getVisitedDomains() else state.visitedDomains,
+                adsBlockedCount = if (selection.cache) 0 else state.adsBlockedCount,
+                dnsBlockedCount = if (selection.cache) 0 else state.dnsBlockedCount,
+                clearDataEvent = if (selection.history || selection.cache || selection.cookies || selection.formData) {
+                    nextSeq to selection
+                } else {
+                    state.clearDataEvent
+                }
+            )
+        }
+        if (selection.history) {
+            BrowserPreferencesStore.saveHomeRecentFolders(emptyList())
+            BrowserPreferencesStore.saveHomeRecentOrder(emptyList())
+        }
+        persistSettings()
     }
 
     fun clearSiteDataForDomain(domain: String) {

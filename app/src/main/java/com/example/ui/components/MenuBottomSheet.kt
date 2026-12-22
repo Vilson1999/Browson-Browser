@@ -36,10 +36,11 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -63,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -77,8 +79,13 @@ import com.example.ui.theme.BookmarkAddBgAmoled
 import com.example.ui.theme.BookmarkAddBgDark
 import com.example.ui.theme.BookmarkAddBgLight
 import com.example.ui.theme.BookmarkAddIconDark
+import com.example.ui.theme.BrowsonBlue
 import com.example.ui.theme.BrowsonGreen
-import com.example.ui.theme.BrowsonRed
+import com.example.ui.theme.ClearDataBgAmoled
+import com.example.ui.theme.ClearDataBgDark
+import com.example.ui.theme.ClearDataBgLight
+import com.example.ui.theme.ClearDataRedDark
+import com.example.ui.theme.ClearDataRedLight
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.SettingsIconBgAmoled
 import com.example.ui.theme.SettingsIconBgDark
@@ -89,6 +96,11 @@ import com.example.ui.theme.SpeedDialAddBgAmoled
 import com.example.ui.theme.SpeedDialAddBgDark
 import com.example.ui.theme.SpeedDialAddBgLight
 import com.example.ui.theme.SpeedDialAddIconDark
+import com.example.ui.theme.ThemeAutoBgAmoled
+import com.example.ui.theme.ThemeAutoBgDark
+import com.example.ui.theme.ThemeAutoBgLight
+import com.example.ui.theme.ThemeAutoIconDark
+import com.example.ui.theme.ThemeAutoIconLight
 import com.example.ui.theme.ThemeMoonBgAmoled
 import com.example.ui.theme.ThemeMoonBgDark
 import com.example.ui.theme.ThemeMoonIconDark
@@ -106,6 +118,7 @@ fun MenuBottomSheet(
     onOpenSettings: () -> Unit,
     onOpenBookmarks: () -> Unit = {},
     onAddBookmark: () -> Unit = {},
+    onOpenClearData: () -> Unit = {},
     onToolSelected: (String) -> Unit,
     onToolLongPress: (String) -> Unit = {},
     activeToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
@@ -153,7 +166,12 @@ fun MenuBottomSheet(
     val adsColor = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
     val trackerColor = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
     val privacyColor = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669)
-    val closeAppColor = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val closeAppColor = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
+    val closeAppBg = when {
+        appTheme.isAmoled -> ClearDataBgAmoled
+        appTheme.isDark -> ClearDataBgDark
+        else -> ClearDataBgLight
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -300,13 +318,13 @@ fun MenuBottomSheet(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(closeBgShape)
-                            .background(closeAppColor.copy(alpha = 0.12f))
-                            .border(1.dp, closeAppColor.copy(alpha = 0.28f), closeBgShape)
+                            .background(closeAppBg)
+                            .border(1.dp, closeAppColor.copy(alpha = 0.34f), closeBgShape)
                             .testTag("tool_menu_close_button_background"),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PowerSettingsNew,
+                            painter = painterResource(R.drawable.ic_power_bold),
                             contentDescription = stringResource(R.string.tool_close_app),
                             tint = closeAppColor,
                             modifier = Modifier
@@ -387,12 +405,16 @@ fun MenuBottomSheet(
             HorizontalDivider(color = tileBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            val isMoonThemeIcon = when (themeMode) {
-                ThemeMode.DARK -> true
-                ThemeMode.LIGHT -> false
-                ThemeMode.SYSTEM -> appTheme.isDark
+            val themeIcon = when (themeMode) {
+                ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
+                ThemeMode.LIGHT -> Icons.Filled.LightMode
+                ThemeMode.DARK -> Icons.Filled.DarkMode
             }
-            val themeIcon = if (isMoonThemeIcon) Icons.Filled.DarkMode else Icons.Filled.LightMode
+            val themeContentDesc = when (themeMode) {
+                ThemeMode.SYSTEM -> "${stringResource(R.string.theme_switch_auto_light_dark)}: ${stringResource(R.string.theme_mode_auto)}"
+                ThemeMode.LIGHT -> "${stringResource(R.string.theme_switch_auto_light_dark)}: ${stringResource(R.string.theme_mode_light)}"
+                ThemeMode.DARK -> "${stringResource(R.string.theme_switch_auto_light_dark)}: ${stringResource(R.string.theme_mode_dark)}"
+            }
 
             val bookmarkIconTint = if (appTheme.isDark) BookmarkAddIconDark else BrowsonGreen
             val bookmarkBg = when {
@@ -402,7 +424,7 @@ fun MenuBottomSheet(
             }
             val bookmarkBorder = bookmarkIconTint.copy(alpha = if (appTheme.isAmoled) 0.30f else 0.28f)
 
-            val speedDialIconTint = if (appTheme.isDark) SpeedDialAddIconDark else BrowsonRed
+            val speedDialIconTint = if (appTheme.isDark) SpeedDialAddIconDark else BrowsonBlue
             val speedDialBg = when {
                 appTheme.isAmoled -> SpeedDialAddBgAmoled
                 appTheme.isDark -> SpeedDialAddBgDark
@@ -410,13 +432,31 @@ fun MenuBottomSheet(
             }
             val speedDialBorder = speedDialIconTint.copy(alpha = if (appTheme.isAmoled) 0.30f else 0.28f)
 
-            val themeIconTint = if (isMoonThemeIcon) ThemeMoonIconDark else ThemeSunIconLight
-            val themeBg = when {
-                isMoonThemeIcon && appTheme.isAmoled -> ThemeMoonBgAmoled
-                isMoonThemeIcon -> ThemeMoonBgDark
-                else -> ThemeSunBgLight
+            val themeIconTint = when (themeMode) {
+                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeAutoIconDark else ThemeAutoIconLight
+                ThemeMode.DARK -> ThemeMoonIconDark
+                ThemeMode.LIGHT -> ThemeSunIconLight
             }
-            val themeBorder = themeIconTint.copy(alpha = if (isMoonThemeIcon) 0.28f else 0.32f)
+            val themeBg = when (themeMode) {
+                ThemeMode.SYSTEM -> when {
+                    appTheme.isAmoled -> ThemeAutoBgAmoled
+                    appTheme.isDark -> ThemeAutoBgDark
+                    else -> ThemeAutoBgLight
+                }
+                ThemeMode.DARK -> if (appTheme.isAmoled) ThemeMoonBgAmoled else ThemeMoonBgDark
+                ThemeMode.LIGHT -> ThemeSunBgLight
+            }
+            val themeBorder = themeIconTint.copy(
+                alpha = if (themeMode == ThemeMode.LIGHT) 0.32f else 0.28f
+            )
+
+            val clearDataIconTint = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
+            val clearDataBg = when {
+                appTheme.isAmoled -> ClearDataBgAmoled
+                appTheme.isDark -> ClearDataBgDark
+                else -> ClearDataBgLight
+            }
+            val clearDataBorder = clearDataIconTint.copy(alpha = 0.32f)
 
             val settingsIconTint = if (appTheme.isDark) SettingsIconDark else SettingsIconLight
             val settingsBg = when {
@@ -455,7 +495,7 @@ fun MenuBottomSheet(
                 )
                 BottomActionPill(
                     icon = themeIcon,
-                    contentDescription = "Switch Theme (Light, Dark)",
+                    contentDescription = themeContentDesc,
                     backgroundColor = themeBg,
                     borderColor = themeBorder,
                     iconTint = themeIconTint,
@@ -465,12 +505,23 @@ fun MenuBottomSheet(
                     onClick = {
                         onThemeModeChange(
                             when (themeMode) {
+                                ThemeMode.SYSTEM -> ThemeMode.LIGHT
                                 ThemeMode.LIGHT -> ThemeMode.DARK
-                                ThemeMode.DARK -> ThemeMode.LIGHT
-                                ThemeMode.SYSTEM -> if (appTheme.isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                ThemeMode.DARK -> ThemeMode.SYSTEM
                             }
                         )
                     }
+                )
+                BottomActionPill(
+                    icon = Icons.Filled.DeleteSweep,
+                    contentDescription = stringResource(R.string.tool_clear_data),
+                    backgroundColor = clearDataBg,
+                    borderColor = clearDataBorder,
+                    iconTint = clearDataIconTint,
+                    highlightIconOnClick = false,
+                    testTag = "tool_menu_bottom_clear_data",
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenClearData
                 )
                 BottomActionPill(
                     icon = Icons.Filled.Settings,

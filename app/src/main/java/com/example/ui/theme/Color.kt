@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 
 // Brand accent colors
 val BrowsonRed = Color(0xFFE53935)
+val BrowsonBlue = Color(0xFF2563EB)
 val BrowsonGreen = Color(0xFF10B981)
 
 // Clean neutral surface base used in sheets and wallpaper presets
@@ -61,15 +62,27 @@ val SectionIconOutlineLight = Color(0xFFE2E8F0)
 val SectionIconOutlineDark = Color(0xFF2E374B)
 val SectionIconOutlineAmoled = Color(0xFF26262C)
 
-val SpeedDialAddBgLight = Color(0xFFFEE2E2)
-val SpeedDialAddBgDark = Color(0xFF2D1E22)
-val SpeedDialAddBgAmoled = Color(0xFF260D10)
-val SpeedDialAddIconDark = Color(0xFFF87171)
+val SpeedDialAddBgLight = Color(0xFFDBEAFE)
+val SpeedDialAddBgDark = Color(0xFF172554)
+val SpeedDialAddBgAmoled = Color(0xFF0F1D3A)
+val SpeedDialAddIconDark = Color(0xFF60A5FA)
+
+val ClearDataRedLight = Color(0xFFDC2626)
+val ClearDataRedDark = Color(0xFFF87171)
+val ClearDataBgLight = Color(0xFFFEE2E2)
+val ClearDataBgDark = Color(0xFF3A1C20)
+val ClearDataBgAmoled = Color(0xFF2A1014)
 
 val BookmarkAddBgLight = Color(0xFFD1FAE5)
 val BookmarkAddBgDark = Color(0xFF1B2D24)
 val BookmarkAddBgAmoled = Color(0xFF082215)
 val BookmarkAddIconDark = Color(0xFF34D399)
+
+val ThemeAutoIconLight = Color(0xFF4F46E5)
+val ThemeAutoIconDark = Color(0xFFA5B4FC)
+val ThemeAutoBgLight = Color(0xFFE0E7FF)
+val ThemeAutoBgDark = Color(0xFF1F2442)
+val ThemeAutoBgAmoled = Color(0xFF14162B)
 
 val ThemeMoonIconDark = Color(0xFFC7D2FE)
 val ThemeMoonBgDark = Color(0xFF1E263D)

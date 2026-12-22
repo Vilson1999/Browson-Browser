@@ -339,18 +339,6 @@ fun LazyListScope.settingsRootItems(
 
     item {
         SettingsMenuCard(
-            title = stringResource(R.string.settings_site_storage),
-            subtitle = "Site permissions, rules & cookies",
-            icon = Icons.Filled.Storage,
-            iconTint = Color(0xFF0891B2),
-            trailingValue = "${uiState.visitedDomains.size}",
-            onClick = { onOpenSubPage(SettingsMenuPage.SITE_SETTINGS_STORAGE) },
-            testTag = "settings_menu_site_storage"
-        )
-    }
-
-    item {
-        SettingsMenuCard(
             title = stringResource(R.string.settings_about),
             subtitle = "Developer info & reset defaults",
             icon = Icons.Filled.Info,

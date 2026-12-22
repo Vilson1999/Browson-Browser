@@ -133,6 +133,10 @@ object BackgroundYouTubeMediaHost {
 
     fun cacheTabPoster(tabId: String, bitmap: Bitmap?) {
         if (tabId.isBlank() || bitmap == null || bitmap.isRecycled) return
+        if (posterCache.size >= 12 && !posterCache.containsKey(tabId)) {
+            val evictKey = posterCache.keys.firstOrNull { it !in playingTabs.keys }
+            if (evictKey != null) posterCache.remove(evictKey)
+        }
         posterCache[tabId] = bitmap
     }
 
@@ -287,6 +291,22 @@ object BackgroundYouTubeMediaHost {
         allowedTabIdsSnapshot = keepAliveIds
         webViewPool.detachActivityAndRetainBackgroundAudio(appCtx, keepAliveIds)
         recomputeHostKeepAliveAndNotification()
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        val activeIds = playingTabs.keys.toSet()
+        posterCache.keys.retainAll(activeIds)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            artworkUrlBitmapCache.clear()
+            failedArtworkUrls.clear()
+            if (activeIds.isEmpty()) {
+                posterCache.clear()
+            }
+        }
     }
 
     fun shutdownEverything(context: Context?) {
@@ -537,7 +557,7 @@ object BackgroundYouTubeMediaHost {
             }.getOrNull()
             inFlightArtworkUrls.remove(url)
             if (loaded != null && !loaded.isRecycled) {
-                if (artworkUrlBitmapCache.size >= 24) {
+                if (artworkUrlBitmapCache.size >= 16) {
                     artworkUrlBitmapCache.keys.firstOrNull()?.let { artworkUrlBitmapCache.remove(it) }
                 }
                 artworkUrlBitmapCache[url] = loaded

@@ -38,6 +38,8 @@ class WebMediaSessionController(
     private var lastSubtitle: String = ""
     private var lastPosterBitmap: Bitmap? = null
     private var lastSiteIconBitmap: Bitmap? = null
+    private var lastArtworkSourceRef: WeakReference<Bitmap>? = null
+    private var lastScaledArtwork: Bitmap? = null
     private var lastIsYouTube: Boolean = false
     private var isPausedState: Boolean = false
     @Volatile
@@ -60,11 +62,22 @@ class WebMediaSessionController(
             hide()
             return
         }
-        isPausedState = false
         val cleanSubtitle = subtitle.trim().ifBlank { "Browson" }
         val cleanTitle = title.trim().ifBlank { cleanSubtitle }
-        lastPosterBitmap = posterBitmap?.takeIf { !it.isRecycled }
-        lastSiteIconBitmap = siteIconBitmap?.takeIf { !it.isRecycled }
+        val nextPoster = posterBitmap?.takeIf { !it.isRecycled }
+        val nextSiteIcon = siteIconBitmap?.takeIf { !it.isRecycled }
+        val artworkUnchanged = nextPoster === lastPosterBitmap && nextSiteIcon === lastSiteIconBitmap
+        if (isCurrentlyShowing && !isPausedState &&
+            cleanTitle == lastTitle &&
+            cleanSubtitle == lastSubtitle &&
+            isYouTube == lastIsYouTube &&
+            artworkUnchanged
+        ) {
+            return
+        }
+        isPausedState = false
+        lastPosterBitmap = nextPoster
+        lastSiteIconBitmap = nextSiteIcon
         lastIsYouTube = isYouTube
         val resolvedArtwork = lastPosterBitmap ?: lastSiteIconBitmap
         ensureSession()
@@ -115,6 +128,10 @@ class WebMediaSessionController(
     fun release() {
         isReleased = true
         hide()
+        lastPosterBitmap = null
+        lastSiteIconBitmap = null
+        lastArtworkSourceRef = null
+        lastScaledArtwork = null
         runCatching { mediaSession?.release() }
         mediaSession = null
         if (activeControllerRef?.get() === this) {
@@ -286,15 +303,31 @@ class WebMediaSessionController(
     }
 
     private fun scaleBitmapForRemoteViews(source: Bitmap?, maxDimPx: Int = 256): Bitmap? {
-        if (source == null || source.isRecycled) return null
+        if (source == null || source.isRecycled) {
+            lastArtworkSourceRef = null
+            lastScaledArtwork = null
+            return null
+        }
+        val cachedScaled = lastScaledArtwork
+        if (lastArtworkSourceRef?.get() === source && cachedScaled != null && !cachedScaled.isRecycled) {
+            return cachedScaled
+        }
         val w = source.width
         val h = source.height
         if (w <= 0 || h <= 0) return null
-        if (w <= maxDimPx && h <= maxDimPx) return source
-        val scale = maxDimPx.toFloat() / maxOf(w, h).toFloat()
-        val dstW = (w * scale).toInt().coerceAtLeast(1)
-        val dstH = (h * scale).toInt().coerceAtLeast(1)
-        return runCatching { Bitmap.createScaledBitmap(source, dstW, dstH, true) }.getOrNull()
+        val result = if (w <= maxDimPx && h <= maxDimPx) {
+            source
+        } else {
+            val scale = maxDimPx.toFloat() / maxOf(w, h).toFloat()
+            val dstW = (w * scale).toInt().coerceAtLeast(1)
+            val dstH = (h * scale).toInt().coerceAtLeast(1)
+            runCatching { Bitmap.createScaledBitmap(source, dstW, dstH, true) }.getOrNull()
+        }
+        if (result != null) {
+            lastArtworkSourceRef = WeakReference(source)
+            lastScaledArtwork = result
+        }
+        return result
     }
 
     private fun buildActionPendingIntent(action: String, requestCode: Int): PendingIntent {

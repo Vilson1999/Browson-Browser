@@ -64,6 +64,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -148,12 +149,14 @@ class BrowserDownloadManager(
     private class DirectOutputSink(
         private val writeBlock: (ByteArray, Int) -> Unit,
         private val flushBlock: () -> Unit,
-        private val closeables: List<Closeable>
+        private val closeables: List<Closeable>,
+        private val onCloseSync: (() -> Unit)? = null
     ) : Closeable {
         fun write(buf: ByteArray, len: Int) = writeBlock(buf, len)
         fun flush() = flushBlock()
         override fun close() {
             runCatching { flushBlock() }
+            runCatching { onCloseSync?.invoke() }
             closeables.forEach { runCatching { it.close() } }
         }
     }
@@ -205,6 +208,8 @@ class BrowserDownloadManager(
     }
 
     private val speedTracker = ConcurrentHashMap<String, SpeedSample>()
+    private val lastProgressNotifyTimeMs = ConcurrentHashMap<String, Long>()
+    private val lastProgressNotifySignature = ConcurrentHashMap<String, String>()
     private val destinationsById = ConcurrentHashMap<String, DownloadDestination>()
     private val streamSelectionsById = ConcurrentHashMap<String, StreamQualityOption>()
     private val bandwidthLimiter = DownloadBandwidthLimiter(UNLIMITED_SPEED_LIMIT_KBPS)
@@ -1287,6 +1292,7 @@ class BrowserDownloadManager(
     }
 
     private fun openDirectOutputSink(dest: DirectDestination, resumeAtBytes: Long): DirectOutputSink {
+        val diskBufferSize = 256 * 1024
         if (dest.uri != null) {
             val rwPfd = runCatching { appContext.contentResolver.openFileDescriptor(dest.uri, "rw") }.getOrNull()
             if (rwPfd != null) {
@@ -1298,19 +1304,21 @@ class BrowserDownloadManager(
                     channel.truncate(0L)
                     channel.position(0L)
                 }
+                val bos = BufferedOutputStream(fos, diskBufferSize)
                 return DirectOutputSink(
-                    writeBlock = { buf, len -> fos.write(buf, 0, len) },
-                    flushBlock = { fos.flush() },
-                    closeables = listOf(fos, rwPfd)
+                    writeBlock = { buf, len -> bos.write(buf, 0, len) },
+                    flushBlock = { bos.flush() },
+                    closeables = listOf(bos, fos, rwPfd)
                 )
             }
             val mode = if (resumeAtBytes > 0L) "wa" else "w"
             val os = appContext.contentResolver.openOutputStream(dest.uri, mode)
                 ?: throw IOException("Unable to open destination file stream")
+            val bos = BufferedOutputStream(os, diskBufferSize)
             return DirectOutputSink(
-                writeBlock = { buf, len -> os.write(buf, 0, len) },
-                flushBlock = { os.flush() },
-                closeables = listOf(os)
+                writeBlock = { buf, len -> bos.write(buf, 0, len) },
+                flushBlock = { bos.flush() },
+                closeables = listOf(bos, os)
             )
         }
         val targetFile = dest.fallbackFile ?: throw IOException("Missing destination file")
@@ -1320,15 +1328,17 @@ class BrowserDownloadManager(
             raf.seek(resumeAtBytes)
             return DirectOutputSink(
                 writeBlock = { buf, len -> raf.write(buf, 0, len) },
-                flushBlock = { runCatching { raf.fd.sync() } },
-                closeables = listOf(raf)
+                flushBlock = { /* Avoid mid-download fsync thrashing; sync once on close. */ },
+                closeables = listOf(raf),
+                onCloseSync = { runCatching { raf.fd.sync() } }
             )
         }
         val fos = FileOutputStream(targetFile, false)
+        val bos = BufferedOutputStream(fos, diskBufferSize)
         return DirectOutputSink(
-            writeBlock = { buf, len -> fos.write(buf, 0, len) },
-            flushBlock = { fos.flush() },
-            closeables = listOf(fos)
+            writeBlock = { buf, len -> bos.write(buf, 0, len) },
+            flushBlock = { bos.flush() },
+            closeables = listOf(bos, fos)
         )
     }
 
@@ -2091,8 +2101,8 @@ class BrowserDownloadManager(
                                 if (now - lastReportTimeMs >= 350L ||
                                     (downloaded - lastReportedBytes >= 2L * 1024L * 1024L && now - lastReportTimeMs >= 200L)
                                 ) {
-                                    output.flush()
                                     val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
+                                    output.flush()
                                     val wrote = runIfHandleActive(handle) {
                                         val speed = computeSpeed(currentItem.id, downloaded, now)
                                         repository.updateProgress(
@@ -2588,7 +2598,7 @@ class BrowserDownloadManager(
                 // Moved directly without extra copy.
             } else {
                 openDirectOutputSink(directDest, 0L).use { sink ->
-                    val buffer = ByteArray(32 * 1024)
+                    val buffer = ByteArray(128 * 1024)
                     result.outputFile.inputStream().use { input ->
                         while (true) {
                             val read = input.read(buffer)
@@ -3503,7 +3513,7 @@ class BrowserDownloadManager(
         cleanupIdleMutexes()
     }
 
-    suspend fun clearAll() {
+    suspend fun clearAll(deleteCompletedFiles: Boolean = false) {
         synchronized(jobLock) {
             waitingQueue.clear()
         }
@@ -3521,7 +3531,7 @@ class BrowserDownloadManager(
                 speedTracker.remove(item.id)
                 clearTurtleStateFor(item.id, persist = false)
                 cancelAllNotificationsForItem(item.id)
-                if (!item.isCompleted) {
+                if (!item.isCompleted || deleteCompletedFiles) {
                     deleteLocalFileIfOwned(item)
                 }
             }
@@ -3568,6 +3578,19 @@ class BrowserDownloadManager(
         } else {
             0
         }
+        val waitReasonCheck = item.errorReason?.takeIf {
+            it == CONNECTION_WAIT_REASON || it == "Waiting for Wi-Fi"
+        }
+        val notifyNow = System.currentTimeMillis()
+        val notifySig = "$percent|${waitReasonCheck.orEmpty()}|${item.totalBytes > 0L}"
+        val prevNotifyTime = lastProgressNotifyTimeMs[item.id] ?: 0L
+        val prevNotifySig = lastProgressNotifySignature[item.id]
+        val isBoundaryUpdate = prevNotifyTime == 0L || percent >= 100 || waitReasonCheck != null && prevNotifySig != notifySig
+        if (!isBoundaryUpdate && (notifyNow - prevNotifyTime) < 750L) {
+            return
+        }
+        lastProgressNotifyTimeMs[item.id] = notifyNow
+        lastProgressNotifySignature[item.id] = notifySig
         val indeterminate = item.totalBytes <= 0L
         val sizeText = if (!indeterminate) {
             "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
@@ -3684,12 +3707,16 @@ class BrowserDownloadManager(
     }
 
     private fun cancelProgressNotification(id: String) {
+        lastProgressNotifyTimeMs.remove(id)
+        lastProgressNotifySignature.remove(id)
         runCatching {
             NotificationManagerCompat.from(appContext).cancel(progressNotificationId(id))
         }
     }
 
     private fun cancelAllNotificationsForItem(id: String) {
+        lastProgressNotifyTimeMs.remove(id)
+        lastProgressNotifySignature.remove(id)
         runCatching {
             NotificationManagerCompat.from(appContext).cancel(progressNotificationId(id))
             NotificationManagerCompat.from(appContext).cancel(completionNotificationId(id))

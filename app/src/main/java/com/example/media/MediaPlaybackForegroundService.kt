@@ -13,6 +13,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -29,6 +30,7 @@ class MediaPlaybackForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstanceRef = WeakReference(this)
         val action = intent?.action
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Browson" }
         val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { "Playing in Browson" }
@@ -131,6 +133,9 @@ class MediaPlaybackForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstanceRef?.get() === this) {
+            activeInstanceRef = null
+        }
         isRunningInForeground.set(false)
         pendingStartRequested.set(false)
         pendingStopAfterStart.set(false)
@@ -188,6 +193,9 @@ class MediaPlaybackForegroundService : Service() {
         @Volatile
         private var latestNotification: Notification? = null
 
+        @Volatile
+        private var activeInstanceRef: WeakReference<MediaPlaybackForegroundService>? = null
+
         private val isRunningInForeground = AtomicBoolean(false)
         private val pendingStartRequested = AtomicBoolean(false)
         private val pendingStopAfterStart = AtomicBoolean(false)
@@ -223,6 +231,13 @@ class MediaPlaybackForegroundService : Service() {
             pendingStopAfterStart.set(false)
             val appCtx = context.applicationContext ?: context
             if (isRunningInForeground.get()) {
+                activeInstanceRef?.get()?.let { svc ->
+                    if (isPlaying || BackgroundYouTubeMediaHost.hasActiveBackgroundPlayback()) {
+                        svc.acquireWakeLockSafely()
+                    } else {
+                        svc.releaseWakeLockSafely()
+                    }
+                }
                 if (postNotificationUpdate) {
                     notifyIfPermitted(appCtx, notification)
                 }

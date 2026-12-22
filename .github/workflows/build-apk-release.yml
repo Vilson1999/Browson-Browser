@@ -213,6 +213,7 @@ jobs:
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           git fetch --tags --depth=1 --force >/dev/null 2>&1 || true
 
@@ -235,9 +236,8 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VER_FROM_REF="${GITHUB_REF#refs/tags/v}"
             VERSION_NAME="${VER_FROM_REF%%-*}"
-          elif [ -n "${{ inputs.release_tag }}" ]; then
-            INPUT_VER="${{ inputs.release_tag }}"
-            INPUT_VER="${INPUT_VER#v}"
+          elif [ -n "${INPUT_RELEASE_TAG:-}" ]; then
+            INPUT_VER="${INPUT_RELEASE_TAG#v}"
             VERSION_NAME="${INPUT_VER%%-*}"
           else
             LATEST_TAG_VER=$(git tag -l 'v*' \

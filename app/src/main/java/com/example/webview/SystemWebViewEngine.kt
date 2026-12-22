@@ -777,6 +777,41 @@ class TabWebViewPool(
         }
     }
 
+    fun clearSelectiveData(
+        context: Context,
+        clearHistory: Boolean,
+        clearCache: Boolean,
+        clearCookies: Boolean,
+        clearFormData: Boolean
+    ) {
+        sessions.values.forEach { session ->
+            if (!session.isDestroyed) {
+                runCatching {
+                    if (clearCache) session.webView.clearCache(true)
+                    if (clearFormData) session.webView.clearFormData()
+                    if (clearHistory) session.webView.clearHistory()
+                }
+            }
+        }
+        runCatching {
+            if (clearCookies) {
+                WebStorage.getInstance().deleteAllData()
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeAllCookies {
+                    cookieManager.flush()
+                }
+            }
+            if (clearFormData) {
+                @Suppress("DEPRECATION")
+                val webDb = WebViewDatabase.getInstance(context.applicationContext)
+                @Suppress("DEPRECATION")
+                webDb?.clearFormData()
+                @Suppress("DEPRECATION")
+                webDb?.clearHttpAuthUsernamePassword()
+            }
+        }
+    }
+
     fun pauseOthers(activeTabId: String?) {
         sessions.forEach { (id, session) ->
             if (session.isDestroyed) return@forEach
@@ -1930,11 +1965,17 @@ object SystemWebViewEngine {
             webView.setLayerType(View.LAYER_TYPE_NONE, null)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
+            runCatching {
+                if (webView.rendererRequestedPriority != WebView.RENDERER_PRIORITY_IMPORTANT ||
+                    webView.rendererPriorityWaivedWhenNotVisible
+                ) {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+            }
         }
-        webView.isVerticalScrollBarEnabled = true
-        webView.isHorizontalScrollBarEnabled = true
-        webView.isScrollbarFadingEnabled = true
+        if (!webView.isVerticalScrollBarEnabled) webView.isVerticalScrollBarEnabled = true
+        if (!webView.isHorizontalScrollBarEnabled) webView.isHorizontalScrollBarEnabled = true
+        if (!webView.isScrollbarFadingEnabled) webView.isScrollbarFadingEnabled = true
 
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
