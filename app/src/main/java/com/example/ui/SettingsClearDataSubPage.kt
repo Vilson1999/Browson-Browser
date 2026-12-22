@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -248,7 +249,7 @@ private fun ClearOnExitCard(
                 text = if (selection.selectedCount == 0) {
                     stringResource(R.string.clear_data_on_exit_none)
                 } else {
-                    stringResource(R.string.clear_data_on_exit_count, selection.selectedCount)
+                    pluralStringResource(R.plurals.clear_data_on_exit_count, selection.selectedCount, selection.selectedCount)
                 },
                 fontSize = 11.sp,
                 color = if (selection.hasAnySelection) accentRed else appTheme.onSurfaceVariant,

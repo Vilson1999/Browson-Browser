@@ -978,6 +978,13 @@ object WebViewSessionBinder {
                                 }
                             }
                         }
+                        if (event.actionMasked == MotionEvent.ACTION_UP &&
+                            !isPullTracking &&
+                            !didEmitTopBarDrag &&
+                            abs(netFingerDragY) < 16f
+                        ) {
+                            v.performClick()
+                        }
                         isPullTracking = false
                         emitPullOffset(0f)
                         if (didEmitTopBarDrag) {
@@ -2605,7 +2612,7 @@ object WebViewSessionBinder {
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                     val liveUi = ui()
                     val isCurrent = isCurrentTab()
-                    val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else true
+                    val didCrash = detail?.didCrash() == true
                     val lastScrollY = (view?.scrollY ?: session.lastReportedScrollY).coerceAtLeast(0)
                     if (lastScrollY > 0) {
                         persistent()?.onTabScrollYChanged(tabKey, lastScrollY)

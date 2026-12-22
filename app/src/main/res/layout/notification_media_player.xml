@@ -15,20 +15,21 @@
         android:scaleType="centerCrop"
         android:src="@mipmap/ic_launcher" />
 
-    <LinearLayout
+    <RelativeLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_marginStart="10dp"
         android:layout_weight="1"
-        android:orientation="vertical"
         android:paddingStart="0dp"
         android:paddingTop="2dp"
         android:paddingEnd="2dp"
         android:paddingBottom="2dp">
 
         <LinearLayout
+            android:id="@+id/media_notif_title_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="0dp"
@@ -46,9 +47,8 @@
 
             <TextView
                 android:id="@+id/media_notif_title"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
@@ -58,11 +58,27 @@
 
         </LinearLayout>
 
+        <ProgressBar
+            android:id="@+id/media_notif_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_alignParentBottom="true"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="2dp"
+            android:indeterminate="false"
+            android:max="1000"
+            android:progress="0"
+            android:progressDrawable="@drawable/media_notif_progress" />
+
         <LinearLayout
             android:id="@+id/media_notif_controls_row"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:layout_above="@id/media_notif_progress"
+            android:layout_below="@id/media_notif_title_row"
+            android:layout_toStartOf="@id/media_notif_close"
             android:gravity="start|center_vertical"
             android:orientation="horizontal">
 
@@ -97,38 +113,23 @@
                 android:tint="@color/media_notif_icon_tint"
                 tools:ignore="UseAppTint" />
 
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <ImageButton
-                android:id="@+id/media_notif_close"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/media_notif_close"
-                android:padding="7dp"
-                android:scaleType="fitCenter"
-                android:src="@android:drawable/ic_menu_close_clear_cancel"
-                android:tint="@color/media_notif_secondary_tint"
-                tools:ignore="UseAppTint" />
-
         </LinearLayout>
 
-        <ProgressBar
-            android:id="@+id/media_notif_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginEnd="4dp"
-            android:layout_marginBottom="2dp"
-            android:indeterminate="false"
-            android:max="1000"
-            android:progress="0"
-            android:progressDrawable="@drawable/media_notif_progress" />
+        <ImageButton
+            android:id="@+id/media_notif_close"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_above="@id/media_notif_progress"
+            android:layout_below="@id/media_notif_title_row"
+            android:layout_alignParentEnd="true"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/media_notif_close"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            android:tint="@color/media_notif_secondary_tint"
+            tools:ignore="UseAppTint" />
 
-    </LinearLayout>
+    </RelativeLayout>
 
 </LinearLayout>

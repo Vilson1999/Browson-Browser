@@ -92,7 +92,8 @@ object ContentBlockerEngine {
     private val parsedAssetBucketCache = ConcurrentHashMap<String, ParsedFilterBucket>()
     private val parsedAssetRuleCounts = ConcurrentHashMap<String, Int>()
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
-    private val sessionAllowedSslHosts = ConcurrentHashMap.newKeySet<String>()
+    private const val SSL_HOST_ALLOW_TTL_MS = 15L * 60_000L
+    private val sessionAllowedSslHosts = ConcurrentHashMap<String, Long>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
     private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
     private val allowedPopupUrlsOnce = ConcurrentHashMap<String, Long>()
@@ -480,16 +481,23 @@ object ContentBlockerEngine {
         sessionAllowedUnsafeHosts.clear()
     }
 
-    fun allowSslHostForSession(hostOrUrl: String) {
+    fun allowSslHostForSession(hostOrUrl: String, ttlMs: Long = SSL_HOST_ALLOW_TTL_MS) {
         val host = if (hostOrUrl.contains("://")) FilterListParser.extractHost(hostOrUrl) else hostOrUrl.lowercase(Locale.US).removePrefix("www.")
         if (host.isNotBlank()) {
-            sessionAllowedSslHosts.add(host)
+            val now = System.currentTimeMillis()
+            sessionAllowedSslHosts.entries.removeIf { it.value <= now }
+            sessionAllowedSslHosts[host] = now + ttlMs.coerceAtLeast(1_000L)
         }
     }
 
     fun isSslHostAllowedForSession(host: String): Boolean {
         val normalized = host.lowercase(Locale.US).removePrefix("www.")
-        return normalized in sessionAllowedSslHosts
+        val expiresAt = sessionAllowedSslHosts[normalized] ?: return false
+        if (expiresAt <= System.currentTimeMillis()) {
+            sessionAllowedSslHosts.remove(normalized, expiresAt)
+            return false
+        }
+        return true
     }
 
     fun clearSessionSslHosts() {

@@ -90,7 +90,7 @@ object AppUpgradeManager {
                 .apply {
                     if (isUpgrade) putLong(KEY_LAST_UPGRADED_AT, System.currentTimeMillis())
                 }
-                .commit()
+                .apply()
         }
 
         val report = AppUpgradeReport(
@@ -208,7 +208,7 @@ object AppUpgradeManager {
         ) || dirty
 
         if (dirty) {
-            editor.commit()
+            editor.apply()
         }
     }
 
@@ -286,8 +286,8 @@ object AppUpgradeManager {
             if (p.all.isEmpty()) return@forEach
             val rawMode = runCatching { p.getString("ad_blocker_mode", null) }.getOrNull()
             when (rawMode) {
-                "BALANCED" -> p.edit().putString("ad_blocker_mode", "NORMAL").commit()
-                "EXTREME" -> p.edit().putString("ad_blocker_mode", "HIGH").commit()
+                "BALANCED" -> p.edit().putString("ad_blocker_mode", "NORMAL").apply()
+                "EXTREME" -> p.edit().putString("ad_blocker_mode", "HIGH").apply()
             }
         }
         runCatching {
@@ -306,11 +306,11 @@ object AppUpgradeManager {
         if (!context.getDatabasePath(DB_NAME).exists()) return
         val bmPrefs = context.getSharedPreferences(BOOKMARKS_PREFS, Context.MODE_PRIVATE)
         if (!bmPrefs.getBoolean("initial_bookmarks_seeded", false)) {
-            bmPrefs.edit().putBoolean("initial_bookmarks_seeded", true).commit()
+            bmPrefs.edit().putBoolean("initial_bookmarks_seeded", true).apply()
         }
         val histPrefs = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
         if (!histPrefs.getBoolean("initial_history_seeded", false)) {
-            histPrefs.edit().putBoolean("initial_history_seeded", true).commit()
+            histPrefs.edit().putBoolean("initial_history_seeded", true).apply()
         }
     }
 

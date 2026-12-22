@@ -94,6 +94,7 @@ import com.example.ui.theme.LocalAppTheme
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsDeviceSyncRootCard(
@@ -836,7 +837,7 @@ private fun ActiveSessionPanel(
             }
             if (!session.isOfflineFallback) {
                 Text(
-                    text = String.format("%d:%02d", mins, secs),
+                    text = String.format(Locale.US, "%d:%02d", mins, secs),
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,

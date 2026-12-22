@@ -498,7 +498,6 @@ class WebMediaSessionController(
         }
 
         private fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (nm.getNotificationChannel(CHANNEL_MEDIA_ID) == null) {
                 val channel = NotificationChannel(

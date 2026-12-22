@@ -599,11 +599,9 @@ class MainActivity : FragmentActivity() {
             DisposableEffect(activeVideoFullscreen) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (activeVideoFullscreen) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        window.attributes = window.attributes.apply {
-                            layoutInDisplayCutoutMode =
-                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        }
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     controller.systemBarsBehavior =
@@ -664,6 +662,7 @@ class MainActivity : FragmentActivity() {
                                 override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
                                 override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
                                 override fun onTouchEvent(event: android.view.MotionEvent?): Boolean = false
+                                override fun performClick(): Boolean = super.performClick()
                             }.apply {
                                 tag = BackgroundYouTubeMediaHost.KEEP_ALIVE_HOST_TAG
                                 isFocusable = false
@@ -1963,7 +1962,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun enterPictureInPictureManual() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+        if (!isInPictureInPictureMode) {
             runCatching {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
@@ -1975,7 +1974,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && allowPipForActiveVideo && !isInPictureInPictureMode) {
+        if (allowPipForActiveVideo && !isInPictureInPictureMode) {
             enterPictureInPictureManual()
         }
     }
@@ -2013,8 +2012,7 @@ class MainActivity : FragmentActivity() {
             allowPipForActiveVideo ||
             isInPipModeState.value
         if (!explicitAppExitRequested) {
-            val inPipNow = isInPipModeState.value ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)
+            val inPipNow = isInPipModeState.value || isInPictureInPictureMode
             tabWebViewPool.pauseActiveOnBackground(
                 activeTabId = state.activeTabId,
                 allowBackgroundMedia = allowBackgroundMedia,

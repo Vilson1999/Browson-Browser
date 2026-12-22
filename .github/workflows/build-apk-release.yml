@@ -127,9 +127,12 @@ jobs:
             exit 1
           fi
 
-      - name: Run Android Lint and Debug build on Pull Requests
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --build-cache --parallel --stacktrace --console=plain
+
+      - name: Debug APK build check on Pull Requests
         if: github.event_name == 'pull_request'
-        run: ./gradlew :app:lintDebug :app:assembleDebug --build-cache --parallel --stacktrace --console=plain
+        run: ./gradlew :app:assembleDebug --build-cache --parallel --stacktrace --console=plain
 
       - name: Upload test reports on failure
         if: failure()
@@ -262,7 +265,15 @@ jobs:
             fi
           fi
 
+          if git rev-parse -q --verify "refs/tags/v${VERSION_NAME}" >/dev/null 2>&1; then
+            echo "::notice::Tag v${VERSION_NAME} already exists; release step will update it."
+          fi
+
           NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
+          if (( NEXT_CODE < 2 )); then
+            echo "::error::Computed APP_VERSION_CODE (${NEXT_CODE}) must be >= 2." >&2
+            exit 1
+          fi
           echo "APP_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "version=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
