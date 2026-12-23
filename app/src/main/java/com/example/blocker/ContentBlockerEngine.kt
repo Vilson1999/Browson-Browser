@@ -1163,6 +1163,15 @@ object ContentBlockerEngine {
                 }
             }
         }
+        val hostLabels = pageHost.lowercase(Locale.US).split('.')
+        val isPinterestHost = (hostLabels.size >= 2 && hostLabels[hostLabels.size - 2] == "pinterest") ||
+            (hostLabels.size >= 3 && hostLabels[hostLabels.size - 3] == "pinterest" && hostLabels[hostLabels.size - 2].length <= 3)
+        if (isPinterestHost) {
+            selectors.removeAll { sel ->
+                val lower = sel.lowercase(Locale.US)
+                lower.contains("giftwrap") || lower.contains("interstitial") || lower.contains("growthunauthpinimage")
+            }
+        }
         if (selectors.isEmpty()) return null
 
         val cssText = selectors.joinToString(",") + "{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}"

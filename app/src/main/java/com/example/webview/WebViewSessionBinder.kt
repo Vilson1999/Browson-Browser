@@ -375,7 +375,9 @@ object WebViewSessionBinder {
                 wv.evaluateJavascript(
                     SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                         antiTrackingStrict = config.antiTrackingStrictEnabled,
-                        loginCaptureEnabled = !config.isIncognitoMode && config.saveLoginDetailsEnabled
+                        loginCaptureEnabled = !config.isIncognitoMode && config.saveLoginDetailsEnabled,
+                        dataSavingEnabled = config.dataSavingEnabled,
+                        mediaSniffingEnabled = config.pageMediaSniffingEnabled
                     ),
                     null
                 )
@@ -488,6 +490,7 @@ object WebViewSessionBinder {
                                     return@addWebMessageListener
                                 }
                                 val playing = json.optBoolean("playing", false)
+                                val isVideo = if (json.has("isVideo")) json.optBoolean("isVideo", false) else playing
                                 val pageUrl = json.optString("pageUrl").ifBlank {
                                     session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                                 }
@@ -501,11 +504,16 @@ object WebViewSessionBinder {
                                 val durationMs = json.optLong("durationMs", 0L).coerceAtLeast(0L)
                                 post {
                                     if (!session.isDestroyed) {
+                                        val isVideoPlayingNow = playing && isVideo
                                         session.lastKnownMediaPlaying = playing
+                                        session.lastKnownVideoPlaying = isVideoPlayingNow
                                         val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsDom && !SystemWebViewEngine.isYouTubeShortsUrl(pageUrl)
                                         pool.syncKeepVisibleForSession(session, playing && allowBgNow)
-                                        if (isCurrentTab() && bridge()?.ui != null) {
-                                            persistent()?.onVideoPlaybackChanged(playing)
+                                        if (isCurrentTab()) {
+                                            ui()?.onVideoWakeLockChanged(isVideoPlayingNow, playing)
+                                            if (bridge()?.ui != null) {
+                                                persistent()?.onVideoPlaybackChanged(playing)
+                                            }
                                         }
                                         persistent()?.onTabMediaPlaybackChanged(
                                             tabId = tabKey,
@@ -752,10 +760,14 @@ object WebViewSessionBinder {
                             post {
                                 if (!session.isDestroyed) {
                                     session.lastKnownMediaPlaying = playing
+                                    session.lastKnownVideoPlaying = playing
                                     val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsHint && !SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
                                     pool.syncKeepVisibleForSession(session, playing && allowBgNow)
-                                    if (isCurrentTab() && bridge()?.ui != null) {
-                                        persistent()?.onVideoPlaybackChanged(playing)
+                                    if (isCurrentTab()) {
+                                        ui()?.onVideoWakeLockChanged(playing, playing)
+                                        if (bridge()?.ui != null) {
+                                            persistent()?.onVideoPlaybackChanged(playing)
+                                        }
                                     }
                                     persistent()?.onTabMediaPlaybackChanged(
                                         tabId = tabKey,
@@ -1708,10 +1720,15 @@ object WebViewSessionBinder {
                     if (pageChangedFromCommitted) {
                         session.hasPageCommitted = false
                         session.progress = 0f
+                        session.lastKnownMediaPlaying = false
+                        session.lastKnownVideoPlaying = false
                         session.lastAutoMediaScanUrl = null
                         session.lastSmartCacheCaptureKey = null
                         session.lastSmartCacheCaptureMs = 0L
                         pool.sniffedMediaByTab.remove(tabKey)
+                        if (isCurrentTabNow) {
+                            ui()?.onVideoWakeLockChanged(isVideoPlaying = false, isMediaPlaying = false)
+                        }
                     }
                     url?.let {
                         session.currentDisplayUrl = it
@@ -1742,7 +1759,8 @@ object WebViewSessionBinder {
                             SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                 antiTrackingStrict = liveCfgAtStart?.antiTrackingStrictEnabled == true,
                                 loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false,
-                                dataSavingEnabled = liveCfgAtStart?.dataSavingEnabled == true
+                                dataSavingEnabled = liveCfgAtStart?.dataSavingEnabled == true,
+                                mediaSniffingEnabled = liveCfgAtStart?.pageMediaSniffingEnabled == true
                             )
                         ).append('\n')
                         append(earlySchemeJs)
@@ -1844,7 +1862,8 @@ object WebViewSessionBinder {
                                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
                                     loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
-                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true
+                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true,
+                                    mediaSniffingEnabled = liveCfg?.pageMediaSniffingEnabled == true
                                 )
                             ).append('\n')
                             if (inYouTube) {
@@ -2221,7 +2240,8 @@ object WebViewSessionBinder {
                                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
                                     loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
-                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true
+                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true,
+                                    mediaSniffingEnabled = liveCfg?.pageMediaSniffingEnabled == true
                                 )
                             ).append('\n')
                             if (!inYouTube) {

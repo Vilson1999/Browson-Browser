@@ -452,12 +452,31 @@ internal object DownloadMetadataUtils {
         preferredTitle: String? = null
     ): String {
         val cleanPreferred = preferredTitle?.trim()
-            ?.takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in GENERIC_MEDIA_TITLES }
+            ?.takeIf { candidate ->
+                val lower = candidate.lowercase(Locale.US)
+                candidate.isNotBlank() &&
+                    lower !in GENERIC_MEDIA_TITLES &&
+                    !lower.startsWith("http://") &&
+                    !lower.startsWith("https://") &&
+                    !lower.startsWith("stream from ") &&
+                    !lower.startsWith("video from ") &&
+                    !lower.startsWith("audio from ")
+            }
             ?.let(::sanitizeDownloadFileName)
             ?.takeIf { it.isNotBlank() }
 
         if (isConvertibleStream(url, mimeType)) {
-            val base = cleanPreferred ?: guessSafeFileName(url, contentDisposition, mimeType)
+            val streamPathBase = url.substringBefore('?').substringBefore('#')
+                .substringAfterLast('/')
+                .let { raw -> runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw) }
+                .trim()
+                .substringBeforeLast('.')
+                .let(::sanitizeDownloadFileName)
+                .takeIf { it.isNotBlank() && it != "/" }
+            val safeFallback = guessSafeFileName(url, contentDisposition, mimeType)
+            val useStreamPath = streamPathBase != null &&
+                (safeFallback.startsWith("download_") || safeFallback.endsWith(".bin", ignoreCase = true))
+            val base = cleanPreferred ?: if (useStreamPath) streamPathBase!! else safeFallback
             return ensureMp4FileName(base)
         }
         return if (cleanPreferred != null && !cleanPreferred.contains('.')) {

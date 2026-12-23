@@ -397,6 +397,8 @@ fun BrowserScreen(
     var customFullscreenView by remember(effectiveTabKey) { mutableStateOf<View?>(null) }
     var customViewCallback by remember(effectiveTabKey) { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var domVideoFullscreen by remember(effectiveTabKey) { mutableStateOf(false) }
+    var isVideoPlayingForScreenOn by remember(effectiveTabKey) { mutableStateOf(false) }
+    var isMediaPlayingForScreenOn by remember(effectiveTabKey) { mutableStateOf(false) }
     var extractedDomSiteColorArgb by remember(effectiveTabKey) {
         mutableStateOf(initialSession?.siteThemeColorArgb ?: pool.peek(effectiveTabKey)?.siteThemeColorArgb)
     }
@@ -1166,6 +1168,11 @@ fun BrowserScreen(
                 domVideoFullscreen = inFullscreen
             }
 
+            override fun onVideoWakeLockChanged(isVideoPlaying: Boolean, isMediaPlaying: Boolean) {
+                isVideoPlayingForScreenOn = isVideoPlaying
+                isMediaPlayingForScreenOn = isMediaPlaying
+            }
+
             override fun onShowCustomViewUi(view: View?, callback: WebChromeClient.CustomViewCallback?) {
                 customFullscreenView = view
                 customViewCallback = callback
@@ -1529,11 +1536,28 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(isScreenActive, effectiveFullscreen, currentDisplayUrl) {
+    LaunchedEffect(activeSession, effectiveTabKey) {
+        val s = activeSession?.takeIf { !it.isDestroyed }
+        isVideoPlayingForScreenOn = s?.lastKnownVideoPlaying == true
+        isMediaPlayingForScreenOn = s?.lastKnownMediaPlaying == true
+    }
+
+    LaunchedEffect(
+        isScreenActive,
+        effectiveFullscreen,
+        isVideoPlayingForScreenOn,
+        isMediaPlayingForScreenOn,
+        currentDisplayUrl
+    ) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
-        wv.keepScreenOn = isScreenActive && (
-            effectiveFullscreen || SystemWebViewEngine.isPureBenchmarkHost(currentDisplayUrl)
-            )
+        val isAudioOnlyPlaying = isMediaPlayingForScreenOn && !isVideoPlayingForScreenOn
+        wv.keepScreenOn = SystemWebViewEngine.shouldKeepWebViewScreenOn(
+            isScreenActive = isScreenActive,
+            isVideoPlaying = isVideoPlayingForScreenOn,
+            isAudioOnlyPlaying = isAudioOnlyPlaying,
+            isFullscreen = effectiveFullscreen,
+            pageUrl = currentDisplayUrl
+        )
     }
 
     LaunchedEffect(hostConfig.youtubeBackgroundPlayAllowed, webViewInstance, currentDisplayUrl) {
@@ -1658,6 +1682,8 @@ fun BrowserScreen(
             isLoading = true
             hasPageCommitted = false
             domVideoFullscreen = false
+            isVideoPlayingForScreenOn = false
+            isMediaPlayingForScreenOn = false
             currentDisplayUrl = targetUrl
             extractedDomSiteColorArgb = null
             session?.apply {
@@ -2022,7 +2048,14 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(antiTrackingStrictEnabled, dataSavingEnabled, saveLoginDetailsEnabled, isIncognitoMode, webViewInstance) {
+    LaunchedEffect(
+        antiTrackingStrictEnabled,
+        dataSavingEnabled,
+        saveLoginDetailsEnabled,
+        pageMediaSniffingEnabled,
+        isIncognitoMode,
+        webViewInstance
+    ) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
         activeSession?.antiTrackingStrictEnabled = antiTrackingStrictEnabled
         activeSession?.dataSavingEnabled = dataSavingEnabled
@@ -2032,7 +2065,8 @@ fun BrowserScreen(
                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                     antiTrackingStrict = antiTrackingStrictEnabled,
                     loginCaptureEnabled = loginCaptureEnabled,
-                    dataSavingEnabled = dataSavingEnabled
+                    dataSavingEnabled = dataSavingEnabled,
+                    mediaSniffingEnabled = pageMediaSniffingEnabled
                 ),
                 null
             )
@@ -3390,8 +3424,12 @@ fun BrowserScreen(
                 val isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
                 val isStreamTarget = isStreamHint ||
                     BrowserDownloadManager.isConvertibleStream(item.url, item.mimeHint)
+                val preferredTitle = item.title.takeIf { it.isNotBlank() } ?: pageTitle
+                val scannedThumb = item.thumbnailUrl?.takeIf {
+                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                }
                 val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
-                if (isStreamTarget && wv != null) {
+                if (isStreamTarget && scannedThumb == null && wv != null) {
                     val posterJs = """
                         (function() {
                             try {
@@ -3421,7 +3459,7 @@ fun BrowserScreen(
                                 mediaUrl = item.url,
                                 suggestedMime = item.mimeHint,
                                 refererUrl = item.refererUrl,
-                                suggestedTitle = item.title,
+                                suggestedTitle = preferredTitle,
                                 isStreamHint = isStreamHint,
                                 thumbnailUrl = thumb
                             )
@@ -3433,7 +3471,7 @@ fun BrowserScreen(
                             mediaUrl = item.url,
                             suggestedMime = item.mimeHint,
                             refererUrl = item.refererUrl,
-                            suggestedTitle = item.title,
+                            suggestedTitle = preferredTitle,
                             isStreamHint = isStreamHint
                         )
                     }
@@ -3442,8 +3480,9 @@ fun BrowserScreen(
                         mediaUrl = item.url,
                         suggestedMime = item.mimeHint,
                         refererUrl = item.refererUrl,
-                        suggestedTitle = item.title,
-                        isStreamHint = isStreamHint
+                        suggestedTitle = preferredTitle,
+                        isStreamHint = isStreamHint,
+                        thumbnailUrl = scannedThumb
                     )
                 }
                 showPageMediaSheet = false

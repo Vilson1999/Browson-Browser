@@ -351,7 +351,7 @@ fun HomeScreen(
                     },
                     onQrScanClick = onQrScanClick,
                     onVoiceSearchClick = onVoiceSearchClick,
-                    backgroundAlpha = wallpaperOverlayAlpha,
+                    backgroundAlpha = if (isAddressBarFocused) 1f else wallpaperOverlayAlpha,
                     modifier = Modifier
                         .onGloballyPositioned { coords ->
                             homeAddressBarBounds = coords.boundsInWindow()

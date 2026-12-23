@@ -174,13 +174,15 @@ internal object WebViewScriptBuilders {
     fun buildRuntimeFlagsSyncJs(
         antiTrackingStrict: Boolean,
         loginCaptureEnabled: Boolean,
-        dataSavingEnabled: Boolean = false
+        dataSavingEnabled: Boolean = false,
+        mediaSniffingEnabled: Boolean = false
     ): String = """
         (function() {
             try {
                 window.__browsonAntiTrackingStrict = ${if (antiTrackingStrict) "true" else "false"};
                 window.__browsonLoginCaptureEnabled = ${if (loginCaptureEnabled) "true" else "false"};
                 window.__browsonDataSavingEnabled = ${if (dataSavingEnabled) "true" else "false"};
+                window.__browsonMediaSniffingEnabled = ${if (mediaSniffingEnabled) "true" else "false"};
                 if (typeof window.__browsonApplyDataSaving === 'function') {
                     window.__browsonApplyDataSaving(${if (dataSavingEnabled) "true" else "false"});
                 }
@@ -653,6 +655,11 @@ internal object WebViewScriptBuilders {
                     var wrapped = Object.create(mq);
                     var localListeners = [];
                     var onChangeFn = null;
+                    Object.defineProperty(wrapped, 'media', {
+                        configurable: true,
+                        enumerable: true,
+                        get: function() { return mq.media; }
+                    });
                     Object.defineProperty(wrapped, 'matches', {
                         configurable: true,
                         enumerable: true,
@@ -708,6 +715,9 @@ internal object WebViewScriptBuilders {
                         var idx = localListeners.indexOf(fn);
                         if (idx >= 0) localListeners.splice(idx, 1);
                         return mq.removeListener ? mq.removeListener(fn) : undefined;
+                    };
+                    wrapped.dispatchEvent = function(ev) {
+                        return mq.dispatchEvent ? mq.dispatchEvent(ev) : false;
                     };
                     window.__browsonSchemeEntries[key] = { wrapped: wrapped, fire: fire };
                     return wrapped;

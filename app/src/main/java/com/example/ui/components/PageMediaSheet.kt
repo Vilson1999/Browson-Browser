@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,7 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
@@ -46,11 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SniffedMediaItem
 import com.example.webview.SniffedMediaKind
@@ -62,7 +68,7 @@ fun PageMediaSheet(
     items: List<SniffedMediaItem>,
     onRescan: () -> Unit,
     onDownloadItem: (SniffedMediaItem) -> Unit,
-    onCopyUrl: (SniffedMediaItem) -> Unit,
+    onCopyUrl: (SniffedMediaItem) -> Unit = {},
     onOpenInNewTab: (SniffedMediaItem) -> Unit,
     onDismiss: () -> Unit,
     isWishlisted: Boolean = false,
@@ -241,12 +247,6 @@ fun PageMediaSheet(
                             SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
                             SniffedMediaKind.STREAM -> Icons.Filled.LiveTv to Color(0xFFD97706)
                         }
-                        val sizeText = com.example.webview.PageMediaSniffer.formatMediaSize(item.sizeBytes)
-                            ?: when {
-                                item.isMetadataLoading -> "Checking..."
-                                item.isLiveStream -> "Stream"
-                                else -> "Unknown"
-                            }
                         val qualityText = item.qualityLabel?.takeIf { it.isNotBlank() }
                             ?: when {
                                 item.isMetadataLoading -> "Checking..."
@@ -274,46 +274,67 @@ fun PageMediaSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val context = LocalContext.current
+                                    val thumbUrl = item.thumbnailUrl?.takeIf {
+                                        it.startsWith("http://", true) || it.startsWith("https://", true)
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = tint.copy(alpha = 0.14f),
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier
+                                            .width(if (thumbUrl != null) 56.dp else 36.dp)
+                                            .height(if (thumbUrl != null) 42.dp else 36.dp)
+                                            .testTag("page_media_thumb_$idx")
                                     ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = item.kind.label,
-                                            tint = tint,
-                                            modifier = Modifier.padding(8.dp)
-                                        )
+                                        if (thumbUrl != null) {
+                                            SubcomposeAsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(thumbUrl)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                                loading = {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = item.kind.label,
+                                                        tint = tint,
+                                                        modifier = Modifier.padding(10.dp)
+                                                    )
+                                                },
+                                                error = {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = item.kind.label,
+                                                        tint = tint,
+                                                        modifier = Modifier.padding(10.dp)
+                                                    )
+                                                }
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = item.kind.label,
+                                                tint = tint,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = appTheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${item.kind.label}${item.mimeHint?.let { " • $it" } ?: ""} • ${item.url}",
-                                            fontSize = 11.sp,
-                                            color = appTheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = item.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = appTheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
 
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Column(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    MediaMetadataBadge(
-                                        label = "Size: $sizeText",
-                                        accent = Color(0xFF0284C7),
-                                        modifier = Modifier.testTag("page_media_size_$idx")
-                                    )
                                     MediaMetadataBadge(
                                         label = "Quality: $qualityText",
                                         accent = Color(0xFF7C3AED),
@@ -326,18 +347,49 @@ fun PageMediaSheet(
                                     )
                                 }
 
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (!item.url.startsWith("blob:", ignoreCase = true)) {
+                                        BouncyOutlinedButton(
+                                            onClick = {
+                                                onDismiss()
+                                                onOpenInNewTab(item)
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("page_media_open_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = "Open media in new tab",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = "Open",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
                                     BouncyButton(
                                         onClick = { onDownloadItem(item) },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = appTheme.primary,
                                             contentColor = Color.White
                                         ),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
+                                            .weight(1f)
                                             .heightIn(min = 48.dp)
                                             .testTag("page_media_download_$idx")
                                     ) {
@@ -347,51 +399,13 @@ fun PageMediaSheet(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(5.dp))
-                                        val isConvertibleStreamMedia = item.isLiveStream ||
-                                            item.kind == SniffedMediaKind.STREAM ||
-                                            com.example.downloads.BrowserDownloadManager.isConvertibleStream(item.url, item.mimeHint)
                                         Text(
-                                            text = if (isConvertibleStreamMedia) "Download MP4" else "Download",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            text = "Download",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-
-                                    BouncyOutlinedButton(
-                                        onClick = { onCopyUrl(item) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("page_media_copy_$idx")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ContentCopy,
-                                            contentDescription = "Copy media URL",
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Copy", fontSize = 12.sp)
-                                    }
-
-                                    if (!item.url.startsWith("blob:", ignoreCase = true)) {
-                                        BouncyOutlinedButton(
-                                            onClick = {
-                                                onDismiss()
-                                                onOpenInNewTab(item)
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("page_media_open_$idx")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = "Open media in new tab",
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Open", fontSize = 12.sp)
-                                        }
                                     }
                                 }
                             }

@@ -532,16 +532,15 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress only triggers once at or above 80 percent`() {
-        assertEquals(80, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
+    fun `shouldCapturePreviewAtProgress only triggers once at or above 99 percent`() {
+        assertEquals(99, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
         assertEquals(1000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(79, 0))
-        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 80))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(95, 80))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 80))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 99))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
@@ -559,5 +558,87 @@ class DesktopAndTabPreviewTest {
             }
         }
         assertTrue(SystemWebViewEngine.isBitmapVisuallyBlank(hairlineFrame))
+    }
+
+    @Test
+    fun `shouldKeepWebViewScreenOn keeps screen on for video and allows auto-off for audio-only`() {
+        // Inline video playing -> keep screen on
+        assertTrue(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = true,
+                isAudioOnlyPlaying = false,
+                isFullscreen = false,
+                pageUrl = "https://www.youtube.com/watch?v=abc123"
+            )
+        )
+        // Fullscreen video playing -> keep screen on
+        assertTrue(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = true,
+                isAudioOnlyPlaying = false,
+                isFullscreen = true,
+                pageUrl = "https://stream.example.com/movie"
+            )
+        )
+        // Audio-only (or YouTube Audio Mode) -> allow screen auto-off, even if fullscreen
+        assertFalse(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = false,
+                isAudioOnlyPlaying = true,
+                isFullscreen = false,
+                pageUrl = "https://www.youtube.com/watch?v=abc123"
+            )
+        )
+        assertFalse(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = false,
+                isAudioOnlyPlaying = true,
+                isFullscreen = true,
+                pageUrl = "https://www.youtube.com/watch?v=abc123"
+            )
+        )
+        // Idle / paused non-fullscreen page -> allow screen auto-off
+        assertFalse(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = false,
+                isAudioOnlyPlaying = false,
+                isFullscreen = false,
+                pageUrl = "https://example.com/article"
+            )
+        )
+        // Screen inactive (background / home) -> always allow screen off
+        assertFalse(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = false,
+                isVideoPlaying = true,
+                isAudioOnlyPlaying = false,
+                isFullscreen = true,
+                pageUrl = "https://www.youtube.com/watch?v=abc123"
+            )
+        )
+        // GPU benchmark -> always keep screen on when active
+        assertTrue(
+            SystemWebViewEngine.shouldKeepWebViewScreenOn(
+                isScreenActive = true,
+                isVideoPlaying = false,
+                isAudioOnlyPlaying = false,
+                isFullscreen = false,
+                pageUrl = "https://web.gpuscore.com/"
+            )
+        )
+
+        val observerJs = com.example.webview.WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
+        assertTrue(observerJs.contains("var hasActiveVideoPlaying = function()"))
+        assertTrue(observerJs.contains("window.__browsonAudioModeEnabled === true"))
+        assertTrue(observerJs.contains("isVideo: !!nextIsVideo"))
+        assertTrue(observerJs.contains("window.__browsonRefreshVideoWakeLock = function()"))
+
+        val ytAudioJs = com.example.webview.YouTubeAudioModeScript.buildAudioModeJs("https://m.youtube.com/watch?v=abc123").orEmpty()
+        assertTrue(ytAudioJs.contains("window.__browsonRefreshVideoWakeLock()"))
     }
 }

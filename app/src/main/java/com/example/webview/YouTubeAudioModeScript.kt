@@ -629,6 +629,11 @@ object YouTubeAudioModeScript {
                     lastBtnStateKey = '';
                     lastMetaSignature = '';
                     syncAudioMode(true);
+                    try {
+                        if (typeof window.__browsonRefreshVideoWakeLock === 'function') {
+                            window.__browsonRefreshVideoWakeLock();
+                        }
+                    } catch (e) {}
                 }
                 window.__browsonSetAudioMode = setAudioMode;
 

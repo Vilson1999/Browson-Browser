@@ -503,4 +503,61 @@ class ContentBlockerTest {
         }
         ContentBlockerEngine.resetToDefaults()
     }
+
+    @Test
+    fun `pinterest compatibility excludes risky cosmetic rules and protects matchMedia and fetch hooks`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ContentBlockerEngine.init(context)
+        ContentBlockerEngine.setAdBlockerEnabled(true)
+        ContentBlockerEngine.setPopupBlockerEnabled(true)
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+
+        assertNull(ContentBlockerEngine.shouldBlockMainFrameSecurity("https://in.pinterest.com/"))
+        assertNull(ContentBlockerEngine.shouldBlockNavigation("https://in.pinterest.com/", "https://example.org/"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://in.pinterest.com/", "https://in.pinterest.com/"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://s.pinimg.com/webapp/runtime.js", "https://in.pinterest.com/"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://i.pinimg.com/736x/ab/cd/ef.jpg", "https://in.pinterest.com/"))
+
+        val custom = ContentBlockerEngine.importCustomFilterListText(
+            name = "pinterest_shell_test.txt",
+            content = """
+                in.pinterest.com##div[data-test-id="giftWrap"]
+                in.pinterest.com##div[class*="interstitial"]
+                in.pinterest.com###credential_picker_container
+            """.trimIndent(),
+            category = BlockerCategory.ADS
+        )
+        val cosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://in.pinterest.com/").orEmpty()
+        assertTrue(!cosmeticJs.contains("giftWrap", ignoreCase = true))
+        assertTrue(!cosmeticJs.contains("interstitial", ignoreCase = true))
+        ContentBlockerEngine.removeCustomFilterList(custom.id)
+
+        val colorSchemeJs = com.example.webview.SystemWebViewEngine.buildColorSchemeHookJs()
+        assertTrue(colorSchemeJs.contains("Object.defineProperty(wrapped, 'media'"))
+        assertTrue(colorSchemeJs.contains("wrapped.dispatchEvent = function(ev)"))
+
+        val mediaHookJs = com.example.webview.PageMediaSniffer.buildDocumentStartMediaHookJs()
+        assertTrue(mediaHookJs.contains("window.__browsonMediaSniffingEnabled === true"))
+        assertTrue(
+            Regex("""if\s*\(!isSniffingEnabled\(\)\)\s*\{\s*return origFetch\.apply\(this,\s*arguments\);""")
+                .containsMatchIn(mediaHookJs)
+        )
+
+        val flagsOffJs = com.example.webview.SystemWebViewEngine.buildRuntimeFlagsSyncJs(
+            antiTrackingStrict = false,
+            loginCaptureEnabled = false,
+            dataSavingEnabled = false,
+            mediaSniffingEnabled = false
+        )
+        assertTrue(flagsOffJs.contains("window.__browsonMediaSniffingEnabled = false;"))
+        val flagsOnJs = com.example.webview.SystemWebViewEngine.buildRuntimeFlagsSyncJs(
+            antiTrackingStrict = false,
+            loginCaptureEnabled = false,
+            dataSavingEnabled = false,
+            mediaSniffingEnabled = true
+        )
+        assertTrue(flagsOnJs.contains("window.__browsonMediaSniffingEnabled = true;"))
+
+        ContentBlockerEngine.resetToDefaults()
+    }
 }

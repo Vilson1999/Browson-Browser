@@ -31,8 +31,11 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -334,23 +337,32 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
     }
 
     item {
+        val mediaGrabberEnabled = uiState.pageMediaSniffingEnabled
+        val appTheme = LocalAppTheme.current
         SettingsOptionCard(
-            title = "Media Detection",
-            subtitle = "Choose which media types appear in Media Grabber",
+            title = "Media Grabber",
+            subtitle = "Turn on to auto-scan, or run Media Grabber manually anytime",
             icon = Icons.Filled.VideoLibrary,
             iconTint = Color(0xFF7C3AED),
+            trailingContent = {
+                Switch(
+                    checked = mediaGrabberEnabled,
+                    onCheckedChange = onTogglePageMediaSniffing,
+                    colors = if (appTheme.isMaterialDesignUi) {
+                        SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    } else {
+                        SwitchDefaults.colors()
+                    },
+                    modifier = Modifier.testTag("settings_toggle_page_media_sniffing")
+                )
+            },
             modifier = Modifier.testTag("settings_media_videos_content")
         ) {
-            SettingsIconToggleRow(
-                title = "Auto-Detect Page Media",
-                subtitle = "Off by default. Turn on to scan automatically, or run Media Grabber manually anytime.",
-                icon = Icons.Filled.VideoLibrary,
-                iconTint = Color(0xFF7C3AED),
-                checked = uiState.pageMediaSniffingEnabled,
-                onCheckedChange = onTogglePageMediaSniffing,
-                modifier = Modifier.testTag("settings_toggle_page_media_sniffing")
-            )
-            HorizontalDivider(color = LocalAppTheme.current.cardBorder, thickness = 1.dp)
             SettingsIconToggleRow(
                 title = "Detect HLS & DASH Streams",
                 subtitle = "Include .m3u8 and .mpd adaptive streams in Media Grabber",
@@ -358,9 +370,10 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 iconTint = Color(0xFFEA580C),
                 checked = uiState.detectHlsStreamsEnabled,
                 onCheckedChange = onToggleDetectHlsStreams,
+                enabled = mediaGrabberEnabled,
                 modifier = Modifier.testTag("settings_toggle_detect_hls_streams")
             )
-            HorizontalDivider(color = LocalAppTheme.current.cardBorder, thickness = 1.dp)
+            HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
             SettingsIconToggleRow(
                 title = "Detect Audio Files",
                 subtitle = "Include .mp3, .m4a, .ogg and other audio files in Media Grabber",
@@ -368,6 +381,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 iconTint = Color(0xFF0891B2),
                 checked = uiState.detectAudioMediaEnabled,
                 onCheckedChange = onToggleDetectAudioMedia,
+                enabled = mediaGrabberEnabled,
                 modifier = Modifier.testTag("settings_toggle_detect_audio_media")
             )
         }

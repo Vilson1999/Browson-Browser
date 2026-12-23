@@ -258,7 +258,24 @@ internal object WebViewBinderHelpers {
                 };
                 var activeMediaEl = null;
                 var lastReportedPlaying = false;
+                var lastReportedIsVideo = false;
                 var recheckTimer = null;
+                var hasActiveVideoPlaying = function() {
+                    if (window.__browsonAudioModeEnabled === true) return false;
+                    var videos = document.querySelectorAll('video');
+                    for (var i = 0; i < videos.length; i++) {
+                        if (isRealPlayableMedia(videos[i], false)) return true;
+                    }
+                    for (var j = trackedDetachedMedia.length - 1; j >= 0; j--) {
+                        var d = trackedDetachedMedia[j];
+                        if (!d || d.ended) {
+                            trackedDetachedMedia.splice(j, 1);
+                            continue;
+                        }
+                        if (d.tagName === 'VIDEO' && isRealPlayableMedia(d, false)) return true;
+                    }
+                    return !!(activeMediaEl && activeMediaEl.tagName === 'VIDEO' && isRealPlayableMedia(activeMediaEl, false));
+                };
                 var readProgress = function(el) {
                     if (!el) return { positionMs: 0, durationMs: 0 };
                     var cur = (typeof el.currentTime === 'number' && isFinite(el.currentTime) && el.currentTime > 0)
@@ -288,7 +305,9 @@ internal object WebViewBinderHelpers {
                 var notify = function(playing, targetEl) {
                     try {
                         var nextPlaying = !!playing;
+                        var nextIsVideo = nextPlaying && hasActiveVideoPlaying();
                         lastReportedPlaying = nextPlaying;
+                        lastReportedIsVideo = nextIsVideo;
                         if (nextPlaying && pauseDebounceTimer) {
                             clearTimeout(pauseDebounceTimer);
                             pauseDebounceTimer = null;
@@ -307,6 +326,7 @@ internal object WebViewBinderHelpers {
                             window.BrowsonSecureBridge.postMessage(JSON.stringify({
                                 type: 'video_playback_changed',
                                 playing: nextPlaying,
+                                isVideo: !!nextIsVideo,
                                 pageUrl: meta.url || '',
                                 mediaTitle: meta.mediaTitle || String(document.title || ''),
                                 artist: meta.artist || '',
@@ -406,15 +426,27 @@ internal object WebViewBinderHelpers {
                             clearTimeout(pauseDebounceTimer);
                             pauseDebounceTimer = null;
                         }
-                        if (lastReportedPlaying && !hasAnyPlaying()) notify(false, e.target);
+                        if (lastReportedPlaying) {
+                            var remaining = hasAnyPlaying();
+                            if (!remaining) {
+                                notify(false, e.target);
+                            } else if (hasActiveVideoPlaying() !== lastReportedIsVideo) {
+                                notify(true, remaining);
+                            }
+                        }
                         return;
                     }
                     if (pauseDebounceTimer) clearTimeout(pauseDebounceTimer);
                     var targetEl = e.target;
                     pauseDebounceTimer = setTimeout(function() {
                         pauseDebounceTimer = null;
-                        if (lastReportedPlaying && !hasAnyPlaying()) {
-                            notify(false, targetEl);
+                        if (lastReportedPlaying) {
+                            var remaining = hasAnyPlaying();
+                            if (!remaining) {
+                                notify(false, targetEl);
+                            } else if (hasActiveVideoPlaying() !== lastReportedIsVideo) {
+                                notify(true, remaining);
+                            }
                         }
                     }, 350);
                 };
@@ -467,6 +499,16 @@ internal object WebViewBinderHelpers {
                 document.addEventListener('ended', onMediaStopEvent, true);
                 document.addEventListener('timeupdate', onMediaTimeUpdateEvent, true);
                 document.addEventListener('seeked', onMediaSeekedEvent, true);
+                window.__browsonRefreshVideoWakeLock = function() {
+                    try {
+                        var live = hasAnyPlaying();
+                        if (live) {
+                            notify(true, live);
+                        } else if (lastReportedPlaying || lastReportedIsVideo) {
+                            notify(false, null);
+                        }
+                    } catch (e) {}
+                };
                 var initial = hasAnyPlaying();
                 if (initial) {
                     notify(true, initial);

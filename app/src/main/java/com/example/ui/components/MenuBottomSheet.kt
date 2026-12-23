@@ -524,6 +524,27 @@ fun MenuBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (!isViewingWeb) {
+                    BottomActionPill(
+                        icon = themeIcon,
+                        contentDescription = themeContentDesc,
+                        backgroundColor = themeBg,
+                        borderColor = themeBorder,
+                        iconTint = themeIconTint,
+                        highlightIconOnClick = false,
+                        testTag = "tool_menu_bottom_theme_icon",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onThemeModeChange(
+                                when (themeMode) {
+                                    ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                    ThemeMode.LIGHT -> ThemeMode.DARK
+                                    ThemeMode.DARK -> ThemeMode.SYSTEM
+                                }
+                            )
+                        }
+                    )
+                }
                 BottomActionPill(
                     icon = Icons.Filled.BookmarkAdd,
                     contentDescription = stringResource(R.string.add_bookmark),
@@ -546,25 +567,27 @@ fun MenuBottomSheet(
                     modifier = Modifier.weight(1f),
                     onClick = onAddSpeedDial
                 )
-                BottomActionPill(
-                    icon = themeIcon,
-                    contentDescription = themeContentDesc,
-                    backgroundColor = themeBg,
-                    borderColor = themeBorder,
-                    iconTint = themeIconTint,
-                    highlightIconOnClick = false,
-                    testTag = "tool_menu_bottom_theme_icon",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onThemeModeChange(
-                            when (themeMode) {
-                                ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                                ThemeMode.LIGHT -> ThemeMode.DARK
-                                ThemeMode.DARK -> ThemeMode.SYSTEM
-                            }
-                        )
-                    }
-                )
+                if (isViewingWeb) {
+                    BottomActionPill(
+                        icon = themeIcon,
+                        contentDescription = themeContentDesc,
+                        backgroundColor = themeBg,
+                        borderColor = themeBorder,
+                        iconTint = themeIconTint,
+                        highlightIconOnClick = false,
+                        testTag = "tool_menu_bottom_theme_icon",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onThemeModeChange(
+                                when (themeMode) {
+                                    ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                    ThemeMode.LIGHT -> ThemeMode.DARK
+                                    ThemeMode.DARK -> ThemeMode.SYSTEM
+                                }
+                            )
+                        }
+                    )
+                }
                 BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),

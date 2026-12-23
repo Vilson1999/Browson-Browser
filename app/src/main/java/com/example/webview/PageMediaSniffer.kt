@@ -26,7 +26,8 @@ data class SniffedMediaItem(
     val isMetadataLoading: Boolean = false,
     val refererUrl: String? = null,
     val isMseBlob: Boolean = false,
-    val isVariantPlaylist: Boolean = false
+    val isVariantPlaylist: Boolean = false,
+    val thumbnailUrl: String? = null
 )
 
 data class ParsedStreamManifestMetadata(
@@ -493,7 +494,8 @@ object PageMediaSniffer {
         refererUrl: String? = null,
         requestHeaders: Map<String, String>? = null,
         isMseBlob: Boolean = false,
-        isVariantPlaylist: Boolean = false
+        isVariantPlaylist: Boolean = false,
+        thumbnailUrl: String? = null
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
@@ -578,10 +580,35 @@ object PageMediaSniffer {
             ?: requestHeaders?.headerIgnoreCase("Referer")
             ?: requestHeaders?.headerIgnoreCase("Origin")
 
-        val derivedTitle = titleHint?.trim()?.takeIf { it.isNotBlank() }
-            ?: lastSegment.takeIf { it.isNotBlank() && it != "/" }
+        val rawLastSegment = uri?.lastPathSegment?.trim().orEmpty()
+        val streamFileNameFallback = rawLastSegment
+            .takeIf { it.isNotBlank() && it != "/" }
+            ?.substringBeforeLast('.')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: rawLastSegment.takeIf { it.isNotBlank() && it != "/" }
+        val cleanTitleHint = titleHint?.trim()?.takeIf { candidate ->
+            val lower = candidate.lowercase(Locale.ROOT)
+            candidate.isNotBlank() &&
+                candidate != cleanUrl &&
+                !lower.startsWith("http://") &&
+                !lower.startsWith("https://") &&
+                lower !in setOf(
+                    "video", "audio", "stream", "media",
+                    "hls stream", "dash stream", "playlist", "master"
+                ) &&
+                !lower.startsWith("stream from ") &&
+                !lower.startsWith("video from ") &&
+                !lower.startsWith("audio from ")
+        }
+        val derivedTitle = cleanTitleHint
+            ?: streamFileNameFallback
             ?: uri?.host?.takeIf { it.isNotBlank() }?.let { host -> "${kind.label} from $host" }
             ?: "${kind.label} file"
+        val resolvedThumbnail = thumbnailUrl?.trim()?.takeIf {
+            it.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
+                it.regionMatches(0, "http://", 0, 7, ignoreCase = true)
+        }
 
         val resolvedSize = sizeBytes?.takeIf { it > 0L } ?: extractSizeFromUri(uri)
         val resolvedQuality = qualityLabel?.trim()?.takeIf { it.isNotBlank() }
@@ -602,7 +629,8 @@ object PageMediaSniffer {
             audioLanguage = resolvedLanguage,
             refererUrl = resolvedReferer,
             isMseBlob = isMseBlob,
-            isVariantPlaylist = isVariantPlaylist
+            isVariantPlaylist = isVariantPlaylist,
+            thumbnailUrl = resolvedThumbnail
         )
     }
 
@@ -634,6 +662,7 @@ object PageMediaSniffer {
                     refererUrl = prev.refererUrl ?: item.refererUrl,
                     isMseBlob = prev.isMseBlob || item.isMseBlob,
                     isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
+                    thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
                     isMetadataLoading = item.isMetadataLoading &&
                         (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
                 )
@@ -675,6 +704,9 @@ object PageMediaSniffer {
             var mseBlobMap = Object.create(null);
             window.__browsonMseBlobs = mseBlobMap;
             var reportedUrls = Object.create(null);
+            function isSniffingEnabled() {
+                return window.__browsonMediaSniffingEnabled === true;
+            }
 
             function sendToBridge(items) {
                 try {
@@ -779,6 +811,7 @@ object PageMediaSniffer {
                     var origCreateObjectUrl = window.URL.createObjectURL;
                     window.URL.createObjectURL = function(obj) {
                         var blobUrl = origCreateObjectUrl.apply(this, arguments);
+                        if (!isSniffingEnabled()) return blobUrl;
                         try {
                             if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource && typeof blobUrl === 'string') {
                                 mseBlobMap[blobUrl] = true;
@@ -811,6 +844,9 @@ object PageMediaSniffer {
                 if (typeof window.fetch === 'function') {
                     var origFetch = window.fetch;
                     window.fetch = function(input, init) {
+                        if (!isSniffingEnabled()) {
+                            return origFetch.apply(this, arguments);
+                        }
                         var reqUrl = '';
                         try {
                             reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
@@ -863,17 +899,23 @@ object PageMediaSniffer {
                     var origOpen = XMLHttpRequest.prototype.open;
                     var origSend = XMLHttpRequest.prototype.send;
                     XMLHttpRequest.prototype.open = function(method, url) {
-                        try {
-                            this.__browsonReqUrl = normalizeFoundUrl(typeof url === 'string' ? url : String(url || ''));
-                        } catch (_) {}
+                        if (isSniffingEnabled()) {
+                            try {
+                                this.__browsonReqUrl = normalizeFoundUrl(typeof url === 'string' ? url : String(url || ''));
+                            } catch (_) {}
+                        }
                         return origOpen.apply(this, arguments);
                     };
                     XMLHttpRequest.prototype.send = function() {
+                        if (!isSniffingEnabled()) {
+                            return origSend.apply(this, arguments);
+                        }
                         try {
                             var xhr = this;
                             if (!xhr.__browsonListenerBound) {
                                 xhr.__browsonListenerBound = true;
                                 xhr.addEventListener('loadend', function() {
+                                    if (!isSniffingEnabled()) return;
                                     try {
                                         var finalUrl = normalizeFoundUrl(xhr.responseURL || xhr.__browsonReqUrl || '');
                                         if (!finalUrl) return;
@@ -950,12 +992,14 @@ object PageMediaSniffer {
                         enumerable: desc.enumerable,
                         get: desc.get,
                         set: function(val) {
-                            try {
-                                if (typeof val === 'string' && val.trim()) {
-                                    var tag = (this.tagName || 'video').toLowerCase();
-                                    reportItem(val.trim(), tag, '', '', 0, '', !!mseBlobMap[val.trim()], false);
-                                }
-                            } catch (_) {}
+                            if (isSniffingEnabled()) {
+                                try {
+                                    if (typeof val === 'string' && val.trim()) {
+                                        var tag = (this.tagName || 'video').toLowerCase();
+                                        reportItem(val.trim(), tag, '', '', 0, '', !!mseBlobMap[val.trim()], false);
+                                    }
+                                } catch (_) {}
+                            }
                             return origSet.apply(this, arguments);
                         }
                     });
@@ -964,6 +1008,7 @@ object PageMediaSniffer {
 
             try {
                 var onMediaEvent = function(e) {
+                    if (!isSniffingEnabled()) return;
                     var el = e && e.target;
                     if (!el || !el.tagName) return;
                     var tag = el.tagName.toLowerCase();
@@ -1023,7 +1068,39 @@ object PageMediaSniffer {
                     }
                     return langs.join(',');
                 }
-                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer) {
+                function resolveAbsUrl(raw, base) {
+                    if (!raw || typeof raw !== 'string') return '';
+                    var trimmed = raw.trim();
+                    if (!trimmed || trimmed.indexOf('data:') === 0) return '';
+                    try {
+                        var abs = new URL(trimmed, base || pageRef).href;
+                        return /^https?:\/\//i.test(abs) ? abs : '';
+                    } catch (_) {
+                        return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+                    }
+                }
+                function extractPagePoster(root, base) {
+                    try {
+                        var metas = root.querySelectorAll('meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"], meta[name="twitter:image:src"], link[rel="image_src"]');
+                        for (var m = 0; m < metas.length; m++) {
+                            var val = metas[m].getAttribute('content') || metas[m].getAttribute('href') || '';
+                            var absMeta = resolveAbsUrl(val, base);
+                            if (absMeta) return absMeta;
+                        }
+                        var ldScripts = root.querySelectorAll('script[type="application/ld+json"]');
+                        for (var s = 0; s < ldScripts.length; s++) {
+                            var txt = ldScripts[s].textContent || '';
+                            var mThumb = txt.match(/"thumbnailUrl"\s*:\s*"([^"]+)"/i) || txt.match(/"thumbnailUrl"\s*:\s*\[\s*"([^"]+)"/i);
+                            if (mThumb && mThumb[1]) {
+                                var absLd = resolveAbsUrl(mThumb[1].replace(/\\\//g, '/'), base);
+                                if (absLd) return absLd;
+                            }
+                        }
+                    } catch (_) {}
+                    return '';
+                }
+                var topPoster = extractPagePoster(document, pageRef);
+                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl) {
                     if (!url || typeof url !== 'string') return;
                     var u = url.trim()
                         .replace(/\\u0026/gi, '&')
@@ -1040,16 +1117,23 @@ object PageMediaSniffer {
                         sizeBytes: sizeBytes > 0 ? sizeBytes : 0,
                         audioLanguage: (audioLang || '').trim(),
                         refererUrl: (referer || pageRef || '').trim(),
+                        thumbnailUrl: resolveAbsUrl(thumbnailUrl || '', referer || pageRef),
                         isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u])
                     });
                 }
-                function scanRoot(root, docRef, docTitle) {
+                function scanRoot(root, docRef, docTitle, fallbackPoster) {
                     if (!root) return;
+                    var docPoster = extractPagePoster(root, docRef) || fallbackPoster || '';
                     var els = root.querySelectorAll('video, audio');
                     for (var i = 0; i < els.length; i++) {
                         var el = els[i];
                         var tagKind = el.tagName.toLowerCase();
                         var title = el.getAttribute('title') || el.getAttribute('aria-label') || docTitle || '';
+                        var elPoster = resolveAbsUrl(
+                            el.getAttribute('poster') || el.poster || el.getAttribute('data-poster') ||
+                                el.getAttribute('data-thumb') || el.getAttribute('data-thumbnail') || '',
+                            docRef
+                        ) || docPoster;
                         var vw = el.videoWidth || 0;
                         var vh = el.videoHeight || 0;
                         var domQuality = (vw > 0 && vh > 0)
@@ -1059,12 +1143,12 @@ object PageMediaSniffer {
                         var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
                             (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
                         var audioLang = extractAudioLangs(el, elLang);
-                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef);
-                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef);
+                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
+                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
                         var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
-                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef);
+                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
                         }
                         var sources = el.querySelectorAll('source');
                         for (var j = 0; j < sources.length; j++) {
@@ -1074,13 +1158,13 @@ object PageMediaSniffer {
                             var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || domSize;
                             var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
                                 s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef);
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster);
                         }
                     }
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
                     for (var l = 0; l < links.length && l < 20; l++) {
                         var href = links[l].href || '';
-                        if (href) pushItem(href, '', links[l].textContent || docTitle || '', '', '', 0, '', docRef);
+                        if (href) pushItem(href, '', links[l].textContent || docTitle || '', '', '', 0, '', docRef, docPoster);
                     }
                     var scripts = root.querySelectorAll('script');
                     var urlRegex = /https?:\\?\/\\?\/[^\s"'<>\\`\)\]]+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv)(?:[^\s"'<>\\`\)\]]*)?/gi;
@@ -1096,14 +1180,14 @@ object PageMediaSniffer {
                             if (!/\.(?:ts|m4s|vtt|srt)(?:$|[?#])/i.test(cand)) {
                                 scriptFound++;
                                 var kindHint = /\.m3u8?|\.mpd/i.test(cand) ? 'stream' : 'video';
-                                pushItem(cand, kindHint, docTitle || '', '', '', 0, '', docRef);
+                                pushItem(cand, kindHint, docTitle || '', '', '', 0, '', docRef, docPoster);
                             }
                         }
                     }
                     var all = root.querySelectorAll('*');
                     for (var n = 0; n < all.length && n < 2500; n++) {
                         if (all[n].shadowRoot) {
-                            scanRoot(all[n].shadowRoot, docRef, docTitle);
+                            scanRoot(all[n].shadowRoot, docRef, docTitle, docPoster);
                         }
                     }
                     var iframes = root.querySelectorAll('iframe');
@@ -1119,12 +1203,12 @@ object PageMediaSniffer {
                             if (subDoc) {
                                 var subRef = '';
                                 try { subRef = subDoc.location.href || fr.src || docRef; } catch (_) { subRef = fr.src || docRef; }
-                                scanRoot(subDoc, subRef, subDoc.title || docTitle);
+                                scanRoot(subDoc, subRef, subDoc.title || docTitle, docPoster);
                             }
                         } catch (_) {}
                     }
                 }
-                scanRoot(document, pageRef, document.title || '');
+                scanRoot(document, pageRef, document.title || '', topPoster);
                 return JSON.stringify(results);
             } catch (_) {
                 return '[]';
@@ -1184,6 +1268,9 @@ object PageMediaSniffer {
                 val refererUrl = obj.optString("refererUrl").trim().ifBlank { null }
                 val isMseBlob = obj.optBoolean("isMseBlob", false)
                 val isVariantPlaylist = obj.optBoolean("isVariantPlaylist", false)
+                val thumbnailUrl = obj.optString("thumbnailUrl").trim().takeIf {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                }
                 classifyMediaResource(
                     url = url,
                     mimeType = mime.ifBlank { null },
@@ -1194,7 +1281,8 @@ object PageMediaSniffer {
                     audioLanguage = rawAudioLang,
                     refererUrl = refererUrl,
                     isMseBlob = isMseBlob,
-                    isVariantPlaylist = isVariantPlaylist
+                    isVariantPlaylist = isVariantPlaylist,
+                    thumbnailUrl = thumbnailUrl
                 )?.let { add(it) }
             }
         }

@@ -13,9 +13,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -504,14 +506,22 @@ class FeaturePackAndHomeActionsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("page_media_size_0").assertIsDisplayed()
-        composeRule.onNodeWithText("Size: 24.4 MB").assertIsDisplayed()
+        // URL below title, Size badge, and Copy button must not be shown
+        composeRule.onAllNodesWithText("https://cdn.example.org/demo_1080p.mp4", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("page_media_size_0").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("page_media_copy_0").assertCountEquals(0)
+
         composeRule.onNodeWithTag("page_media_quality_0").assertIsDisplayed()
         composeRule.onNodeWithText("Quality: 1080p").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_audio_lang_0").assertIsDisplayed()
         composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("page_media_size_1").performScrollTo().assertIsDisplayed()
+        // Audio must be stacked below Quality
+        val q0 = composeRule.onNodeWithTag("page_media_quality_0").getUnclippedBoundsInRoot()
+        val a0 = composeRule.onNodeWithTag("page_media_audio_lang_0").getUnclippedBoundsInRoot()
+        assertTrue("Audio badge should appear below Quality badge", a0.top.value >= q0.bottom.value)
+
+        composeRule.onAllNodesWithTag("page_media_size_1").assertCountEquals(0)
         composeRule.onNodeWithTag("page_media_quality_1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_audio_lang_1").performScrollTo().assertIsDisplayed()
 
@@ -520,12 +530,16 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onAllNodesWithTag("sheet_media_grabber_wishlist_folder_card").assertCountEquals(0)
         composeRule.onAllNodesWithTag("sheet_media_grabber_blacklist_folder_card").assertCountEquals(0)
 
+        // Open pill on left, Download pill on right
+        composeRule.onNodeWithTag("page_media_open_0").performScrollTo()
+        val openBounds = composeRule.onNodeWithTag("page_media_open_0").getUnclippedBoundsInRoot()
+        val downloadBounds = composeRule.onNodeWithTag("page_media_download_0").getUnclippedBoundsInRoot()
+        assertTrue("Open button should be left of Download button", openBounds.right.value <= downloadBounds.left.value + 1f)
+
         composeRule.onNodeWithTag("page_media_download_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("page_media_copy_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("page_media_open_0").performScrollTo().performClick()
 
         assertEquals("https://cdn.example.org/demo_1080p.mp4", downloadedUrl)
-        assertEquals("https://cdn.example.org/demo_1080p.mp4", copiedUrl)
         assertEquals("https://cdn.example.org/demo_1080p.mp4", openedUrl)
     }
 
