@@ -75,9 +75,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -334,6 +337,7 @@ class MainActivity : FragmentActivity() {
                     "popup_block",
                     "tracker_block",
                     "adult_block",
+                    "data_saving",
                     "dns",
                     "https_only",
                     "media_play",
@@ -386,6 +390,11 @@ class MainActivity : FragmentActivity() {
                         val next = !ContentBlockerEngine.state.value.adultBlockerEnabled
                         ContentBlockerEngine.setAdultBlockerEnabled(next)
                         showToolStatusPill(if (next) "Adult Blocker on" else "Adult Blocker off")
+                    }
+                    "data_saving" -> {
+                        val next = !uiState.dataSavingEnabled
+                        viewModel.setDataSavingEnabled(next)
+                        showToolStatusPill(if (next) "Data saving on" else "Data saving off")
                     }
                     "dns" -> {
                         val next = !uiState.dnsEnabled
@@ -645,7 +654,7 @@ class MainActivity : FragmentActivity() {
                 null
             }
             val homeWallpaperColorArgb = activeHomeWallpaper?.dominantColorHex?.toInt()
-            val homeWallpaperAssets by produceState<Triple<Bitmap, Bitmap, Bitmap>?>(
+            val homeWallpaperBitmap by produceState<Bitmap?>(
                 initialValue = null,
                 key1 = activeHomeWallpaper?.id,
                 key2 = activeHomeWallpaper?.fileName
@@ -655,14 +664,11 @@ class MainActivity : FragmentActivity() {
                     null
                 } else {
                     withContext(Dispatchers.IO) {
-                        val full = com.example.data.HomeWallpaperStore.loadWallpaperBitmap(
+                        com.example.data.HomeWallpaperStore.loadWallpaperBitmap(
                             this@MainActivity,
                             target,
                             maxDimension = 1600
-                        ) ?: return@withContext null
-                        val topBlur = com.example.data.HomeWallpaperStore.createBlurredEdgeStrip(full, isTop = true)
-                        val bottomBlur = com.example.data.HomeWallpaperStore.createBlurredEdgeStrip(full, isTop = false)
-                        Triple(full, topBlur, bottomBlur)
+                        )
                     }
                 }
             }
@@ -680,9 +686,9 @@ class MainActivity : FragmentActivity() {
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
-                useToolbarForNavigationBar = uiState.isViewingWeb,
+                useToolbarForNavigationBar = uiState.isViewingWeb || uiState.showTabsSheet,
                 statusBarColorOverride = statusBarSiteColor ?: homeWallpaperColorArgb?.let { Color(it) },
-                navigationBarColorOverride = homeWallpaperColorArgb?.let { Color(it) }
+                navigationBarColorOverride = if (uiState.showTabsSheet) null else homeWallpaperColorArgb?.let { Color(it) }
             ) {
                 com.example.ui.components.IncognitoImeScope(enabled = uiState.isIncognitoMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -833,12 +839,30 @@ class MainActivity : FragmentActivity() {
                     val bottomToolbarSlidePxProvider = remember { { 0 } }
                     val targetBottomOverlayHeightPx = bottomOverlayHeightPx
 
+                    homeWallpaperBitmap?.let { wpBitmap ->
+                        Image(
+                            bitmap = wpBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("home_screen_wallpaper_image")
+                        )
+                    }
                     var zoomPillDismissNonce by remember { mutableIntStateOf(0) }
                     Scaffold(
                         modifier = Modifier.fillMaxSize().let {
-                            appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
+                            if (homeWallpaperBitmap == null) {
+                                appTheme.uiGradientBrush?.let { brush -> it.background(brush) } ?: it
+                            } else {
+                                it
+                            }
                         },
-                        containerColor = if (appTheme.uiGradientColors != null) Color.Transparent else appTheme.background,
+                        containerColor = if (homeWallpaperBitmap != null || appTheme.uiGradientColors != null) {
+                            Color.Transparent
+                        } else {
+                            appTheme.background
+                        },
                         contentWindowInsets = WindowInsets(0),
                         bottomBar = {
                             if (hasScaffoldBottomBar) {
@@ -863,8 +887,8 @@ class MainActivity : FragmentActivity() {
                                     isFloatingOverride = effectiveFloatingToolbar,
                                     useUiDesignTierStyle = false,
                                     siteBarColorArgb = null,
-                                    wallpaperBlurBitmap = if (!uiState.isViewingWeb) homeWallpaperAssets?.third else null,
-                                    wallpaperTintColorArgb = if (!uiState.isViewingWeb) homeWallpaperColorArgb else null,
+                                    wallpaperTintColorArgb = if (!uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null) homeWallpaperColorArgb else null,
+                                    forceSolidThemeBar = uiState.showTabsSheet,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -967,6 +991,7 @@ class MainActivity : FragmentActivity() {
                                         activeCustomDns = if (uiState.dnsEnabled) uiState.activeCustomDns else null,
                                         safeBrowsingEnabled = uiState.safeBrowsingEnabled,
                                         antiTrackingStrictEnabled = uiState.antiTrackingStrictEnabled,
+                                        dataSavingEnabled = uiState.dataSavingEnabled,
                                         httpsOnlyMode = uiState.httpsOnlyMode,
                                         isIncognitoMode = renderedWebIncognito,
                                         forceDarkWeb = uiState.forceDarkWeb,
@@ -1283,9 +1308,9 @@ class MainActivity : FragmentActivity() {
                                                     viewModel.removeRecentSiteByUrl(item.url)
                                                     AppNotificationBus.show("Removed from recent")
                                                 },
-                                                wallpaperBitmap = homeWallpaperAssets?.first,
-                                                wallpaperTopBlurBitmap = homeWallpaperAssets?.second,
-                                                wallpaperDominantColorArgb = homeWallpaperColorArgb
+                                                wallpaperBitmap = null,
+                                                wallpaperDominantColorArgb = if (homeWallpaperBitmap != null) homeWallpaperColorArgb else null,
+                                                hasFullscreenWallpaper = homeWallpaperBitmap != null
                                             )
                                         }
                                     }
@@ -1475,6 +1500,7 @@ class MainActivity : FragmentActivity() {
                                         onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                         isFloatingOverride = effectiveFloatingToolbar,
                                         siteBarColorArgb = null,
+                                        forceSolidThemeBar = uiState.showTabsSheet,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1597,6 +1623,7 @@ class MainActivity : FragmentActivity() {
                             popupBlockEnabled = menuBlockerState.popupBlockerEnabled,
                             trackerBlockEnabled = menuBlockerState.trackerBlockerEnabled,
                             adultBlockEnabled = menuBlockerState.adultBlockerEnabled,
+                            dataSavingEnabled = uiState.dataSavingEnabled,
                             dnsEnabled = uiState.dnsEnabled,
                             httpsOnlyEnabled = uiState.httpsOnlyMode,
                             backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,

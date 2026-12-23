@@ -317,7 +317,7 @@ fun SettingsScreen(
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
-        SettingsMenuPage.WALLPAPER -> SettingsMenuPage.APPEARANCE
+        SettingsMenuPage.WALLPAPER -> SettingsMenuPage.HOME_SCREEN
         SettingsMenuPage.MEDIA_GRABBER_WISHLIST,
         SettingsMenuPage.MEDIA_GRABBER_BLACKLIST -> SettingsMenuPage.MEDIA_VIDEOS
         else -> null
@@ -466,7 +466,8 @@ fun SettingsScreen(
                 onToggleBookmarksOnHome = onToggleBookmarksOnHome,
                 onToggleRecentOnHome = onToggleRecentOnHome,
                 onToggleHideAddressBarOnScroll = onToggleHideAddressBarOnScroll,
-                onToggleHideToolbarOnScroll = onToggleHideToolbarOnScroll
+                onToggleHideToolbarOnScroll = onToggleHideToolbarOnScroll,
+                onOpenWallpaperFolder = { currentSubPage = SettingsMenuPage.WALLPAPER }
             )
             SettingsMenuPage.APPEARANCE -> settingsAppearanceSubPage(
                 uiState = uiState,
@@ -484,8 +485,7 @@ fun SettingsScreen(
                 onToggleAnimationsEnabled = onToggleAnimationsEnabled,
                 onToggleReduceAnimations = onToggleReduceAnimations,
                 onAnimationScaleChange = onAnimationScaleChange,
-                onAnimationTypeChange = onAnimationTypeChange,
-                onOpenWallpaperFolder = { currentSubPage = SettingsMenuPage.WALLPAPER }
+                onAnimationTypeChange = onAnimationTypeChange
             )
             SettingsMenuPage.WALLPAPER -> settingsWallpaperSubPage(
                 uiState = uiState,

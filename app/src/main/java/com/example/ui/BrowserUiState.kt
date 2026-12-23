@@ -214,6 +214,7 @@ data class BrowserUiState(
     val safeBrowsingEnabled: Boolean = true,
     val httpsOnlyMode: Boolean = false,
     val antiTrackingStrictEnabled: Boolean = false,
+    val dataSavingEnabled: Boolean = false,
     val adsBlockedCount: Int = 0,
     val dnsBlockedCount: Int = 0,
     val lastResolvedHost: String? = null,
@@ -299,6 +300,7 @@ data class BrowserUiState(
     val activeHomeWallpaper: HomeWallpaperItem?
         get() = if (homeWallpaperEnabled && !selectedHomeWallpaperId.isNullOrBlank()) {
             homeWallpapers.firstOrNull { it.id == selectedHomeWallpaperId }
+                ?: com.example.data.HomeWallpaperStore.findBuiltIn(selectedHomeWallpaperId)
         } else {
             null
         }

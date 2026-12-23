@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
@@ -67,6 +68,7 @@ object BrowserToolCatalog {
         BrowserTool("popup_block", Icons.Filled.WebAssetOff, "Pop block"),
         BrowserTool("tracker_block", Icons.Filled.TrackChanges, "Tracker block"),
         BrowserTool("adult_block", Icons.Filled.NoAdultContent, "Block Adult"),
+        BrowserTool("data_saving", Icons.Filled.DataSaverOn, "Data saving"),
         BrowserTool("dns", Icons.Filled.Dns, "DNS"),
         BrowserTool("https_only", Icons.Filled.Https, "HTTPS only"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
@@ -93,7 +95,7 @@ object BrowserToolCatalog {
         "history", "downloads", "bookmarks", "save_offline", "save_page_offline",
         "find", "translate", "print", "clear_data",
         "share", "copy_link",
-        "zoom", "ad_block", "popup_block", "tracker_block", "adult_block", "dns",
+        "zoom", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns",
         "https_only", "full_screen", "cookie", "night_light",
         "amoled_mode", "pill_ui", "color_topbar", "media_play",
         "media_grab", "page_element"
@@ -101,9 +103,8 @@ object BrowserToolCatalog {
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
-        "ad_block", "adult_block", "dns",
-        "find", "translate",
-        "zoom", "save_offline", "save_page_offline",
+        "ad_block", "adult_block", "data_saving", "dns",
+        "find", "save_offline", "save_page_offline",
         "pill_ui", "color_topbar"
     )
 

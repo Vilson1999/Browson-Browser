@@ -37,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -165,34 +166,17 @@ internal fun LazyListScope.settingsWallpaperSubPage(
     onTogglePinWallpaper: (String) -> Unit,
     onDeleteWallpaper: (String) -> Unit
 ) {
-    item(key = "wallpaper_toggle_card") {
-        SettingsOptionCard {
-            SettingsIconToggleRow(
-                title = stringResource(R.string.wallpaper_enable_title),
-                subtitle = stringResource(R.string.wallpaper_enable_desc),
-                checked = uiState.homeWallpaperEnabled && uiState.activeHomeWallpaper != null,
-                onCheckedChange = { enabled ->
-                    if (enabled && uiState.homeWallpapers.isEmpty()) {
-                        AppNotificationBus.show("Add a photo first to enable wallpaper")
-                    } else {
-                        onToggleWallpaperEnabled(enabled)
-                    }
-                },
-                icon = Icons.Filled.Wallpaper,
-                iconTint = Color(0xFF0EA5E9),
-                modifier = Modifier.testTag("toggle_home_wallpaper_enabled")
-            )
-        }
-    }
-
-    item(key = "wallpaper_add_card") {
-        WallpaperAddPhotoCard(
+    item(key = "wallpaper_controls_card") {
+        WallpaperControlsCard(
+            uiState = uiState,
+            onToggleWallpaperEnabled = onToggleWallpaperEnabled,
             onImportWallpaper = onImportWallpaper
         )
     }
 
     item(key = "wallpaper_library_header") {
         val appTheme = LocalAppTheme.current
+        val totalCount = uiState.homeWallpapers.size + HomeWallpaperStore.BUILT_IN_WALLPAPERS.size
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -206,75 +190,72 @@ internal fun LazyListScope.settingsWallpaperSubPage(
                 fontWeight = FontWeight.SemiBold,
                 color = appTheme.onSurface
             )
-            if (uiState.homeWallpapers.isNotEmpty()) {
-                Text(
-                    text = "${uiState.homeWallpapers.size}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = appTheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "$totalCount",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = appTheme.onSurfaceVariant
+            )
         }
     }
 
-    if (uiState.homeWallpapers.isEmpty()) {
-        item(key = "wallpaper_empty_state") {
-            WallpaperEmptyStateCard()
-        }
-    } else {
-        // Combine Default (None) tile + all saved wallpapers (pinned first) into a clean 2-column grid
-        val sortedWallpapers = HomeWallpaperStore.sortWallpapersWithPinnedFirst(uiState.homeWallpapers)
-        val gridEntries: List<HomeWallpaperItem?> = listOf(null) + sortedWallpapers
-        val rows = gridEntries.chunked(2)
-        items(
-            count = rows.size,
-            key = { rowIndex -> "wp_row_" + rows[rowIndex].joinToString("_") { it?.id ?: "none" } }
-        ) { rowIndex ->
-            val row = rows[rowIndex]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                row.forEach { item ->
-                    if (item == null) {
-                        val isNoneSelected = !uiState.homeWallpaperEnabled || uiState.selectedHomeWallpaperId == null
-                        WallpaperNoneTile(
-                            selected = isNoneSelected,
-                            onClick = { onSelectWallpaper(null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        val isSelected = uiState.homeWallpaperEnabled && uiState.selectedHomeWallpaperId == item.id
-                        val pinnedMsg = stringResource(R.string.wallpaper_pinned_msg)
-                        val unpinnedMsg = stringResource(R.string.wallpaper_unpinned_msg)
-                        val removedMsg = stringResource(R.string.wallpaper_removed_msg)
-                        WallpaperSavedTile(
-                            item = item,
-                            selected = isSelected,
-                            onSelect = { onSelectWallpaper(item.id) },
-                            onTogglePin = {
-                                val nextPinned = !item.isPinned
-                                onTogglePinWallpaper(item.id)
-                                AppNotificationBus.show(if (nextPinned) pinnedMsg else unpinnedMsg)
-                            },
-                            onDelete = {
-                                onDeleteWallpaper(item.id)
-                                AppNotificationBus.show(removedMsg)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+    // Combined 2-column grid: Default (None) + user saved photos (with 3-dot menu) + 10 prebuilt wallpapers (no 3-dot menu)
+    val sortedWallpapers = HomeWallpaperStore.sortWallpapersWithPinnedFirst(uiState.homeWallpapers)
+    val builtInWallpapers = HomeWallpaperStore.BUILT_IN_WALLPAPERS
+    val gridEntries: List<HomeWallpaperItem?> = listOf(null) + sortedWallpapers + builtInWallpapers
+    val rows = gridEntries.chunked(2)
+    items(
+        count = rows.size,
+        key = { rowIndex -> "wp_row_" + rows[rowIndex].joinToString("_") { it?.id ?: "none" } }
+    ) { rowIndex ->
+        val row = rows[rowIndex]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            row.forEach { item ->
+                if (item == null) {
+                    val isNoneSelected = !uiState.homeWallpaperEnabled || uiState.selectedHomeWallpaperId == null
+                    WallpaperNoneTile(
+                        selected = isNoneSelected,
+                        onClick = { onSelectWallpaper(null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    val isSelected = uiState.homeWallpaperEnabled && uiState.selectedHomeWallpaperId == item.id
+                    val isBuiltIn = HomeWallpaperStore.isBuiltIn(item)
+                    val pinnedMsg = stringResource(R.string.wallpaper_pinned_msg)
+                    val unpinnedMsg = stringResource(R.string.wallpaper_unpinned_msg)
+                    val removedMsg = stringResource(R.string.wallpaper_removed_msg)
+                    WallpaperSavedTile(
+                        item = item,
+                        selected = isSelected,
+                        showOptionsMenu = !isBuiltIn,
+                        onSelect = { onSelectWallpaper(item.id) },
+                        onTogglePin = {
+                            val nextPinned = !item.isPinned
+                            onTogglePinWallpaper(item.id)
+                            AppNotificationBus.show(if (nextPinned) pinnedMsg else unpinnedMsg)
+                        },
+                        onDelete = {
+                            onDeleteWallpaper(item.id)
+                            AppNotificationBus.show(removedMsg)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                if (row.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
+            }
+            if (row.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun WallpaperAddPhotoCard(
+private fun WallpaperControlsCard(
+    uiState: BrowserUiState,
+    onToggleWallpaperEnabled: (Boolean) -> Unit,
     onImportWallpaper: (Uri, (Result<HomeWallpaperItem>) -> Unit) -> Unit
 ) {
     val appTheme = LocalAppTheme.current
@@ -303,6 +284,21 @@ private fun WallpaperAddPhotoCard(
     }
 
     SettingsOptionCard {
+        SettingsIconToggleRow(
+            title = stringResource(R.string.wallpaper_enable_title),
+            subtitle = null,
+            checked = uiState.homeWallpaperEnabled && uiState.activeHomeWallpaper != null,
+            onCheckedChange = { enabled ->
+                onToggleWallpaperEnabled(enabled)
+            },
+            icon = Icons.Filled.Wallpaper,
+            iconTint = Color(0xFF0EA5E9),
+            modifier = Modifier.testTag("toggle_home_wallpaper_enabled")
+        )
+        HorizontalDivider(
+            color = appTheme.cardBorder,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
         Button(
             onClick = {
                 errorMessage = null
@@ -339,13 +335,6 @@ private fun WallpaperAddPhotoCard(
                 fontWeight = FontWeight.SemiBold
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.wallpaper_supported_formats),
-            fontSize = 12.sp,
-            color = appTheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
         errorMessage?.let { msg ->
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
@@ -492,6 +481,7 @@ private fun WallpaperNoneTile(
 private fun WallpaperSavedTile(
     item: HomeWallpaperItem,
     selected: Boolean,
+    showOptionsMenu: Boolean = true,
     onSelect: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
@@ -574,82 +564,84 @@ private fun WallpaperSavedTile(
                 }
             }
 
-            // Top-end 3-dot overflow menu with full 48.dp touch target
-            Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("wallpaper_menu_${item.id}")
-                ) {
-                    Box(
+            // Top-end 3-dot overflow menu for user-added wallpapers only
+            if (showOptionsMenu) {
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    IconButton(
+                        onClick = { showMenu = true },
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.56f)),
-                        contentAlignment = Alignment.Center
+                            .size(48.dp)
+                            .testTag("wallpaper_menu_${item.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = stringResource(R.string.wallpaper_options_desc),
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.wallpaper_options_desc),
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        modifier = Modifier.testTag("wallpaper_menu_popup_${item.id}")
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(
+                                        if (item.isPinned) R.string.wallpaper_unpin else R.string.wallpaper_pin
+                                    ),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onTogglePin()
+                            },
+                            modifier = Modifier.testTag("wallpaper_menu_pin_${item.id}")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.action_delete),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFDC2626)
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onDelete()
+                            },
+                            modifier = Modifier.testTag("wallpaper_menu_delete_${item.id}")
                         )
                     }
-                }
-
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier.testTag("wallpaper_menu_popup_${item.id}")
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(
-                                    if (item.isPinned) R.string.wallpaper_unpin else R.string.wallpaper_pin
-                                ),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.PushPin,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onTogglePin()
-                        },
-                        modifier = Modifier.testTag("wallpaper_menu_pin_${item.id}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.action_delete),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFFDC2626)
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = null,
-                                tint = Color(0xFFDC2626),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onDelete()
-                        },
-                        modifier = Modifier.testTag("wallpaper_menu_delete_${item.id}")
-                    )
                 }
             }
 

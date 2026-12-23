@@ -229,9 +229,9 @@
         <item quantity="other">Will clear %1$d selected items when closing app</item>
     </plurals>
     <string name="settings_wallpaper">Wallpaper</string>
-    <string name="settings_wallpaper_desc">Home screen photo &amp; blurred bars</string>
+    <string name="settings_wallpaper_desc">Fullscreen home photo &amp; translucent bars</string>
     <string name="wallpaper_enable_title">Home Screen Wallpaper</string>
-    <string name="wallpaper_enable_desc">Applies between notification &amp; navigation bars on Home only</string>
+    <string name="wallpaper_enable_desc">Applies fullscreen behind notification, toolbar &amp; navigation bars on Home</string>
     <string name="wallpaper_add_photo">Browse &amp; Add Photo</string>
     <string name="wallpaper_supported_formats">Supports JPEG, JPG, and PNG images. Saved locally for next time.</string>
     <string name="wallpaper_saved_title">Saved Wallpapers</string>

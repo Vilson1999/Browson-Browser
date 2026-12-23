@@ -495,7 +495,7 @@ fun OfflineReadingScreen(
                 TopAppBar(
                     modifier = Modifier.statusBarsPadding(),
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = appTheme.surface,
+                        containerColor = appTheme.topBarBg,
                         titleContentColor = appTheme.onSurface
                     ),
                     navigationIcon = {

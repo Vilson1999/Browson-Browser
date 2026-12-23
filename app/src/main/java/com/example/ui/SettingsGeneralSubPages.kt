@@ -316,8 +316,15 @@ internal fun LazyListScope.settingsHomeScreenSubPage(
     onToggleBookmarksOnHome: (Boolean) -> Unit,
     onToggleRecentOnHome: (Boolean) -> Unit,
     onToggleHideAddressBarOnScroll: (Boolean) -> Unit,
-    onToggleHideToolbarOnScroll: (Boolean) -> Unit
+    onToggleHideToolbarOnScroll: (Boolean) -> Unit,
+    onOpenWallpaperFolder: () -> Unit = {}
 ) {
+    item(key = "home_wallpaper_folder") {
+        WallpaperSettingsFolderRow(
+            uiState = uiState,
+            onClick = onOpenWallpaperFolder
+        )
+    }
     item {
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(

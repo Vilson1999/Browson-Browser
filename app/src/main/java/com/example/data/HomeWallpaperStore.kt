@@ -25,7 +25,8 @@ data class HomeWallpaperItem(
     val displayName: String,
     val dominantColorHex: Long,
     val addedAtMillis: Long = System.currentTimeMillis(),
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isBuiltIn: Boolean = false
 )
 
 object HomeWallpaperStore {
@@ -35,6 +36,13 @@ object HomeWallpaperStore {
     private const val DEFAULT_FALLBACK_COLOR = 0xFF1F2937L
 
     val SUPPORTED_MIME_TYPES = arrayOf("image/jpeg", "image/png")
+
+    val BUILT_IN_WALLPAPERS: List<HomeWallpaperItem>
+        get() = BuiltInWallpapers.ALL
+
+    fun isBuiltIn(item: HomeWallpaperItem): Boolean = BuiltInWallpapers.isBuiltIn(item)
+
+    fun findBuiltIn(id: String?): HomeWallpaperItem? = BuiltInWallpapers.findById(id)
 
     private val ALLOWED_EXTENSIONS = setOf("jpg", "jpeg", "png")
 
@@ -136,6 +144,7 @@ object HomeWallpaperStore {
     }
 
     fun deleteWallpaperFile(context: Context, item: HomeWallpaperItem) {
+        if (isBuiltIn(item)) return
         runCatching {
             val dir = getWallpaperDir(context).canonicalFile
             val target = File(dir, item.fileName).canonicalFile
@@ -238,11 +247,21 @@ object HomeWallpaperStore {
     }
 
     fun loadWallpaperBitmap(context: Context, item: HomeWallpaperItem, maxDimension: Int = 1600): Bitmap? {
+        if (isBuiltIn(item)) {
+            val h = maxDimension.coerceIn(256, 1600)
+            val w = (h * 9f / 16f).roundToInt().coerceAtLeast(144)
+            return runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+        }
         val file = resolveWallpaperFile(context, item) ?: return null
         return runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
     }
 
     fun loadWallpaperThumbnail(context: Context, item: HomeWallpaperItem, maxDimension: Int = 360): Bitmap? {
+        if (isBuiltIn(item)) {
+            val h = maxDimension.coerceIn(160, 480)
+            val w = (h * 0.76f).roundToInt().coerceAtLeast(120)
+            return runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+        }
         val file = resolveWallpaperFile(context, item) ?: return null
         return runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
     }

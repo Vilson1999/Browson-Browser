@@ -121,19 +121,19 @@ class AnimationSettingsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("toggle_animation_scale"))
         composeRule.onNodeWithTag("toggle_animation_scale").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_1x"))
-        composeRule.onNodeWithTag("animation_scale_pill_1x").assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_scale_pill_0.75x").assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_scale_pill_0.5x").assertIsDisplayed()
-        composeRule.onNodeWithTag("animation_scale_pill_0.25x").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_High"))
+        composeRule.onNodeWithTag("animation_scale_pill_High").assertIsDisplayed()
+        composeRule.onNodeWithTag("animation_scale_pill_Medium").assertIsDisplayed()
+        composeRule.onNodeWithTag("animation_scale_pill_Low").assertIsDisplayed()
+        composeRule.onNodeWithTag("animation_scale_pill_Smooth").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_lite"))
         composeRule.onNodeWithTag("animation_type_lite").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_type_normal"))
         composeRule.onNodeWithTag("animation_type_normal").assertIsDisplayed()
 
-        // Select 0.5x pill and Lite Mode
-        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_0.5x"))
-        composeRule.onNodeWithTag("animation_scale_pill_0.5x").performClick()
+        // Select Low (0.5x) pill and Lite Mode
+        composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("animation_scale_pill_Low"))
+        composeRule.onNodeWithTag("animation_scale_pill_Low").performClick()
         composeRule.waitForIdle()
         assertEquals(0.5f, viewModel.uiState.value.animationScale, 0.001f)
 

@@ -124,21 +124,8 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onAnimationTypeChange: (AnimationType) -> Unit,
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
-    onToggleFloatingAddressBar: (Boolean) -> Unit = {},
-    onOpenWallpaperFolder: () -> Unit = {}
+    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
 ) {
-    item(key = "appearance_wallpaper_folder") {
-        WallpaperSettingsFolderRow(
-            uiState = uiState,
-            onClick = onOpenWallpaperFolder
-        )
-    }
-    item {
-        UiDesignTierSelectorCard(
-            selectedTier = uiState.uiDesignTier,
-            onSelectTier = onUiDesignTierChange
-        )
-    }
     item {
         SettingsOptionCard {
             SettingsIconToggleRow(
@@ -151,6 +138,12 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                 modifier = Modifier.testTag("switch_material_design_ui")
             )
         }
+    }
+    item {
+        UiDesignTierSelectorCard(
+            selectedTier = uiState.uiDesignTier,
+            onSelectTier = onUiDesignTierChange
+        )
     }
     item {
         val appTheme = LocalAppTheme.current
@@ -309,7 +302,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                     .testTag("animation_scale_pills_row"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("1x" to 1f, "0.75x" to 0.75f, "0.5x" to 0.5f, "0.25x" to 0.25f).forEach { (label, scale) ->
+                listOf("High" to 1f, "Medium" to 0.75f, "Low" to 0.5f, "Smooth" to 0.25f).forEach { (label, scale) ->
                     val selected = animationsEnabled && abs(uiState.animationScale - scale) < 0.05f
                     Surface(
                         shape = RoundedCornerShape(999.dp),

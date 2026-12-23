@@ -174,6 +174,7 @@ fun BrowserScreen(
     activeCustomDns: CustomDnsServer? = null,
     safeBrowsingEnabled: Boolean = true,
     antiTrackingStrictEnabled: Boolean = false,
+    dataSavingEnabled: Boolean = false,
     httpsOnlyMode: Boolean = false,
     isIncognitoMode: Boolean = false,
     forceDarkWeb: Boolean = false,
@@ -337,6 +338,7 @@ fun BrowserScreen(
     val latestCustomDns by rememberUpdatedState(activeCustomDns)
     val latestHttpsOnly by rememberUpdatedState(httpsOnlyMode)
     val latestAntiTrackingStrict by rememberUpdatedState(antiTrackingStrictEnabled)
+    val latestDataSavingEnabled by rememberUpdatedState(dataSavingEnabled)
     val latestSafeBrowsingEnabled by rememberUpdatedState(safeBrowsingEnabled)
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestThemeOverride by rememberUpdatedState(effectiveWebpageThemeOverride)
@@ -846,6 +848,7 @@ fun BrowserScreen(
         httpsOnlyMode = httpsOnlyMode,
         safeBrowsingEnabled = safeBrowsingEnabled,
         antiTrackingStrictEnabled = antiTrackingStrictEnabled,
+        dataSavingEnabled = dataSavingEnabled,
         forceDarkWeb = forceDarkWeb,
         webpageThemeOverride = effectiveWebpageThemeOverride,
         webZoomPercent = effectiveWebZoomPercent,
@@ -1694,13 +1697,15 @@ fun BrowserScreen(
                 forceDarkWeb = latestForceDark
             )
             session?.antiTrackingStrictEnabled = latestAntiTrackingStrict
+            session?.dataSavingEnabled = latestDataSavingEnabled
             session?.preferredColorScheme = preferredScheme
             targetView?.let {
                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                     it,
                     targetUrl,
                     latestAntiTrackingStrict,
-                    preferredScheme
+                    preferredScheme,
+                    latestDataSavingEnabled
                 )
             }
         }
@@ -2010,15 +2015,17 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(antiTrackingStrictEnabled, saveLoginDetailsEnabled, isIncognitoMode, webViewInstance) {
+    LaunchedEffect(antiTrackingStrictEnabled, dataSavingEnabled, saveLoginDetailsEnabled, isIncognitoMode, webViewInstance) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
         activeSession?.antiTrackingStrictEnabled = antiTrackingStrictEnabled
+        activeSession?.dataSavingEnabled = dataSavingEnabled
         val loginCaptureEnabled = saveLoginDetailsEnabled && !isIncognitoMode
         runCatching {
             wv.evaluateJavascript(
                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                     antiTrackingStrict = antiTrackingStrictEnabled,
-                    loginCaptureEnabled = loginCaptureEnabled
+                    loginCaptureEnabled = loginCaptureEnabled,
+                    dataSavingEnabled = dataSavingEnabled
                 ),
                 null
             )
@@ -2971,7 +2978,8 @@ fun BrowserScreen(
                                         SystemWebViewEngine.resolvePreferredColorScheme(
                                             override = latestThemeOverride,
                                             forceDarkWeb = latestForceDark
-                                        )
+                                        ),
+                                        latestDataSavingEnabled
                                     )
                                 }
                             }

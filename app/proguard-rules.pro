@@ -28,3 +28,9 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
+# Strip verbose/debug/info logging in Release builds for smaller & faster APK
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

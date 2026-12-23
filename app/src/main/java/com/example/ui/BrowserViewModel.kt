@@ -203,7 +203,9 @@ class BrowserViewModel(
             )
             val validWallpapers = HomeWallpaperStore.pruneMissingWallpapers(appContext, appliedBase.homeWallpapers)
             val validSelectedWallpaperId = appliedBase.selectedHomeWallpaperId
-                ?.takeIf { id -> validWallpapers.any { it.id == id } }
+                ?.takeIf { id ->
+                    validWallpapers.any { it.id == id } || HomeWallpaperStore.findBuiltIn(id) != null
+                }
             val applied = appliedBase.copy(
                 customSearchEngines = SiteSettingsStore.getCustomSearchEngines(),
                 visitedDomains = SiteSettingsStore.getVisitedDomains(),
@@ -3697,7 +3699,9 @@ class BrowserViewModel(
     fun setHomeWallpaperEnabled(enabled: Boolean) {
         _uiState.update { state ->
             val targetId = if (enabled) {
-                state.selectedHomeWallpaperId ?: state.homeWallpapers.firstOrNull()?.id
+                state.selectedHomeWallpaperId
+                    ?: state.homeWallpapers.firstOrNull()?.id
+                    ?: HomeWallpaperStore.BUILT_IN_WALLPAPERS.firstOrNull()?.id
             } else {
                 state.selectedHomeWallpaperId
             }
@@ -3717,7 +3721,8 @@ class BrowserViewModel(
                     selectedHomeWallpaperId = null
                 )
             } else {
-                val exists = state.homeWallpapers.any { it.id == wallpaperId }
+                val exists = state.homeWallpapers.any { it.id == wallpaperId } ||
+                    HomeWallpaperStore.findBuiltIn(wallpaperId) != null
                 if (!exists) {
                     state
                 } else {
@@ -4359,6 +4364,11 @@ class BrowserViewModel(
 
     fun setAntiTrackingStrictEnabled(enabled: Boolean) {
         _uiState.update { it.copy(antiTrackingStrictEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setDataSavingEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(dataSavingEnabled = enabled) }
         persistSettings()
     }
 

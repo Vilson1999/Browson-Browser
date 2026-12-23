@@ -16,9 +16,6 @@ import com.example.model.SavedLoginEntry
 import com.example.ui.BrowserUiState
 import java.io.File
 import java.security.KeyStore
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -87,9 +84,11 @@ object AutoBackupManager {
 
     const val DEFAULT_FOLDER_LABEL = "Browson/backup"
     const val DEFAULT_RELATIVE_MEDIASTORE_PATH = "Downloads/Browson/backup"
-    const val DEFAULT_KEEP_COPIES = 3
+    const val DEFAULT_KEEP_COPIES = 1
     const val LATEST_PLAIN_FILE_NAME = "browson-auto-backup-latest.json"
     const val LATEST_ENCRYPTED_FILE_NAME = "browson-auto-backup-latest.enc.json"
+    const val PREVIOUS_PLAIN_FILE_NAME = "browson-auto-backup-previous.json"
+    const val PREVIOUS_ENCRYPTED_FILE_NAME = "browson-auto-backup-previous.enc.json"
     private const val SNAPSHOT_PREFIX = "browson-auto-backup-"
     private const val MIN_EXIT_BACKUP_GAP_MS = 10_000L
     private const val DEFAULT_APP_DIR_SUBPATH = "Browson/backup"
@@ -133,7 +132,7 @@ object AutoBackupManager {
             includeHomeBookmarks = p.getBoolean(KEY_INCLUDE_HOME_BOOKMARKS, true),
             includeHistory = p.getBoolean(KEY_INCLUDE_HISTORY, true),
             includePasswords = p.getBoolean(KEY_INCLUDE_PASSWORDS, true),
-            keepCopies = p.getInt(KEY_KEEP_COPIES, DEFAULT_KEEP_COPIES).coerceIn(1, 10),
+            keepCopies = p.getInt(KEY_KEEP_COPIES, DEFAULT_KEEP_COPIES).coerceIn(1, 1),
             lastBackupAtMillis = p.getLong(KEY_LAST_BACKUP_AT, 0L).coerceAtLeast(0L),
             lastBackupStatus = p.getString(KEY_LAST_BACKUP_STATUS, "").orEmpty(),
             lastBackupSucceeded = p.getBoolean(KEY_LAST_BACKUP_SUCCEEDED, true),
@@ -149,7 +148,7 @@ object AutoBackupManager {
             } else {
                 config.folderLabel.trim().ifBlank { DEFAULT_FOLDER_LABEL }
             },
-            keepCopies = config.keepCopies.coerceIn(1, 10),
+            keepCopies = config.keepCopies.coerceIn(1, 1),
             hasPassphrase = hasPassphrase()
         )
         prefs?.edit()?.apply {
@@ -346,12 +345,9 @@ object AutoBackupManager {
         }
 
         val nowMs = System.currentTimeMillis()
-        val ext = if (isEncrypted) ".enc.json" else ".json"
         val latestFileName = sanitizeBackupFileName(
             if (isEncrypted) LATEST_ENCRYPTED_FILE_NAME else LATEST_PLAIN_FILE_NAME
         )
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMs))
-        val snapshotFileName = sanitizeBackupFileName("$SNAPSHOT_PREFIX$stamp$ext")
         val payloadBytes = payloadJson.toByteArray(Charsets.UTF_8)
 
         val writeResult = if (!config.folderTreeUri.isNullOrBlank()) {
@@ -359,17 +355,13 @@ object AutoBackupManager {
                 context = context,
                 treeUriString = config.folderTreeUri,
                 latestFileName = latestFileName,
-                snapshotFileName = snapshotFileName,
-                payloadBytes = payloadBytes,
-                keepCopies = config.keepCopies
+                payloadBytes = payloadBytes
             )
         } else {
             writeToDefaultBrowsonBackupFolder(
                 context = context,
                 latestFileName = latestFileName,
-                snapshotFileName = snapshotFileName,
-                payloadBytes = payloadBytes,
-                keepCopies = config.keepCopies
+                payloadBytes = payloadBytes
             )
         }
 
@@ -432,38 +424,72 @@ object AutoBackupManager {
         context: Context,
         treeUriString: String,
         latestFileName: String,
-        snapshotFileName: String,
-        payloadBytes: ByteArray,
-        keepCopies: Int
+        payloadBytes: ByteArray
     ): Result<String> = runCatching {
         val treeUri = Uri.parse(treeUriString)
         val label = resolveFolderDisplayLabel(context, treeUriString)
 
-        val latestUri = findSafDocument(context, treeUri, latestFileName)
+        val existingDocs = listSafDocuments(context, treeUri)
+        val priorLatestDoc = findPreferredBackupEntry(existingDocs, includePrevious = false)
+        if (priorLatestDoc != null) {
+            val priorBytes = readBytesFromContentUri(context, priorLatestDoc.first)
+            if (priorBytes != null && priorBytes.isNotEmpty()) {
+                val previousFileName = previousFileNameFor(priorLatestDoc.second)
+                val otherPreviousName = oppositePreviousFileName(previousFileName)
+                existingDocs
+                    .filter { (_, name) -> name.equals(otherPreviousName, ignoreCase = true) }
+                    .forEach { (uri, _) ->
+                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                    }
+                val previousUri = existingDocs
+                    .firstOrNull { (_, name) -> name.equals(previousFileName, ignoreCase = true) }
+                    ?.first
+                    ?: createSafDocument(context, treeUri, previousFileName, "application/json")
+                if (previousUri != null) {
+                    writeBytesToContentUri(context, previousUri, priorBytes)
+                }
+            }
+        }
+
+        val otherLatestName = oppositeLatestFileName(latestFileName)
+        val latestUri = existingDocs
+            .firstOrNull { (_, name) -> name.equals(latestFileName, ignoreCase = true) }
+            ?.first
             ?: createSafDocument(context, treeUri, latestFileName, "application/json")
             ?: error("Permission lost or cannot write to selected folder")
         writeBytesToContentUri(context, latestUri, payloadBytes)
 
-        val snapshotUri = createSafDocument(context, treeUri, snapshotFileName, "application/json")
-        if (snapshotUri != null) {
-            runCatching { writeBytesToContentUri(context, snapshotUri, payloadBytes) }
-        }
-        pruneSafSnapshots(context, treeUri, keepCopies)
+        existingDocs
+            .filter { (_, name) -> name.equals(otherLatestName, ignoreCase = true) }
+            .forEach { (uri, _) ->
+                runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            }
+        pruneLegacySafSnapshots(context, treeUri)
         label
     }
 
     private fun writeToDefaultBrowsonBackupFolder(
         context: Context,
         latestFileName: String,
-        snapshotFileName: String,
-        payloadBytes: ByteArray,
-        keepCopies: Int
+        payloadBytes: ByteArray
     ): Result<String> = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val mediaResult = runCatching {
+                val existingEntries = listMediaStoreBackups(context)
+                val priorLatestEntry = findPreferredBackupEntry(existingEntries, includePrevious = false)
+                if (priorLatestEntry != null) {
+                    val priorBytes = readBytesFromContentUri(context, priorLatestEntry.first)
+                    if (priorBytes != null && priorBytes.isNotEmpty()) {
+                        val previousFileName = previousFileNameFor(priorLatestEntry.second)
+                        val otherPreviousName = oppositePreviousFileName(previousFileName)
+                        deleteMediaStoreByName(context, existingEntries, otherPreviousName)
+                        writeMediaStoreBackup(context, previousFileName, priorBytes, replaceExisting = true)
+                    }
+                }
+                val otherLatestName = oppositeLatestFileName(latestFileName)
                 writeMediaStoreBackup(context, latestFileName, payloadBytes, replaceExisting = true)
-                writeMediaStoreBackup(context, snapshotFileName, payloadBytes, replaceExisting = false)
-                pruneMediaStoreSnapshots(context, keepCopies)
+                deleteMediaStoreByName(context, listMediaStoreBackups(context), otherLatestName)
+                pruneLegacyMediaStoreSnapshots(context)
             }
             if (mediaResult.isSuccess) {
                 return@runCatching DEFAULT_FOLDER_LABEL
@@ -474,15 +500,31 @@ object AutoBackupManager {
             error("Cannot create backup folder ${backupDir.name}")
         }
         val baseCanonical = backupDir.canonicalPath + File.separator
+        val existingFiles = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val priorLatestFile = findPreferredBackupFile(existingFiles, includePrevious = false)
+        if (priorLatestFile != null) {
+            val priorBytes = runCatching { priorLatestFile.readBytes() }.getOrNull()
+            if (priorBytes != null && priorBytes.isNotEmpty()) {
+                val previousFileName = sanitizeBackupFileName(previousFileNameFor(priorLatestFile.name))
+                val otherPreviousName = oppositePreviousFileName(previousFileName)
+                existingFiles
+                    .filter { it.name.equals(otherPreviousName, ignoreCase = true) }
+                    .forEach { old -> runCatching { old.delete() } }
+                val previousFile = File(backupDir, previousFileName)
+                require(previousFile.canonicalPath.startsWith(baseCanonical)) { "Invalid previous backup path" }
+                previousFile.writeBytes(priorBytes)
+            }
+        }
+
         val latestFile = File(backupDir, sanitizeBackupFileName(latestFileName))
         require(latestFile.canonicalPath.startsWith(baseCanonical)) { "Invalid backup path" }
         latestFile.writeBytes(payloadBytes)
 
-        val snapFile = File(backupDir, sanitizeBackupFileName(snapshotFileName))
-        require(snapFile.canonicalPath.startsWith(baseCanonical)) { "Invalid snapshot path" }
-        snapFile.writeBytes(payloadBytes)
-
-        pruneFileSnapshots(backupDir, keepCopies)
+        val otherLatestName = oppositeLatestFileName(latestFileName)
+        existingFiles
+            .filter { it.name.equals(otherLatestName, ignoreCase = true) }
+            .forEach { old -> runCatching { old.delete() } }
+        pruneLegacyFileSnapshots(backupDir)
         DEFAULT_FOLDER_LABEL
     }
 
@@ -563,58 +605,107 @@ object AutoBackupManager {
         return results.map { it.first to it.second }
     }
 
-    private fun pruneMediaStoreSnapshots(context: Context, keepCopies: Int) {
-        val snapshots = listMediaStoreBackups(context)
-            .filter { (_, name) ->
-                name.startsWith(SNAPSHOT_PREFIX) &&
-                    !name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
-                    !name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
-            }
-            .sortedByDescending { it.second }
-        snapshots.drop(keepCopies).forEach { (uri, _) ->
-            runCatching { context.contentResolver.delete(uri, null, null) }
+    private fun isReservedBackupFile(name: String): Boolean =
+        name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) ||
+            name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true) ||
+            name.equals(PREVIOUS_PLAIN_FILE_NAME, ignoreCase = true) ||
+            name.equals(PREVIOUS_ENCRYPTED_FILE_NAME, ignoreCase = true)
+
+    private fun isLegacySnapshotFile(name: String): Boolean =
+        name.startsWith(SNAPSHOT_PREFIX) && !isReservedBackupFile(name)
+
+    private fun previousFileNameFor(sourceFileName: String): String =
+        if (sourceFileName.endsWith(".enc.json", ignoreCase = true)) {
+            PREVIOUS_ENCRYPTED_FILE_NAME
+        } else {
+            PREVIOUS_PLAIN_FILE_NAME
         }
+
+    private fun oppositePreviousFileName(previousFileName: String): String =
+        if (previousFileName.equals(PREVIOUS_ENCRYPTED_FILE_NAME, ignoreCase = true)) {
+            PREVIOUS_PLAIN_FILE_NAME
+        } else {
+            PREVIOUS_ENCRYPTED_FILE_NAME
+        }
+
+    private fun oppositeLatestFileName(latestFileName: String): String =
+        if (latestFileName.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)) {
+            LATEST_PLAIN_FILE_NAME
+        } else {
+            LATEST_ENCRYPTED_FILE_NAME
+        }
+
+    private fun findPreferredBackupEntry(
+        entries: List<Pair<Uri, String>>,
+        includePrevious: Boolean
+    ): Pair<Uri, String>? {
+        val latest = entries.firstOrNull { (_, name) -> name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true) }
+            ?: entries.firstOrNull { (_, name) -> name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) }
+        if (latest != null) return latest
+        if (includePrevious) {
+            val previous = entries.firstOrNull { (_, name) -> name.equals(PREVIOUS_ENCRYPTED_FILE_NAME, ignoreCase = true) }
+                ?: entries.firstOrNull { (_, name) -> name.equals(PREVIOUS_PLAIN_FILE_NAME, ignoreCase = true) }
+            if (previous != null) return previous
+        }
+        return entries
+            .filter { (_, name) -> isLegacySnapshotFile(name) && name.endsWith(".json", ignoreCase = true) }
+            .maxByOrNull { it.second }
     }
 
-    private fun pruneFileSnapshots(backupDir: File, keepCopies: Int) {
-        val files = backupDir.listFiles()
-            ?.filter { f ->
-                f.isFile &&
-                    f.name.startsWith(SNAPSHOT_PREFIX) &&
-                    !f.name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
-                    !f.name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+    private fun findPreferredBackupFile(
+        files: List<File>,
+        includePrevious: Boolean
+    ): File? {
+        val latest = files.firstOrNull { it.name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true) }
+            ?: files.firstOrNull { it.name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) }
+        if (latest != null) return latest
+        if (includePrevious) {
+            val previous = files.firstOrNull { it.name.equals(PREVIOUS_ENCRYPTED_FILE_NAME, ignoreCase = true) }
+                ?: files.firstOrNull { it.name.equals(PREVIOUS_PLAIN_FILE_NAME, ignoreCase = true) }
+            if (previous != null) return previous
+        }
+        return files
+            .filter { isLegacySnapshotFile(it.name) && it.name.endsWith(".json", ignoreCase = true) }
+            .maxByOrNull { it.name }
+    }
+
+    private fun deleteMediaStoreByName(
+        context: Context,
+        entries: List<Pair<Uri, String>>,
+        fileName: String
+    ) {
+        entries
+            .filter { (_, name) -> name.equals(fileName, ignoreCase = true) }
+            .forEach { (uri, _) -> runCatching { context.contentResolver.delete(uri, null, null) } }
+    }
+
+    private fun pruneLegacyMediaStoreSnapshots(context: Context) {
+        listMediaStoreBackups(context)
+            .filter { (_, name) -> isLegacySnapshotFile(name) }
+            .forEach { (uri, _) ->
+                runCatching { context.contentResolver.delete(uri, null, null) }
             }
-            ?.sortedByDescending { it.name }
-            .orEmpty()
-        files.drop(keepCopies).forEach { old -> runCatching { old.delete() } }
+    }
+
+    private fun pruneLegacyFileSnapshots(backupDir: File) {
+        backupDir.listFiles()
+            ?.filter { f -> f.isFile && isLegacySnapshotFile(f.name) }
+            ?.forEach { old -> runCatching { old.delete() } }
     }
 
     private fun readLatestFromSafFolder(context: Context, treeUriString: String): Pair<String, String>? {
         val treeUri = Uri.parse(treeUriString)
         val candidates = listSafDocuments(context, treeUri)
-        val latest = candidates.firstOrNull { (_, name) ->
-            name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
-        } ?: candidates.firstOrNull { (_, name) ->
-            name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true)
-        } ?: candidates
-            .filter { (_, name) -> name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(".json") }
-            .maxByOrNull { it.second }
-            ?: return null
-        val text = context.contentResolver.openInputStream(latest.first)?.bufferedReader()?.use { it.readText() }
+        val chosen = findPreferredBackupEntry(candidates, includePrevious = true) ?: return null
+        val text = context.contentResolver.openInputStream(chosen.first)?.bufferedReader()?.use { it.readText() }
             ?.takeIf { it.isNotBlank() } ?: return null
-        return latest.second to text
+        return chosen.second to text
     }
 
     private fun readLatestFromDefaultFolder(context: Context): Pair<String, String>? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val entries = listMediaStoreBackups(context)
-            val chosen = entries.firstOrNull { (_, name) ->
-                name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
-            } ?: entries.firstOrNull { (_, name) ->
-                name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true)
-            } ?: entries
-                .filter { (_, name) -> name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(".json") }
-                .maxByOrNull { it.second }
+            val chosen = findPreferredBackupEntry(entries, includePrevious = true)
             if (chosen != null) {
                 val text = runCatching {
                     context.contentResolver.openInputStream(chosen.first)?.bufferedReader()?.use { it.readText() }
@@ -625,15 +716,15 @@ object AutoBackupManager {
         val backupDir = resolveAppFallbackBackupDir(context)
         if (!backupDir.exists()) return null
         val files = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
-        val chosen = files.firstOrNull { it.name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true) }
-            ?: files.firstOrNull { it.name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) }
-            ?: files.filter { it.name.startsWith(SNAPSHOT_PREFIX) && it.name.endsWith(".json") }
-                .maxByOrNull { it.name }
-            ?: return null
+        val chosen = findPreferredBackupFile(files, includePrevious = true) ?: return null
         val text = runCatching { chosen.readText(Charsets.UTF_8) }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return null
         return chosen.name to text
     }
+
+    private fun readBytesFromContentUri(context: Context, uri: Uri): ByteArray? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    }.getOrNull()
 
     private fun writeBytesToContentUri(context: Context, uri: Uri, bytes: ByteArray) {
         val out = context.contentResolver.openOutputStream(uri, "wt")
@@ -692,16 +783,11 @@ object AutoBackupManager {
         )
     }.getOrNull()
 
-    private fun pruneSafSnapshots(context: Context, treeUri: Uri, keepCopies: Int) {
-        val snapshots = listSafDocuments(context, treeUri)
-            .filter { (_, name) ->
-                name.startsWith(SNAPSHOT_PREFIX) &&
-                    !name.equals(LATEST_PLAIN_FILE_NAME, ignoreCase = true) &&
-                    !name.equals(LATEST_ENCRYPTED_FILE_NAME, ignoreCase = true)
+    private fun pruneLegacySafSnapshots(context: Context, treeUri: Uri) {
+        listSafDocuments(context, treeUri)
+            .filter { (_, name) -> isLegacySnapshotFile(name) }
+            .forEach { (uri, _) ->
+                runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
             }
-            .sortedByDescending { it.second }
-        snapshots.drop(keepCopies).forEach { (uri, _) ->
-            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
-        }
     }
 }

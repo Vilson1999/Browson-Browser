@@ -180,13 +180,18 @@ fun HomeScreen(
     onSelectPillType: (Int) -> Unit = {},
     isActive: Boolean = true,
     wallpaperBitmap: Bitmap? = null,
-    wallpaperTopBlurBitmap: Bitmap? = null,
     wallpaperDominantColorArgb: Int? = null,
+    hasFullscreenWallpaper: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
-    val homeBgModifier = appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
+    val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null
+    val homeBgModifier = if (hasAnyWallpaper) {
+        Modifier.background(Color.Transparent)
+    } else {
+        appTheme.uiGradientBrush?.let { Modifier.background(it) } ?: Modifier.background(appTheme.background)
+    }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
@@ -285,39 +290,22 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(if (appTheme.uiGradientBrush != null) Color.Transparent else appTheme.background)
-            ) {
-                if (wallpaperDominantColorArgb != null) {
-                    wallpaperTopBlurBitmap?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(wallpaperDominantColorArgb).copy(alpha = 0.72f))
+                    .background(
+                        when {
+                            wallpaperDominantColorArgb != null -> Color(wallpaperDominantColorArgb).copy(alpha = 0.10f)
+                            hasFullscreenWallpaper -> appTheme.topBarBg.copy(alpha = 0.10f)
+                            appTheme.uiGradientBrush != null -> Color.Transparent
+                            else -> appTheme.background
+                        }
                     )
-                }
-            }
+            )
         }
 
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (wallpaperBitmap != null) {
+            if (!hasFullscreenWallpaper && wallpaperBitmap != null) {
                 Image(
                     bitmap = wallpaperBitmap.asImageBitmap(),
                     contentDescription = null,
@@ -325,17 +313,6 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("home_screen_wallpaper_image")
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            if (appTheme.isDark || appTheme.isAmoled) {
-                                Color.Black.copy(alpha = 0.24f)
-                            } else {
-                                Color.White.copy(alpha = 0.22f)
-                            }
-                        )
                 )
             }
             val widthClass = computeWindowWidthClass(maxWidth)

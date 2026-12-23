@@ -595,16 +595,19 @@ fun BrowsonTheme(
         }
     }
 
+    val finalAppThemeColors = appThemeColors
+    val finalColorScheme = colorScheme
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val activeStatusColor = statusBarColorOverride
-                    ?: if (useTopBarForStatusBar) appThemeColors.topBarBg else appThemeColors.searchBarBg
+                    ?: if (useTopBarForStatusBar) finalAppThemeColors.topBarBg else finalAppThemeColors.searchBarBg
                 val activeNavColor = navigationBarColorOverride
-                    ?: if (useToolbarForNavigationBar) appThemeColors.toolbarBg else appThemeColors.background
-                val windowBgArgb = appThemeColors.background.toArgb()
+                    ?: if (useToolbarForNavigationBar) finalAppThemeColors.toolbarBg else finalAppThemeColors.background
+                val windowBgArgb = finalAppThemeColors.background.toArgb()
                 if ((window.decorView.background as? ColorDrawable)?.color != windowBgArgb) {
                     window.setBackgroundDrawable(ColorDrawable(windowBgArgb))
                 }
@@ -689,9 +692,9 @@ fun BrowsonTheme(
         Typography
     }
 
-    CompositionLocalProvider(LocalAppTheme provides appThemeColors) {
+    CompositionLocalProvider(LocalAppTheme provides finalAppThemeColors) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = finalColorScheme,
             typography = effectiveTypography,
             shapes = effectiveShapes,
             content = content

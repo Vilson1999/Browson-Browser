@@ -1214,7 +1214,8 @@ object WebViewSessionBinder {
                                         it,
                                         SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true),
                                         liveCfg?.antiTrackingStrictEnabled == true,
-                                        resolvePreferredColorScheme(liveCfg)
+                                        resolvePreferredColorScheme(liveCfg),
+                                        liveCfg?.dataSavingEnabled == true
                                     )
                                 }
                                 return true
@@ -1320,7 +1321,8 @@ object WebViewSessionBinder {
                                     it,
                                     upgraded,
                                     liveCfg?.antiTrackingStrictEnabled == true,
-                                    resolvePreferredColorScheme(liveCfg)
+                                    resolvePreferredColorScheme(liveCfg),
+                                    liveCfg?.dataSavingEnabled == true
                                 )
                             }
                             return true
@@ -1333,7 +1335,8 @@ object WebViewSessionBinder {
                                         it,
                                         cleanedUrl,
                                         liveCfg?.antiTrackingStrictEnabled == true,
-                                        resolvePreferredColorScheme(liveCfg)
+                                        resolvePreferredColorScheme(liveCfg),
+                                        liveCfg?.dataSavingEnabled == true
                                     )
                                 }
                                 return true
@@ -1362,7 +1365,8 @@ object WebViewSessionBinder {
                                         it,
                                         fallbackUrl!!,
                                         liveCfg?.antiTrackingStrictEnabled == true,
-                                        resolvePreferredColorScheme(liveCfg)
+                                        resolvePreferredColorScheme(liveCfg),
+                                        liveCfg?.dataSavingEnabled == true
                                     )
                                 }
                                 true
@@ -1376,7 +1380,8 @@ object WebViewSessionBinder {
                                                     it,
                                                     fallbackUrl!!,
                                                     liveCfg?.antiTrackingStrictEnabled == true,
-                                                    resolvePreferredColorScheme(liveCfg)
+                                                    resolvePreferredColorScheme(liveCfg),
+                                                    liveCfg?.dataSavingEnabled == true
                                                 )
                                             }
                                         } else {
@@ -1403,7 +1408,8 @@ object WebViewSessionBinder {
                                             it,
                                             fallbackUrl,
                                             liveCfg?.antiTrackingStrictEnabled == true,
-                                            resolvePreferredColorScheme(liveCfg)
+                                            resolvePreferredColorScheme(liveCfg),
+                                            liveCfg?.dataSavingEnabled == true
                                         )
                                     }
                                 }
@@ -1462,6 +1468,12 @@ object WebViewSessionBinder {
                     val pageHost = session.pageHostRef.get()
                     val pageUrl = session.pageUrlRef.get().orEmpty()
                     val effectivePageUrl = ContentBlockerEngine.resolveEffectivePageUrl(pageUrl, request.requestHeaders)
+
+                    if (!request.isForMainFrame && liveCfg.dataSavingEnabled &&
+                        com.example.network.DataSavingOptimizer.isPrefetchRequest(request.requestHeaders)
+                    ) {
+                        return com.example.network.DataSavingOptimizer.emptyPrefetchResponse()
+                    }
 
                     if (YouTubeAdBlocker.isYouTubeContext(effectivePageUrl, reqUrl, isMainFrame = request.isForMainFrame)) {
                         YouTubeAdBlocker.shouldInterceptRequest(request, effectivePageUrl)?.let { ytBlocked ->
@@ -1716,7 +1728,8 @@ object WebViewSessionBinder {
                         append(
                             SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                 antiTrackingStrict = liveCfgAtStart?.antiTrackingStrictEnabled == true,
-                                loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false
+                                loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false,
+                                dataSavingEnabled = liveCfgAtStart?.dataSavingEnabled == true
                             )
                         ).append('\n')
                         append(earlySchemeJs)
@@ -1734,6 +1747,7 @@ object WebViewSessionBinder {
                             append(flagsJs).append('\n')
                             if (!hasDocStartScript) {
                                 append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                                append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                             }
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
@@ -1751,6 +1765,7 @@ object WebViewSessionBinder {
                                 append(flagsJs).append('\n')
                                 if (!hasDocStartScript) {
                                     append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                                    append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                                     append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                     append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                                 }
@@ -1815,7 +1830,8 @@ object WebViewSessionBinder {
                             append(
                                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
-                                    loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false
+                                    loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
+                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true
                                 )
                             ).append('\n')
                             if (inYouTube) {
@@ -1847,6 +1863,7 @@ object WebViewSessionBinder {
                             YouTubeAudioModeScript.buildAudioModeJs(targetUrl)?.let { append(it).append('\n') }
                             if (!hasDocStartScript) {
                                 append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                                append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
@@ -2190,7 +2207,8 @@ object WebViewSessionBinder {
                             append(
                                 SystemWebViewEngine.buildRuntimeFlagsSyncJs(
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
-                                    loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false
+                                    loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
+                                    dataSavingEnabled = liveCfg?.dataSavingEnabled == true
                                 )
                             ).append('\n')
                             if (!inYouTube) {
@@ -2204,6 +2222,7 @@ object WebViewSessionBinder {
                             }
                             if (!hasDocStartScript) {
                                 append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
+                                append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')

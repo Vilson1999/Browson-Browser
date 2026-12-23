@@ -33,7 +33,9 @@ object AppUpgradeManager {
     private const val KEY_SCHEMA_VERSION = "upgrade_schema_version"
     private const val KEY_LAST_UPGRADED_AT = "last_upgraded_at_millis"
 
-    internal const val CURRENT_SCHEMA_VERSION = 2
+    internal const val CURRENT_SCHEMA_VERSION = 5
+    private const val KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE = "migrated_data_saving_default_active"
+    private const val KEY_MIGRATED_REMOVE_TRANSLATE_ZOOM_DEFAULT = "migrated_remove_translate_zoom_default"
 
     private val DEPRECATED_APP_PREF_KEYS = listOf(
         "wallpaper_mode",
@@ -185,6 +187,8 @@ object AppUpgradeManager {
         }
 
         // 5. Merge any newly introduced catalog tools into user's available tool lists without altering active picks
+        val shouldPromoteDataSaving = !readBooleanSafely(p, KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE, false)
+        val shouldDemoteTranslateAndZoom = !readBooleanSafely(p, KEY_MIGRATED_REMOVE_TRANSLATE_ZOOM_DEFAULT, false)
         dirty = mergeMissingCatalogTools(
             prefs = p,
             editor = editor,
@@ -194,8 +198,18 @@ object AppUpgradeManager {
                 .map { it.id }
                 .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS },
             pruneDisallowed = true,
-            enforceToolbarSize = false
+            enforceToolbarSize = false,
+            promoteToActiveIds = if (shouldPromoteDataSaving) setOf("data_saving") else emptySet(),
+            demoteFromActiveIds = if (shouldDemoteTranslateAndZoom) setOf("translate", "zoom") else emptySet()
         ) || dirty
+        if (shouldPromoteDataSaving) {
+            editor.putBoolean(KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE, true)
+            dirty = true
+        }
+        if (shouldDemoteTranslateAndZoom) {
+            editor.putBoolean(KEY_MIGRATED_REMOVE_TRANSLATE_ZOOM_DEFAULT, true)
+            dirty = true
+        }
 
         dirty = mergeMissingCatalogTools(
             prefs = p,
@@ -219,7 +233,9 @@ object AppUpgradeManager {
         availableKey: String,
         allowedIds: List<String>,
         pruneDisallowed: Boolean = false,
-        enforceToolbarSize: Boolean = false
+        enforceToolbarSize: Boolean = false,
+        promoteToActiveIds: Set<String> = emptySet(),
+        demoteFromActiveIds: Set<String> = emptySet()
     ): Boolean {
         val activeRaw = runCatching { prefs.getString(activeKey, null) }.getOrNull() ?: return false
         val rawActiveIds = decodeToolIds(activeRaw)
@@ -227,24 +243,39 @@ object AppUpgradeManager {
         val allowedSet = allowedIds.toSet()
         var changed = false
 
-        val activeIds = if (pruneDisallowed) {
+        val prunedActive = if (pruneDisallowed) {
             val filtered = rawActiveIds.filter { it in allowedSet }
-            val resolvedActive = if (enforceToolbarSize && filtered.isEmpty()) {
+            if (enforceToolbarSize && filtered.isEmpty()) {
                 BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS
             } else {
                 filtered
             }
-            if (resolvedActive != rawActiveIds) {
-                val activeArr = JSONArray()
-                resolvedActive.forEach { activeArr.put(it) }
-                editor.putString(activeKey, activeArr.toString())
-                changed = true
-                resolvedActive
-            } else {
-                rawActiveIds
-            }
         } else {
             rawActiveIds
+        }
+
+        val activeIds = if (promoteToActiveIds.isNotEmpty() || demoteFromActiveIds.isNotEmpty()) {
+            val updated = prunedActive.filterNot { it in demoteFromActiveIds }.toMutableList()
+            for (promoteId in promoteToActiveIds) {
+                if (promoteId in allowedSet && promoteId !in updated) {
+                    val anchorIdx = when {
+                        "adult_block" in updated -> updated.indexOf("adult_block") + 1
+                        "ad_block" in updated -> updated.indexOf("ad_block") + 1
+                        else -> updated.size
+                    }
+                    updated.add(anchorIdx.coerceIn(0, updated.size), promoteId)
+                }
+            }
+            updated
+        } else {
+            prunedActive
+        }
+
+        if (activeIds != rawActiveIds) {
+            val activeArr = JSONArray()
+            activeIds.forEach { activeArr.put(it) }
+            editor.putString(activeKey, activeArr.toString())
+            changed = true
         }
 
         val availableIds = if (pruneDisallowed) {
@@ -252,7 +283,9 @@ object AppUpgradeManager {
             if (filtered != rawAvailableIds) changed = true
             filtered
         } else {
-            rawAvailableIds
+            rawAvailableIds.filter { it !in activeIds }.also { filtered ->
+                if (filtered != rawAvailableIds) changed = true
+            }
         }
 
         val known = (activeIds + availableIds).toSet()

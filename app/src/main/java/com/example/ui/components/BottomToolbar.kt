@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,12 +91,12 @@ fun BottomToolbar(
     isFloatingOverride: Boolean? = null,
     useUiDesignTierStyle: Boolean = false,
     siteBarColorArgb: Int? = null,
-    wallpaperBlurBitmap: Bitmap? = null,
-    wallpaperTintColorArgb: Int? = null
+    wallpaperTintColorArgb: Int? = null,
+    forceSolidThemeBar: Boolean = false
 ) {
     val appTheme = LocalAppTheme.current
-    val hasWallpaperTint = wallpaperTintColorArgb != null
-    val effectiveBarColorArgb = wallpaperTintColorArgb ?: siteBarColorArgb
+    val hasWallpaperTint = !forceSolidThemeBar && wallpaperTintColorArgb != null
+    val effectiveBarColorArgb = if (forceSolidThemeBar) null else (wallpaperTintColorArgb ?: siteBarColorArgb)
     val hasSiteBarColor = effectiveBarColorArgb != null
     val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
     val toolbarSurfaceBg = rememberThemeAwareColor(
@@ -195,73 +198,37 @@ fun BottomToolbar(
             isLightSiteBar -> Color.Black.copy(alpha = 0.14f)
             else -> Color.White.copy(alpha = 0.22f)
         }
+        val solidBarBg = when {
+            forceSolidThemeBar -> appTheme.toolbarBg
+            hasWallpaperTint -> toolbarSurfaceBg.copy(alpha = 0.10f)
+            else -> toolbarSurfaceBg
+        }
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (hasWallpaperTint) {
-                // Blurred wallpaper strip spanning toolbar + navigation bar area
+            if (!isFloating || includeNavigationBarsPadding) {
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
-                        .clip(RoundedCornerShape(0.dp))
-                ) {
-                    wallpaperBlurBitmap?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(toolbarSurfaceBg.copy(alpha = if (isFloating) 0.68f else 0.72f))
-                    )
-                }
-            } else if (isFloating) {
-                val pillBackdropBg = if (appTheme.isDark) Color.Black else appTheme.background
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
                         .then(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            if (!isFloating) {
+                                Modifier.matchParentSize()
                             } else {
                                 Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .windowInsetsBottomHeight(WindowInsets.navigationBars)
                             }
                         )
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    pillBackdropBg.copy(alpha = 0.18f),
-                                    pillBackdropBg.copy(alpha = 0.55f),
-                                    pillBackdropBg.copy(alpha = 0.85f)
-                                )
-                            )
-                        )
+                        .background(solidBarBg)
                 )
             }
             Surface(
                 shape = toolbarShape,
-                color = when {
-                    hasWallpaperTint && isFloating -> toolbarSurfaceBg.copy(alpha = 0.48f)
-                    hasWallpaperTint -> Color.Transparent
-                    isFloating -> toolbarSurfaceBg.copy(alpha = 0.90f)
-                    else -> toolbarSurfaceBg
-                },
+                color = if (isFloating) solidBarBg else Color.Transparent,
                 border = if (isFloating) {
                     BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
                 } else {
                     BorderStroke(0.5.dp, effectiveBorderColor)
                 },
-                tonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
+                tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
                 shadowElevation = if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled || hasWallpaperTint) 0.dp else 1.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -282,6 +249,7 @@ fun BottomToolbar(
                     .then(swipeModifier)
                     .testTag("bottom_toolbar")
             ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
@@ -403,6 +371,7 @@ fun BottomToolbar(
             }
             }
         }
+    }
     }
 }
 

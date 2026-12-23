@@ -173,12 +173,17 @@ internal object WebViewScriptBuilders {
 
     fun buildRuntimeFlagsSyncJs(
         antiTrackingStrict: Boolean,
-        loginCaptureEnabled: Boolean
+        loginCaptureEnabled: Boolean,
+        dataSavingEnabled: Boolean = false
     ): String = """
         (function() {
             try {
                 window.__browsonAntiTrackingStrict = ${if (antiTrackingStrict) "true" else "false"};
                 window.__browsonLoginCaptureEnabled = ${if (loginCaptureEnabled) "true" else "false"};
+                window.__browsonDataSavingEnabled = ${if (dataSavingEnabled) "true" else "false"};
+                if (typeof window.__browsonApplyDataSaving === 'function') {
+                    window.__browsonApplyDataSaving(${if (dataSavingEnabled) "true" else "false"});
+                }
             } catch (e) {}
         })();
     """.trimIndent()
@@ -194,14 +199,18 @@ internal object WebViewScriptBuilders {
 
     fun buildPrivacyHeaders(
         antiTrackingStrict: Boolean,
-        preferredColorScheme: String? = null
+        preferredColorScheme: String? = null,
+        dataSavingEnabled: Boolean = false
     ): Map<String, String> {
         val scheme = preferredColorScheme?.trim()?.lowercase()?.takeIf { it == "dark" || it == "light" }
-        if (!antiTrackingStrict && scheme == null) return emptyMap()
+        if (!antiTrackingStrict && scheme == null && !dataSavingEnabled) return emptyMap()
         return buildMap {
             if (antiTrackingStrict) {
                 put("Sec-GPC", "1")
                 put("DNT", "1")
+            }
+            if (dataSavingEnabled) {
+                put("Save-Data", "on")
             }
             if (scheme != null) {
                 put("Sec-CH-Prefers-Color-Scheme", "\"$scheme\"")
@@ -213,11 +222,16 @@ internal object WebViewScriptBuilders {
         webView: WebView,
         url: String,
         antiTrackingStrict: Boolean,
-        preferredColorScheme: String? = null
+        preferredColorScheme: String? = null,
+        dataSavingEnabled: Boolean = false
     ) {
         val isHttp = url.startsWith("http://", ignoreCase = true) ||
             url.startsWith("https://", ignoreCase = true)
-        val headers = if (isHttp) buildPrivacyHeaders(antiTrackingStrict, preferredColorScheme) else emptyMap()
+        val headers = if (isHttp) {
+            buildPrivacyHeaders(antiTrackingStrict, preferredColorScheme, dataSavingEnabled)
+        } else {
+            emptyMap()
+        }
         if (headers.isNotEmpty()) {
             webView.loadUrl(url, headers)
         } else {

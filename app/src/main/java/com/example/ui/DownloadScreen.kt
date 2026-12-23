@@ -599,14 +599,17 @@ fun DownloadScreen(
                                 .testTag("download_search_input")
                         )
                     }
+            val summaryPillBg = appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f)
+            val summaryPillBorder = appTheme.primary.copy(alpha = if (appTheme.isDark) 0.30f else 0.24f)
+            val summaryTextColor = if (appTheme.isDark) Color.White else Color.Black
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp)
                     .testTag("downloads_summary_card"),
-                color = appTheme.cardBg,
+                color = summaryPillBg,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, appTheme.cardBorder),
+                border = BorderStroke(1.dp, summaryPillBorder),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {
@@ -626,7 +629,7 @@ fun DownloadScreen(
                             text = queueCountText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (queuedOrPausedCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = summaryTextColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -648,7 +651,7 @@ fun DownloadScreen(
                             text = sizeText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = summaryTextColor,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             softWrap = false,
@@ -664,7 +667,7 @@ fun DownloadScreen(
                         Icon(
                             imageVector = Icons.Filled.Timer,
                             contentDescription = "Remaining time",
-                            tint = if (activeDownloads.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            tint = if (activeDownloads.isNotEmpty()) appTheme.primary else summaryTextColor.copy(alpha = 0.7f),
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -672,7 +675,7 @@ fun DownloadScreen(
                             text = if (activeDownloads.isNotEmpty() && remainingSeconds > 0) formatTime(remainingSeconds) else "--",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = summaryTextColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -699,7 +702,7 @@ fun DownloadScreen(
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = summaryTextColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis

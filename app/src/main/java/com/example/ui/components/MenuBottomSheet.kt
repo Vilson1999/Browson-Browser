@@ -1,10 +1,12 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,8 +60,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -127,6 +131,7 @@ fun MenuBottomSheet(
     popupBlockEnabled: Boolean = true,
     trackerBlockEnabled: Boolean = true,
     adultBlockEnabled: Boolean = true,
+    dataSavingEnabled: Boolean = false,
     dnsEnabled: Boolean = true,
     httpsOnlyEnabled: Boolean = false,
     backgroundMediaPlaybackEnabled: Boolean = true,
@@ -265,8 +270,9 @@ fun MenuBottomSheet(
                     onClick = onDismiss
                 )
         )
+        val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = sheetShape,
             color = containerColor,
             tonalElevation = 0.dp,
             shadowElevation = 12.dp,
@@ -403,6 +409,7 @@ fun MenuBottomSheet(
                                 "popup_block" -> popupBlockEnabled
                                 "tracker_block" -> trackerBlockEnabled
                                 "adult_block" -> adultBlockEnabled
+                                "data_saving" -> dataSavingEnabled
                                 "dns" -> dnsEnabled
                                 "https_only" -> httpsOnlyEnabled
                                 "media_play" -> backgroundMediaPlaybackEnabled
@@ -443,7 +450,7 @@ fun MenuBottomSheet(
                                 backgroundColor = tileBg,
                                 borderColor = tileBorder,
                                 textColor = appTheme.onSurface,
-                                inactiveIconTint = appTheme.onSurface,
+                                inactiveIconTint = appTheme.primary,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onToolSelected(id) },
                                 onLongClick = if (hasRelatedSettings) {
@@ -588,7 +595,7 @@ fun MenuBottomSheet(
 }
 
 private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
-    "incognito", "ad_block", "popup_block", "tracker_block", "adult_block", "dns",
+    "incognito", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns",
     "https_only", "media_play", "pill_ui", "amoled_mode", "color_topbar",
     "full_screen", "cookie", "night_light", "dark_mode"
 )
