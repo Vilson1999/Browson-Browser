@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -469,7 +470,6 @@ class FeaturePackAndHomeActionsTest {
     @Test
     fun `page media sheet shows size quality audio language and omits bottom website folders`() {
         var downloadedUrl: String? = null
-        var copiedUrl: String? = null
         var openedUrl: String? = null
         val items = listOf(
             SniffedMediaItem(
@@ -498,7 +498,6 @@ class FeaturePackAndHomeActionsTest {
                     items = items,
                     onRescan = {},
                     onDownloadItem = { downloadedUrl = it.url },
-                    onCopyUrl = { copiedUrl = it.url },
                     onOpenInNewTab = { openedUrl = it.url },
                     onDismiss = {}
                 )
@@ -506,15 +505,15 @@ class FeaturePackAndHomeActionsTest {
         }
         composeRule.waitForIdle()
 
-        // URL below title, Size badge, and Copy button must not be shown
+        // URL below title and Copy button must not be shown
         composeRule.onAllNodesWithText("https://cdn.example.org/demo_1080p.mp4", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithTag("page_media_size_0").assertCountEquals(0)
         composeRule.onAllNodesWithTag("page_media_copy_0").assertCountEquals(0)
 
         composeRule.onNodeWithTag("page_media_quality_0").assertIsDisplayed()
         composeRule.onNodeWithText("Quality: 1080p").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_audio_lang_0").assertIsDisplayed()
         composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_size_0").assertIsDisplayed()
 
         // Audio must be stacked below Quality
         val q0 = composeRule.onNodeWithTag("page_media_quality_0").getUnclippedBoundsInRoot()
@@ -899,5 +898,136 @@ class FeaturePackAndHomeActionsTest {
         stateFlow.value = stateFlow.value.copy(historyItems = visits)
         viewModel.removeRecentSiteByUrl("https://youtube.com")
         assertEquals(listOf("w1"), viewModel.uiState.value.historyItems.map { it.id })
+    }
+
+    @Test
+    fun `mergeMediaLists keeps variant playlist from different video path on same CDN host`() {
+        val video1Master = SniffedMediaItem(
+            url = "https://cdn.example.com/videos/alpha/master.m3u8",
+            title = "Alpha",
+            kind = SniffedMediaKind.STREAM,
+            isVariantPlaylist = false
+        )
+        val video1Variant = SniffedMediaItem(
+            url = "https://cdn.example.com/videos/alpha/720p.m3u8",
+            title = "Alpha 720p",
+            kind = SniffedMediaKind.STREAM,
+            isVariantPlaylist = true
+        )
+        val video2Variant = SniffedMediaItem(
+            url = "https://cdn.example.com/videos/beta/720p.m3u8",
+            title = "Beta 720p",
+            kind = SniffedMediaKind.STREAM,
+            isVariantPlaylist = true
+        )
+
+        val merged = PageMediaSniffer.mergeMediaLists(
+            existing = listOf(video1Master),
+            incoming = listOf(video1Variant, video2Variant)
+        )
+        val urls = merged.map { it.url }
+        assertTrue(video1Master.url in urls)
+        assertFalse("Same-directory variant should dedupe against master", video1Variant.url in urls)
+        assertTrue("Different-video variant on same host must be kept", video2Variant.url in urls)
+    }
+
+    @Test
+    fun `manifest parsers detect DRM live streams estimated size and available qualities`() {
+        val hlsDrmLive = """
+            #EXTM3U
+            #EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://license.example.com",KEYFORMAT="com.apple.streamingkeydelivery"
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080
+            1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720
+            720p.m3u8
+            #EXTINF:6.0,
+            seg1.ts
+        """.trimIndent()
+        val parsedHls = PageMediaSniffer.parseHlsMasterManifest(hlsDrmLive)
+        assertTrue(parsedHls.isDrmProtected)
+        assertTrue(parsedHls.isLive)
+        assertEquals(listOf("1080p", "720p"), parsedHls.availableQualities)
+        assertEquals(null, parsedHls.sizeBytes)
+
+        val dashVod = """
+            <MPD type="static" mediaPresentationDuration="PT2M0S">
+              <Period>
+                <AdaptationSet contentType="video">
+                  <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
+                  <Representation width="1920" height="1080" bandwidth="2000000"></Representation>
+                  <Representation width="854" height="480" bandwidth="800000"></Representation>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val parsedDash = PageMediaSniffer.parseDashManifest(dashVod)
+        assertTrue(parsedDash.isDrmProtected)
+        assertFalse(parsedDash.isLive)
+        assertEquals(120.0, parsedDash.durationSeconds, 0.01)
+        assertEquals(30_000_000L, parsedDash.sizeBytes)
+        assertEquals(listOf("1080p", "480p"), parsedDash.availableQualities)
+    }
+
+    @Test
+    fun `cookie origin scoping and failed probe ttl cache behave safely`() {
+        assertTrue(PageMediaSniffer.sameSiteCookieAllowed("https://cdn.example.com/v.mp4", "https://www.example.com/watch"))
+        assertFalse(PageMediaSniffer.sameSiteCookieAllowed("https://thirdparty-cdn.net/v.mp4", "https://www.example.com/watch"))
+
+        PageMediaSniffer.clearFailedProbeCache()
+        val testUrl = "https://cdn.example.org/missing-403.mp4"
+        assertFalse(PageMediaSniffer.isProbeRecentlyFailed(testUrl, nowMs = 1000L))
+        PageMediaSniffer.recordProbeFailure(testUrl, nowMs = 1000L)
+        assertTrue(PageMediaSniffer.isProbeRecentlyFailed(testUrl, nowMs = 30_000L))
+        assertFalse(PageMediaSniffer.isProbeRecentlyFailed(testUrl, nowMs = 62_000L))
+    }
+
+    @Test
+    fun `page media sheet supports filters clear button DRM badge and hides unknown metadata`() {
+        var cleared = false
+        val items = listOf(
+            SniffedMediaItem(
+                url = "https://cdn.example.org/drm_movie.mpd",
+                title = "DRM Movie",
+                kind = SniffedMediaKind.STREAM,
+                isLiveStream = false,
+                isDrmProtected = true,
+                estimatedSizeBytes = 120_000_000L,
+                availableQualities = listOf("1080p", "720p")
+            ),
+            SniffedMediaItem(
+                url = "https://cdn.example.org/song.mp3",
+                title = "Theme Song",
+                kind = SniffedMediaKind.AUDIO
+            )
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                PageMediaSheet(
+                    host = "example.org",
+                    items = items,
+                    onRescan = {},
+                    onDownloadItem = {},
+                    onOpenInNewTab = {},
+                    onClearItems = { cleared = true },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Scan Media").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_drm_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_download_0").assertIsNotEnabled()
+        composeRule.onAllNodesWithText("Unknown", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("page_media_filter_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Theme Song").assertIsDisplayed()
+        composeRule.onAllNodesWithText("DRM Movie").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("page_media_clear_btn").performClick()
+        assertTrue(cleared)
     }
 }

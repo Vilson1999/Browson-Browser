@@ -55,6 +55,7 @@ object WebViewSessionBinder {
         get() = WebViewBinderHelpers.DEFAULT_VIDEO_POSTER_BITMAP
 
     internal const val VIDEO_PLAYBACK_OBSERVER_JS = WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
+    private const val MAX_BRIDGE_PAYLOAD_BYTES = 8 * 1024 * 1024
 
     fun isBlankOrAboutBlank(raw: String?): Boolean {
         val trimmed = raw?.trim().orEmpty()
@@ -117,21 +118,16 @@ object WebViewSessionBinder {
         fun resolvePreferredColorScheme(config: TabWebViewHostConfig?): String? =
             SystemWebViewEngine.resolvePreferredColorScheme(
                 override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO,
-                forceDarkWeb = config?.forceDarkWeb == true
+                forceDarkWeb = config?.forceDarkWeb == true,
+                browserIsDark = config?.browserIsDark
             )
 
-        fun resolveDesiredCssTheme(config: TabWebViewHostConfig?): Pair<WebpageCssThemeMode, Boolean> {
-            val override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO
-            val forceDark = config?.forceDarkWeb == true
-            return when (override) {
-                com.example.model.WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
-                com.example.model.WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
-                com.example.model.WebpageThemeOverride.AUTO -> {
-                    if (forceDark) WebpageCssThemeMode.FORCE_DARK to true
-                    else WebpageCssThemeMode.NONE to false
-                }
-            }
-        }
+        fun resolveDesiredCssTheme(config: TabWebViewHostConfig?): ResolvedWebpageTheme =
+            SystemWebViewEngine.resolveWebpageTheme(
+                override = config?.webpageThemeOverride ?: com.example.model.WebpageThemeOverride.AUTO,
+                forceDarkWeb = config?.forceDarkWeb == true,
+                browserIsDark = config?.browserIsDark
+            )
 
         fun extractAndApplySiteThemeColor(wv: WebView?) {
             val config = cfg()
@@ -159,8 +155,8 @@ object WebViewSessionBinder {
         fun scanAndApplyWebpageTheme(wv: WebView?, applyCss: Boolean = true) {
             if (wv == null || session.isDestroyed) return
             val config = cfg()
-            val (cssMode, skipIfDark) = resolveDesiredCssTheme(config)
-            val shouldApplyCss = applyCss && (cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss)
+            val resolvedTheme = resolveDesiredCssTheme(config)
+            val shouldApplyCss = applyCss && (resolvedTheme.cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss)
             runCatching {
                 wv.evaluateJavascript(SystemWebViewEngine.buildScanWebpageThemeJs()) { rawTheme ->
                     if (session.isDestroyed) return@evaluateJavascript
@@ -168,9 +164,13 @@ object WebViewSessionBinder {
                     persistent()?.onWebpageNativeThemeDetected(tabKey, isNativeDark)
                 }
                 if (shouldApplyCss) {
-                    session.hasInjectedThemeCss = cssMode != WebpageCssThemeMode.NONE
+                    session.hasInjectedThemeCss = resolvedTheme.cssMode != WebpageCssThemeMode.NONE
                     wv.evaluateJavascript(
-                        SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                        SystemWebViewEngine.buildWebpageThemeCssJs(
+                            mode = resolvedTheme.cssMode,
+                            skipDarkIfAlreadyDark = resolvedTheme.skipDarkIfAlreadyDark,
+                            useInvertFallback = resolvedTheme.useInvertFallback
+                        ),
                         null
                     )
                 }
@@ -192,6 +192,7 @@ object WebViewSessionBinder {
             val filtered = rawItems.filter { item ->
                 !isMediaGrabberBlacklisted(item.url, liveCfg) &&
                     !isMediaGrabberBlacklisted(item.refererUrl, liveCfg) &&
+                    !PageMediaSniffer.isBlockedByContentBlocker(item.url, pageContextUrl) &&
                     when (item.kind) {
                         SniffedMediaKind.STREAM -> liveCfg.detectHlsStreamsEnabled
                         SniffedMediaKind.AUDIO -> liveCfg.detectAudioMediaEnabled
@@ -220,7 +221,7 @@ object WebViewSessionBinder {
                     if (curTab) {
                         session.webView.post {
                             if (!session.isDestroyed && isCurrentTab()) {
-                                AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
+                                AppNotificationBus.show("Scan Media: ${merged.size} media detected")
                             }
                         }
                     }
@@ -389,13 +390,17 @@ object WebViewSessionBinder {
                     liveUi.onAutofillSuggestionsUi(emptyList())
                 } else {
                     val detectJs = WebLoginScripts.buildDetectLoginFormJs()
+                    val probeNavGen = session.navigationGeneration.get()
                     fun probeForm() {
-                        if (session.isDestroyed) return
+                        if (session.isDestroyed || session.navigationGeneration.get() != probeNavGen) return
                         val u = ui() ?: return
                         if (!isCurrentTab()) return
                         runCatching {
                             wv.evaluateJavascript(detectJs) { rawResult ->
-                                if (session.isDestroyed || !isCurrentTab()) return@evaluateJavascript
+                                if (session.isDestroyed ||
+                                    session.navigationGeneration.get() != probeNavGen ||
+                                    !isCurrentTab()
+                                ) return@evaluateJavascript
                                 val clean = rawResult?.trim()?.removeSurrounding("\"")
                                     ?.replace("\\\"", "\"")
                                     .orEmpty()
@@ -447,7 +452,14 @@ object WebViewSessionBinder {
                     ) { _, message, sourceOrigin, isMainFrame, _ ->
                         if (session.isDestroyed) return@addWebMessageListener
                         val rawPayload = message.data ?: return@addWebMessageListener
-                        if (rawPayload.length > 32 * 1024 * 1024) return@addWebMessageListener
+                        if (rawPayload.length > MAX_BRIDGE_PAYLOAD_BYTES) {
+                            post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    AppNotificationBus.show("Blob download exceeds 8 MB limit.", isError = true)
+                                }
+                            }
+                            return@addWebMessageListener
+                        }
                         val originStr = sourceOrigin.toString()
                         val json = runCatching { JSONObject(rawPayload) }.getOrNull() ?: return@addWebMessageListener
                         when (json.optString("type")) {
@@ -489,11 +501,12 @@ object WebViewSessionBinder {
                                 if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
                                     return@addWebMessageListener
                                 }
-                                val playing = json.optBoolean("playing", false)
-                                val isVideo = if (json.has("isVideo")) json.optBoolean("isVideo", false) else playing
+                                val rawPlaying = json.optBoolean("playing", false)
+                                val isVideo = if (json.has("isVideo")) json.optBoolean("isVideo", false) else rawPlaying
                                 val pageUrl = json.optString("pageUrl").ifBlank {
                                     session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                                 }
+                                val playing = rawPlaying && !SystemWebViewEngine.isYouTubeNonWatchPageUrl(pageUrl)
                                 val pageTitle = json.optString("pageTitle").ifBlank { session.pageTitle }
                                 val isShortsDom = json.optBoolean("isShorts", false)
                                 val mediaTitle = json.optString("mediaTitle")
@@ -595,7 +608,15 @@ object WebViewSessionBinder {
                                     return@addWebMessageListener
                                 }
                                 val cleanData = json.optString("dataUrl").trim()
-                                if (!cleanData.startsWith("data:", ignoreCase = true) || cleanData.length > 32 * 1024 * 1024) {
+                                if (!cleanData.startsWith("data:", ignoreCase = true)) {
+                                    return@addWebMessageListener
+                                }
+                                if (cleanData.length > MAX_BRIDGE_PAYLOAD_BYTES) {
+                                    post {
+                                        if (!session.isDestroyed) {
+                                            AppNotificationBus.show("Blob download exceeds 8 MB limit.", isError = true)
+                                        }
+                                    }
                                     return@addWebMessageListener
                                 }
                                 val safeName = json.optString("fileName").trim().take(180).takeIf { it.isNotBlank() }
@@ -643,15 +664,27 @@ object WebViewSessionBinder {
                         @JavascriptInterface
                         fun onBlobData(dataUrl: String?, fileName: String?, mimeType: String?) {
                             if (session.isDestroyed || !isCurrentTab()) return
+                            if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
                             val cleanData = dataUrl?.trim().orEmpty()
-                            if (!cleanData.startsWith("data:", ignoreCase = true) || cleanData.length > 32 * 1024 * 1024) return
+                            if (!cleanData.startsWith("data:", ignoreCase = true) || !cleanData.contains(",")) return
+                            if (cleanData.length > MAX_BRIDGE_PAYLOAD_BYTES) {
+                                post {
+                                    if (!session.isDestroyed) {
+                                        AppNotificationBus.show("Blob download exceeds 8 MB limit.", isError = true)
+                                    }
+                                }
+                                return
+                            }
+                            val header = cleanData.substring(5, cleanData.indexOf(',')).lowercase()
+                            if (!header.contains(";base64") && !header.contains("/")) return
                             val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
+                            val safeMime = mimeType?.trim()?.take(96)?.takeIf { it.contains("/") }
                             val cd = safeName?.let { "attachment; filename=\"$it\"" }
                             post {
                                 if (session.isDestroyed) return@post
                                 val p = persistent()
                                 if (p != null) {
-                                    val handled = p.onEnqueueDownload(cleanData, "", cd, mimeType, -1L)
+                                    val handled = p.onEnqueueDownload(cleanData, "", cd, safeMime, -1L)
                                     if (!handled) {
                                         val displayName = safeName ?: "download"
                                         val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
@@ -752,6 +785,7 @@ object WebViewSessionBinder {
                         ) {
                             val resolvedUrl = pageUrl?.takeIf { it.isNotBlank() }
                                 ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                            val effectivePlaying = playing && !SystemWebViewEngine.isYouTubeNonWatchPageUrl(resolvedUrl)
                             val cleanMediaTitle = mediaTitle?.trim().orEmpty()
                             val resolvedTitle = cleanMediaTitle.ifBlank { session.pageTitle }
                             val cleanArtist = artist?.trim().orEmpty()
@@ -759,19 +793,19 @@ object WebViewSessionBinder {
                             val cleanSiteIcon = siteIconUrl?.trim().orEmpty()
                             post {
                                 if (!session.isDestroyed) {
-                                    session.lastKnownMediaPlaying = playing
-                                    session.lastKnownVideoPlaying = playing
+                                    session.lastKnownMediaPlaying = effectivePlaying
+                                    session.lastKnownVideoPlaying = effectivePlaying
                                     val allowBgNow = cfg()?.youtubeBackgroundPlayAllowed == true && !isShortsHint && !SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
-                                    pool.syncKeepVisibleForSession(session, playing && allowBgNow)
+                                    pool.syncKeepVisibleForSession(session, effectivePlaying && allowBgNow)
                                     if (isCurrentTab()) {
-                                        ui()?.onVideoWakeLockChanged(playing, playing)
+                                        ui()?.onVideoWakeLockChanged(effectivePlaying, effectivePlaying)
                                         if (bridge()?.ui != null) {
-                                            persistent()?.onVideoPlaybackChanged(playing)
+                                            persistent()?.onVideoPlaybackChanged(effectivePlaying)
                                         }
                                     }
                                     persistent()?.onTabMediaPlaybackChanged(
                                         tabId = tabKey,
-                                        playing = playing,
+                                        playing = effectivePlaying,
                                         pageUrl = resolvedUrl,
                                         pageTitle = resolvedTitle,
                                         isShortsHint = isShortsHint,
@@ -783,7 +817,7 @@ object WebViewSessionBinder {
                                     com.example.media.BackgroundYouTubeMediaHost.onSessionMediaStateReported(
                                         context = appContext,
                                         tabId = tabKey,
-                                        playing = playing,
+                                        playing = effectivePlaying,
                                         pageUrl = resolvedUrl,
                                         pageTitle = resolvedTitle,
                                         isShortsHint = isShortsHint,
@@ -1382,13 +1416,16 @@ object WebViewSessionBinder {
                             }
                             val resolved = intent.resolveActivity(ctx.packageManager)
                             val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                            val hasHttpFallback = !fallbackUrl.isNullOrBlank() &&
-                                (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
-                            if (request?.hasGesture() != true && hasHttpFallback && extMode != ExternalAppLinkMode.OPEN_APP) {
+                            val safeHttpFallback = fallbackUrl?.takeIf {
+                                it.isNotBlank() &&
+                                    (it.startsWith("http://", ignoreCase = true) ||
+                                        it.startsWith("https://", ignoreCase = true))
+                            }
+                            if (request?.hasGesture() != true && safeHttpFallback != null && extMode != ExternalAppLinkMode.OPEN_APP) {
                                 view?.let {
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
-                                        fallbackUrl!!,
+                                        safeHttpFallback,
                                         liveCfg?.antiTrackingStrictEnabled == true,
                                         resolvePreferredColorScheme(liveCfg),
                                         liveCfg?.dataSavingEnabled == true
@@ -1399,11 +1436,11 @@ object WebViewSessionBinder {
                                 when (extMode) {
                                     ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
                                     ExternalAppLinkMode.BROWSER_ONLY -> {
-                                        if (hasHttpFallback) {
+                                        if (safeHttpFallback != null) {
                                             view?.let {
                                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                                     it,
-                                                    fallbackUrl!!,
+                                                    safeHttpFallback,
                                                     liveCfg?.antiTrackingStrictEnabled == true,
                                                     resolvePreferredColorScheme(liveCfg),
                                                     liveCfg?.dataSavingEnabled == true
@@ -1427,11 +1464,11 @@ object WebViewSessionBinder {
                                 }
                                 true
                             } else {
-                                if (hasHttpFallback) {
+                                if (safeHttpFallback != null) {
                                     view?.let {
                                         SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                             it,
-                                            fallbackUrl,
+                                            safeHttpFallback,
                                             liveCfg?.antiTrackingStrictEnabled == true,
                                             resolvePreferredColorScheme(liveCfg),
                                             liveCfg?.dataSavingEnabled == true
@@ -1476,22 +1513,33 @@ object WebViewSessionBinder {
                     val livePersistent = liveBridge.persistent
                     val reqUri = request?.url ?: return super.shouldInterceptRequest(view, request)
                     val reqUrl = reqUri.toString()
-                    val scheme = reqUri.scheme?.lowercase().orEmpty()
-                    if (scheme != "http" && scheme != "https") return super.shouldInterceptRequest(view, request)
+                    val scheme = reqUri.scheme ?: return super.shouldInterceptRequest(view, request)
+                    val isHttpScheme = scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)
+                    if (!isHttpScheme) return super.shouldInterceptRequest(view, request)
 
                     val host = reqUri.host?.lowercase()
                     if (host != null && (host == "googlevideo.com" || host.endsWith(".googlevideo.com"))) {
-                        val lowerReqUrl = reqUrl.lowercase()
-                        if (!lowerReqUrl.contains("adformat=") &&
-                            !lowerReqUrl.contains("&oad=") &&
-                            !lowerReqUrl.contains("?oad=") &&
-                            !lowerReqUrl.contains("/pagead/")
+                        if (!reqUrl.contains("adformat=", ignoreCase = true) &&
+                            !reqUrl.contains("&oad=", ignoreCase = true) &&
+                            !reqUrl.contains("?oad=", ignoreCase = true) &&
+                            !reqUrl.contains("/pagead/", ignoreCase = true)
                         ) {
                             return super.shouldInterceptRequest(view, request)
                         }
                     }
                     val pageHost = session.pageHostRef.get()
                     val pageUrl = session.pageUrlRef.get().orEmpty()
+
+                    // Fast exit for subresources when ad blocking, DNS blocking, data saving, and media sniffing are all inactive.
+                    if (!request.isForMainFrame) {
+                        val quickAdBlock = SiteSettingsStore.getRule(pageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
+                        val quickProvider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
+                        val quickDnsCanBlock = quickProvider.blocksAds || liveCfg.customDns != null
+                        if (!quickAdBlock && !quickDnsCanBlock && !liveCfg.dataSavingEnabled && !liveCfg.pageMediaSniffingEnabled) {
+                            return super.shouldInterceptRequest(view, request)
+                        }
+                    }
+
                     val effectivePageUrl = ContentBlockerEngine.resolveEffectivePageUrl(pageUrl, request.requestHeaders)
 
                     if (!request.isForMainFrame && liveCfg.dataSavingEnabled &&
@@ -1718,6 +1766,7 @@ object WebViewSessionBinder {
                     }
                     val pageChangedFromCommitted = url != null && url != session.lastCommittedUrlRef.get()
                     if (pageChangedFromCommitted) {
+                        session.navigationGeneration.incrementAndGet()
                         session.hasPageCommitted = false
                         session.progress = 0f
                         session.lastKnownMediaPlaying = false
@@ -1997,9 +2046,48 @@ object WebViewSessionBinder {
                             session.lastAutoMediaScanUrl = null
                             val spaRouteChanged = !isReload && hasSpaRouteOrEpisodeChanged(previousHistoryUrl, targetUrl)
                             if (spaRouteChanged) {
+                                session.navigationGeneration.incrementAndGet()
                                 pool.sniffedMediaByTab.remove(tabKey)
                                 if (isCurrentTabNow && liveCfg?.showPageMediaSheet == true) {
                                     ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                                }
+                                val returnedToYouTubeNonWatch = SystemWebViewEngine.isYouTubeNonWatchPageUrl(targetUrl) && (
+                                    session.lastKnownMediaPlaying ||
+                                        session.lastKnownVideoPlaying ||
+                                        (!previousHistoryUrl.isNullOrBlank() && !SystemWebViewEngine.isYouTubeNonWatchPageUrl(previousHistoryUrl))
+                                    )
+                                if (returnedToYouTubeNonWatch) {
+                                    session.lastKnownMediaPlaying = false
+                                    session.lastKnownVideoPlaying = false
+                                    pool.syncKeepVisibleForSession(session, false)
+                                    view?.evaluateJavascript(SystemWebViewEngine.buildForcePauseMediaJs(), null)
+                                    if (isCurrentTabNow) {
+                                        ui()?.onVideoWakeLockChanged(isVideoPlaying = false, isMediaPlaying = false)
+                                        if (bridge()?.ui != null) {
+                                            persistent()?.onVideoPlaybackChanged(false)
+                                        }
+                                    }
+                                    val clearedTitle = session.pageTitle.ifBlank { view?.title ?: targetUrl }
+                                    persistent()?.onTabMediaPlaybackChanged(
+                                        tabId = tabKey,
+                                        playing = false,
+                                        pageUrl = targetUrl,
+                                        pageTitle = clearedTitle,
+                                        isShortsHint = false
+                                    )
+                                    com.example.media.BackgroundYouTubeMediaHost.onSessionMediaStateReported(
+                                        context = appContext,
+                                        tabId = tabKey,
+                                        playing = false,
+                                        pageUrl = targetUrl,
+                                        pageTitle = clearedTitle,
+                                        isShortsHint = false
+                                    )
+                                } else {
+                                    view?.evaluateJavascript(
+                                        "try{if(typeof window.__browsonRefreshVideoWakeLock==='function'){window.__browsonRefreshVideoWakeLock();}}catch(e){}",
+                                        null
+                                    )
                                 }
                             }
                             if (isMediaGrabberBlacklisted(targetUrl, liveCfg)) {
@@ -2008,8 +2096,9 @@ object WebViewSessionBinder {
                                     ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
                                 }
                             }
+                            val spaNavGen = session.navigationGeneration.get()
                             view?.postDelayed({
-                                if (!session.isDestroyed) {
+                                if (!session.isDestroyed && session.navigationGeneration.get() == spaNavGen) {
                                     scanAndApplyWebpageTheme(view)
                                 }
                             }, 250L)
@@ -2018,7 +2107,7 @@ object WebViewSessionBinder {
                                 !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
                             ) {
                                 view?.postDelayed({
-                                    if (!session.isDestroyed) {
+                                    if (!session.isDestroyed && session.navigationGeneration.get() == spaNavGen) {
                                         runDomMediaScanForSession(
                                             wv = view,
                                             pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
@@ -2096,8 +2185,11 @@ object WebViewSessionBinder {
                                 }
                             }
                             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                                view?.evaluateJavascript(SystemWebViewEngine.buildNestedScrollDetectorJs(), null)
-                                view?.evaluateJavascript(SystemWebViewEngine.buildFullscreenObserverJs(), null)
+                                val batchedObserversJs = buildString {
+                                    append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
+                                    append(SystemWebViewEngine.buildFullscreenObserverJs())
+                                }
+                                view?.evaluateJavascript(batchedObserversJs, null)
                             }
                             val webZoom = liveCfg?.webZoomPercent ?: 100
                             val pinchZoom = liveCfg?.pinchToZoomEnabled ?: true
@@ -2137,8 +2229,9 @@ object WebViewSessionBinder {
                                 ) {
                                     session.lastSmartCacheCaptureKey = cacheUrlKey
                                     session.lastSmartCacheCaptureMs = nowCaptureMs
+                                    val cacheNavGen = session.navigationGeneration.get()
                                     view.postDelayed({
-                                        if (!session.isDestroyed) {
+                                        if (!session.isDestroyed && session.navigationGeneration.get() == cacheNavGen) {
                                             runCatching {
                                                 view.evaluateJavascript(SmartCacheManager.buildCaptureSnapshotJs()) { jsRaw ->
                                                     val latestSmart = cfg()?.smartCacheEnabled ?: true
@@ -2268,12 +2361,17 @@ object WebViewSessionBinder {
                                     )
                                 ).append('\n')
                             }
-                            val preferredScheme = resolvePreferredColorScheme(liveCfg)
-                            session.preferredColorScheme = preferredScheme
-                            val (cssMode, skipIfDark) = resolveDesiredCssTheme(liveCfg)
-                            if (cssMode != WebpageCssThemeMode.NONE) {
+                            val resolvedTheme = resolveDesiredCssTheme(liveCfg)
+                            session.preferredColorScheme = resolvedTheme.preferredColorScheme
+                            if (resolvedTheme.cssMode != WebpageCssThemeMode.NONE) {
                                 session.hasInjectedThemeCss = true
-                                append(SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark)).append('\n')
+                                append(
+                                    SystemWebViewEngine.buildWebpageThemeCssJs(
+                                        mode = resolvedTheme.cssMode,
+                                        skipDarkIfAlreadyDark = resolvedTheme.skipDarkIfAlreadyDark,
+                                        useInvertFallback = resolvedTheme.useInvertFallback
+                                    )
+                                ).append('\n')
                             } else if (session.hasInjectedThemeCss) {
                                 session.hasInjectedThemeCss = false
                                 append(SystemWebViewEngine.buildWebpageThemeCssJs(WebpageCssThemeMode.NONE)).append('\n')
@@ -2322,6 +2420,7 @@ object WebViewSessionBinder {
                             }
                         }
                     }
+                    val finishNavGen = session.navigationGeneration.get()
                     if (liveCfg?.pageMediaSniffingEnabled == true &&
                         !isMediaGrabberBlacklisted(targetUrl, liveCfg) &&
                         !isPureBenchmark
@@ -2333,7 +2432,7 @@ object WebViewSessionBinder {
                             notifyIfWishlistFound = true
                         )
                         view?.postDelayed({
-                            if (!session.isDestroyed) {
+                            if (!session.isDestroyed && session.navigationGeneration.get() == finishNavGen) {
                                 runDomMediaScanForSession(
                                     wv = view,
                                     pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
@@ -2344,13 +2443,13 @@ object WebViewSessionBinder {
                         }, 700L)
                     }
                     view?.postDelayed({
-                        if (!session.isDestroyed) {
+                        if (!session.isDestroyed && session.navigationGeneration.get() == finishNavGen) {
                             val delayedCfg = cfg()
                             if (delayedCfg?.siteThemeColorBarEnabled == true) {
                                 extractAndApplySiteThemeColor(view)
                             }
-                            val (delayedCssMode, _) = resolveDesiredCssTheme(delayedCfg)
-                            if (delayedCssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss) {
+                            val delayedTheme = resolveDesiredCssTheme(delayedCfg)
+                            if (delayedTheme.cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss) {
                                 scanAndApplyWebpageTheme(view)
                             }
                         }
@@ -2406,7 +2505,10 @@ object WebViewSessionBinder {
                     if (restoreScrollY > 0 && view != null) {
                         val restoreJs = SmartCacheManager.buildRestoreScrollJs(restoreScrollY)
                         view.postDelayed({
-                            if (!session.isDestroyed && view.scrollY < 4) {
+                            if (!session.isDestroyed &&
+                                session.navigationGeneration.get() == finishNavGen &&
+                                view.scrollY < 4
+                            ) {
                                 view.scrollTo(0, restoreScrollY)
                                 runCatching { view.evaluateJavascript(restoreJs, null) }
                             }
@@ -2546,7 +2648,10 @@ object WebViewSessionBinder {
                     val errUrl = error?.url.orEmpty()
                     val errHost = runCatching { Uri.parse(errUrl).host?.lowercase() }.getOrNull()
                     val effectiveHost = errHost ?: session.pageHostRef.get()?.lowercase()
-                    if (effectiveHost != null && ContentBlockerEngine.isSslHostAllowedForSession(effectiveHost)) {
+                    val certFingerprint = ContentBlockerEngine.computeSslCertificateFingerprint(error?.certificate)
+                    if (effectiveHost != null &&
+                        ContentBlockerEngine.isSslAllowedForTab(tabKey, effectiveHost, certFingerprint)
+                    ) {
                         handler?.proceed()
                         return
                     }
@@ -2664,7 +2769,10 @@ object WebViewSessionBinder {
                     }
                     session.isLoading = false
                     session.hasPageCommitted = true
-                    pool.destroySession(tabKey, session)
+                    if (!isCurrent) {
+                        pool.markPendingOomReload(tabKey, lastScrollY)
+                    }
+                    pool.destroySession(tabKey, session, preserveOomReload = !isCurrent)
                     if (isCurrent && liveUi?.onRenderProcessAutoRecoverUi(view, session, didCrash) == true) {
                         return true
                     }
@@ -2789,12 +2897,15 @@ object WebViewSessionBinder {
                     url: String?,
                     message: String?,
                     result: JsResult?
-                ): Boolean = dispatchJsDialog(result) {
-                    WebJsDialogRequest.Alert(
-                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                        message = message?.trim().orEmpty(),
-                        result = result!!
-                    )
+                ): Boolean {
+                    val safeResult = result ?: return false
+                    return dispatchJsDialog(safeResult) {
+                        WebJsDialogRequest.Alert(
+                            pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                            message = message?.trim().orEmpty(),
+                            result = safeResult
+                        )
+                    }
                 }
 
                 override fun onJsConfirm(
@@ -2802,12 +2913,15 @@ object WebViewSessionBinder {
                     url: String?,
                     message: String?,
                     result: JsResult?
-                ): Boolean = dispatchJsDialog(result) {
-                    WebJsDialogRequest.Confirm(
-                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                        message = message?.trim().orEmpty(),
-                        result = result!!
-                    )
+                ): Boolean {
+                    val safeResult = result ?: return false
+                    return dispatchJsDialog(safeResult) {
+                        WebJsDialogRequest.Confirm(
+                            pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                            message = message?.trim().orEmpty(),
+                            result = safeResult
+                        )
+                    }
                 }
 
                 override fun onJsBeforeUnload(
@@ -2815,14 +2929,17 @@ object WebViewSessionBinder {
                     url: String?,
                     message: String?,
                     result: JsResult?
-                ): Boolean = dispatchJsDialog(result) {
-                    WebJsDialogRequest.BeforeUnload(
-                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                        message = message?.trim().orEmpty().ifBlank {
-                            "Leave this page? Changes you made may not be saved."
-                        },
-                        result = result!!
-                    )
+                ): Boolean {
+                    val safeResult = result ?: return false
+                    return dispatchJsDialog(safeResult) {
+                        WebJsDialogRequest.BeforeUnload(
+                            pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                            message = message?.trim().orEmpty().ifBlank {
+                                "Leave this page? Changes you made may not be saved."
+                            },
+                            result = safeResult
+                        )
+                    }
                 }
 
                 override fun onJsPrompt(
@@ -2831,13 +2948,16 @@ object WebViewSessionBinder {
                     message: String?,
                     defaultValue: String?,
                     result: JsPromptResult?
-                ): Boolean = dispatchJsDialog(result) {
-                    WebJsDialogRequest.Prompt(
-                        pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
-                        message = message?.trim().orEmpty(),
-                        defaultValue = defaultValue.orEmpty(),
-                        promptResult = result!!
-                    )
+                ): Boolean {
+                    val safeResult = result ?: return false
+                    return dispatchJsDialog(safeResult) {
+                        WebJsDialogRequest.Prompt(
+                            pageUrl = url?.trim().orEmpty().ifBlank { session.currentDisplayUrl },
+                            message = message?.trim().orEmpty(),
+                            defaultValue = defaultValue.orEmpty(),
+                            promptResult = safeResult
+                        )
+                    }
                 }
 
                 override fun onGeolocationPermissionsShowPrompt(

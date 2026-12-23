@@ -78,11 +78,41 @@ object DataSavingOptimizer {
                             var q = String(query || '').toLowerCase().replace(/\s+/g, '');
                             if (q.indexOf('prefers-reduced-motion:reduce') !== -1) {
                                 var wrapped = Object.create(mq);
+                                var onChangeFn = null;
+                                Object.defineProperty(wrapped, 'media', {
+                                    configurable: true,
+                                    enumerable: true,
+                                    get: function() { return mq.media; }
+                                });
                                 Object.defineProperty(wrapped, 'matches', {
                                     configurable: true,
                                     enumerable: true,
                                     get: function() { return isEnabled() ? true : mq.matches; }
                                 });
+                                Object.defineProperty(wrapped, 'onchange', {
+                                    configurable: true,
+                                    enumerable: true,
+                                    get: function() { return onChangeFn; },
+                                    set: function(fn) {
+                                        onChangeFn = typeof fn === 'function' ? fn : null;
+                                        if ('onchange' in mq) mq.onchange = onChangeFn;
+                                    }
+                                });
+                                wrapped.addEventListener = function(type, fn, opts) {
+                                    return mq.addEventListener ? mq.addEventListener(type, fn, opts) : undefined;
+                                };
+                                wrapped.removeEventListener = function(type, fn, opts) {
+                                    return mq.removeEventListener ? mq.removeEventListener(type, fn, opts) : undefined;
+                                };
+                                wrapped.addListener = function(fn) {
+                                    return mq.addListener ? mq.addListener(fn) : undefined;
+                                };
+                                wrapped.removeListener = function(fn) {
+                                    return mq.removeListener ? mq.removeListener(fn) : undefined;
+                                };
+                                wrapped.dispatchEvent = function(ev) {
+                                    return mq.dispatchEvent ? mq.dispatchEvent(ev) : false;
+                                };
                                 return wrapped;
                             }
                             return mq;

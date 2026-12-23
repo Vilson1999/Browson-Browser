@@ -147,6 +147,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private val incognitoMultiProfileNoticeShown = java.util.concurrent.atomic.AtomicBoolean(false)
+
 private data class PendingWebPermissionPrompt(
     val host: String,
     val origin: String,
@@ -340,7 +342,14 @@ fun BrowserScreen(
     val latestAntiTrackingStrict by rememberUpdatedState(antiTrackingStrictEnabled)
     val latestDataSavingEnabled by rememberUpdatedState(dataSavingEnabled)
     val latestSafeBrowsingEnabled by rememberUpdatedState(safeBrowsingEnabled)
+    val browserIsDark = appTheme.isDark || appTheme.isAmoled
+    val effectiveWebIsDark = when (effectiveWebpageThemeOverride) {
+        WebpageThemeOverride.FORCE_DARK -> true
+        WebpageThemeOverride.FORCE_LIGHT -> false
+        WebpageThemeOverride.AUTO -> browserIsDark || forceDarkWeb
+    }
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
+    val latestBrowserIsDark by rememberUpdatedState(browserIsDark)
     val latestThemeOverride by rememberUpdatedState(effectiveWebpageThemeOverride)
     val latestOnWebpageNativeThemeDetected by rememberUpdatedState(onWebpageNativeThemeDetected)
     val latestDesktopMode by rememberUpdatedState(effectiveDesktopMode)
@@ -580,6 +589,7 @@ fun BrowserScreen(
                     .filter { item ->
                         !isMediaGrabberBlacklisted(item.url) &&
                             !isMediaGrabberBlacklisted(item.refererUrl) &&
+                            !PageMediaSniffer.isBlockedByContentBlocker(item.url, targetUrlSnapshot) &&
                             when (item.kind) {
                                 com.example.webview.SniffedMediaKind.STREAM -> latestDetectHlsStreamsEnabled
                                 com.example.webview.SniffedMediaKind.AUDIO -> latestDetectAudioMediaEnabled
@@ -602,7 +612,7 @@ fun BrowserScreen(
                         ) {
                             activeSessionForScan.lastAutoMediaScanUrl = normalizedPageKey
                             if (tabKeySnapshot == currentTabKey) {
-                                AppNotificationBus.show("Media Grabber: ${merged.size} media detected")
+                                AppNotificationBus.show("Scan Media: ${merged.size} media detected")
                             }
                         }
                     }
@@ -809,10 +819,22 @@ fun BrowserScreen(
     }
 
     val isLocalOfflineArchive = SystemWebViewEngine.isLocalOfflineArchiveUrl(currentDisplayUrl)
+    val isContentSchemeUrl = currentDisplayUrl.startsWith("content://", ignoreCase = true)
+
+    LaunchedEffect(isIncognitoMode) {
+        if (isIncognitoMode && !SystemWebViewEngine.supportsMultiProfile()) {
+            if (incognitoMultiProfileNoticeShown.compareAndSet(false, true)) {
+                AppNotificationBus.show(
+                    "This WebView version lacks isolated profiles; cookies may be shared in incognito.",
+                    isError = false
+                )
+            }
+        }
+    }
 
     val runtimeConfig = WebViewRuntimeConfig(
         isDesktopSite = effectiveDesktopMode,
-        isDarkWeb = false,
+        isDarkWeb = effectiveWebIsDark,
         textZoomPercent = textZoomPercent,
         javaScriptEnabled = effectiveJavaScriptEnabled,
         acceptCookies = true,
@@ -823,7 +845,8 @@ fun BrowserScreen(
         webZoomPercent = effectiveWebZoomPercent,
         textWrapEnabled = textWrapEnabled,
         httpsOnlyMode = httpsOnlyMode,
-        allowFileAccess = isLocalOfflineArchive
+        allowFileAccess = isLocalOfflineArchive,
+        allowContentAccess = isContentSchemeUrl
     )
     val shouldBlockPopups = effectiveAdBlockEnabled || popupBlockerEnabled
     val isVideoFullscreenActive = customFullscreenView != null || domVideoFullscreen
@@ -857,6 +880,7 @@ fun BrowserScreen(
         antiTrackingStrictEnabled = antiTrackingStrictEnabled,
         dataSavingEnabled = dataSavingEnabled,
         forceDarkWeb = forceDarkWeb,
+        browserIsDark = browserIsDark,
         webpageThemeOverride = effectiveWebpageThemeOverride,
         webZoomPercent = effectiveWebZoomPercent,
         pinchToZoomEnabled = pinchToZoomEnabled,
@@ -1711,6 +1735,7 @@ fun BrowserScreen(
             }
             targetView?.settings?.apply {
                 allowFileAccess = SystemWebViewEngine.isLocalOfflineArchiveUrl(targetUrl)
+                allowContentAccess = targetUrl.startsWith("content://", ignoreCase = true)
                 cacheMode = if (isIncognitoMode) {
                     WebSettings.LOAD_NO_CACHE
                 } else {
@@ -1725,7 +1750,8 @@ fun BrowserScreen(
             }
             val preferredScheme = SystemWebViewEngine.resolvePreferredColorScheme(
                 override = latestThemeOverride,
-                forceDarkWeb = latestForceDark
+                forceDarkWeb = latestForceDark,
+                browserIsDark = latestBrowserIsDark
             )
             session?.antiTrackingStrictEnabled = latestAntiTrackingStrict
             session?.dataSavingEnabled = latestDataSavingEnabled
@@ -2014,22 +2040,15 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(forceDarkWeb, effectiveWebpageThemeOverride, webViewInstance, activeTabId) {
+    LaunchedEffect(forceDarkWeb, browserIsDark, effectiveWebpageThemeOverride, webViewInstance, activeTabId) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return@LaunchedEffect
-        val (cssMode, skipIfDark) = when (effectiveWebpageThemeOverride) {
-            WebpageThemeOverride.FORCE_DARK -> WebpageCssThemeMode.FORCE_DARK to false
-            WebpageThemeOverride.FORCE_LIGHT -> WebpageCssThemeMode.FORCE_LIGHT to false
-            WebpageThemeOverride.AUTO -> {
-                if (forceDarkWeb) WebpageCssThemeMode.FORCE_DARK to true
-                else WebpageCssThemeMode.NONE to false
-            }
-        }
-        val preferredScheme = SystemWebViewEngine.resolvePreferredColorScheme(
+        val resolvedTheme = SystemWebViewEngine.resolveWebpageTheme(
             override = effectiveWebpageThemeOverride,
-            forceDarkWeb = forceDarkWeb
+            forceDarkWeb = forceDarkWeb,
+            browserIsDark = browserIsDark
         )
-        activeSession?.preferredColorScheme = preferredScheme
-        activeSession?.hasInjectedThemeCss = cssMode != WebpageCssThemeMode.NONE
+        activeSession?.preferredColorScheme = resolvedTheme.preferredColorScheme
+        activeSession?.hasInjectedThemeCss = resolvedTheme.cssMode != WebpageCssThemeMode.NONE
         val tabKey = activeTabId.ifBlank { "default-single-tab" }
         runCatching {
             SystemWebViewEngine.applySettings(wv, runtimeConfig)
@@ -2042,7 +2061,11 @@ fun BrowserScreen(
                 }
             }
             wv.evaluateJavascript(
-                SystemWebViewEngine.buildWebpageThemeCssJs(cssMode, skipDarkIfAlreadyDark = skipIfDark),
+                SystemWebViewEngine.buildWebpageThemeCssJs(
+                    mode = resolvedTheme.cssMode,
+                    skipDarkIfAlreadyDark = resolvedTheme.skipDarkIfAlreadyDark,
+                    useInvertFallback = resolvedTheme.useInvertFallback
+                ),
                 null
             )
         }
@@ -2675,14 +2698,17 @@ fun BrowserScreen(
                             pool = pool,
                             fallbackContext = ctx
                         )
-                        val isRendererCrashRecreate = webViewRecreateKey > 0 && lastAttemptedNavId == tabNavId
+                        val pendingOomScrollY = pool.consumePendingOomReload(tabKeyForClient)
+                        val isBackgroundOomRecreate = pendingOomScrollY != null
+                        val isRendererCrashRecreate = isBackgroundOomRecreate || (webViewRecreateKey > 0 && lastAttemptedNavId == tabNavId)
                         val candidateStartUrl = if (isRendererCrashRecreate) {
                             currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) } ?: url
                         } else {
                             url.takeUnless { isBlankOrAboutBlank(it) } ?: currentDisplayUrl
                         }
                         val startUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(candidateStartUrl, httpsOnlyMode)
-                        val alreadyLoaded = session.loadedNavId == tabNavId &&
+                        val alreadyLoaded = !isBackgroundOomRecreate &&
+                            session.loadedNavId == tabNavId &&
                             (this.url?.let { !isBlankOrAboutBlank(it) } == true || !isBlankOrAboutBlank(session.loadedUrl))
                         if (alreadyLoaded && !session.wasStoppedBeforeCommit) {
                             val restoredUrl = session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
@@ -2733,10 +2759,10 @@ fun BrowserScreen(
                             session.lastAttemptedNavId = tabNavId
                             lastAttemptedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
-                            val targetRestoreScrollY = if (rendererCrashRestoreScrollY > 0) {
-                                rendererCrashRestoreScrollY
-                            } else {
-                                latestSavedScrollY
+                            val targetRestoreScrollY = when {
+                                pendingOomScrollY != null && pendingOomScrollY > 0 -> pendingOomScrollY
+                                rendererCrashRestoreScrollY > 0 -> rendererCrashRestoreScrollY
+                                else -> latestSavedScrollY
                             }
                             if (restoredState) {
                                 val restoredUrl = this.url?.takeUnless { isBlankOrAboutBlank(it) } ?: startUrl
@@ -2884,8 +2910,11 @@ fun BrowserScreen(
                     onProceedUnsafeSsl = {
                         val handler = activeSession?.pendingSslErrorHandler
                         val hostToAllow = activeSession?.pendingSslErrorHost
+                        val certFingerprint = ContentBlockerEngine.computeSslCertificateFingerprint(
+                            activeSession?.lastTlsCertificate ?: webViewInstance?.certificate
+                        )
                         if (!hostToAllow.isNullOrBlank()) {
-                            ContentBlockerEngine.allowSslHostForSession(hostToAllow)
+                            ContentBlockerEngine.allowSslForTab(effectiveTabKey, hostToAllow, certFingerprint)
                         }
                         activeSession?.clearPendingSslErrorHandler(cancel = false)
                         pageError = null
@@ -3020,7 +3049,8 @@ fun BrowserScreen(
                                         latestAntiTrackingStrict,
                                         SystemWebViewEngine.resolvePreferredColorScheme(
                                             override = latestThemeOverride,
-                                            forceDarkWeb = latestForceDark
+                                            forceDarkWeb = latestForceDark,
+                                            browserIsDark = latestBrowserIsDark
                                         ),
                                         latestDataSavingEnabled
                                     )
@@ -3320,6 +3350,7 @@ fun BrowserScreen(
                 (item.url.startsWith("http://", ignoreCase = true) ||
                     item.url.startsWith("https://", ignoreCase = true)) &&
                     PageMediaSniffer.getCachedMetadata(item.url) == null &&
+                    !PageMediaSniffer.isProbeRecentlyFailed(item.url) &&
                     (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
             }
             if (itemsToProbe.isEmpty()) return@LaunchedEffect
@@ -3340,7 +3371,8 @@ fun BrowserScreen(
                         val cookieHeader = cookieMgr?.let { cm ->
                             runCatching {
                                 val cTarget = cm.getCookie(target.url).orEmpty()
-                                val cRef = cm.getCookie(effectiveReferer).orEmpty()
+                                val sameSiteRef = PageMediaSniffer.sameSiteCookieAllowed(target.url, effectiveReferer)
+                                val cRef = if (sameSiteRef) cm.getCookie(effectiveReferer).orEmpty() else ""
                                 when {
                                     cTarget.isNotBlank() && cRef.isNotBlank() && cTarget != cRef -> "$cTarget; $cRef"
                                     cTarget.isNotBlank() -> cTarget
@@ -3487,9 +3519,9 @@ fun BrowserScreen(
                 }
                 showPageMediaSheet = false
             },
-            onCopyUrl = { item ->
-                clipboardManager.setText(AnnotatedString(item.url))
-                AppNotificationBus.show("Media URL copied")
+            onClearItems = {
+                pool.sniffedMediaByTab.remove(effectiveTabKey)
+                pageMediaSheetItems = emptyList()
             },
             onOpenInNewTab = { item ->
                 latestOnOpenUrlInNewTab(item.url, isIncognitoMode)

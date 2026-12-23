@@ -769,14 +769,18 @@ class BrowserViewModel(
             }
             val currentMedia = state.playingMediaByTab[targetTabId]
             val navigatedIsShorts = SystemWebViewEngine.isYouTubeShortsUrl(cleanUrl)
+            val navigatedIsYouTubeNonWatch = SystemWebViewEngine.isYouTubeNonWatchPageUrl(cleanUrl)
             val isBgTarget = targetTabId != state.activeTabId || !state.isViewingWeb
-            val shouldStopBgOnNav = currentMedia != null && isBgTarget && (
-                navigatedIsShorts ||
-                    !state.backgroundMediaPlaybackEnabled ||
-                    (SystemWebViewEngine.isYouTubeUrl(cleanUrl) && !(existingTarget?.youtubeBackgroundPlayEnabled ?: true))
+            val shouldStopMediaOnNav = currentMedia != null && (
+                navigatedIsYouTubeNonWatch ||
+                    (isBgTarget && (
+                        navigatedIsShorts ||
+                            !state.backgroundMediaPlaybackEnabled ||
+                            (SystemWebViewEngine.isYouTubeUrl(cleanUrl) && !(existingTarget?.youtubeBackgroundPlayEnabled ?: true))
+                        ))
                 )
             val nextMediaMap = when {
-                shouldStopBgOnNav -> state.playingMediaByTab - targetTabId
+                shouldStopMediaOnNav -> state.playingMediaByTab - targetTabId
                 currentMedia != null -> state.playingMediaByTab + (
                     targetTabId to currentMedia.copy(
                         url = cleanUrl,
@@ -797,9 +801,10 @@ class BrowserViewModel(
                 incognitoTabs = if (isTargetIncognito) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
                 webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - targetTabId else state.webpageThemeOverrides,
                 webpageNativeDarkByTab = if (hostChanged) state.webpageNativeDarkByTab - targetTabId else state.webpageNativeDarkByTab,
-                playingMediaByTab = nextMediaMap
+                playingMediaByTab = nextMediaMap,
+                isPlayingWebVideo = if (shouldStopMediaOnNav && isTargetActiveWeb) false else state.isPlayingWebVideo
             )
-            if (shouldStopBgOnNav) {
+            if (shouldStopMediaOnNav) {
                 BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(targetTabId)
                 recomputeTabPolicy(nextState)
             } else {
@@ -807,6 +812,9 @@ class BrowserViewModel(
             }
         }
         if (!didUpdateAnyState) return
+        if (SystemWebViewEngine.isYouTubeNonWatchPageUrl(cleanUrl)) {
+            syncBackgroundMediaHost()
+        }
         val resolvedTargetTabId = sourceTabId ?: _uiState.value.activeTabId
         val navPageKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(cleanUrl)
         val activePreviewKey = tabPreviewPageKeys[resolvedTargetTabId]
@@ -5914,8 +5922,11 @@ class BrowserViewModel(
                 !tab.isHome &&
                     (!isYouTube || tab.youtubeBackgroundPlayEnabled) &&
                     !SystemWebViewEngine.isYouTubeShortsUrl(tab.url) &&
+                    !SystemWebViewEngine.isYouTubeNonWatchPageUrl(tab.url) &&
                     state.playingMediaByTab[tab.id]?.let { media ->
-                        !media.isShorts && !SystemWebViewEngine.isYouTubeShortsUrl(media.url)
+                        !media.isShorts &&
+                            !SystemWebViewEngine.isYouTubeShortsUrl(media.url) &&
+                            !SystemWebViewEngine.isYouTubeNonWatchPageUrl(media.url)
                     } == true
             }
             .map { it.id }
@@ -5965,19 +5976,23 @@ class BrowserViewModel(
             val resolvedUrl = pageUrl.ifBlank { tab?.url.orEmpty() }
             val resolvedTitle = pageTitle.ifBlank { tab?.title.orEmpty() }
             val resolvedIsShorts = isShortsHint || SystemWebViewEngine.isYouTubeShortsUrl(resolvedUrl)
+            val resolvedIsYouTubeNonWatch = SystemWebViewEngine.isYouTubeNonWatchPageUrl(resolvedUrl)
             val isBgTab = tabId != state.activeTabId || !state.isViewingWeb
-            val shouldRejectBg = playing && isBgTab && (
-                resolvedIsShorts ||
-                    !state.backgroundMediaPlaybackEnabled ||
-                    tab == null ||
-                    tab.isHome ||
-                    (SystemWebViewEngine.isYouTubeUrl(resolvedUrl) && !tab.youtubeBackgroundPlayEnabled)
+            val shouldRejectPlaying = playing && (
+                resolvedIsYouTubeNonWatch ||
+                    (isBgTab && (
+                        resolvedIsShorts ||
+                            !state.backgroundMediaPlaybackEnabled ||
+                            tab == null ||
+                            tab.isHome ||
+                            (SystemWebViewEngine.isYouTubeUrl(resolvedUrl) && !tab.youtubeBackgroundPlayEnabled)
+                        ))
                 )
-            if (shouldRejectBg) {
+            if (shouldRejectPlaying) {
                 pauseBackgroundShorts = true
             }
             val prevMedia = state.playingMediaByTab[tabId]?.takeIf { it.url == resolvedUrl }
-            val nextMediaMap = if (playing && !shouldRejectBg) {
+            val nextMediaMap = if (playing && !shouldRejectPlaying) {
                 state.playingMediaByTab + (
                     tabId to TabMediaPlaybackState(
                         tabId = tabId,
@@ -5994,7 +6009,7 @@ class BrowserViewModel(
                 state.playingMediaByTab - tabId
             }
             val nextActivePlaying = if (tabId == state.activeTabId) {
-                playing && !shouldRejectBg
+                playing && !shouldRejectPlaying
             } else {
                 state.isPlayingWebVideo
             }

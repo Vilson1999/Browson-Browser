@@ -237,6 +237,70 @@ class ExampleUnitTest {
     // Navigating to a different host resets per-page override
     viewModel.navigateToUrl("https://www.google.com")
     assertEquals(com.example.model.WebpageThemeOverride.AUTO, viewModel.uiState.value.activeWebpageThemeOverride)
+
+    // 3. Browser/device theme sync in AUTO mode
+    assertEquals(
+      "dark",
+      com.example.webview.SystemWebViewEngine.resolvePreferredColorScheme(
+        override = com.example.model.WebpageThemeOverride.AUTO,
+        forceDarkWeb = false,
+        browserIsDark = true
+      )
+    )
+    assertEquals(
+      "light",
+      com.example.webview.SystemWebViewEngine.resolvePreferredColorScheme(
+        override = com.example.model.WebpageThemeOverride.AUTO,
+        forceDarkWeb = false,
+        browserIsDark = false
+      )
+    )
+    val autoDark = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
+      override = com.example.model.WebpageThemeOverride.AUTO,
+      forceDarkWeb = false,
+      browserIsDark = true
+    )
+    assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_DARK, autoDark.cssMode)
+    assertTrue(autoDark.skipDarkIfAlreadyDark)
+    assertTrue(autoDark.useInvertFallback)
+    assertEquals("dark", autoDark.preferredColorScheme)
+
+    val autoLight = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
+      override = com.example.model.WebpageThemeOverride.AUTO,
+      forceDarkWeb = false,
+      browserIsDark = false
+    )
+    assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_LIGHT, autoLight.cssMode)
+    assertFalse(autoLight.useInvertFallback)
+    assertEquals("light", autoLight.preferredColorScheme)
+
+    // Explicit per-page overrides win over browser/device theme
+    val forcedLightOnDark = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
+      override = com.example.model.WebpageThemeOverride.FORCE_LIGHT,
+      forceDarkWeb = true,
+      browserIsDark = true
+    )
+    assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_LIGHT, forcedLightOnDark.cssMode)
+    assertTrue(forcedLightOnDark.useInvertFallback)
+    assertEquals("light", forcedLightOnDark.preferredColorScheme)
+
+    val forcedDarkOnLight = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
+      override = com.example.model.WebpageThemeOverride.FORCE_DARK,
+      forceDarkWeb = false,
+      browserIsDark = false
+    )
+    assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_DARK, forcedDarkOnLight.cssMode)
+    assertFalse(forcedDarkOnLight.skipDarkIfAlreadyDark)
+    assertTrue(forcedDarkOnLight.useInvertFallback)
+    assertEquals("dark", forcedDarkOnLight.preferredColorScheme)
+
+    val nativeLightOnlyJs = com.example.webview.SystemWebViewEngine.buildWebpageThemeCssJs(
+      mode = com.example.webview.WebpageCssThemeMode.FORCE_LIGHT,
+      useInvertFallback = false
+    )
+    assertTrue(nativeLightOnlyJs.contains("var allowInvertFallback = false;"))
+    assertTrue(nativeLightOnlyJs.contains("if (htmlEl) htmlEl.style.filter = '';"))
+    assertTrue(nativeLightOnlyJs.contains("if (allowInvertFallback)"))
   }
 
   @Test
@@ -279,7 +343,7 @@ class ExampleUnitTest {
   @Test
   fun testMediaGrabberInToolMenuAndSettings() {
     val tool = com.example.model.BrowserToolCatalog.getTool("media_grab")
-    assertEquals("Media Grabber", tool.label)
+    assertEquals("Scan Media", tool.label)
     assertTrue("media_grab" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
     assertFalse("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_ACTIVE_IDS)
     assertTrue("media_grab" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)

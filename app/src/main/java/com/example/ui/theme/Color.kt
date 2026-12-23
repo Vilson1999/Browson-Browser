@@ -354,5 +354,15 @@ val NormalColorPresets = listOf(
     NormalColorPreset("pink", "Magenta Rose", Color(0xFFEC4899), 0xFFEC4899),
     NormalColorPreset("orange", "Deep Orange", Color(0xFFEA580C), 0xFFEA580C),
     NormalColorPreset("indigo", "Electric Indigo", Color(0xFF4F46E5), 0xFF4F46E5),
-    NormalColorPreset("lime", "Lime Mint", Color(0xFF84CC16), 0xFF84CC16)
+    NormalColorPreset("lime", "Lime Mint", Color(0xFF84CC16), 0xFF84CC16),
+    NormalColorPreset("crimson", "Crimson Berry", Color(0xFFBE123C), 0xFFBE123C),
+    NormalColorPreset("sky", "Sky Azure", Color(0xFF0EA5E9), 0xFF0EA5E9),
+    NormalColorPreset("teal", "Ocean Teal", Color(0xFF0D9488), 0xFF0D9488),
+    NormalColorPreset("fuchsia", "Fuchsia Pop", Color(0xFFD946EF), 0xFFD946EF),
+    NormalColorPreset("coral", "Sunset Coral", Color(0xFFFF6B6B), 0xFFFF6B6B),
+    NormalColorPreset("bronze", "Warm Bronze", Color(0xFFB45309), 0xFFB45309),
+    NormalColorPreset("forest", "Forest Pine", Color(0xFF15803D), 0xFF15803D),
+    NormalColorPreset("navy", "Cobalt Navy", Color(0xFF1D4ED8), 0xFF1D4ED8),
+    NormalColorPreset("orchid", "Orchid Plum", Color(0xFF9333EA), 0xFF9333EA),
+    NormalColorPreset("slate", "Slate Steel", Color(0xFF475569), 0xFF475569)
 )

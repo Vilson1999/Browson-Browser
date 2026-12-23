@@ -80,7 +80,7 @@ object BrowserToolCatalog {
         BrowserTool("pill_ui", Icons.Filled.RoundedCorner, "Pill UI"),
         BrowserTool("color_topbar", Icons.Filled.Palette, "Color topbar"),
         BrowserTool("media_play", Icons.Filled.PlayCircle, "Media play"),
-        BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Media Grabber"),
+        BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Scan Media"),
         BrowserTool("page_element", Icons.Filled.LayersClear, "Page Element"),
         BrowserTool("new_tab", Icons.Filled.AddBox, "New tab"),
         BrowserTool("home", Icons.Filled.Home, "Home page"),

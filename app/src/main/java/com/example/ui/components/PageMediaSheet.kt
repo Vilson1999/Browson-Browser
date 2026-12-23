@@ -24,10 +24,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.PageMediaSniffer
 import com.example.webview.SniffedMediaItem
 import com.example.webview.SniffedMediaKind
 
@@ -68,15 +71,24 @@ fun PageMediaSheet(
     items: List<SniffedMediaItem>,
     onRescan: () -> Unit,
     onDownloadItem: (SniffedMediaItem) -> Unit,
-    onCopyUrl: (SniffedMediaItem) -> Unit = {},
     onOpenInNewTab: (SniffedMediaItem) -> Unit,
     onDismiss: () -> Unit,
+    onClearItems: (() -> Unit)? = null,
     isWishlisted: Boolean = false,
     isBlacklisted: Boolean = false,
     onToggleWishlist: (() -> Unit)? = null,
     onToggleBlacklist: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
+    var selectedKindFilter by remember { mutableStateOf<SniffedMediaKind?>(null) }
+    val availableKinds = remember(items) {
+        items.map { it.kind }.distinct()
+    }
+    val activeFilter = selectedKindFilter?.takeIf { it in availableKinds }
+    val visibleItems = remember(items, activeFilter) {
+        if (activeFilter == null) items else items.filter { it.kind == activeFilter }
+    }
+
     val subtitleText = when {
         isBlacklisted -> "${host.ifBlank { "Current page" }} • Black listed (disabled)"
         isWishlisted -> "${host.ifBlank { "Current page" }} • Wish listed • ${items.size} detected"
@@ -94,7 +106,7 @@ fun PageMediaSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Media Grabber",
+                        text = "Scan Media",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = appTheme.onSurface
@@ -108,6 +120,23 @@ fun PageMediaSheet(
                     )
                 }
                 if (!isBlacklisted) {
+                    if (items.isNotEmpty() && onClearItems != null) {
+                        BouncyIconButton(
+                            onClick = {
+                                selectedKindFilter = null
+                                onClearItems()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("page_media_clear_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Clear detected media list",
+                                tint = appTheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     BouncyIconButton(
                         onClick = onRescan,
                         modifier = Modifier
@@ -167,6 +196,30 @@ fun PageMediaSheet(
                         }
                     }
                 }
+                if (!isBlacklisted && availableKinds.size > 1) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = activeFilter == null,
+                            onClick = { selectedKindFilter = null },
+                            label = { Text("All (${items.size})", fontSize = 11.sp) },
+                            modifier = Modifier.testTag("page_media_filter_all")
+                        )
+                        availableKinds.forEach { kind ->
+                            val count = items.count { it.kind == kind }
+                            FilterChip(
+                                selected = activeFilter == kind,
+                                onClick = {
+                                    selectedKindFilter = if (activeFilter == kind) null else kind
+                                },
+                                label = { Text("${kind.label} ($count)", fontSize = 11.sp) },
+                                modifier = Modifier.testTag("page_media_filter_${kind.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
                 if (isBlacklisted) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -179,7 +232,7 @@ fun PageMediaSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Media Grabber does not run on $host because it is in your Black list.",
+                                text = "Scan Media does not run on $host because it is in your Black list.",
                                 fontSize = 13.sp,
                                 color = appTheme.onSurface,
                                 modifier = Modifier.testTag("page_media_blacklisted_text")
@@ -195,7 +248,7 @@ fun PageMediaSheet(
                             }
                         }
                     }
-                } else if (items.isEmpty()) {
+                } else if (visibleItems.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = appTheme.surfaceVariant.copy(alpha = 0.45f),
@@ -209,7 +262,7 @@ fun PageMediaSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Media Grabber does not auto-run. Play a video or audio on the page, then tap Scan to find downloadable streams.",
+                                text = "Scan Media does not auto-run. Play a video or audio on the page, then tap Scan to find downloadable streams.",
                                 fontSize = 13.sp,
                                 color = appTheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("page_media_empty_text")
@@ -241,7 +294,7 @@ fun PageMediaSheet(
                         }
                     }
                 } else {
-                    items.forEachIndexed { idx, item ->
+                    visibleItems.forEachIndexed { idx, item ->
                         val (icon, tint) = when (item.kind) {
                             SniffedMediaKind.VIDEO -> Icons.Filled.VideoFile to Color(0xFF2563EB)
                             SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
@@ -251,10 +304,22 @@ fun PageMediaSheet(
                             ?: when {
                                 item.isMetadataLoading -> "Checking..."
                                 item.isLiveStream -> "Auto"
-                                else -> "Unknown"
+                                else -> null
                             }
                         val audioLangText = item.audioLanguage?.takeIf { it.isNotBlank() }
-                            ?: if (item.isMetadataLoading) "Checking..." else "Unknown"
+                            ?: if (item.isMetadataLoading) "Checking..." else null
+                        val sizeBadgeText = when {
+                            item.sizeBytes != null && item.sizeBytes > 0L ->
+                                PageMediaSniffer.formatMediaSize(item.sizeBytes)?.let { "Size: $it" }
+                            item.estimatedSizeBytes != null && item.estimatedSizeBytes > 0L ->
+                                PageMediaSniffer.formatMediaSize(item.estimatedSizeBytes)?.let { "Est. size: ~$it" }
+                            else -> null
+                        }
+                        val hasStatusBadges = item.isDrmProtected ||
+                            (item.isLiveStream && !item.isMetadataLoading) ||
+                            item.isMseBlob
+                        val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
+                        val isDownloadBlocked = item.isDrmProtected || item.isMseBlob
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -332,19 +397,75 @@ fun PageMediaSheet(
                                     )
                                 }
 
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    MediaMetadataBadge(
-                                        label = "Quality: $qualityText",
-                                        accent = Color(0xFF7C3AED),
-                                        modifier = Modifier.testTag("page_media_quality_$idx")
-                                    )
-                                    MediaMetadataBadge(
-                                        label = "Audio: $audioLangText",
-                                        accent = Color(0xFF059669),
-                                        modifier = Modifier.testTag("page_media_audio_lang_$idx")
-                                    )
+                                if (hasStatusBadges) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (item.isDrmProtected) {
+                                            MediaMetadataBadge(
+                                                label = "DRM protected",
+                                                accent = Color(0xFFDC2626),
+                                                modifier = Modifier.testTag("page_media_drm_$idx")
+                                            )
+                                        }
+                                        if (item.isLiveStream && !item.isMetadataLoading) {
+                                            MediaMetadataBadge(
+                                                label = "Live stream",
+                                                accent = Color(0xFFEA580C),
+                                                modifier = Modifier.testTag("page_media_live_$idx")
+                                            )
+                                        }
+                                        if (item.isMseBlob) {
+                                            MediaMetadataBadge(
+                                                label = "Blob stream",
+                                                accent = Color(0xFF475569),
+                                                modifier = Modifier.testTag("page_media_blob_$idx")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (qualityText != null || audioLangText != null || sizeBadgeText != null) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (qualityText != null) {
+                                            MediaMetadataBadge(
+                                                label = "Quality: $qualityText",
+                                                accent = Color(0xFF7C3AED),
+                                                modifier = Modifier.testTag("page_media_quality_$idx")
+                                            )
+                                        }
+                                        if (audioLangText != null) {
+                                            MediaMetadataBadge(
+                                                label = "Audio: $audioLangText",
+                                                accent = Color(0xFF059669),
+                                                modifier = Modifier.testTag("page_media_audio_lang_$idx")
+                                            )
+                                        }
+                                        if (sizeBadgeText != null) {
+                                            MediaMetadataBadge(
+                                                label = sizeBadgeText,
+                                                accent = Color(0xFF0284C7),
+                                                modifier = Modifier.testTag("page_media_size_$idx")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (item.availableQualities.size > 1) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        item.availableQualities.take(5).forEach { qLabel ->
+                                            MediaMetadataBadge(
+                                                label = qLabel,
+                                                accent = appTheme.primary
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Row(
@@ -352,7 +473,7 @@ fun PageMediaSheet(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (!item.url.startsWith("blob:", ignoreCase = true)) {
+                                    if (!isBlobUrl) {
                                         BouncyOutlinedButton(
                                             onClick = {
                                                 onDismiss()
@@ -382,9 +503,12 @@ fun PageMediaSheet(
 
                                     BouncyButton(
                                         onClick = { onDownloadItem(item) },
+                                        enabled = !isDownloadBlocked,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = appTheme.primary,
-                                            contentColor = Color.White
+                                            contentColor = Color.White,
+                                            disabledContainerColor = appTheme.surfaceVariant,
+                                            disabledContentColor = appTheme.onSurfaceVariant
                                         ),
                                         shape = RoundedCornerShape(999.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -394,13 +518,21 @@ fun PageMediaSheet(
                                             .testTag("page_media_download_$idx")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Download,
-                                            contentDescription = "Download ${item.title}",
+                                            imageVector = if (item.isDrmProtected) Icons.Filled.Lock else Icons.Filled.Download,
+                                            contentDescription = when {
+                                                item.isDrmProtected -> "DRM protected media"
+                                                item.isMseBlob -> "Stream-only blob media"
+                                                else -> "Download ${item.title}"
+                                            },
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Text(
-                                            text = "Download",
+                                            text = when {
+                                                item.isDrmProtected -> "Protected"
+                                                item.isMseBlob -> "Stream Only"
+                                                else -> "Download"
+                                            },
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,

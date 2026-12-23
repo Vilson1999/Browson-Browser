@@ -466,9 +466,13 @@ fun MenuBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = tileBorder)
-            Spacer(modifier = Modifier.height(12.dp))
+            if (isViewingWeb) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = tileBorder)
+                Spacer(modifier = Modifier.height(12.dp))
+            } else {
+                Spacer(modifier = Modifier.height(14.dp))
+            }
 
             val themeIcon = when (themeMode) {
                 ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto

@@ -88,6 +88,7 @@ data class TabWebViewHostConfig(
     val httpsOnlyMode: Boolean = false,
     val safeBrowsingEnabled: Boolean = true,
     val forceDarkWeb: Boolean = false,
+    val browserIsDark: Boolean = false,
     val webpageThemeOverride: com.example.model.WebpageThemeOverride = com.example.model.WebpageThemeOverride.AUTO,
     val webZoomPercent: Int = 100,
     val pinchToZoomEnabled: Boolean = true,
@@ -272,7 +273,8 @@ data class WebViewRuntimeConfig(
     val webZoomPercent: Int = 100,
     val textWrapEnabled: Boolean = false,
     val httpsOnlyMode: Boolean = false,
-    val allowFileAccess: Boolean = false
+    val allowFileAccess: Boolean = false,
+    val allowContentAccess: Boolean = false
 ) {
     val isPrivateSession: Boolean
         get() = isIncognito || privateBrowsingEnabled
@@ -431,6 +433,7 @@ class TabWebViewSession(
     @Volatile var lastKeepMediaPlayingFlag: Boolean? = null,
     @Volatile var lastAutoHybridAudioFlag: Boolean? = null,
     val lastSpaNavUpdateMs: AtomicLong = AtomicLong(0L),
+    val navigationGeneration: AtomicLong = AtomicLong(0L),
     val isTouchInNestedScroller: AtomicBoolean = AtomicBoolean(false),
     val destroyedOnce: AtomicBoolean = AtomicBoolean(false)
 ) {
@@ -488,6 +491,7 @@ class TabWebViewPool(
 ) {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
     val sniffedMediaByTab = ConcurrentHashMap<String, List<SniffedMediaItem>>()
+    private val pendingOomReloadScrollByTab = ConcurrentHashMap<String, Int>()
     private var dynamicMaxPoolSize: Int = maxPoolSize.coerceAtLeast(1)
     private var spareWebView: WebView? = null
     private var spareContextWrapper: MutableContextWrapper? = null
@@ -731,8 +735,24 @@ class TabWebViewPool(
         }
     }
 
+    fun markPendingOomReload(tabId: String, scrollY: Int) {
+        if (tabId.isNotBlank()) {
+            pendingOomReloadScrollByTab[tabId] = scrollY.coerceAtLeast(0)
+        }
+    }
+
+    fun consumePendingOomReload(tabId: String): Int? {
+        return pendingOomReloadScrollByTab.remove(tabId)
+    }
+
+    fun clearPendingOomReload(tabId: String) {
+        pendingOomReloadScrollByTab.remove(tabId)
+    }
+
     fun remove(tabId: String) {
         sniffedMediaByTab.remove(tabId)
+        pendingOomReloadScrollByTab.remove(tabId)
+        ContentBlockerEngine.clearSslForTab(tabId)
         val session = sessions.remove(tabId) ?: return
         destroySessionSafely(session)
         if (session.isIncognito) {
@@ -740,8 +760,16 @@ class TabWebViewPool(
         }
     }
 
-    fun destroySession(tabId: String, session: TabWebViewSession) {
+    fun destroySession(
+        tabId: String,
+        session: TabWebViewSession,
+        preserveOomReload: Boolean = false
+    ) {
         sniffedMediaByTab.remove(tabId)
+        if (!preserveOomReload) {
+            pendingOomReloadScrollByTab.remove(tabId)
+        }
+        ContentBlockerEngine.clearSslForTab(tabId)
         val current = sessions[tabId]
         if (current === session) {
             sessions.remove(tabId)
@@ -757,11 +785,14 @@ class TabWebViewPool(
         var removedIncognito = false
         toRemove.forEach { id ->
             sniffedMediaByTab.remove(id)
+            pendingOomReloadScrollByTab.remove(id)
+            ContentBlockerEngine.clearSslForTab(id)
             sessions.remove(id)?.let {
                 if (it.isIncognito) removedIncognito = true
                 destroySessionSafely(it)
             }
         }
+        pendingOomReloadScrollByTab.keys.removeIf { it !in activeWebTabIds }
         if (removedIncognito) {
             SystemWebViewEngine.clearIncognitoProfileIfUnused(sessions.values)
         }
@@ -1624,11 +1655,15 @@ object SystemWebViewEngine {
         }
     }
 
+    fun supportsMultiProfile(): Boolean = runCatching {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    }.getOrDefault(false)
+
     fun configureWebViewProfile(webView: WebView, isIncognito: Boolean) {
         (webView as? BackgroundCapableWebView)?.isIncognitoImeMode = isIncognito
         if (!isIncognito) return
         runCatching {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            if (supportsMultiProfile()) {
                 WebViewCompat.setProfile(webView, INCOGNITO_PROFILE_NAME)
             }
         }.onFailure {
@@ -1866,19 +1901,18 @@ object SystemWebViewEngine {
             }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            @Suppress("DEPRECATION")
-            settings.databaseEnabled = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             settings.setSupportZoom(true)
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // Kept false so YouTube/video players support continuous next-track and playlist playback.
             settings.mediaPlaybackRequiresUserGesture = false
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setNeedInitialFocus(false)
-            settings.allowContentAccess = true
+            settings.allowContentAccess = false
             @Suppress("DEPRECATION")
             run {
                 settings.allowFileAccessFromFileURLs = false
@@ -1929,11 +1963,7 @@ object SystemWebViewEngine {
         if (settings.textZoom != desiredTextZoom) {
             settings.textZoom = desiredTextZoom
         }
-        val desiredMixedContent = if (config.httpsOnlyMode) {
-            WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        } else {
-            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        }
+        val desiredMixedContent = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         if (settings.mixedContentMode != desiredMixedContent) {
             settings.mixedContentMode = desiredMixedContent
         }
@@ -1943,7 +1973,9 @@ object SystemWebViewEngine {
         if (settings.allowFileAccess != config.allowFileAccess) {
             settings.allowFileAccess = config.allowFileAccess
         }
-        if (!settings.allowContentAccess) settings.allowContentAccess = true
+        if (settings.allowContentAccess != config.allowContentAccess) {
+            settings.allowContentAccess = config.allowContentAccess
+        }
         @Suppress("DEPRECATION")
         run {
             if (settings.allowFileAccessFromFileURLs) settings.allowFileAccessFromFileURLs = false
@@ -2901,6 +2933,22 @@ object SystemWebViewEngine {
         return path == "/shorts" || path.startsWith("/shorts/")
     }
 
+    fun isYouTubeNonWatchPageUrl(url: String?): Boolean {
+        if (!isYouTubeUrl(url)) return false
+        val raw = url?.trim().orEmpty()
+        val host = extractHostLower(raw).orEmpty()
+        if (host == "youtu.be" || host == "music.youtube.com") return false
+        val path = runCatching { Uri.parse(raw).path.orEmpty() }.getOrElse {
+            raw.substringAfter("://", raw).substringAfter('/', "").substringBefore('?').substringBefore('#').let { "/$it" }
+        }.lowercase()
+        return path != "/watch" &&
+            !path.startsWith("/watch/") &&
+            !path.startsWith("/live/") &&
+            path != "/shorts" &&
+            !path.startsWith("/shorts/") &&
+            !path.startsWith("/embed/")
+    }
+
     fun extractYouTubeVideoId(url: String?): String? {
         if (!isYouTubeUrl(url)) return null
         val raw = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -2958,228 +3006,29 @@ object SystemWebViewEngine {
             ?: cleanDomain.ifBlank { "Browson" }
     }
 
-    fun buildForcePauseMediaJs(): String = """
-        (function(){
-            try {
-                window.__browsonAllowBgPause = true;
-                var list = document.querySelectorAll('video,audio');
-                for (var i = 0; i < list.length; i++) {
-                    try { list[i].pause(); } catch (e) {}
-                }
-            } finally {
-                window.__browsonAllowBgPause = false;
-            }
-        })();
-    """.trimIndent()
+    fun buildForcePauseMediaJs(): String = WebViewMediaScripts.buildForcePauseMediaJs()
 
-    fun buildPlayMediaJs(): String = """
-        (function(){
-            try {
-                window.__browsonAllowBgPause = false;
-                var pickMedia = function() {
-                    var primary = document.querySelector('video.html5-main-video');
-                    if (primary) return primary;
-                    var list = document.querySelectorAll('video,audio');
-                    for (var i = 0; i < list.length; i++) {
-                        var el = list[i];
-                        if (el && (el.currentSrc || el.src || el.readyState > 0)) return el;
-                    }
-                    return list.length > 0 ? list[0] : null;
-                };
-                var m = pickMedia();
-                if (!m) return 'none';
-                var attemptPlay = function(el, canRetry) {
-                    try {
-                        var p = el.play();
-                        if (p && typeof p.catch === 'function') {
-                            p.catch(function() {
-                                if (canRetry) {
-                                    setTimeout(function() { attemptPlay(el, false); }, 140);
-                                }
-                            });
-                        }
-                    } catch (e) {}
-                };
-                attemptPlay(m, true);
-                return 'ok';
-            } catch (e) {
-                return 'err';
-            }
-        })();
-    """.trimIndent()
+    fun buildPlayMediaJs(): String = WebViewMediaScripts.buildPlayMediaJs()
 
-    fun buildTogglePlayPauseMediaJs(): String = """
-        (function(){
-            try {
-                var m = document.querySelector('video.html5-main-video') || document.querySelector('video,audio');
-                if (!m) return;
-                if (m.paused) {
-                    window.__browsonAllowBgPause = false;
-                    m.play();
-                } else {
-                    window.__browsonAllowBgPause = true;
-                    try { m.pause(); } finally { window.__browsonAllowBgPause = false; }
-                }
-            } catch (e) {}
-        })();
-    """.trimIndent()
+    fun buildTogglePlayPauseMediaJs(): String = WebViewMediaScripts.buildTogglePlayPauseMediaJs()
 
-    fun buildPreviousMediaJs(): String = """
-        (function(){
-            try {
-                var btn = document.querySelector('.ytp-prev-button,button[aria-label*="Previous" i],a[aria-label*="Previous" i]');
-                if (btn) { btn.click(); return; }
-                var m = document.querySelector('video,audio');
-                if (m) { m.currentTime = Math.max(0, (m.currentTime || 0) - 10); }
-            } catch (e) {}
-        })();
-    """.trimIndent()
+    fun buildPreviousMediaJs(): String = WebViewMediaScripts.buildPreviousMediaJs()
 
-    fun buildNextMediaJs(): String = """
-        (function(){
-            try {
-                var btn = document.querySelector('.ytp-next-button,button[aria-label*="Next" i],a[aria-label*="Next" i]');
-                if (btn) { btn.click(); return; }
-                var m = document.querySelector('video,audio');
-                if (m && isFinite(m.duration)) {
-                    m.currentTime = Math.min(m.duration, (m.currentTime || 0) + 10);
-                } else if (m) {
-                    m.currentTime = (m.currentTime || 0) + 10;
-                }
-            } catch (e) {}
-        })();
-    """.trimIndent()
+    fun buildNextMediaJs(): String = WebViewMediaScripts.buildNextMediaJs()
 
     fun buildBackgroundMediaKeepPlayingSyncJs(
         keepPlaying: Boolean,
         autoHybridAudio: Boolean = keepPlaying
-    ): String {
-        val keepLit = if (keepPlaying) "true" else "false"
-        val hybridLit = if (autoHybridAudio) "true" else "false"
-        return "(function(){window.__browsonKeepMediaPlaying=$keepLit;if(typeof window.__browsonSetAutoBgAudioMode==='function'){window.__browsonSetAutoBgAudioMode($hybridLit);}})();"
-    }
+    ): String = WebViewMediaScripts.buildBackgroundMediaKeepPlayingSyncJs(keepPlaying, autoHybridAudio)
 
     fun buildYouTubeBackgroundPlaySyncJs(allowed: Boolean): String =
-        "(function(){window.__browsonYtBgPlayAllowed=${if (allowed) "true" else "false"};})();"
+        WebViewMediaScripts.buildYouTubeBackgroundPlaySyncJs(allowed)
 
-    fun buildYouTubeBackgroundPlayHookJs(): String = """
-        (function() {
-            try {
-                if (typeof window.__browsonYtBgPlayAllowed !== 'boolean') {
-                    window.__browsonYtBgPlayAllowed = true;
-                }
-                if (typeof window.__browsonKeepMediaPlaying !== 'boolean') {
-                    window.__browsonKeepMediaPlaying = false;
-                }
-                if (window.__browsonYtBgHookInstalled) return;
-                window.__browsonYtBgHookInstalled = true;
+    fun buildYouTubeBackgroundPlayHookJs(): String =
+        WebViewMediaScripts.buildYouTubeBackgroundPlayHookJs()
 
-                var isShortsRoute = function() {
-                    try {
-                        var host = (location && location.hostname) ? String(location.hostname).toLowerCase() : '';
-                        if (host.indexOf('youtube.com') === -1 && host.indexOf('youtube-nocookie.com') === -1 && host !== 'youtu.be') {
-                            return false;
-                        }
-                        var path = (location && location.pathname) ? String(location.pathname).toLowerCase() : '';
-                        if (path === '/shorts' || path.indexOf('/shorts/') === 0) return true;
-                        if (document.body && document.body.classList && document.body.classList.contains('page-shorts')) return true;
-                    } catch (e) {}
-                    return false;
-                };
-                var canBgPlay = function() {
-                    return !!window.__browsonYtBgPlayAllowed && !isShortsRoute();
-                };
-
-                var proto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : null;
-                var origHiddenDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'hidden') : null;
-                var origVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'visibilityState') : null;
-                var origWebkitHiddenDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitHidden') : null;
-                var origWebkitVisDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'webkitVisibilityState') : null;
-                var origHasFocus = (document && typeof document.hasFocus === 'function')
-                    ? document.hasFocus.bind(document)
-                    : (proto && typeof proto.hasFocus === 'function' ? function() { return proto.hasFocus.call(document); } : null);
-
-                var readNativeHidden = function() {
-                    try {
-                        if (origHiddenDesc && origHiddenDesc.get) return !!origHiddenDesc.get.call(document);
-                    } catch (e) {}
-                    return false;
-                };
-                var readNativeHasFocus = function() {
-                    try {
-                        if (origHasFocus) return !!origHasFocus();
-                    } catch (e) {}
-                    return true;
-                };
-
-                var defineVisProp = function(target, name, spoofVal, origDesc) {
-                    if (!target) return;
-                    try {
-                        Object.defineProperty(target, name, {
-                            configurable: true,
-                            enumerable: origDesc ? origDesc.enumerable : true,
-                            get: function() {
-                                if (canBgPlay()) return spoofVal;
-                                if (origDesc && origDesc.get) return origDesc.get.call(this);
-                                return undefined;
-                            }
-                        });
-                    } catch (e) {}
-                };
-
-                if (document) {
-                    defineVisProp(document, 'hidden', false, origHiddenDesc);
-                    defineVisProp(document, 'visibilityState', 'visible', origVisDesc);
-                    defineVisProp(document, 'webkitHidden', false, origWebkitHiddenDesc);
-                    defineVisProp(document, 'webkitVisibilityState', 'visible', origWebkitVisDesc);
-                    try {
-                        Object.defineProperty(document, 'hasFocus', {
-                            configurable: true,
-                            value: function() {
-                                if (canBgPlay()) return true;
-                                return readNativeHasFocus();
-                            }
-                        });
-                    } catch (e) {}
-                }
-
-                var blockEventIfAllowed = function(ev) {
-                    if (canBgPlay() && ev && typeof ev.stopImmediatePropagation === 'function') {
-                        ev.stopImmediatePropagation();
-                    }
-                };
-                ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evtName) {
-                    if (document && document.addEventListener) {
-                        document.addEventListener(evtName, blockEventIfAllowed, true);
-                    }
-                    if (window && window.addEventListener) {
-                        window.addEventListener(evtName, blockEventIfAllowed, true);
-                    }
-                });
-                if (window && window.addEventListener) {
-                    window.addEventListener('blur', blockEventIfAllowed, true);
-                }
-
-                if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause) {
-                    var origPause = HTMLMediaElement.prototype.pause;
-                    HTMLMediaElement.prototype.pause = function() {
-                        if (canBgPlay() &&
-                            !window.__browsonAllowBgPause &&
-                            !this.ended &&
-                            (readNativeHidden() || window.__browsonKeepMediaPlaying === true || !readNativeHasFocus())) {
-                            return;
-                        }
-                        return origPause.apply(this, arguments);
-                    };
-                }
-            } catch (e) {}
-        })();
-    """.trimIndent()
-
-    fun buildYouTubeFastSyncJs(url: String?): String? {
-        if (!isYouTubeUrl(url)) return null
-        return "(function(){if(window.__browsonYtLayoutHooked&&document.getElementById('browson-youtube-layout-css')){if(typeof window.__browsonYtSync==='function'){window.__browsonYtSync();}return '1';}return '0';})();"
-    }
+    fun buildYouTubeFastSyncJs(url: String?): String? =
+        WebViewMediaScripts.buildYouTubeFastSyncJs(url, ::isYouTubeUrl)
 
     fun buildYouTubeLayoutFixJs(url: String?): String? {
         if (!isYouTubeUrl(url)) return null
@@ -4324,9 +4173,17 @@ object SystemWebViewEngine {
 
     fun resolvePreferredColorScheme(
         override: com.example.model.WebpageThemeOverride,
-        forceDarkWeb: Boolean
+        forceDarkWeb: Boolean,
+        browserIsDark: Boolean? = null
     ): String? =
-        WebViewScriptBuilders.resolvePreferredColorScheme(override, forceDarkWeb)
+        WebViewScriptBuilders.resolvePreferredColorScheme(override, forceDarkWeb, browserIsDark)
+
+    fun resolveWebpageTheme(
+        override: com.example.model.WebpageThemeOverride,
+        forceDarkWeb: Boolean,
+        browserIsDark: Boolean? = null
+    ): ResolvedWebpageTheme =
+        WebViewScriptBuilders.resolveWebpageTheme(override, forceDarkWeb, browserIsDark)
 
     fun buildPrivacyHeaders(
         antiTrackingStrict: Boolean,
@@ -4398,8 +4255,9 @@ object SystemWebViewEngine {
 
     fun buildWebpageThemeCssJs(
         mode: WebpageCssThemeMode,
-        skipDarkIfAlreadyDark: Boolean = false
+        skipDarkIfAlreadyDark: Boolean = false,
+        useInvertFallback: Boolean = true
     ): String =
-        WebViewScriptBuilders.buildWebpageThemeCssJs(mode, skipDarkIfAlreadyDark)
+        WebViewScriptBuilders.buildWebpageThemeCssJs(mode, skipDarkIfAlreadyDark, useInvertFallback)
 }
 

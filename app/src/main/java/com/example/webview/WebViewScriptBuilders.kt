@@ -5,6 +5,13 @@ import android.webkit.WebView
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
+data class ResolvedWebpageTheme(
+    val cssMode: WebpageCssThemeMode,
+    val skipDarkIfAlreadyDark: Boolean,
+    val useInvertFallback: Boolean,
+    val preferredColorScheme: String?
+)
+
 internal object WebViewScriptBuilders {
 
     fun buildNestedScrollDetectorJs(): String = """
@@ -192,11 +199,55 @@ internal object WebViewScriptBuilders {
 
     fun resolvePreferredColorScheme(
         override: com.example.model.WebpageThemeOverride,
-        forceDarkWeb: Boolean
+        forceDarkWeb: Boolean,
+        browserIsDark: Boolean? = null
     ): String? = when (override) {
         com.example.model.WebpageThemeOverride.FORCE_DARK -> "dark"
         com.example.model.WebpageThemeOverride.FORCE_LIGHT -> "light"
-        com.example.model.WebpageThemeOverride.AUTO -> if (forceDarkWeb) "dark" else null
+        com.example.model.WebpageThemeOverride.AUTO -> when {
+            forceDarkWeb -> "dark"
+            browserIsDark != null -> if (browserIsDark) "dark" else "light"
+            else -> null
+        }
+    }
+
+    fun resolveWebpageTheme(
+        override: com.example.model.WebpageThemeOverride,
+        forceDarkWeb: Boolean,
+        browserIsDark: Boolean? = null
+    ): ResolvedWebpageTheme = when (override) {
+        com.example.model.WebpageThemeOverride.FORCE_DARK -> ResolvedWebpageTheme(
+            cssMode = WebpageCssThemeMode.FORCE_DARK,
+            skipDarkIfAlreadyDark = false,
+            useInvertFallback = true,
+            preferredColorScheme = "dark"
+        )
+        com.example.model.WebpageThemeOverride.FORCE_LIGHT -> ResolvedWebpageTheme(
+            cssMode = WebpageCssThemeMode.FORCE_LIGHT,
+            skipDarkIfAlreadyDark = false,
+            useInvertFallback = true,
+            preferredColorScheme = "light"
+        )
+        com.example.model.WebpageThemeOverride.AUTO -> when {
+            forceDarkWeb || browserIsDark == true -> ResolvedWebpageTheme(
+                cssMode = WebpageCssThemeMode.FORCE_DARK,
+                skipDarkIfAlreadyDark = true,
+                useInvertFallback = true,
+                preferredColorScheme = "dark"
+            )
+            browserIsDark == false -> ResolvedWebpageTheme(
+                cssMode = WebpageCssThemeMode.FORCE_LIGHT,
+                skipDarkIfAlreadyDark = false,
+                useInvertFallback = false,
+                preferredColorScheme = "light"
+            )
+            else -> ResolvedWebpageTheme(
+                cssMode = WebpageCssThemeMode.NONE,
+                skipDarkIfAlreadyDark = false,
+                useInvertFallback = false,
+                preferredColorScheme = null
+            )
+        }
     }
 
     fun buildPrivacyHeaders(
@@ -696,12 +747,16 @@ internal object WebViewScriptBuilders {
                         if (type === 'change' && typeof fn === 'function' && localListeners.indexOf(fn) === -1) {
                             localListeners.push(fn);
                         }
+                        if (type === 'change') {
+                            return undefined;
+                        }
                         return mq.addEventListener ? mq.addEventListener(type, fn, opts) : undefined;
                     };
                     wrapped.removeEventListener = function(type, fn, opts) {
                         if (type === 'change') {
                             var idx = localListeners.indexOf(fn);
                             if (idx >= 0) localListeners.splice(idx, 1);
+                            return undefined;
                         }
                         return mq.removeEventListener ? mq.removeEventListener(type, fn, opts) : undefined;
                     };
@@ -709,12 +764,12 @@ internal object WebViewScriptBuilders {
                         if (typeof fn === 'function' && localListeners.indexOf(fn) === -1) {
                             localListeners.push(fn);
                         }
-                        return mq.addListener ? mq.addListener(fn) : undefined;
+                        return undefined;
                     };
                     wrapped.removeListener = function(fn) {
                         var idx = localListeners.indexOf(fn);
                         if (idx >= 0) localListeners.splice(idx, 1);
-                        return mq.removeListener ? mq.removeListener(fn) : undefined;
+                        return undefined;
                     };
                     wrapped.dispatchEvent = function(ev) {
                         return mq.dispatchEvent ? mq.dispatchEvent(ev) : false;
@@ -728,7 +783,8 @@ internal object WebViewScriptBuilders {
 
     fun buildWebpageThemeCssJs(
         mode: WebpageCssThemeMode,
-        skipDarkIfAlreadyDark: Boolean = false
+        skipDarkIfAlreadyDark: Boolean = false,
+        useInvertFallback: Boolean = true
     ): String {
         val hookJs = buildColorSchemeHookJs()
         val restoreHelpersJs = """
@@ -1000,8 +1056,15 @@ internal object WebViewScriptBuilders {
                         st.id = 'browson-force-dark-style';
                         (document.head || document.documentElement).appendChild(st);
                     }
-                    if (!fallbackAlreadyActive) {
+                    var allowInvertFallback = ${if (useInvertFallback) "true" else "false"};
+                    if (!allowInvertFallback) {
+                        window.__browsonAppliedFallbackScheme = null;
+                        if (htmlEl) htmlEl.style.filter = '';
+                        st.disabled = false;
+                        st.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
+                    } else if (!fallbackAlreadyActive) {
                         // Start Stage 1 with native color-scheme hint ONLY (no invert filter yet)
+                        if (htmlEl) htmlEl.style.filter = '';
                         st.disabled = false;
                         st.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
                     }
@@ -1087,14 +1150,16 @@ internal object WebViewScriptBuilders {
                     }
 
                     // Give the website a chance to apply its native dark/light theme before falling back
-                    var delayMs = fallbackAlreadyActive ? 160 : 220;
-                    if (typeof window.requestAnimationFrame === 'function') {
-                        window.requestAnimationFrame(function() {
-                            if (window.__browsonForcedColorScheme !== targetScheme) return;
+                    if (allowInvertFallback) {
+                        var delayMs = fallbackAlreadyActive ? 180 : 320;
+                        if (typeof window.requestAnimationFrame === 'function') {
+                            window.requestAnimationFrame(function() {
+                                if (window.__browsonForcedColorScheme !== targetScheme) return;
+                                window.__browsonThemeTimer = setTimeout(applyFallbackIfNeeded, delayMs);
+                            });
+                        } else {
                             window.__browsonThemeTimer = setTimeout(applyFallbackIfNeeded, delayMs);
-                        });
-                    } else {
-                        window.__browsonThemeTimer = setTimeout(applyFallbackIfNeeded, delayMs);
+                        }
                     }
                 } catch (e) {}
             })();

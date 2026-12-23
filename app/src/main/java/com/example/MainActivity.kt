@@ -25,11 +25,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -962,6 +966,9 @@ class MainActivity : FragmentActivity() {
                                 val homeVisible = !uiState.isViewingWeb
                                 val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
                                 val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled
+                                val webTransitionState = remember(animateTabTransitions) { MutableTransitionState(uiState.isViewingWeb) }
+                                webTransitionState.targetState = uiState.isViewingWeb
+                                val shouldPlaceHome = homeVisible || (animateTabTransitions && !webTransitionState.isIdle)
 
                                 val renderWebTabContent: @Composable () -> Unit = {
                                     val renderedWebUrl = if (uiState.isViewingWeb) uiState.currentUrl else lastWebTabUrl
@@ -1194,7 +1201,7 @@ class MainActivity : FragmentActivity() {
 
                                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                                     // Keep HomeScreen permanently alive in memory so switching Home <-> Web or opening New Tab is instant,
-                                    // while skipping placement when hidden so it never draws, takes focus, or intercepts WebView touches.
+                                    // staying placed during tab transitions to prevent a blank flash and skipping placement once fully hidden.
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1204,7 +1211,7 @@ class MainActivity : FragmentActivity() {
                                             .layout { measurable, constraints ->
                                                 val placeable = measurable.measure(constraints)
                                                 layout(constraints.maxWidth, constraints.maxHeight) {
-                                                    if (homeVisible) {
+                                                    if (shouldPlaceHome) {
                                                         placeable.placeRelative(0, 0)
                                                     }
                                                 }
@@ -1318,21 +1325,30 @@ class MainActivity : FragmentActivity() {
 
                                     if (animateTabTransitions) {
                                         val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
-                                        val inMs = if (appTheme.animationType == AnimationType.LITE) {
-                                            (appTheme.scaledDuration(60) * tabScale).toInt().coerceIn(16, 60)
+                                        val isLiteAnim = appTheme.animationType == AnimationType.LITE
+                                        val inBaseMs = if (isLiteAnim) 140 else 190
+                                        val outBaseMs = if (isLiteAnim) 120 else 150
+                                        val inMs = (appTheme.scaledDuration(inBaseMs) * tabScale).toInt()
+                                            .coerceIn(if (isLiteAnim) 95 else 120, inBaseMs)
+                                        val outMs = (appTheme.scaledDuration(outBaseMs) * tabScale).toInt()
+                                            .coerceIn(if (isLiteAnim) 80 else 100, outBaseMs)
+                                        val enterSpec = tween<Float>(durationMillis = inMs, easing = FastOutSlowInEasing)
+                                        val exitSpec = tween<Float>(durationMillis = outMs, easing = FastOutSlowInEasing)
+                                        val enterTransition = if (isLiteAnim) {
+                                            fadeIn(enterSpec)
                                         } else {
-                                            (appTheme.scaledDuration(85) * tabScale).toInt().coerceIn(16, 85)
+                                            fadeIn(enterSpec) + scaleIn(initialScale = 0.96f, animationSpec = enterSpec)
                                         }
-                                        val outMs = if (appTheme.animationType == AnimationType.LITE) {
-                                            (appTheme.scaledDuration(50) * tabScale).toInt().coerceIn(16, 50)
+                                        val exitTransition = if (isLiteAnim) {
+                                            fadeOut(exitSpec)
                                         } else {
-                                            (appTheme.scaledDuration(70) * tabScale).toInt().coerceIn(16, 70)
+                                            fadeOut(exitSpec) + scaleOut(targetScale = 0.97f, animationSpec = exitSpec)
                                         }
                                         androidx.compose.animation.AnimatedVisibility(
-                                            visible = uiState.isViewingWeb,
+                                            visibleState = webTransitionState,
                                             modifier = Modifier.fillMaxSize().zIndex(2f),
-                                            enter = fadeIn(tween(inMs)),
-                                            exit = fadeOut(tween(outMs))
+                                            enter = enterTransition,
+                                            exit = exitTransition
                                         ) {
                                             renderWebTabContent()
                                         }

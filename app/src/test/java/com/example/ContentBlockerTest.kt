@@ -558,6 +558,21 @@ class ContentBlockerTest {
         )
         assertTrue(flagsOnJs.contains("window.__browsonMediaSniffingEnabled = true;"))
 
+        val dataSavingJs = com.example.network.DataSavingOptimizer.buildDataSavingJs()
+        assertTrue(dataSavingJs.contains("Object.defineProperty(wrapped, 'media'"))
+        assertTrue(dataSavingJs.contains("Object.defineProperty(wrapped, 'onchange'"))
+        assertTrue(dataSavingJs.contains("wrapped.addEventListener = function"))
+        assertTrue(dataSavingJs.contains("wrapped.removeEventListener = function"))
+        assertTrue(dataSavingJs.contains("wrapped.addListener = function"))
+        assertTrue(dataSavingJs.contains("wrapped.removeListener = function"))
+        assertTrue(dataSavingJs.contains("wrapped.dispatchEvent = function"))
+
+        val cosmeticGuardJs = com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS
+        assertTrue(cosmeticGuardJs.contains("__pws_root__"))
+        assertTrue(cosmeticGuardJs.contains("role === 'feed'"))
+        assertTrue(cosmeticGuardJs.contains("querySelectorAll('*').length > 25"))
+        assertTrue(cosmeticGuardJs.contains("rect.height >= window.innerHeight * 0.55"))
+
         ContentBlockerEngine.resetToDefaults()
     }
 }

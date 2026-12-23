@@ -128,7 +128,9 @@ object BackgroundYouTubeMediaHost {
     fun hasActiveBackgroundPlayback(): Boolean =
         _keepAliveTabIds.value.isNotEmpty() ||
             (currentBackgroundMediaPlaybackEnabled && playingTabs.values.any {
-                !it.isShorts && !SystemWebViewEngine.isYouTubeShortsUrl(it.url)
+                !it.isShorts &&
+                    !SystemWebViewEngine.isYouTubeShortsUrl(it.url) &&
+                    !SystemWebViewEngine.isYouTubeNonWatchPageUrl(it.url)
             })
 
     fun currentKeepAliveTabIds(): Set<String> = _keepAliveTabIds.value
@@ -247,7 +249,8 @@ object BackgroundYouTubeMediaHost {
         context?.applicationContext?.let { activeAppContext = it }
         if (tabId.isBlank()) return
         val resolvedShorts = isShortsHint || SystemWebViewEngine.isYouTubeShortsUrl(pageUrl)
-        if (playing) {
+        val effectivePlaying = playing && !SystemWebViewEngine.isYouTubeNonWatchPageUrl(pageUrl)
+        if (effectivePlaying) {
             val prev = playingTabs[tabId]?.takeIf { it.url == pageUrl }
             playingTabs[tabId] = TabMediaPlaybackState(
                 tabId = tabId,
@@ -277,7 +280,7 @@ object BackgroundYouTubeMediaHost {
         if (listener != null) {
             listener.onHostMediaPlaybackChanged(
                 tabId = tabId,
-                playing = playing,
+                playing = effectivePlaying,
                 pageUrl = pageUrl,
                 pageTitle = pageTitle,
                 isShorts = resolvedShorts,
@@ -288,7 +291,7 @@ object BackgroundYouTubeMediaHost {
             )
         } else {
             // Activity/ViewModel detached (direct close): enforce rules directly on the pool.
-            if (playing && resolvedShorts) {
+            if (effectivePlaying && resolvedShorts) {
                 webViewPool.pauseSessionMedia(tabId)
                 playingTabs.remove(tabId)
             }
@@ -373,7 +376,8 @@ object BackgroundYouTubeMediaHost {
                 .filter { (id, media) ->
                     id in allowedTabIdsSnapshot &&
                         !media.isShorts &&
-                        !SystemWebViewEngine.isYouTubeShortsUrl(media.url)
+                        !SystemWebViewEngine.isYouTubeShortsUrl(media.url) &&
+                        !SystemWebViewEngine.isYouTubeNonWatchPageUrl(media.url)
                 }
                 .map { it.key }
                 .toSet()

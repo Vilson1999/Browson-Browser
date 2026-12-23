@@ -143,8 +143,25 @@ internal object WebViewBinderHelpers {
                         if (h.indexOf('youtube.com') === -1 && h !== 'youtu.be') return false;
                         if (h === 'youtu.be') return true;
                         var p = String(location.pathname || '').toLowerCase();
-                        return p === '/watch' || p.indexOf('/live/') === 0 ||
+                        return p === '/watch' || p.indexOf('/watch/') === 0 || p.indexOf('/live/') === 0 ||
                             p.indexOf('/shorts/') === 0 || p.indexOf('/embed/') === 0;
+                    } catch (e) {
+                        return false;
+                    }
+                };
+                var isYouTubeNonWatchPage = function() {
+                    try {
+                        var h = String(location.hostname || '').toLowerCase();
+                        if (h.indexOf('youtube.com') === -1 || h === 'music.youtube.com' || h === 'studio.youtube.com' || h === 'accounts.youtube.com') {
+                            return false;
+                        }
+                        var p = String(location.pathname || '').toLowerCase();
+                        return p !== '/watch' &&
+                            p.indexOf('/watch/') !== 0 &&
+                            p.indexOf('/live/') !== 0 &&
+                            p !== '/shorts' &&
+                            p.indexOf('/shorts/') !== 0 &&
+                            p.indexOf('/embed/') !== 0;
                     } catch (e) {
                         return false;
                     }
@@ -222,6 +239,7 @@ internal object WebViewBinderHelpers {
                 };
                 var isRealPlayableMedia = function(el, allowPendingAudio) {
                     if (!el) return false;
+                    if (isYouTubeNonWatchPage()) return false;
                     var tag = el.tagName;
                     if (tag !== 'VIDEO' && tag !== 'AUDIO') return false;
                     if (el.paused || el.ended) return false;
@@ -355,6 +373,7 @@ internal object WebViewBinderHelpers {
                 };
                 var trackedDetachedMedia = [];
                 var hasAnyPlaying = function() {
+                    if (isYouTubeNonWatchPage()) return null;
                     var list = document.querySelectorAll('video,audio');
                     for (var i = 0; i < list.length; i++) {
                         var m = list[i];
@@ -362,7 +381,9 @@ internal object WebViewBinderHelpers {
                     }
                     for (var j = trackedDetachedMedia.length - 1; j >= 0; j--) {
                         var d = trackedDetachedMedia[j];
-                        if (!d || d.ended) {
+                        var shouldPruneDetached = !d || d.ended || d.paused ||
+                            (!d.isConnected && (isYouTubeNonWatchPage() || d.readyState < 2 || d.muted || (d.volume !== undefined && d.volume <= 0.001)));
+                        if (shouldPruneDetached) {
                             trackedDetachedMedia.splice(j, 1);
                             continue;
                         }
@@ -499,8 +520,82 @@ internal object WebViewBinderHelpers {
                 document.addEventListener('ended', onMediaStopEvent, true);
                 document.addEventListener('timeupdate', onMediaTimeUpdateEvent, true);
                 document.addEventListener('seeked', onMediaSeekedEvent, true);
+                var lastObservedHref = String(location.href || '');
+                var routeRecheckTimers = [];
+                var clearRouteRecheckTimers = function() {
+                    while (routeRecheckTimers.length) {
+                        clearTimeout(routeRecheckTimers.pop());
+                    }
+                };
+                var stopAllMediaForNonWatchYouTube = function() {
+                    try {
+                        var hadPlaying = lastReportedPlaying || lastReportedIsVideo || !!activeMediaEl;
+                        var prevAllow = window.__browsonAllowBgPause;
+                        window.__browsonAllowBgPause = true;
+                        try {
+                            var nodes = document.querySelectorAll('video,audio');
+                            for (var n = 0; n < nodes.length; n++) {
+                                var el = nodes[n];
+                                if (el && !el.paused && !el.ended) {
+                                    hadPlaying = true;
+                                    try { el.pause(); } catch (e) {}
+                                }
+                            }
+                            for (var d = 0; d < trackedDetachedMedia.length; d++) {
+                                var det = trackedDetachedMedia[d];
+                                if (det && !det.paused && !det.ended) {
+                                    hadPlaying = true;
+                                    try { det.pause(); } catch (e) {}
+                                }
+                            }
+                        } finally {
+                            window.__browsonAllowBgPause = prevAllow;
+                        }
+                        trackedDetachedMedia.length = 0;
+                        activeMediaEl = null;
+                        if (hadPlaying) {
+                            notify(false, null);
+                        }
+                    } catch (e) {}
+                };
+                var handleRouteChange = function() {
+                    try {
+                        var nextHref = String(location.href || '');
+                        var changed = nextHref !== lastObservedHref;
+                        lastObservedHref = nextHref;
+                        if (isYouTubeNonWatchPage()) {
+                            stopAllMediaForNonWatchYouTube();
+                            clearRouteRecheckTimers();
+                            routeRecheckTimers.push(setTimeout(stopAllMediaForNonWatchYouTube, 180));
+                            routeRecheckTimers.push(setTimeout(stopAllMediaForNonWatchYouTube, 480));
+                        } else if (changed) {
+                            scheduleRecheck(activeMediaEl);
+                        }
+                    } catch (e) {}
+                };
+                ['yt-navigate-start', 'yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'hashchange'].forEach(function(evtName) {
+                    window.addEventListener(evtName, handleRouteChange, true);
+                    document.addEventListener(evtName, handleRouteChange, true);
+                });
+                if (typeof history !== 'undefined' && history && !window.__browsonMediaHistoryHooked) {
+                    window.__browsonMediaHistoryHooked = true;
+                    ['pushState', 'replaceState'].forEach(function(fnName) {
+                        var origFn = history[fnName];
+                        if (typeof origFn === 'function') {
+                            history[fnName] = function() {
+                                var res = origFn.apply(this, arguments);
+                                setTimeout(handleRouteChange, 0);
+                                return res;
+                            };
+                        }
+                    });
+                }
                 window.__browsonRefreshVideoWakeLock = function() {
                     try {
+                        if (isYouTubeNonWatchPage()) {
+                            stopAllMediaForNonWatchYouTube();
+                            return;
+                        }
                         var live = hasAnyPlaying();
                         if (live) {
                             notify(true, live);

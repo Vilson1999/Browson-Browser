@@ -1,11 +1,19 @@
 package com.example.webview
 
 import android.net.Uri
+import com.example.blocker.BlockerResourceType
+import com.example.blocker.ContentBlockerEngine
+import com.example.downloads.BrowserDownloadManager
+import com.example.network.DnsProvider
+import com.example.network.WebViewDnsResolver
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import java.net.InetAddress
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class SniffedMediaKind(val label: String) {
@@ -27,13 +35,21 @@ data class SniffedMediaItem(
     val refererUrl: String? = null,
     val isMseBlob: Boolean = false,
     val isVariantPlaylist: Boolean = false,
-    val thumbnailUrl: String? = null
+    val thumbnailUrl: String? = null,
+    val isDrmProtected: Boolean = false,
+    val estimatedSizeBytes: Long? = null,
+    val durationSeconds: Double = 0.0,
+    val availableQualities: List<String> = emptyList()
 )
 
 data class ParsedStreamManifestMetadata(
     val qualityLabel: String? = null,
     val audioLanguage: String? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val isDrmProtected: Boolean = false,
+    val isLive: Boolean = false,
+    val durationSeconds: Double = 0.0,
+    val availableQualities: List<String> = emptyList()
 )
 
 object PageMediaSniffer {
@@ -79,6 +95,11 @@ object PageMediaSniffer {
     private val MPD_ATTR_REGEX = Regex("""(\w+)\s*=\s*"([^"]*)"""")
     private val MPD_PATH_HINT_REGEX = Regex("""(?i)\.mpd(?:$|[?&#/])""")
     private val M3U8_PATH_HINT_REGEX = Regex("""(?i)\.m3u8?(?:$|[?&#/])""")
+    private val ISO_DURATION_REGEX = Regex("""PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?""", RegexOption.IGNORE_CASE)
+    private val MPD_DURATION_ATTR_REGEX = Regex("""mediaPresentationDuration\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val MPD_TYPE_DYNAMIC_REGEX = Regex("""\btype\s*=\s*"dynamic"""", RegexOption.IGNORE_CASE)
+    private val DRM_KEYFORMAT_REGEX = Regex("""(?i)(?:widevine|playready|fairplay|edef8ba9-79d6-4ace-a3c8-27dcd51d21ed|9a04f079-9840-4286-ab92-e65be0885f95|skd://)""")
+    private const val FAILED_PROBE_TTL_MS = 60_000L
 
     private val LANGUAGE_CODE_MAP = mapOf(
         "en" to "English",
@@ -174,13 +195,120 @@ object PageMediaSniffer {
         }
     )
 
+    private val failedProbeTimestamps = ConcurrentHashMap<String, Long>()
+    private val completedProbeUrls = ConcurrentHashMap.newKeySet<String>()
+
+    private data class CookieOriginTag(val domain: String)
+
     private val probeClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        BrowserDownloadManager.defaultHttpClient().newBuilder()
             .connectTimeout(5000L, TimeUnit.MILLISECONDS)
             .readTimeout(5000L, TimeUnit.MILLISECONDS)
+            .writeTimeout(5000L, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val cfg = WebViewDnsResolver.currentActiveConfig()
+                    if (cfg.provider != DnsProvider.SYSTEM) {
+                        val resolved = WebViewDnsResolver.resolveHostWithBriefWait(
+                            host = hostname,
+                            provider = cfg.provider,
+                            customDns = cfg.customDns,
+                            timeoutMs = 800L
+                        )
+                        if (resolved != null && !resolved.isBlocked && resolved.ips.isNotEmpty()) {
+                            val addrs = resolved.ips.mapNotNull { ip ->
+                                runCatching { InetAddress.getByName(ip) }.getOrNull()
+                            }
+                            if (addrs.isNotEmpty()) return addrs
+                        }
+                    }
+                    return Dns.SYSTEM.lookup(hostname)
+                }
+            })
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val cookieTag = request.tag(CookieOriginTag::class.java)
+                val sanitized = if (cookieTag != null && request.header("Cookie") != null) {
+                    val reqDomain = normalizeSiteDomain(request.url.host)
+                    if (reqDomain != cookieTag.domain && !reqDomain.endsWith(".${cookieTag.domain}")) {
+                        request.newBuilder().removeHeader("Cookie").build()
+                    } else {
+                        request
+                    }
+                } else {
+                    request
+                }
+                chain.proceed(sanitized)
+            }
             .build()
+    }
+
+    fun isProbeRecentlyFailed(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val clean = url.trim()
+        val failedAt = failedProbeTimestamps[clean] ?: return false
+        return if (nowMs - failedAt < FAILED_PROBE_TTL_MS) {
+            true
+        } else {
+            failedProbeTimestamps.remove(clean)
+            false
+        }
+    }
+
+    fun recordProbeFailure(url: String, nowMs: Long = System.currentTimeMillis()) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        if (failedProbeTimestamps.size > 200) {
+            val cutoff = nowMs - FAILED_PROBE_TTL_MS
+            failedProbeTimestamps.entries.removeIf { it.value < cutoff }
+        }
+        failedProbeTimestamps[clean] = nowMs
+    }
+
+    fun clearFailedProbeCache() {
+        failedProbeTimestamps.clear()
+        completedProbeUrls.clear()
+    }
+
+    fun isBlockedByContentBlocker(url: String, pageUrl: String?): Boolean {
+        val lowerUrl = url.lowercase(Locale.ROOT)
+        if (AD_OR_BEACON_TOKENS.any { lowerUrl.contains(it) }) return true
+        val effectivePage = pageUrl?.takeIf { it.isNotBlank() } ?: return false
+        return runCatching {
+            ContentBlockerEngine.shouldBlockResource(
+                requestUrl = url,
+                pageUrl = effectivePage,
+                resourceType = BlockerResourceType.OTHER
+            ) != null
+        }.getOrDefault(false)
+    }
+
+    fun sameSiteCookieAllowed(targetUrl: String, sourceUrl: String?): Boolean {
+        val targetDomain = normalizeSiteDomain(targetUrl)
+        val sourceDomain = normalizeSiteDomain(sourceUrl)
+        if (targetDomain.isBlank() || sourceDomain.isBlank()) return false
+        return targetDomain == sourceDomain ||
+            targetDomain.endsWith(".$sourceDomain") ||
+            sourceDomain.endsWith(".$targetDomain")
+    }
+
+    private fun extractParentPathKey(rawUrl: String): String? {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val path = uri.path.orEmpty()
+        val lastSlash = path.lastIndexOf('/')
+        val parentDir = if (lastSlash > 0) path.substring(0, lastSlash) else ""
+        return "$host|$parentDir"
+    }
+
+    private fun parseIsoDurationSeconds(raw: String?): Double {
+        if (raw.isNullOrBlank()) return 0.0
+        val match = ISO_DURATION_REGEX.find(raw.trim()) ?: return 0.0
+        val hours = match.groupValues.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        val mins = match.groupValues.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+        val secs = match.groupValues.getOrNull(3)?.toDoubleOrNull() ?: 0.0
+        return hours * 3600.0 + mins * 60.0 + secs
     }
 
     private fun Map<String, String>.headerIgnoreCase(name: String): String? {
@@ -663,6 +791,10 @@ object PageMediaSniffer {
                     isMseBlob = prev.isMseBlob || item.isMseBlob,
                     isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
                     thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
+                    isDrmProtected = prev.isDrmProtected || item.isDrmProtected,
+                    estimatedSizeBytes = item.estimatedSizeBytes ?: prev.estimatedSizeBytes,
+                    durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else prev.durationSeconds,
+                    availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
                     isMetadataLoading = item.isMetadataLoading &&
                         (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
                 )
@@ -673,16 +805,16 @@ object PageMediaSniffer {
             !it.url.startsWith("blob:", ignoreCase = true) &&
                 (it.kind == SniffedMediaKind.VIDEO || it.kind == SniffedMediaKind.STREAM)
         }
-        val masterHosts = mergedValues
+        val masterParentKeys = mergedValues
             .filter { it.kind == SniffedMediaKind.STREAM && !it.isVariantPlaylist }
-            .mapNotNull { runCatching { Uri.parse(it.url).host?.lowercase(Locale.ROOT) }.getOrNull() }
+            .mapNotNull { extractParentPathKey(it.url) }
             .toSet()
 
         val filtered = mergedValues.filter { item ->
             if (item.isMseBlob && hasHttpVideoOrStream) return@filter false
             if (item.isVariantPlaylist) {
-                val itemHost = runCatching { Uri.parse(item.url).host?.lowercase(Locale.ROOT) }.getOrNull()
-                if (itemHost != null && itemHost in masterHosts) return@filter false
+                val itemParentKey = extractParentPathKey(item.url)
+                if (itemParentKey != null && itemParentKey in masterParentKeys) return@filter false
             }
             true
         }
@@ -704,6 +836,7 @@ object PageMediaSniffer {
             var mseBlobMap = Object.create(null);
             window.__browsonMseBlobs = mseBlobMap;
             var reportedUrls = Object.create(null);
+            var reportedCount = 0;
             function isSniffingEnabled() {
                 return window.__browsonMediaSniffingEnabled === true;
             }
@@ -752,7 +885,12 @@ object PageMediaSniffer {
                 }
                 var key = u + '|' + (mime || '') + '|' + (quality || '');
                 if (reportedUrls[key]) return;
+                if (reportedCount >= 500) {
+                    reportedUrls = Object.create(null);
+                    reportedCount = 0;
+                }
                 reportedUrls[key] = true;
+                reportedCount++;
                 var ref = '';
                 try { ref = location.href || ''; } catch (_) {}
                 var title = '';
@@ -929,7 +1067,19 @@ object PageMediaSniffer {
                                         } else if (!shouldSkipTextPayloadScan(finalUrl, ct) &&
                                             (xhr.responseType === '' || xhr.responseType === 'text') &&
                                             typeof xhr.responseText === 'string' && xhr.responseText.length <= 1048576) {
-                                            inspectTextPayload(finalUrl, ct, xhr.responseText);
+                                            var isManifestHintXhr = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls)/i.test(finalUrl);
+                                            var withinScanLimitXhr = cl === 0 || cl <= 1048576;
+                                            var isStructuredTextXhr = ct.indexOf('json') !== -1 ||
+                                                ct.indexOf('xml') !== -1 ||
+                                                ct.indexOf('text/plain') === 0;
+                                            var shouldReadXhr = withinScanLimitXhr && (
+                                                isManifestHintXhr ||
+                                                isStructuredTextXhr ||
+                                                /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play|stream)/i.test(finalUrl)
+                                            );
+                                            if (shouldReadXhr) {
+                                                inspectTextPayload(finalUrl, ct, xhr.responseText);
+                                            }
                                         }
                                     } catch (_) {}
                                 });
@@ -1025,10 +1175,18 @@ object PageMediaSniffer {
             } catch (_) {}
 
             try {
+                var lastRescanAt = 0;
                 window.addEventListener('message', function(ev) {
-                    if (ev && (ev.data === '__browson_rescan_media' || (ev.data && ev.data.type === '__browson_rescan_media'))) {
-                        scanLocalMediaElements(true);
-                    }
+                    if (!ev || !(ev.data === '__browson_rescan_media' || (ev.data && ev.data.type === '__browson_rescan_media'))) return;
+                    var sameOrigin = false;
+                    try { sameOrigin = !!(ev.origin && location.origin && ev.origin === location.origin); } catch (_) {}
+                    var fromAncestor = false;
+                    try { fromAncestor = (ev.source === window.top || ev.source === window.parent); } catch (_) {}
+                    if (!sameOrigin && !fromAncestor) return;
+                    var now = Date.now();
+                    if (now - lastRescanAt < 1000) return;
+                    lastRescanAt = now;
+                    scanLocalMediaElements(true);
                 });
             } catch (_) {}
         })();
@@ -1185,25 +1343,38 @@ object PageMediaSniffer {
                         }
                     }
                     var all = root.querySelectorAll('*');
-                    for (var n = 0; n < all.length && n < 2500; n++) {
-                        if (all[n].shadowRoot) {
-                            scanRoot(all[n].shadowRoot, docRef, docTitle, docPoster);
+                    var checkedCustom = 0;
+                    for (var n = 0; n < all.length && checkedCustom < 400; n++) {
+                        var node = all[n];
+                        var tn = node.tagName;
+                        if (tn && tn.indexOf('-') !== -1) {
+                            checkedCustom++;
+                            if (node.shadowRoot) {
+                                scanRoot(node.shadowRoot, docRef, docTitle, docPoster);
+                            }
                         }
                     }
                     var iframes = root.querySelectorAll('iframe');
                     for (var f = 0; f < iframes.length; f++) {
                         var fr = iframes[f];
                         try {
-                            if (fr.contentWindow) {
-                                fr.contentWindow.postMessage('__browson_rescan_media', '*');
-                            }
-                        } catch (_) {}
-                        try {
                             var subDoc = fr.contentDocument;
                             if (subDoc) {
                                 var subRef = '';
                                 try { subRef = subDoc.location.href || fr.src || docRef; } catch (_) { subRef = fr.src || docRef; }
                                 scanRoot(subDoc, subRef, subDoc.title || docTitle, docPoster);
+                                continue;
+                            }
+                        } catch (_) {}
+                        try {
+                            if (fr.contentWindow) {
+                                var targetOrigin = '';
+                                try {
+                                    if (fr.src) targetOrigin = new URL(fr.src, docRef).origin;
+                                } catch (_) {}
+                                if (targetOrigin && targetOrigin !== 'null') {
+                                    fr.contentWindow.postMessage('__browson_rescan_media', targetOrigin);
+                                }
                             }
                         } catch (_) {}
                     }
@@ -1296,51 +1467,85 @@ object PageMediaSniffer {
         val allHeights = linkedSetOf<Int>()
         val audioLanguages = linkedSetOf<String>()
         var totalDurationSec = 0.0
+        var hasExtInf = false
+        var hasEndList = false
+        var isDrmProtected = false
 
         val lines = manifestText.lineSequence()
         for (rawLine in lines) {
             val line = rawLine.trim()
-            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
-                val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-                val resMatch = HLS_RESOLUTION_REGEX.find(line)
-                val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                val h = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
-                if (h >= 120) {
-                    allHeights.add(h)
+            when {
+                line.startsWith("#EXT-X-ENDLIST", ignoreCase = true) -> {
+                    hasEndList = true
                 }
-                if (h > bestHeight || (h == bestHeight && bandwidth > bestBandwidth)) {
-                    bestHeight = h
-                    bestWidth = w
-                    bestBandwidth = bandwidth
-                } else if (bestHeight == 0 && bandwidth > bestBandwidth) {
-                    bestBandwidth = bandwidth
+                line.startsWith("#EXT-X-KEY:", ignoreCase = true) ||
+                    line.startsWith("#EXT-X-SESSION-KEY:", ignoreCase = true) -> {
+                    val attrs = HLS_ATTR_REGEX.findAll(line).associate {
+                        it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
+                    }
+                    val method = attrs["METHOD"]?.uppercase(Locale.ROOT).orEmpty()
+                    val keyFormat = attrs["KEYFORMAT"].orEmpty()
+                    val uri = attrs["URI"].orEmpty()
+                    if (method.isNotEmpty() && method != "NONE" && method != "AES-128") {
+                        isDrmProtected = true
+                    }
+                    if (DRM_KEYFORMAT_REGEX.containsMatchIn(keyFormat) || DRM_KEYFORMAT_REGEX.containsMatchIn(uri)) {
+                        isDrmProtected = true
+                    }
                 }
-            } else if (line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true)) {
-                val attrs = HLS_ATTR_REGEX.findAll(line).associate {
-                    it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
+                line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true) -> {
+                    val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                    val resMatch = HLS_RESOLUTION_REGEX.find(line)
+                    val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    val h = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                    if (h >= 120) {
+                        allHeights.add(h)
+                    }
+                    if (h > bestHeight || (h == bestHeight && bandwidth > bestBandwidth)) {
+                        bestHeight = h
+                        bestWidth = w
+                        bestBandwidth = bandwidth
+                    } else if (bestHeight == 0 && bandwidth > bestBandwidth) {
+                        bestBandwidth = bandwidth
+                    }
                 }
-                val lang = normalizeAudioLanguage(attrs["LANGUAGE"])
-                    ?: normalizeAudioLanguage(attrs["NAME"])
-                    ?: attrs["NAME"]?.trim()?.takeIf { it.isNotBlank() }
-                if (!lang.isNullOrBlank()) {
-                    audioLanguages.add(lang)
+                line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true) -> {
+                    val attrs = HLS_ATTR_REGEX.findAll(line).associate {
+                        it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
+                    }
+                    val lang = normalizeAudioLanguage(attrs["LANGUAGE"])
+                        ?: normalizeAudioLanguage(attrs["NAME"])
+                        ?: attrs["NAME"]?.trim()?.takeIf { it.isNotBlank() }
+                    if (!lang.isNullOrBlank()) {
+                        audioLanguages.add(lang)
+                    }
                 }
-            } else if (line.startsWith("#EXTINF:", ignoreCase = true)) {
-                HLS_EXTINF_REGEX.find(line)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { d ->
-                    if (d > 0.0) totalDurationSec += d
+                line.startsWith("#EXTINF:", ignoreCase = true) -> {
+                    hasExtInf = true
+                    HLS_EXTINF_REGEX.find(line)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { d ->
+                        if (d > 0.0) totalDurationSec += d
+                    }
                 }
             }
         }
 
+        val isLive = hasExtInf && !hasEndList
+        val availableQualities = allHeights.sortedDescending().map { h ->
+            when {
+                h >= 2160 -> "4K"
+                h >= 1440 -> "1440p"
+                else -> "${h}p"
+            }
+        }.distinct()
+        val estimatedSize = if (!isLive && bestBandwidth > 0L && totalDurationSec > 0.0) {
+            ((bestBandwidth / 8.0) * totalDurationSec).toLong().takeIf { it > 0L }
+        } else {
+            null
+        }
+
         val qualityLabel = when {
-            allHeights.size > 1 -> {
-                val sorted = allHeights.sortedDescending().take(3).joinToString(" / ") { h ->
-                    when {
-                        h >= 2160 -> "4K"
-                        h >= 1440 -> "1440p"
-                        else -> "${h}p"
-                    }
-                }
+            availableQualities.size > 1 -> {
+                val sorted = availableQualities.take(3).joinToString(" / ")
                 val bitrate = formatBitrateLabel(bestBandwidth.takeIf { it > 0L })
                 if (bitrate != null) "$sorted ($bitrate)" else sorted
             }
@@ -1355,7 +1560,12 @@ object PageMediaSniffer {
 
         return ParsedStreamManifestMetadata(
             qualityLabel = qualityLabel,
-            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            sizeBytes = estimatedSize,
+            isDrmProtected = isDrmProtected,
+            isLive = isLive,
+            durationSeconds = totalDurationSec,
+            availableQualities = availableQualities
         )
     }
 
@@ -1366,6 +1576,11 @@ object PageMediaSniffer {
         var bestBandwidth = 0L
         val allHeights = linkedSetOf<Int>()
         val audioLanguages = linkedSetOf<String>()
+        val isDrmProtected = mpdText.contains("<ContentProtection", ignoreCase = true)
+        val isLive = MPD_TYPE_DYNAMIC_REGEX.containsMatchIn(mpdText)
+        val durationSeconds = MPD_DURATION_ATTR_REGEX.find(mpdText)
+            ?.groupValues?.getOrNull(1)
+            ?.let { parseIsoDurationSeconds(it) } ?: 0.0
 
         val repRegex = Regex("""<Representation\b([^>]+)>""", RegexOption.IGNORE_CASE)
         for (match in repRegex.findAll(mpdText)) {
@@ -1401,11 +1616,18 @@ object PageMediaSniffer {
             }
         }
 
+        val availableQualities = allHeights.sortedDescending().map { h ->
+            if (h >= 2160) "4K" else "${h}p"
+        }.distinct()
+        val estimatedSize = if (!isLive && bestBandwidth > 0L && durationSeconds > 0.0) {
+            ((bestBandwidth / 8.0) * durationSeconds).toLong().takeIf { it > 0L }
+        } else {
+            null
+        }
+
         val qualityLabel = when {
-            allHeights.size > 1 -> {
-                val sorted = allHeights.sortedDescending().take(3).joinToString(" / ") { h ->
-                    if (h >= 2160) "4K" else "${h}p"
-                }
+            availableQualities.size > 1 -> {
+                val sorted = availableQualities.take(3).joinToString(" / ")
                 val bitrate = formatBitrateLabel(bestBandwidth.takeIf { it > 0L })
                 if (bitrate != null) "$sorted ($bitrate)" else sorted
             }
@@ -1419,7 +1641,12 @@ object PageMediaSniffer {
 
         return ParsedStreamManifestMetadata(
             qualityLabel = qualityLabel,
-            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            sizeBytes = estimatedSize,
+            isDrmProtected = isDrmProtected,
+            isLive = isLive,
+            durationSeconds = durationSeconds,
+            availableQualities = availableQualities
         )
     }
 
@@ -1443,32 +1670,47 @@ object PageMediaSniffer {
                 kind = cached.kind,
                 isLiveStream = cached.isLiveStream,
                 sizeBytes = item.sizeBytes ?: cached.sizeBytes,
+                estimatedSizeBytes = item.estimatedSizeBytes ?: cached.estimatedSizeBytes,
+                durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else cached.durationSeconds,
+                availableQualities = cached.availableQualities.ifEmpty { item.availableQualities },
+                isDrmProtected = item.isDrmProtected || cached.isDrmProtected,
                 qualityLabel = item.qualityLabel ?: cached.qualityLabel,
                 audioLanguage = item.audioLanguage ?: cached.audioLanguage,
                 mimeHint = item.mimeHint ?: cached.mimeHint,
                 refererUrl = item.refererUrl ?: cached.refererUrl,
                 isMetadataLoading = false
             )
-            if (mergedCached.sizeBytes != null || mergedCached.kind == SniffedMediaKind.STREAM) {
+            if (cleanUrl in completedProbeUrls || mergedCached.sizeBytes != null || mergedCached.kind == SniffedMediaKind.STREAM) {
                 return mergedCached
             }
+        }
+        if (isProbeRecentlyFailed(cleanUrl)) {
+            return item.copy(isMetadataLoading = false)
         }
 
         val effectiveReferer = item.refererUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
             ?: pageUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
         val effectiveOrigin = deriveOriginHeader(effectiveReferer)
+        val targetDomain = normalizeSiteDomain(cleanUrl)
 
         fun Request.Builder.applyCommonHeaders(): Request.Builder {
             if (!userAgent.isNullOrBlank()) header("User-Agent", userAgent)
             if (!effectiveReferer.isNullOrBlank()) header("Referer", effectiveReferer)
             if (!effectiveOrigin.isNullOrBlank()) header("Origin", effectiveOrigin)
-            if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
+            if (!cookieHeader.isNullOrBlank() && targetDomain.isNotBlank()) {
+                header("Cookie", cookieHeader)
+                tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
+            }
             return this
         }
 
         var foundKind = item.kind
         var foundIsLive = item.isLiveStream
         var foundSize = item.sizeBytes
+        var foundEstimatedSize = item.estimatedSizeBytes
+        var foundDurationSec = item.durationSeconds
+        var foundAvailableQualities = item.availableQualities
+        var foundIsDrm = item.isDrmProtected
         var foundQuality = item.qualityLabel
         var foundLanguage = item.audioLanguage
         var foundMime = item.mimeHint
@@ -1484,7 +1726,6 @@ object PageMediaSniffer {
                         if (foundMime == null && !respMime.isNullOrBlank()) {
                             foundMime = respMime
                         }
-                        val contentLen = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
                         val bodyText = resp.body?.source()?.let { src ->
                             src.request(262_144L)
                             src.buffer.clone().readUtf8()
@@ -1499,7 +1740,13 @@ object PageMediaSniffer {
                         }
                         if (foundQuality == null) foundQuality = parsed.qualityLabel
                         if (foundLanguage == null) foundLanguage = parsed.audioLanguage
-                        if (foundSize == null) foundSize = parsed.sizeBytes ?: contentLen
+                        if (foundEstimatedSize == null) foundEstimatedSize = parsed.sizeBytes
+                        if (foundDurationSec <= 0.0 && parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                        if (foundAvailableQualities.isEmpty() && parsed.availableQualities.isNotEmpty()) {
+                            foundAvailableQualities = parsed.availableQualities
+                        }
+                        if (parsed.isDrmProtected) foundIsDrm = true
+                        foundIsLive = parsed.isLive
                     }
                 }
             }
@@ -1520,7 +1767,7 @@ object PageMediaSniffer {
                                 respMime == "application/dash+xml"
                             ) {
                                 foundKind = SniffedMediaKind.STREAM
-                                foundIsLive = true
+                                foundIsLive = false
                             }
                             if (foundLanguage == null) {
                                 foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
@@ -1534,6 +1781,7 @@ object PageMediaSniffer {
                     val streamReq = Request.Builder().url(cleanUrl).get().applyCommonHeaders().build()
                     probeClient.newCall(streamReq).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            probeSucceeded = true
                             val bodyText = resp.body?.source()?.let { src ->
                                 src.request(262_144L)
                                 src.buffer.clone().readUtf8()
@@ -1545,6 +1793,13 @@ object PageMediaSniffer {
                             }
                             if (foundQuality == null) foundQuality = parsed.qualityLabel
                             if (foundLanguage == null) foundLanguage = parsed.audioLanguage
+                            if (foundEstimatedSize == null) foundEstimatedSize = parsed.sizeBytes
+                            if (foundDurationSec <= 0.0 && parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                            if (foundAvailableQualities.isEmpty() && parsed.availableQualities.isNotEmpty()) {
+                                foundAvailableQualities = parsed.availableQualities
+                            }
+                            if (parsed.isDrmProtected) foundIsDrm = true
+                            foundIsLive = parsed.isLive
                         }
                     }
                 }
@@ -1586,13 +1841,23 @@ object PageMediaSniffer {
             isLiveStream = foundIsLive,
             mimeHint = foundMime,
             sizeBytes = foundSize,
+            estimatedSizeBytes = foundEstimatedSize,
+            durationSeconds = foundDurationSec,
+            availableQualities = foundAvailableQualities,
+            isDrmProtected = foundIsDrm,
             qualityLabel = foundQuality,
             audioLanguage = foundLanguage,
             refererUrl = effectiveReferer,
             isMetadataLoading = false
         )
-        if (probeSucceeded || foundSize != null || foundQuality != null || foundLanguage != null) {
+        if (probeSucceeded || foundSize != null || foundEstimatedSize != null || foundQuality != null || foundLanguage != null) {
             metadataCache[cleanUrl] = updated
+            if (probeSucceeded) {
+                completedProbeUrls.add(cleanUrl)
+                failedProbeTimestamps.remove(cleanUrl)
+            }
+        } else {
+            recordProbeFailure(cleanUrl)
         }
         return updated
     }

@@ -299,7 +299,8 @@ class FullBrowserCapabilityTest {
         assertTrue(webView.settings.useWideViewPort)
         assertTrue(webView.settings.loadWithOverviewMode)
         assertFalse(webView.settings.allowFileAccess)
-        assertEquals(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE, webView.settings.mixedContentMode)
+        assertFalse(webView.settings.allowContentAccess)
+        assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, webView.settings.mixedContentMode)
 
         val shadowWebView = Shadows.shadowOf(webView)
         val client = shadowWebView.webViewClient

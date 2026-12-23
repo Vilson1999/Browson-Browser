@@ -403,12 +403,12 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
 
     item {
         SettingsOptionCard(
-            title = "How to access Media Grabber",
+            title = "How to access Scan Media",
             icon = Icons.Filled.Info,
             iconTint = LocalAppTheme.current.primary
         ) {
             Text(
-                text = "While watching a video or browsing any webpage, open the address bar 3-dot menu and tap Media Grabber to inspect, copy, open, or download detected streams.",
+                text = "While watching a video or browsing any webpage, open the address bar 3-dot menu and tap Scan Media to inspect, open, or download detected streams.",
                 fontSize = 11.sp,
                 color = LocalAppTheme.current.onSurfaceVariant,
                 lineHeight = 16.sp

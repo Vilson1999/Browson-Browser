@@ -33,6 +33,28 @@ class BrowserWebViewImprovementsUnitTest {
     }
 
     @Test
+    fun `ssl bypass scoped to tab and certificate fingerprint rejects other tabs and certs`() {
+        val fpA = "aa11bb22"
+        val fpB = "cc33dd44"
+        ContentBlockerEngine.allowSslForTab("tab-1", "https://www.internal.example.com/app", fpA)
+
+        assertTrue(ContentBlockerEngine.isSslAllowedForTab("tab-1", "internal.example.com", fpA))
+        assertTrue(ContentBlockerEngine.isSslAllowedForTab("tab-1", "WWW.INTERNAL.EXAMPLE.COM", fpA))
+        assertFalse(ContentBlockerEngine.isSslAllowedForTab("tab-1", "internal.example.com", fpB))
+        assertFalse(ContentBlockerEngine.isSslAllowedForTab("tab-2", "internal.example.com", fpA))
+
+        ContentBlockerEngine.clearSslForTab("tab-1")
+        assertFalse(ContentBlockerEngine.isSslAllowedForTab("tab-1", "internal.example.com", fpA))
+    }
+
+    @Test
+    fun `runtime config defaults allowContentAccess to false`() {
+        val cfg = com.example.webview.WebViewRuntimeConfig()
+        assertFalse(cfg.allowContentAccess)
+        assertFalse(cfg.allowFileAccess)
+    }
+
+    @Test
     fun `site rule tracks per-site webpage theme override in hasAnyOverride`() {
         val defaultRule = SiteRule(domain = "example.com")
         assertFalse(defaultRule.hasAnyOverride())

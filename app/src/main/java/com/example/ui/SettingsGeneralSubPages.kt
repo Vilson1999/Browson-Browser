@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,12 +89,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -1743,14 +1746,17 @@ internal fun LazyListScope.settingsDeveloperAboutSubPage(
             border = BorderStroke(1.dp, appTheme.cardBorder)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SettingsIconBadge(
-                    icon = Icons.Filled.Person,
-                    tint = appTheme.primary,
-                    size = 64.dp,
-                    iconSize = 34.dp,
-                    cornerRadius = 20.dp
+                Image(
+                    painter = painterResource(id = R.drawable.img_developer_profile),
+                    contentDescription = "Vilson Sonkar profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(2.dp, appTheme.primary.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                        .testTag("developer_profile_photo")
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text("Vilson Sonkar", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = appTheme.onSurface)
                 Text("Lead Android Developer & Creator", fontSize = 13.sp, color = appTheme.primary, fontWeight = FontWeight.Medium)
                 Spacer(modifier = Modifier.height(4.dp))

@@ -157,7 +157,11 @@ object WebViewAdBlocker {
                             }
                             var tag = parent.tagName;
                             if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'ARTICLE' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') break;
-                            var idCls = ((parent.id || '') + ' ' + (parent.className || '')).toLowerCase();
+                            var pid = String(parent.id || '').toLowerCase();
+                            if (pid === 'root' || pid === 'app' || pid === '__pws_root__' || pid === '__next' || pid === '__nuxt' || pid === 'page' || pid === 'content' || pid === 'main') break;
+                            var role = String(parent.getAttribute ? (parent.getAttribute('role') || '') : '').toLowerCase();
+                            if (role === 'main' || role === 'banner' || role === 'navigation' || role === 'feed' || role === 'list' || role === 'application' || role === 'region') break;
+                            var idCls = (pid + ' ' + String(parent.className || '')).toLowerCase();
                             var looksLikeAdWrapper = /(^|[\s_-])(ad|ads|advert|advertisement|adbox|adunit|adslot|adwrap|adwrapper|adcontainer|gpt|dfp|sponsor|leaderboard)([\s_-]|$)/.test(idCls) ||
                                 parent.hasAttribute('data-ad') || parent.hasAttribute('data-ad-slot') || parent.hasAttribute('data-google-query-id');
                             var rect = parent.getBoundingClientRect();
@@ -165,6 +169,8 @@ object WebViewAdBlocker {
                                 parent = parent.parentElement;
                                 continue;
                             }
+                            if (rect.height >= window.innerHeight * 0.55 && rect.width >= window.innerWidth * 0.85) break;
+                            if (parent.querySelectorAll && parent.querySelectorAll('*').length > 25) break;
                             var text = (parent.innerText || '').trim().toLowerCase();
                             var hasMedia = !!parent.querySelector('img:not([width="1"]):not([height="1"]), video, canvas, svg, input, textarea, select, button');
                             var onlyAdText = text.length === 0 || text === 'ad' || text === 'ads' || text === 'advertisement' || text === 'sponsored';

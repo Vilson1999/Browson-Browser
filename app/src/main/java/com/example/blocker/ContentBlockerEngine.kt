@@ -94,6 +94,7 @@ object ContentBlockerEngine {
     private val sessionAllowedUnsafeHosts = ConcurrentHashMap.newKeySet<String>()
     private const val SSL_HOST_ALLOW_TTL_MS = 15L * 60_000L
     private val sessionAllowedSslHosts = ConcurrentHashMap<String, Long>()
+    private val sessionAllowedTabSslEntries = ConcurrentHashMap<String, Long>()
     private const val POPUP_ALLOW_ONCE_TTL_MS = 25_000L
     private const val POPUP_HOST_TEMP_ALLOW_TTL_MS = 8_000L
     private val allowedPopupUrlsOnce = ConcurrentHashMap<String, Long>()
@@ -500,8 +501,86 @@ object ContentBlockerEngine {
         return true
     }
 
+    fun computeSslCertificateFingerprint(certificate: android.net.http.SslCertificate?): String {
+        if (certificate == null) return "none"
+        val rawBytes = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                certificate.x509Certificate?.encoded
+            } else {
+                null
+            }
+        }.getOrNull() ?: runCatching {
+            val bundle = android.net.http.SslCertificate.saveState(certificate)
+            bundle.getByteArray("x509-certificate")
+        }.getOrNull()
+        val digestInput = rawBytes ?: buildString {
+            append(certificate.issuedTo?.dName.orEmpty())
+            append('|')
+            append(certificate.issuedBy?.dName.orEmpty())
+            append('|')
+            append(certificate.validNotBeforeDate?.time ?: 0L)
+            append('|')
+            append(certificate.validNotAfterDate?.time ?: 0L)
+        }.toByteArray(Charsets.UTF_8)
+        return runCatching {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            md.digest(digestInput).joinToString("") { "%02x".format(it) }
+        }.getOrElse {
+            digestInput.contentHashCode().toUInt().toString(16)
+        }
+    }
+
+    private fun tabSslKey(tabId: String, normalizedHost: String, certFingerprint: String): String {
+        return "$tabId|$normalizedHost|$certFingerprint"
+    }
+
+    fun allowSslForTab(
+        tabId: String,
+        hostOrUrl: String,
+        certFingerprint: String,
+        ttlMs: Long = SSL_HOST_ALLOW_TTL_MS
+    ) {
+        val cleanTabId = tabId.trim()
+        val host = if (hostOrUrl.contains("://")) {
+            FilterListParser.extractHost(hostOrUrl)
+        } else {
+            hostOrUrl.lowercase(Locale.US).removePrefix("www.")
+        }
+        val cleanFp = certFingerprint.trim().ifBlank { "none" }
+        if (cleanTabId.isNotBlank() && host.isNotBlank()) {
+            val now = System.currentTimeMillis()
+            sessionAllowedTabSslEntries.entries.removeIf { it.value <= now }
+            sessionAllowedTabSslEntries[tabSslKey(cleanTabId, host, cleanFp)] = now + ttlMs.coerceAtLeast(1_000L)
+        }
+    }
+
+    fun isSslAllowedForTab(
+        tabId: String,
+        host: String,
+        certFingerprint: String
+    ): Boolean {
+        val cleanTabId = tabId.trim()
+        val normalized = host.lowercase(Locale.US).removePrefix("www.")
+        val cleanFp = certFingerprint.trim().ifBlank { "none" }
+        if (cleanTabId.isBlank() || normalized.isBlank()) return false
+        val key = tabSslKey(cleanTabId, normalized, cleanFp)
+        val expiresAt = sessionAllowedTabSslEntries[key] ?: return false
+        if (expiresAt <= System.currentTimeMillis()) {
+            sessionAllowedTabSslEntries.remove(key, expiresAt)
+            return false
+        }
+        return true
+    }
+
+    fun clearSslForTab(tabId: String) {
+        val prefix = "${tabId.trim()}|"
+        if (prefix == "|") return
+        sessionAllowedTabSslEntries.keys.removeIf { it.startsWith(prefix) }
+    }
+
     fun clearSessionSslHosts() {
         sessionAllowedSslHosts.clear()
+        sessionAllowedTabSslEntries.clear()
     }
 
     fun allowPopupNavigationOnce(url: String) {
