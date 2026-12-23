@@ -353,13 +353,129 @@ internal object DownloadMetadataUtils {
         return normalized in MPEG_TS_MIME_TYPES || normalized == "application/mp2t"
     }
 
+    private val NON_STREAM_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg", "avif", "heic", "heif", "tif", "tiff",
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub", "rtf",
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "apk", "apks", "xapk", "aab", "exe", "msi", "dmg", "iso", "deb", "rpm",
+        "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "wma",
+        "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "wmv", "3gp",
+        "woff", "woff2", "ttf", "otf", "eot",
+        "json", "js", "mjs", "cjs", "jsx", "tsx", "css", "html", "htm", "csv", "txt", "md", "srt", "vtt", "ass", "ssa"
+    )
+
+    private val NON_STREAM_BINARY_EXACT_MIMES = setOf(
+        "application/pdf",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/x-rar-compressed",
+        "application/vnd.rar",
+        "application/x-7z-compressed",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-tar",
+        "application/x-bzip2",
+        "application/x-xz",
+        "application/vnd.android.package-archive",
+        "application/msword",
+        "application/epub+zip",
+        "application/rtf",
+        "application/json",
+        "application/javascript",
+        "application/x-javascript",
+        "application/ecmascript",
+        "application/x-msdownload",
+        "application/x-iso9660-image"
+    )
+
+    private val NON_MANIFEST_VIDEO_EXACT_MIMES = setOf(
+        "video/mp4",
+        "video/webm",
+        "video/x-matroska",
+        "video/quicktime",
+        "video/x-msvideo",
+        "video/x-flv",
+        "video/3gpp",
+        "video/3gpp2",
+        "video/x-ms-wmv"
+    )
+
+    fun isDefiniteNonStreamMime(mimeType: String?): Boolean {
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isEmpty()) return false
+        if (normalized in NON_STREAM_BINARY_EXACT_MIMES || normalized in NON_MANIFEST_VIDEO_EXACT_MIMES) {
+            return true
+        }
+        return normalized.startsWith("image/") ||
+            normalized.startsWith("audio/") ||
+            normalized.startsWith("font/") ||
+            normalized.startsWith("application/vnd.openxmlformats-") ||
+            normalized.startsWith("application/vnd.ms-") ||
+            normalized == "text/html" ||
+            normalized == "text/css" ||
+            normalized == "text/javascript" ||
+            normalized == "text/csv"
+    }
+
+    private fun hasNonStreamExtension(fileName: String?, contentDisposition: String?): Boolean {
+        val cdName = parseContentDispositionFileName(contentDisposition)
+        val candidates = listOfNotNull(cdName, fileName)
+        for (candidate in candidates) {
+            val clean = candidate.substringBefore('?').substringBefore('#').trim()
+            val ext = clean.substringAfterLast('.', "").lowercase(Locale.US)
+            if (ext.isNotEmpty() && ext in NON_STREAM_EXTENSIONS) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Returns true when headers/filename clearly identify a normal non-stream file (image, PDF,
+     * archive, APK, document, audio, or standard MP4/MKV/WebM video) so HLS/DASH manifest
+     * sniffing and URL-pattern interception do not misfire on it.
+     */
+    fun isDefiniteNonStreamFile(
+        mimeType: String?,
+        fileName: String?,
+        contentDisposition: String? = null
+    ): Boolean {
+        if (isHlsMimeType(mimeType) || isDashMimeType(mimeType) || isMpegTsMimeType(mimeType)) {
+            return false
+        }
+        return isDefiniteNonStreamMime(mimeType) || hasNonStreamExtension(fileName, contentDisposition)
+    }
+
+    /**
+     * Returns true when a response should not be byte-sniffed as raw MPEG-TS.
+     * Excludes definite non-stream binaries as well as text/plain, XML, and scripts.
+     */
+    fun isNonMpegTsFile(
+        mimeType: String?,
+        fileName: String?,
+        contentDisposition: String? = null
+    ): Boolean {
+        if (isMpegTsMimeType(mimeType)) return false
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.startsWith("text/") ||
+            normalized.contains("typescript") ||
+            normalized.contains("javascript") ||
+            normalized.contains("json") ||
+            normalized.contains("xml")
+        ) {
+            return true
+        }
+        return isDefiniteNonStreamMime(normalized) || hasNonStreamExtension(fileName, contentDisposition)
+    }
+
     fun isMpegTsStream(url: String?, mimeType: String?): Boolean {
         val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
         if (isMpegTsMimeType(normalized)) return true
         if (normalized.startsWith("text/") ||
             normalized.contains("typescript") ||
             normalized.contains("javascript") ||
-            normalized.contains("json")
+            normalized.contains("json") ||
+            normalized.contains("xml") ||
+            isDefiniteNonStreamMime(normalized)
         ) {
             return false
         }

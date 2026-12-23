@@ -121,6 +121,7 @@ import com.example.ui.components.extractSslCertificateSummary
 import com.example.ui.theme.LocalAppTheme
 import com.example.media.BackgroundYouTubeMediaHost
 import com.example.webview.BackgroundCapableWebView
+import com.example.webview.BlobDownloadHelper
 import com.example.webview.OfflinePageItem
 import com.example.webview.PageMediaSniffer
 import com.example.webview.SiteThemeColorExtractor
@@ -225,6 +226,7 @@ fun BrowserScreen(
     onSelectCustomDns: (String) -> Unit = {},
     onDownloadStarted: (fileName: String, url: String, totalBytes: Long, ext: String) -> Unit = { _, _, _, _ -> },
     onEnqueueDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long) -> Unit)? = null,
+    onEnqueueLocalFileDownload: ((tempFilePath: String, fileName: String, mimeType: String?, sourceUrl: String, fileSizeBytes: Long) -> Unit)? = null,
     onClose: () -> Unit,
     onCloseTab: () -> Unit = onClose,
     onBackAtWebStart: () -> Unit = onClose,
@@ -429,6 +431,7 @@ fun BrowserScreen(
     val latestCapturePreviewSignal by rememberUpdatedState(capturePreviewSignal)
     val latestIsScreenActive by rememberUpdatedState(isScreenActive)
     val latestOnEnqueueDownload by rememberUpdatedState(onEnqueueDownload)
+    val latestOnEnqueueLocalFileDownload by rememberUpdatedState(onEnqueueLocalFileDownload)
     val latestOnEnqueueMediaDownload by rememberUpdatedState(onEnqueueMediaDownload)
     val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
     val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
@@ -601,11 +604,11 @@ fun BrowserScreen(
                         PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
                     }.orEmpty()
                     val currentTabKey = latestActiveTabId.ifBlank { "default-single-tab" }
-                    if (tabKeySnapshot == currentTabKey && showPageMediaSheet) {
+                    if (tabKeySnapshot == currentTabKey) {
                         pageMediaSheetItems = merged
                     }
                     if (notifyIfWishlistFound && isMediaGrabberWishlisted(targetUrlSnapshot)) {
-                        val normalizedPageKey = targetUrlSnapshot?.substringBefore('#')?.trim().orEmpty()
+                        val normalizedPageKey = PageMediaSniffer.normalizeMediaPageKey(targetUrlSnapshot)
                         if (normalizedPageKey.isNotBlank() &&
                             activeSessionForScan != null &&
                             activeSessionForScan.lastAutoMediaScanUrl != normalizedPageKey
@@ -621,8 +624,13 @@ fun BrowserScreen(
         }
     }
 
-    fun refreshDomMediaScan() {
+    fun refreshDomMediaScan(resetJsState: Boolean = true) {
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
+        if (resetJsState) {
+            runCatching {
+                wv.evaluateJavascript(PageMediaSniffer.buildMediaRescanTriggerJs(), null)
+            }
+        }
         runDomMediaScanForSession(
             wv = wv,
             tabKeySnapshot = effectiveTabKey,
@@ -667,46 +675,13 @@ fun BrowserScreen(
         }
         if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
             val fileName = URLUtil.guessFileName(cleanUrl, syntheticDisposition, effectiveMime)
-            val escapedUrl = org.json.JSONObject.quote(cleanUrl)
-            val escapedName = org.json.JSONObject.quote(fileName)
-            val escapedMime = org.json.JSONObject.quote(effectiveMime.orEmpty())
-            val blobScript = """
-                (function() {
-                    function sendBlobError(msg) {
-                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
-                            window.BrowsonSecureBridge.postMessage(JSON.stringify({ type: 'blob_error', message: msg }));
-                        } else if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
-                            window.BrowsonBlobBridge.onBlobError(msg);
-                        }
-                    }
-                    try {
-                        fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
-                            var reader = new FileReader();
-                            reader.onloadend = function() {
-                                if (typeof reader.result !== 'string') return;
-                                var resolvedMime = $escapedMime || blob.type || '';
-                                if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
-                                    window.BrowsonSecureBridge.postMessage(JSON.stringify({
-                                        type: 'blob_data',
-                                        dataUrl: reader.result,
-                                        fileName: $escapedName,
-                                        mimeType: resolvedMime
-                                    }));
-                                } else if (window.BrowsonBlobBridge) {
-                                    window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, resolvedMime);
-                                }
-                            };
-                            reader.readAsDataURL(blob);
-                        }).catch(function() {
-                            sendBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                        });
-                    } catch (e) {
-                        sendBlobError('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                    }
-                })();
-            """.trimIndent()
+            val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                blobUrl = cleanUrl,
+                fileName = fileName,
+                mimeType = effectiveMime.orEmpty()
+            )
             runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
-            if (latestOnEnqueueDownload == null && latestOnEnqueueMediaDownload == null) {
+            if (latestOnEnqueueLocalFileDownload == null && latestOnEnqueueDownload == null && latestOnEnqueueMediaDownload == null) {
                 AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
             }
         } else {
@@ -983,6 +958,18 @@ fun BrowserScreen(
             ): Boolean {
                 val handler = latestOnEnqueueDownload ?: return false
                 handler(url, userAgent, contentDisposition, mimeType, contentLength)
+                return true
+            }
+
+            override fun onEnqueueLocalFileDownload(
+                tempFilePath: String,
+                fileName: String,
+                mimeType: String?,
+                sourceUrl: String,
+                fileSizeBytes: Long
+            ): Boolean {
+                val handler = latestOnEnqueueLocalFileDownload ?: return false
+                handler(tempFilePath, fileName, mimeType, sourceUrl, fileSizeBytes)
                 return true
             }
 
@@ -3444,12 +3431,11 @@ fun BrowserScreen(
                 }
             } else null,
             onRescan = {
-                if (isMediaGrabberBlacklisted(currentDisplayUrl)) {
-                    pool.sniffedMediaByTab.remove(effectiveTabKey)
-                    pageMediaSheetItems = emptyList()
-                } else {
-                    pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                    refreshDomMediaScan()
+                pool.sniffedMediaByTab.remove(effectiveTabKey)
+                pageMediaSheetItems = emptyList()
+                activeSession?.lastAutoMediaScanUrl = null
+                if (!isMediaGrabberBlacklisted(currentDisplayUrl)) {
+                    refreshDomMediaScan(resetJsState = true)
                 }
             },
             onDownloadItem = { item ->
@@ -3525,6 +3511,10 @@ fun BrowserScreen(
             },
             onOpenInNewTab = { item ->
                 latestOnOpenUrlInNewTab(item.url, isIncognitoMode)
+            },
+            onCopyUrl = { label, copiedUrl ->
+                clipboardManager.setText(AnnotatedString(copiedUrl))
+                AppNotificationBus.show("$label copied")
             },
             onDismiss = { showPageMediaSheet = false }
         )
@@ -3645,35 +3635,13 @@ fun BrowserScreen(
                 val cleanUrl = dlUrl.trim()
                 if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
                     val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
-                    val escapedUrl = org.json.JSONObject.quote(cleanUrl)
-                    val escapedName = org.json.JSONObject.quote(fileName)
-                    val escapedMime = org.json.JSONObject.quote(suggestedMime.orEmpty())
-                    val blobScript = """
-                        (function() {
-                            try {
-                                fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
-                                    var reader = new FileReader();
-                                    reader.onloadend = function() {
-                                        if (typeof reader.result !== 'string') return;
-                                        var resolvedMime = $escapedMime || blob.type || '';
-                                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
-                                            window.BrowsonSecureBridge.postMessage(JSON.stringify({
-                                                type: 'blob_data',
-                                                dataUrl: reader.result,
-                                                fileName: $escapedName,
-                                                mimeType: resolvedMime
-                                            }));
-                                        } else if (window.BrowsonBlobBridge) {
-                                            window.BrowsonBlobBridge.onBlobData(reader.result, $escapedName, resolvedMime);
-                                        }
-                                    };
-                                    reader.readAsDataURL(blob);
-                                }).catch(function() {});
-                            } catch (e) {}
-                        })();
-                    """.trimIndent()
+                    val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                        blobUrl = cleanUrl,
+                        fileName = fileName,
+                        mimeType = suggestedMime.orEmpty()
+                    )
                     runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
-                    if (latestOnEnqueueDownload == null) {
+                    if (latestOnEnqueueLocalFileDownload == null && latestOnEnqueueDownload == null) {
                         AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
                     }
                 } else {
@@ -3687,6 +3655,17 @@ fun BrowserScreen(
                         AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
                     }
                 }
+            },
+            onScanStreamingVideo = {
+                val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                if (blacklisted) {
+                    pool.sniffedMediaByTab.remove(effectiveTabKey)
+                    pageMediaSheetItems = emptyList()
+                } else {
+                    pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                    refreshDomMediaScan(resetJsState = true)
+                }
+                showPageMediaSheet = true
             }
         )
     }

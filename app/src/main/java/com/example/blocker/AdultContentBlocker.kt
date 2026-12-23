@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 object AdultContentBlocker {
     const val ASSET_DIAMOND_ADULT = "diamond_filters/diamond_adult.gzbin"
 
-    private val ADULT_TLDS = setOf("xxx", "porn", "sex", "adult")
+    private val ADULT_TLDS = setOf("xxx", "porn", "sex", "adult", "erotic")
 
     private val SAFE_ALLOWLIST_DOMAINS = setOf(
         "google.com", "google.co.in", "google.co.uk", "google.ca", "google.de", "google.fr",
@@ -51,56 +51,125 @@ object AdultContentBlocker {
 
     private val SAFE_SUBSTRING_GUARDS = listOf(
         "sussex", "essex", "middlesex", "wessex", "sextant", "sextet", "sexton", "unisex",
-        "bisexuality", "asexual", "sexuality", "sexualhealth", "sexeducation", "sexology",
-        "dickens", "cockpit", "cocktail", "hancock", "babcock", "hitchcock", "peacock",
-        "cumulus", "document", "analysis", "analyst", "assassin", "titanic", "titans",
-        "title", "therapist", "breastcancer", "scunthorpe", "penistone", "petite",
-        "moby-dick", "spotted-dick", "harass", "compass", "ambassador", "classic"
+        "sextuplet", "sexagesimal", "bisexuality", "asexual", "sexuality", "sexualhealth",
+        "sexeducation", "sexology", "dickens", "dickinson", "cockpit", "cocktail", "cockerel",
+        "cockatoo", "woodcock", "hancock", "babcock", "hitchcock", "peacock", "cumulus",
+        "accumulate", "circumstance", "cucumber", "succumb", "document", "documentary",
+        "analysis", "analyst", "analytical", "analog", "canal", "banal", "assassin",
+        "assessment", "assist", "passionate", "compassion", "titanic", "titans", "title",
+        "therapist", "physiotherapist", "psychotherapist", "breastcancer", "scunthorpe",
+        "penistone", "petite", "moby-dick", "spotted-dick", "harass", "compass",
+        "ambassador", "classic", "benedict", "addict", "verdict", "predict", "contradict",
+        "vindicate", "dictionary", "butternut", "butterscotch", "butterfly", "buttress", "halibut"
     )
 
     private val BASELINE_ADULT_DOMAINS = setOf(
-        "pornhub.com", "pornhub.org", "pornhub.net", "pornhubpremium.com", "phncdn.com",
-        "xvideos.com", "xvideos2.com", "xvideos3.com", "xvideos-cdn.com", "xvideos.red",
-        "xnxx.com", "xnxx.tv", "xnxx2.com", "xnxx3.com", "xnxx-cdn.com",
-        "xhamster.com", "xhamster.desi", "xhamster.one", "xhamster.xxx", "xhamster19.desi", "xhcdn.com",
-        "redtube.com", "youporn.com", "tube8.com", "spankbang.com", "sb-cd.com",
-        "eporner.com", "hqporner.com", "beeg.com", "porn.com", "sex.com", "xxx.com",
+        "pornhub.com", "pornhub.org", "pornhub.net", "pornhub.ru", "pornhub.fr", "pornhub.de",
+        "pornhub.es", "pornhubpremium.com", "pornhubselect.com", "pornhub.ai", "phncdn.com",
+        "xvideos.com", "xvideos2.com", "xvideos3.com", "xvideos.es", "xvideos.in", "xvideos.xxx",
+        "xvideos-cdn.com", "xvideos-ar.com", "xvideos.red",
+        "xnxx.com", "xnxx.tv", "xnxx2.com", "xnxx3.com", "xnxx.es", "xnxx.health", "xnxx.dev",
+        "xnxx.gold", "xnxx-cdn.com",
+        "xhamster.com", "xhamster.desi", "xhamster.in", "xhamster.one", "xhamster.xxx",
+        "xhamster.gay", "xhamster1.desi", "xhamster2.desi", "xhamster3.desi", "xhamster4.desi",
+        "xhamster18.desi", "xhamster19.desi", "xhamster42.desi", "xhamster43.desi",
+        "xhamster44.desi", "xhcdn.com",
+        "redtube.com", "redtube.net", "redtube.xxx", "redtubefiles.com", "rtfiles.com",
+        "youporn.com", "youporn.xxx", "tube8.com", "tube8.es",
+        "spankbang.com", "spankbang.party", "spankbang.la", "sb-cd.com",
+        "eporner.com", "eporner.xxx", "hqporner.com", "hqporner.tv", "beeg.com", "beeg.xxx",
+        "porn.com", "sex.com", "xxx.com", "nsfw.com", "nsfw.xxx",
         "porntrex.com", "pornhat.com", "pornone.com", "porn300.com", "porntube.com",
         "porndoe.com", "pornpics.com", "pornzog.com", "porndig.com", "pornjam.com",
+        "porngo.com", "pornbox.com", "pornky.com", "pornheed.com", "pornflip.com", "pornmd.com",
+        "pornerbros.com", "pornoxo.com", "pornburst.xxx", "pornhd.com", "pornhd3x.tv",
+        "pornhd8k.me", "pornwhite.com", "porn4days.blue", "porn00.org", "pornvibe.org",
+        "pornwex.tv", "porncoven.com", "pornbb.org", "porn555.com", "porn7.xxx", "hdporn92.com",
+        "pornhits.com", "pornktube.com", "pornovideoshub.com", "pornz.com", "pornzz.com",
+        "porndude.com", "porngeek.com", "sxyprn.com", "sxyprn.net", "yourporn.sexy",
+        "yespornplease.sexy", "yespornplease.com", "watchporn.to", "latestpornvideo.com",
+        "fullxcinema.com", "tabooporn.tv", "incestflix.com", "heavyfetish.com", "femdomvc.com",
         "youjizz.com", "tnaflix.com", "empflix.com", "nuvid.com", "drtuber.com",
         "keezmovies.com", "extremetube.com", "spankwire.com", "4tube.com", "fux.com",
-        "txxx.com", "hclips.com", "upornia.com", "voyeurhit.com", "gotporn.com",
+        "txxx.com", "txxx.tube", "hclips.com", "upornia.com", "voyeurhit.com", "gotporn.com",
         "thumbzilla.com", "motherless.com", "heavy-r.com", "efukt.com", "daftsex.com",
-        "faphouse.com", "fapello.com", "faponic.com", "imagefap.com", "pichunter.com",
-        "eroprofile.com", "ixxx.com", "sunporno.com", "alohatube.com", "freeones.com",
+        "pervertslut.com", "hdzog.com", "tubepornclassic.com", "voyeurweb.com", "xozilla.com",
+        "xozilla.tube", "xxxbunker.com", "xxxfollow.com", "xxxymovies.com", "zbporn.com",
+        "anyporn.com", "anysex.com", "vporn.com", "veporn.com", "mypornvid.fun",
+        "sexvid.xxx", "sexvid.pro", "sexu.com", "sexuria.com", "sextb.net", "sextube.com",
+        "sex3.com", "thisvid.com", "fapcat.com", "fapdu.com", "fapvid.com", "fapster.xxx",
+        "fapmove.com", "fap.porn", "fapnation.org", "fap-nation.com", "f95zone.to",
+        "faphouse.com", "fapello.com", "fapello.su", "fapello.is", "fapello.tv", "faponic.com",
+        "imagefap.com", "pichunter.com", "eroprofile.com", "ixxx.com", "sunporno.com",
+        "alohatube.com", "freeones.com", "dirtyship.com",
         "brazzers.com", "bangbros.com", "realitykings.com", "naughtyamerica.com",
         "evilangel.com", "kink.com", "vixen.com", "blacked.com", "tushy.com", "deeper.com",
         "slayed.com", "mofos.com", "babes.com", "twistys.com", "digitalplayground.com",
         "teamskeet.com", "mylf.com", "private.com", "dorcelclub.com", "hustler.com",
-        "penthouse.com", "playboy.com", "playboyplus.com", "vrporn.com", "sexlikereal.com",
+        "penthouse.com", "playboy.com", "playboyplus.com",
+        "vrporn.com", "sexlikereal.com", "sexlikereal.xxx", "vrsumo.com", "badoinkvr.com",
+        "wankzvr.com", "realjamvr.com", "virtualtaboo.com", "sexbabesvr.com", "povr.com",
+        "czechvr.com", "slr.xxx",
         "metart.com", "sexart.com", "hegre.com", "femjoy.com", "joymii.com", "x-art.com",
-        "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com", "myfreecams.com",
-        "camsoda.com", "cam4.com", "flirt4free.com", "imlive.com", "streamate.com",
-        "jerkmate.com", "xlovecam.com", "camwhores.tv", "camwhoresbay.com", "reallifecam.com",
-        "highwebmedia.com", "mmcdn.com", "doppiocdn.com", "strpst.com",
+        "chaturbate.com", "chaturbate.eu", "chaturbate.global",
+        "stripchat.com", "stripchat.global", "stripchat.xxx",
+        "bongacams.com", "livejasmin.com", "livejasmin.xxx", "jasmin.com",
+        "myfreecams.com", "myfreecams.xxx", "camsoda.com", "camsoda.xxx", "cam4.com", "cam4.eu",
+        "flirt4free.com", "imlive.com", "streamate.com", "jerkmate.com", "xlovecam.com",
+        "xcams.com", "royalcams.com", "skyprivate.com", "camwhores.tv", "camwhoresbay.com",
+        "camwhores.video", "camwhores.lol", "camwhores.bz", "camwhores.adult", "camwhorescloud.com",
+        "reallifecam.com", "highwebmedia.com", "mmcdn.com", "doppiocdn.com", "strpst.com",
         "onlyfans.com", "fansly.com", "fancentro.com", "loyalfans.com", "manyvids.com",
-        "clips4sale.com", "coomer.su", "coomer.party", "kemono.su", "simpcity.su",
-        "thothub.to", "erothots.co", "erome.com", "aznude.com", "mrskin.com",
-        "nhentai.net", "nhentai.to", "hentaihaven.xxx", "hanime.tv", "hentai.tv",
-        "hentaimama.io", "hentai2read.com", "hentaifox.com", "e-hentai.org", "exhentai.org",
-        "hitomi.la", "tsumino.com", "fakku.net", "rule34.xxx", "rule34.paheal.net",
-        "rule34video.com", "gelbooru.com", "e621.net", "sankakucomplex.com",
-        "missav.com", "missav.ws", "missav.ai", "javhd.com", "javmost.com", "javlibrary.com",
-        "javgg.net", "javbangers.com", "javguru.com", "jav.guru", "avgle.com", "tktube.com",
-        "jable.tv", "123av.com", "netflav.com", "vjav.com", "91porn.com",
-        "desipapa.com", "antarvasna.com", "xforum.live", "fsiblog.cc", "kamababa.com",
-        "literotica.com", "fetlife.com", "adultfriendfinder.com", "ashleymadison.com",
-        "skipthegames.com", "tryst.link", "eros.com", "slixa.com", "megapersonals.eu",
-        "adultwork.com", "leolist.cc", "rubmaps.ch", "seeking.com", "fuckbook.com",
-        "candy.ai", "crushon.ai", "dreamgf.ai", "muah.ai", "soulgen.ai", "pornpen.ai",
-        "pornworks.ai", "promptchan.ai", "spicychat.ai", "clothoff.io", "nudify.online",
-        "undress.love", "undress.app", "seduced.ai", "pornjourney.ai",
-        "boyfriendtv.com", "gaymaletube.com", "men.com", "seancody.com", "cockyboys.com",
+        "manyvids.xxx", "clips4sale.com", "coomer.su", "coomer.party", "coomer.st",
+        "kemono.su", "kemono.party", "kemono.cr", "simpcity.su", "bunkr.si", "bunkr.sk",
+        "bunkr.cr", "bunkr.site", "bunkr.is", "bunkr.ph", "cyberdrop.me",
+        "thothub.to", "thothub.lol", "thothub.ch", "thothub.org", "thothub.is",
+        "erothots.co", "erothots.is", "erome.com", "erome.co", "redgifs.com", "redgifs.net",
+        "scrolller.com", "bdsmlr.com", "gifsauce.com", "aznude.com", "mrskin.com",
+        "ancensored.com", "celebritymoviearchive.com", "nudostar.tv", "nudostar.com",
+        "famousinternetgirls.com", "leakedzone.com", "leakedmodels.com", "onlyleaks.co",
+        "ofleaks.tv", "gotanynudes.com", "thefappeningblog.com", "mrdeepfakes.com",
+        "cfake.com", "deepfakesporn.com",
+        "nhentai.net", "nhentai.to", "nhentai.xxx", "3hentai.net", "hentaihaven.xxx",
+        "hanime.tv", "hentai.tv", "hentaimama.io", "hentai2read.com", "hentaifox.com",
+        "imhentai.xxx", "hentaiera.com", "hentairox.com", "hentaizap.com", "hentaicity.com",
+        "hentai.name", "hentaiworld.tv", "hentaistream.xxx", "watchhentai.net",
+        "simply-hentai.com", "asmhentai.com", "e-hentai.org", "exhentai.org",
+        "hitomi.la", "tsumino.com", "fakku.net", "wnacg.com", "picacomic.com",
+        "xlecx.one", "luscious.net", "multporn.net", "allporncomic.com", "8muses.com",
+        "hdporncomics.com", "porncomics.com", "iwara.tv", "nutaku.net", "nutaku.com",
+        "eroges.com", "hiperdex.com", "toonily.com", "manytoon.com", "omegascans.org",
+        "rule34.xxx", "rule34.paheal.net", "rule34.xyz", "rule34.us", "rule34.world",
+        "rule34video.com", "paheal.net", "hypnohub.net", "tbib.org", "gelbooru.com",
+        "danbooru.donmai.us", "yande.re", "konachan.com", "e621.net", "sankakucomplex.com",
+        "missav.com", "missav.ws", "missav.ai", "missav.live", "missav123.com",
+        "javhd.com", "javmost.com", "javlibrary.com", "javgg.net", "javbangers.com",
+        "javguru.com", "jav.guru", "supjav.com", "javfree.me", "javseen.tv", "javmenu.com",
+        "javtrailers.com", "javdb.com", "javbus.com", "javcl.com", "javct.net", "javfinder.la",
+        "javhuge.com", "javmix.tv", "javopen.co", "javqd.com", "javtiful.com", "javtsunami.com",
+        "javwow.com", "7mmtv.sx", "123av.com", "123av.ws", "av01.tv", "hpjav.tv", "avgle.com",
+        "tktube.com", "jable.tv", "jable.hk", "netflav.com", "vjav.com", "vjav.tube",
+        "91porn.com", "rou.video", "51cg1.com",
+        "desipapa.com", "desiporn.tube", "desitales2.com", "antarvasna.com", "antarvasna3.com",
+        "xforum.live", "fsiblog.cc", "fsiblog5.com", "kamababa.com", "kamababa.desi",
+        "literotica.com", "literotica.net", "asstr.org", "sexstories.com", "mcstories.com",
+        "nifty.org", "eroticity.net", "cuckoldplace.com", "fetlife.com",
+        "adultfriendfinder.com", "ashleymadison.com", "skipthegames.com", "tryst.link",
+        "eros.com", "slixa.com", "megapersonals.eu", "adultwork.com", "leolist.cc",
+        "rubmaps.ch", "seeking.com", "fuckbook.com", "escortdirectory.com",
+        "escortalligator.com", "listcrawler.eu", "listcrawler.com", "bedpage.com",
+        "backpage.com", "cityxguide.com", "rentmen.eu", "rentmasseur.com", "eccie.net",
+        "theeroticreview.com", "usasexguide.nl", "adultsearch.com", "liveescortreviews.com",
+        "candy.ai", "crushon.ai", "dreamgf.ai", "dreamboy.ai", "muah.ai", "soulgen.ai",
+        "pornpen.ai", "pornworks.ai", "pornguru.ai", "pornjoy.ai", "pornify.cc", "aiporn.com",
+        "aipornhub.net", "promptchan.ai", "spicychat.ai", "spicychat.com", "kupid.ai",
+        "girlfriendgpt.ai", "swipey.ai", "nectar.ai", "herahaven.com", "clothoff.io",
+        "clothoff.net", "clothoff.pro", "nudify.online", "nudify.ai", "nudify-her.com",
+        "deepstrip.com", "undress.love", "undress.app", "undress.cc", "undressai.com",
+        "undresser.ai", "make-nude.com", "unclothy.com", "seduced.ai", "seduced.com",
+        "pornjourney.ai",
+        "boyfriendtv.com", "gaymaletube.com", "gayboystube.com", "gayporn.com", "gayforit.eu",
+        "men.com", "seancody.com", "cockyboys.com", "xlove.com",
         "exoclick.com", "exosrv.com", "exdynsrv.com", "realsrv.com", "magsrv.com",
         "tsyndicate.com", "juicyads.com", "trafficjunky.net", "trafficjunky.com",
         "eroadvertising.com", "ero-advertising.com", "plugrush.com", "trafficfactory.biz",
@@ -110,36 +179,65 @@ object AdultContentBlocker {
 
     // Distinctive brand/mirror stems catching clones across rotated domains/TLDs
     private val ADULT_BRAND_STEMS = listOf(
-        "pornhub", "xvideos", "xnxx", "xhamster", "redtube", "youporn", "spankbang",
-        "eporner", "hqporner", "tube8", "chaturbate", "stripchat", "bongacams",
-        "myfreecams", "livejasmin", "camsoda", "camwhores", "brazzers", "bangbros",
-        "realitykings", "naughtyamerica", "nhentai", "hentaihaven", "hanime", "missav",
-        "javhd", "javmost", "javbangers", "javguru", "motherless", "onlyfans", "fansly",
-        "fapello", "faponic", "faphouse", "rule34", "manyvids", "clips4sale",
+        "pornhub", "pornhubselect", "xvideos", "xnxx", "xhamster", "redtube", "youporn",
+        "spankbang", "eporner", "hqporner", "tube8", "sxyprn", "redgifs", "bunkr",
+        "chaturbate", "stripchat", "bongacams", "myfreecams", "livejasmin", "camsoda",
+        "camwhores", "brazzers", "bangbros", "realitykings", "naughtyamerica",
+        "nhentai", "hentaihaven", "hanime", "imhentai", "hentaiera", "hentairox",
+        "hentaizap", "hentaicity", "hentaifox", "hentaimama", "hentai2read", "simply-hentai",
+        "asmhentai", "watchhentai", "multporn", "allporncomic", "hdporncomics", "porncomics",
+        "xlecx", "missav", "javhd", "javmost", "javbangers", "javguru", "javtiful",
+        "javlibrary", "javdb", "javbus", "javfree", "javseen", "javmenu", "supjav",
+        "7mmtv", "hpjav", "jable", "netflav", "tktube", "motherless", "onlyfans", "fansly",
+        "fapello", "faponic", "faphouse", "fapcat", "fapdu", "fapster", "fapvid",
+        "fapnation", "f95zone", "nutaku", "rule34", "manyvids", "clips4sale",
         "adultfriendfinder", "ashleymadison", "fetlife", "imagefap", "eroprofile",
         "youjizz", "gotporn", "tnaflix", "empflix", "nuvid", "sunporno", "voyeurhit",
         "ixxx", "desisex", "desiporn", "indianporn", "hindisex", "antarvasna",
-        "bhabhiporn", "fuckbook", "thumbzilla", "spankwire", "keezmovies", "extremetube",
-        "porntrex", "pornhat", "porn300", "pornone", "pornzog", "porn00", "xxxbunker",
-        "xxxymovies", "drtuber", "alohatube", "literotica", "nudevista", "slutload",
-        "erothots", "thothub", "coomer", "simpcity", "pornpen", "pornworks", "clothoff",
-        "nudify", "theporndude"
+        "bhabhiporn", "desitales", "desipapa", "fsiblog", "kamababa", "fuckbook",
+        "thumbzilla", "spankwire", "keezmovies", "extremetube", "porntrex", "pornhat",
+        "porn300", "pornone", "pornzog", "porn00", "porngo", "pornbox", "pornmd",
+        "pornhd", "porntube", "pornpics", "porndig", "pornjam", "porndoe", "pornerbros",
+        "pornoxo", "pornhits", "pornflip", "pornheed", "pornky", "pornguru", "pornify",
+        "pornjoy", "aiporn", "xxxbunker", "xxxymovies", "drtuber", "alohatube",
+        "literotica", "sexstories", "nudevista", "slutload", "erothots", "thothub",
+        "coomer", "simpcity", "dirtyship", "thefappening", "mrdeepfakes", "leakedzone",
+        "leakedmodels", "gotanynudes", "nudostar", "ofleaks", "onlyleaks", "sextb",
+        "hdzog", "zbporn", "anyporn", "anysex", "xozilla", "tabooporn", "incestflix",
+        "gayboystube", "gaymaletube", "gayforit", "boyfriendtv", "thisvid", "pervertslut",
+        "badoinkvr", "wankzvr", "czechvr", "sexlikereal", "escortalligator", "listcrawler",
+        "escortdirectory", "theeroticreview", "adultsearch", "pornpen", "pornworks",
+        "clothoff", "nudify", "undressai", "unclothy", "deepstrip", "theporndude"
     )
 
     // Compound explicit keywords matched inside host labels & URL paths
     private val COMPOUND_EXPLICIT_KEYWORDS = listOf(
-        "porn", "porno", "xxx", "nsfw", "hentai", "ecchi", "doujin",
-        "milf", "gilf", "bdsm", "nudity", "boobs", "titties", "pussy",
-        "vagina", "blowjob", "handjob", "footjob", "titjob", "rimjob",
-        "creampie", "cumshot", "gangbang", "threesome", "cuckold", "hotwife",
-        "camgirl", "cammodel", "camshow", "livesex", "freesex", "sexchat",
-        "sexcam", "sextube", "sexvideo", "sexmovies", "sexporn", "sexshop",
-        "sextoy", "dildo", "erotica", "escorts", "callgirl", "callgirls",
-        "prostitute", "stripclub", "striptease", "shemale", "ladyboy",
-        "femdom", "upskirt", "creepshot", "yiff", "undress", "deepnude",
+        "porn", "porno", "pornstar", "pornsite", "porngif", "pornpic", "pornvid",
+        "pornlink", "pornfree", "xxx", "nsfw", "nsfwgif", "nsfwgifs", "nsfwpic",
+        "nsfwpics", "nsfwvideo", "hentai", "hentaigif", "hentaiporn", "ecchi",
+        "doujin", "ahegao", "lolicon", "shotacon", "milf", "gilf", "bdsm", "nudity",
+        "nudegirls", "nudewomen", "nudephoto", "nudepics", "nudevideo", "nudeleak",
+        "leakednude", "fappening", "onlyleaks", "boobs", "titties", "pussy", "vagina",
+        "blowjob", "handjob", "footjob", "titjob", "rimjob", "deepthroat", "creampie",
+        "cumshot", "bukkake", "gangbang", "threesome", "cuckold", "hotwife", "squirt",
+        "squirting", "doggystyle", "asshole", "buttplug", "fleshlight", "dildo",
+        "camgirl", "camgirls", "cammodel", "camshow", "camshows", "webcamsex",
+        "livesex", "freesex", "sexchat", "sexcam", "sextube", "sexvideo", "sexclip",
+        "sexfilm", "sexmovie", "sexmovies", "sexporn", "sexshop", "sextoy", "sextoys",
+        "sexpic", "sexphoto", "sexlink", "sexsite", "sexdating", "sexgame", "sexclub",
+        "sexlist", "sexfuck", "fuckme", "fuckyou", "fucking", "fucked", "motherfucker",
+        "erotica", "eroticvideo", "eroticstory", "eroticstories", "escorts", "callgirl",
+        "callgirls", "prostitute", "stripclub", "striptease", "shemale", "ladyboy",
+        "femdom", "upskirt", "creepshot", "yiff", "undress", "deepnude", "topless",
         "sexyvideo", "hotsex", "gaysex", "lesbiansex", "teensex", "arabsex",
-        "asiansex", "latinsex", "indiansex", "sexstory", "sexstories",
-        "nudism", "nudeart", "nakedgirls", "nakedwomen", "fap"
+        "asiansex", "latinsex", "indiansex", "bhabhisex", "auntysex", "desixxx",
+        "sexstory", "sexstories", "stepmomporn", "stepsisporn", "teenporn", "milfporn",
+        "gayporn", "lesbianporn", "analporn", "hdporn", "vrporn", "4kporn", "freeporn",
+        "bbwporn", "ebonysex", "latinasex", "arabporn", "asianporn", "japaneseporn",
+        "koreanporn", "russianporn", "adultcam", "adultcams", "adultsite", "adultchat",
+        "adultdating", "adultgame", "adultgames", "adultvideo", "adultvideos",
+        "adultmovie", "adultmovies", "nudism", "nudeart", "nakedgirls", "nakedwomen",
+        "nakedgirl", "nakedwoman", "fap"
     )
 
     // Exact delimited tokens (e.g. `sex-tube.net`, `/tags/nude/`, `free-cock.org`)
@@ -155,15 +253,29 @@ object AdultContentBlocker {
         "pussy", "cock", "dick", "blowjob", "handjob", "creampie", "cumshot",
         "gangbang", "bdsm", "milf", "shemale", "camgirl", "sexcam", "livesex",
         "freesex", "gonewild", "realgirls", "onlyfans", "chaturbate", "stripchat",
-        "xvideos", "pornhub", "xnxx", "xhamster"
+        "xvideos", "pornhub", "xnxx", "xhamster", "rule34", "ahegao", "bukkake",
+        "squirt", "fappening", "onlyleaks", "leakednudes"
     )
 
     private val EXPLICIT_TITLE_META_TERMS = listOf(
-        "free porn", "porn videos", "porn movies", "xxx videos", "sex videos",
-        "live sex", "live cams", "webcam girls", "cam girls", "adult videos",
-        "hentai videos", "watch porn", "hd porn", "fuck", "blowjob", "pussy",
-        "xvideos", "pornhub", "xhamster", "xnxx", "chaturbate", "stripchat",
+        "free porn", "porn videos", "porn movies", "xxx videos", "xxx movies",
+        "sex videos", "live sex", "live sex cams", "live cams", "webcam girls",
+        "cam girls", "cam shows", "adult videos", "adult movies", "adult chat",
+        "sex chat", "hentai videos", "hentai anime", "watch porn", "hd porn",
+        "free xxx", "porn pics", "porn gifs", "nude girls", "naked girls",
+        "onlyfans leaks", "leaked nudes", "jav online", "watch jav", "deepfake porn",
+        "undress ai", "nudify", "erotic stories", "sex stories", "fuck", "blowjob",
+        "pussy", "xvideos", "pornhub", "xhamster", "xnxx", "chaturbate", "stripchat",
         "nsfw", "18+ only", "adults only", "explicit adult"
+    )
+
+    private val STRICT_NSFW_SUBREDDITS = setOf(
+        "porn", "nsfw", "gonewild", "hentai", "realgirls", "rule34",
+        "nudes", "boobs", "tits", "pussy", "milf", "bdsm",
+        "onlyfans", "sex", "xxx", "blowjob", "creampie", "cumsluts",
+        "ecchi", "doujin", "ahegao", "yiff", "nsfw_gif", "nsfwgifs",
+        "porninfifteenseconds", "collegesluts", "legalteens", "gwcouples",
+        "pawg"
     )
 
     private val domainSetRef = AtomicReference<Set<String>>(BASELINE_ADULT_DOMAINS)
@@ -231,11 +343,8 @@ object AdultContentBlocker {
         // 3. Safe domain allowlist (e.g. Google Search, Wikipedia, BBC, health sites, GitHub, Reddit main)
         if (matchesDomainSet(host, SAFE_ALLOWLIST_DOMAINS) != null) {
             if (isMainFrame && matchesDomainSet(host, STRICT_NSFW_ROUTE_HOSTS) != null) {
-                val pathOnly = extractUrlPathOnly(lowerUrl)
-                if (pathOnly.contains("/r/porn") || pathOnly.contains("/r/nsfw") ||
-                    pathOnly.contains("/r/gonewild") || pathOnly.contains("/r/hentai") ||
-                    pathOnly.contains("/r/realgirls") || pathOnly.contains("/r/rule34")
-                ) {
+                val decodedPath = decodePathSafely(extractUrlPathOnly(lowerUrl))
+                if (matchesStrictNsfwSubreddit(decodedPath)) {
                     return "route:nsfw-subreddit"
                 }
             }
@@ -267,8 +376,8 @@ object AdultContentBlocker {
             }
         }
 
-        // 6. Explicit URL path tokens on non-allowlisted sites (ignore query string so search ?q=... doesn't false-trigger)
-        val pathOnly = extractUrlPathOnly(lowerUrl)
+        // 6. Explicit URL path tokens on non-allowlisted sites (decode %XX to defeat obfuscation; ignore query string)
+        val pathOnly = decodePathSafely(extractUrlPathOnly(lowerUrl))
         if (pathOnly.length > 1 && SAFE_SUBSTRING_GUARDS.none { pathOnly.contains(it) }) {
             val pathTokens = splitTokens(pathOnly)
             for (token in pathTokens) {
@@ -478,6 +587,58 @@ object AdultContentBlocker {
             else -> lowerUrl.length
         }
         return lowerUrl.substring(pathStart, end)
+    }
+
+    private fun decodePathSafely(rawPath: String): String {
+        if (!rawPath.contains('%')) return rawPath
+        return runCatching {
+            java.net.URLDecoder.decode(rawPath, "UTF-8").lowercase(Locale.US)
+        }.getOrDefault(rawPath)
+    }
+
+    private fun matchesStrictNsfwSubreddit(decodedPath: String): Boolean {
+        val marker = "/r/"
+        var idx = decodedPath.indexOf(marker)
+        while (idx >= 0) {
+            val start = idx + marker.length
+            var end = start
+            while (end < decodedPath.length) {
+                val c = decodedPath[end]
+                if ((c in 'a'..'z') || (c in '0'..'9') || c == '_') end++ else break
+            }
+            if (end > start) {
+                val sub = decodedPath.substring(start, end)
+                if (sub in STRICT_NSFW_SUBREDDITS) return true
+            }
+            idx = decodedPath.indexOf(marker, end)
+        }
+        return false
+    }
+
+    private fun decodePathSafely(rawPath: String): String {
+        if (!rawPath.contains('%')) return rawPath
+        return runCatching {
+            java.net.URLDecoder.decode(rawPath, "UTF-8").lowercase(Locale.US)
+        }.getOrDefault(rawPath)
+    }
+
+    private fun matchesStrictNsfwSubreddit(decodedPath: String): Boolean {
+        val marker = "/r/"
+        var idx = decodedPath.indexOf(marker)
+        while (idx >= 0) {
+            val start = idx + marker.length
+            var end = start
+            while (end < decodedPath.length) {
+                val c = decodedPath[end]
+                if ((c in 'a'..'z') || (c in '0'..'9') || c == '_') end++ else break
+            }
+            if (end > start) {
+                val sub = decodedPath.substring(start, end)
+                if (sub in STRICT_NSFW_SUBREDDITS) return true
+            }
+            idx = decodedPath.indexOf(marker, end)
+        }
+        return false
     }
 
     private fun splitTokens(input: String): List<String> {

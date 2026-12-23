@@ -39,7 +39,8 @@ data class SniffedMediaItem(
     val isDrmProtected: Boolean = false,
     val estimatedSizeBytes: Long? = null,
     val durationSeconds: Double = 0.0,
-    val availableQualities: List<String> = emptyList()
+    val availableQualities: List<String> = emptyList(),
+    val detectedAtMs: Long = 0L
 )
 
 data class ParsedStreamManifestMetadata(
@@ -758,8 +759,45 @@ object PageMediaSniffer {
             refererUrl = resolvedReferer,
             isMseBlob = isMseBlob,
             isVariantPlaylist = isVariantPlaylist,
-            thumbnailUrl = resolvedThumbnail
+            thumbnailUrl = resolvedThumbnail,
+            detectedAtMs = System.currentTimeMillis()
         )
+    }
+
+    private val SPA_HASH_TOKEN_REGEX = Regex(
+        """(?i)(?:^[/!]|(?:^|[&?#])(?:ep|episode|e|s|season|watch|video|v|id|play|chapter|part|server|src|stream)=|\b(?:ep|episode|season|watch|chapter)[-_/]?\d+)"""
+    )
+
+    fun isMeaningfulSpaHash(fragment: String?): Boolean {
+        val raw = fragment?.trim()?.removePrefix("#").orEmpty()
+        if (raw.isEmpty()) return false
+        return SPA_HASH_TOKEN_REGEX.containsMatchIn(raw)
+    }
+
+    fun normalizeMediaPageKey(rawUrl: String?): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val hashIdx = trimmed.indexOf('#')
+        if (hashIdx < 0) return trimmed
+        val base = trimmed.substring(0, hashIdx)
+        val fragment = trimmed.substring(hashIdx + 1)
+        return if (isMeaningfulSpaHash(fragment)) "$base#$fragment" else base
+    }
+
+    fun hasRouteOrEpisodeChanged(previousUrl: String?, currentUrl: String?): Boolean {
+        val prev = normalizeMediaPageKey(previousUrl)
+        val curr = normalizeMediaPageKey(currentUrl)
+        if (prev.isEmpty() || curr.isEmpty() || prev == curr) return false
+        val prevBase = prev.substringBefore('#')
+        val currBase = curr.substringBefore('#')
+        val prevHash = prev.substringAfter('#', "")
+        val currHash = curr.substringAfter('#', "")
+        val prevUri = runCatching { Uri.parse(prevBase) }.getOrNull() ?: return true
+        val currUri = runCatching { Uri.parse(currBase) }.getOrNull() ?: return true
+        if (!prevUri.host.equals(currUri.host, ignoreCase = true)) return true
+        if (prevUri.encodedPath != currUri.encodedPath) return true
+        if (prevUri.encodedQuery != currUri.encodedQuery) return true
+        return prevHash != currHash && (isMeaningfulSpaHash(prevHash) || isMeaningfulSpaHash(currHash))
     }
 
     fun mergeMediaLists(
@@ -787,7 +825,7 @@ object PageMediaSniffer {
                     sizeBytes = item.sizeBytes ?: prev.sizeBytes,
                     qualityLabel = item.qualityLabel ?: prev.qualityLabel,
                     audioLanguage = item.audioLanguage ?: prev.audioLanguage,
-                    refererUrl = prev.refererUrl ?: item.refererUrl,
+                    refererUrl = item.refererUrl ?: prev.refererUrl,
                     isMseBlob = prev.isMseBlob || item.isMseBlob,
                     isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
                     thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
@@ -796,7 +834,8 @@ object PageMediaSniffer {
                     durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else prev.durationSeconds,
                     availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
                     isMetadataLoading = item.isMetadataLoading &&
-                        (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
+                        (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null),
+                    detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs)
                 )
             }
         }
@@ -818,16 +857,41 @@ object PageMediaSniffer {
             }
             true
         }
-        val sorted = filtered.sortedBy { item ->
-            when {
-                item.url.startsWith("blob:", ignoreCase = true) -> 3
-                item.isVariantPlaylist -> 2
-                item.kind == SniffedMediaKind.AUDIO -> 1
-                else -> 0
-            }
-        }
+        val sorted = filtered.sortedWith(
+            compareBy<SniffedMediaItem> { item ->
+                when {
+                    item.url.startsWith("blob:", ignoreCase = true) -> 3
+                    item.isVariantPlaylist -> 2
+                    item.kind == SniffedMediaKind.AUDIO -> 1
+                    else -> 0
+                }
+            }.thenByDescending { it.detectedAtMs }
+        )
         return sorted.take(maxItems)
     }
+
+    fun buildMediaRescanTriggerJs(): String = """
+        (function() {
+            try {
+                if (typeof window.__browsonResetMediaState === 'function') {
+                    window.__browsonResetMediaState(false);
+                }
+                var frames = document.querySelectorAll('iframe');
+                for (var i = 0; i < frames.length; i++) {
+                    var fr = frames[i];
+                    try {
+                        if (fr.contentWindow) {
+                            var origin = '';
+                            try { if (fr.src) origin = new URL(fr.src, location.href).origin; } catch (_) {}
+                            if (origin && origin !== 'null') {
+                                fr.contentWindow.postMessage({ type: '__browson_rescan_media', reset: true }, origin);
+                            }
+                        }
+                    } catch (_) {}
+                }
+            } catch (_) {}
+        })();
+    """.trimIndent()
 
     fun buildDocumentStartMediaHookJs(): String = """
         (function() {
@@ -855,6 +919,9 @@ object PageMediaSniffer {
                 if (!raw || typeof raw !== 'string') return '';
                 var u = raw.trim()
                     .replace(/\\u0026/gi, '&')
+                    .replace(/\\u002f/gi, '/')
+                    .replace(/\\u003f/gi, '?')
+                    .replace(/\\u003d/gi, '=')
                     .replace(/\\\//g, '/')
                     .replace(/&amp;/gi, '&');
                 if (u.indexOf('//') === 0) {
@@ -869,11 +936,12 @@ object PageMediaSniffer {
                 if (!u) return false;
                 var lower = u.toLowerCase();
                 if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) return false;
-                if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key)(?:$|[?#])/i.test(lower)) return false;
+                if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key|js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:$|[?#])/i.test(lower)) return false;
                 if (/(?:doubleclick|googlesyndication|pagead|popads|exoclick|acscdn|cloudflareinsights)/i.test(lower)) return false;
                 if (/\.(?:m3u8?|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(lower)) return true;
                 if (lower.indexOf('.m3u8') !== -1 || lower.indexOf('.mpd') !== -1) return true;
-                if (/[?&](?:mime=video|mime=audio|type=m3u8|format=hls)/i.test(lower)) return true;
+                if (/\/(?:master|playlist|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(lower)) return true;
+                if (/[?&](?:mime=(?:video|audio|application(?:%2f|\/)(?:vnd\.apple\.mpegurl|dash(?:\+|%2b)xml))|type=(?:m3u8|mpd|hls|dash)|format=(?:hls|dash|m3u8|mpd))/i.test(lower)) return true;
                 return false;
             }
 
@@ -912,10 +980,10 @@ object PageMediaSniffer {
             function scanTextForMediaUrls(text) {
                 if (!text || typeof text !== 'string') return;
                 var slice = text.length > 350000 ? text.slice(0, 350000) : text;
-                var re = /https?:\\?\/\\?\/[^\s"'<>\\`\)\]]+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.mp3|\.m4a)(?:[^\s"'<>\\`\)\]]*)?/gi;
+                var re = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.mp3|\.m4a)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
                 var m;
                 var count = 0;
-                while ((m = re.exec(slice)) !== null && count < 25) {
+                while ((m = re.exec(slice)) !== null && count < 30) {
                     var candidate = normalizeFoundUrl(m[0]);
                     if (looksLikeMediaUrl(candidate)) {
                         count++;
@@ -1007,7 +1075,7 @@ object PageMediaSniffer {
                                     !shouldSkipTextPayloadScan(finalUrl, ct) &&
                                     (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 ||
                                         ct.indexOf('xml') !== -1 || ct.indexOf('octet-stream') !== -1)) {
-                                    var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls)/i.test(finalUrl);
+                                    var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls|\.txt(?:$|\?))/i.test(finalUrl);
                                     var withinScanLimit = cl === 0 || cl <= 1048576;
                                     var isStructuredText = ct.indexOf('json') !== -1 ||
                                         ct.indexOf('xml') !== -1 ||
@@ -1015,7 +1083,7 @@ object PageMediaSniffer {
                                     var shouldRead = withinScanLimit && (
                                         isManifestHint ||
                                         isStructuredText ||
-                                        /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play|stream)/i.test(finalUrl)
+                                        /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|watch|player|video|media|play|stream|load|get)/i.test(finalUrl)
                                     );
                                     if (shouldRead) {
                                         resp.clone().text().then(function(txt) {
@@ -1067,7 +1135,7 @@ object PageMediaSniffer {
                                         } else if (!shouldSkipTextPayloadScan(finalUrl, ct) &&
                                             (xhr.responseType === '' || xhr.responseType === 'text') &&
                                             typeof xhr.responseText === 'string' && xhr.responseText.length <= 1048576) {
-                                            var isManifestHintXhr = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls)/i.test(finalUrl);
+                                            var isManifestHintXhr = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls|\.txt(?:$|\?))/i.test(finalUrl);
                                             var withinScanLimitXhr = cl === 0 || cl <= 1048576;
                                             var isStructuredTextXhr = ct.indexOf('json') !== -1 ||
                                                 ct.indexOf('xml') !== -1 ||
@@ -1075,7 +1143,7 @@ object PageMediaSniffer {
                                             var shouldReadXhr = withinScanLimitXhr && (
                                                 isManifestHintXhr ||
                                                 isStructuredTextXhr ||
-                                                /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play|stream)/i.test(finalUrl)
+                                                /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|watch|player|video|media|play|stream|load|get)/i.test(finalUrl)
                                             );
                                             if (shouldReadXhr) {
                                                 inspectTextPayload(finalUrl, ct, xhr.responseText);
@@ -1130,8 +1198,173 @@ object PageMediaSniffer {
                             }
                         }
                     }
+                    try {
+                        if (window.performance && typeof window.performance.getEntriesByType === 'function') {
+                            var sinceTs = Number(window.__browsonSpaRouteTime || 0);
+                            var entries = window.performance.getEntriesByType('resource') || [];
+                            var startIdx = Math.max(0, entries.length - 120);
+                            for (var p = entries.length - 1; p >= startIdx; p--) {
+                                var entry = entries[p];
+                                if (!entry || !entry.name) continue;
+                                if (sinceTs > 0 && entry.startTime < sinceTs) break;
+                                var entryUrl = normalizeFoundUrl(entry.name);
+                                if (looksLikeMediaUrl(entryUrl)) {
+                                    var isStreamEntry = /\.m3u8?|\.mpd|format=hls|format=dash|type=m3u8|type=mpd|chunklist/i.test(entryUrl);
+                                    reportItem(entryUrl, isStreamEntry ? 'stream' : '', '', '', 0, '', false, false);
+                                }
+                            }
+                        }
+                    } catch (_) {}
                 } catch (_) {}
             }
+
+            function resetMediaState(advancePerfWatermark) {
+                reportedUrls = Object.create(null);
+                reportedCount = 0;
+                if (advancePerfWatermark) {
+                    try {
+                        if (window.performance && typeof window.performance.now === 'function') {
+                            window.__browsonSpaRouteTime = Math.max(0, window.performance.now() - 100);
+                        }
+                    } catch (_) {}
+                }
+                scanLocalMediaElements(true);
+            }
+            window.__browsonResetMediaState = resetMediaState;
+
+            var lastObservedPageUrl = '';
+            try { lastObservedPageUrl = location.href || ''; } catch (_) {}
+            var spaScanTimers = [];
+            function clearSpaScanTimers() {
+                for (var i = 0; i < spaScanTimers.length; i++) {
+                    try { clearTimeout(spaScanTimers[i]); } catch (_) {}
+                }
+                spaScanTimers = [];
+            }
+            function isMeaningfulHashChange(prevU, nextU) {
+                var pHash = prevU.indexOf('#') >= 0 ? prevU.slice(prevU.indexOf('#') + 1) : '';
+                var nHash = nextU.indexOf('#') >= 0 ? nextU.slice(nextU.indexOf('#') + 1) : '';
+                if (pHash === nHash) return false;
+                var hashRe = /(?:^[/!]|(?:^|[&?#])(?:ep|episode|e|s|season|watch|video|v|id|play|chapter|part|server|src|stream)=|\b(?:ep|episode|season|watch|chapter)[-_/]?\d+)/i;
+                return hashRe.test(pHash) || hashRe.test(nHash);
+            }
+            function onPossibleSpaRouteChange() {
+                if (!isSniffingEnabled()) return;
+                var nextUrl = '';
+                try { nextUrl = location.href || ''; } catch (_) {}
+                if (!nextUrl || nextUrl === lastObservedPageUrl) return;
+                var prevUrl = lastObservedPageUrl;
+                var prevBase = prevUrl.split('#')[0];
+                var nextBase = nextUrl.split('#')[0];
+                var changed = (prevBase !== nextBase) || isMeaningfulHashChange(prevUrl, nextUrl);
+                lastObservedPageUrl = nextUrl;
+                if (!changed) return;
+                clearSpaScanTimers();
+                reportedUrls = Object.create(null);
+                reportedCount = 0;
+                try {
+                    if (window.performance && typeof window.performance.now === 'function') {
+                        window.__browsonSpaRouteTime = Math.max(0, window.performance.now() - 80);
+                    }
+                } catch (_) {}
+                try {
+                    var isTop = false;
+                    try { isTop = (window === window.top); } catch (_) {}
+                    if (isTop) {
+                        var bridge = window.BrowsonMediaBridge;
+                        if (bridge && typeof bridge.postMessage === 'function') {
+                            bridge.postMessage(JSON.stringify({
+                                type: 'spa_route_changed',
+                                previousUrl: prevUrl,
+                                url: nextUrl
+                            }));
+                        }
+                    }
+                } catch (_) {}
+                [400, 1200, 2500].forEach(function(delayMs) {
+                    spaScanTimers.push(setTimeout(function() {
+                        if (isSniffingEnabled()) {
+                            scanLocalMediaElements(true);
+                        }
+                    }, delayMs));
+                });
+            }
+            try {
+                if (window.history && typeof window.history.pushState === 'function') {
+                    var origPushState = window.history.pushState;
+                    window.history.pushState = function() {
+                        var ret = origPushState.apply(this, arguments);
+                        onPossibleSpaRouteChange();
+                        return ret;
+                    };
+                }
+                if (window.history && typeof window.history.replaceState === 'function') {
+                    var origReplaceState = window.history.replaceState;
+                    window.history.replaceState = function() {
+                        var ret = origReplaceState.apply(this, arguments);
+                        onPossibleSpaRouteChange();
+                        return ret;
+                    };
+                }
+                window.addEventListener('popstate', onPossibleSpaRouteChange, true);
+                window.addEventListener('hashchange', onPossibleSpaRouteChange, true);
+            } catch (_) {}
+
+            try {
+                if (typeof MutationObserver !== 'undefined') {
+                    var moTimer = null;
+                    var moLastRun = 0;
+                    var scheduleMoScan = function() {
+                        if (!isSniffingEnabled() || moTimer) return;
+                        var waitMs = Math.max(350, 900 - (Date.now() - moLastRun));
+                        moTimer = setTimeout(function() {
+                            moTimer = null;
+                            moLastRun = Date.now();
+                            if (isSniffingEnabled()) {
+                                scanLocalMediaElements(false);
+                            }
+                        }, waitMs);
+                    };
+                    var mo = new MutationObserver(function(mutations) {
+                        if (!isSniffingEnabled()) return;
+                        for (var i = 0; i < mutations.length; i++) {
+                            var m = mutations[i];
+                            if (m.type === 'attributes') {
+                                var at = m.target && m.target.tagName ? m.target.tagName.toUpperCase() : '';
+                                if (at === 'VIDEO' || at === 'AUDIO' || at === 'SOURCE' || at === 'IFRAME') {
+                                    scheduleMoScan();
+                                    return;
+                                }
+                            } else if (m.addedNodes && m.addedNodes.length) {
+                                for (var j = 0; j < m.addedNodes.length; j++) {
+                                    var node = m.addedNodes[j];
+                                    if (!node || node.nodeType !== 1) continue;
+                                    var tn = node.tagName ? node.tagName.toUpperCase() : '';
+                                    if (tn === 'VIDEO' || tn === 'AUDIO' || tn === 'SOURCE' || tn === 'IFRAME' ||
+                                        (node.querySelector && node.querySelector('video, audio, source, iframe'))) {
+                                        scheduleMoScan();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    var attachMo = function() {
+                        try {
+                            if (document.documentElement) {
+                                mo.observe(document.documentElement, {
+                                    childList: true,
+                                    subtree: true,
+                                    attributes: true,
+                                    attributeFilter: ['src', 'data-src', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd']
+                                });
+                            }
+                        } catch (_) {}
+                    };
+                    if (document.documentElement) attachMo();
+                    else document.addEventListener('DOMContentLoaded', attachMo, { once: true });
+                }
+            } catch (_) {}
 
             try {
                 var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
@@ -1177,15 +1410,21 @@ object PageMediaSniffer {
             try {
                 var lastRescanAt = 0;
                 window.addEventListener('message', function(ev) {
-                    if (!ev || !(ev.data === '__browson_rescan_media' || (ev.data && ev.data.type === '__browson_rescan_media'))) return;
+                    var isMatch = ev && (ev.data === '__browson_rescan_media' || (ev.data && ev.data.type === '__browson_rescan_media'));
+                    if (!isMatch) return;
                     var sameOrigin = false;
                     try { sameOrigin = !!(ev.origin && location.origin && ev.origin === location.origin); } catch (_) {}
                     var fromAncestor = false;
                     try { fromAncestor = (ev.source === window.top || ev.source === window.parent); } catch (_) {}
                     if (!sameOrigin && !fromAncestor) return;
+                    var shouldReset = !!(ev.data && ev.data.reset);
                     var now = Date.now();
-                    if (now - lastRescanAt < 1000) return;
+                    if (!shouldReset && now - lastRescanAt < 1000) return;
                     lastRescanAt = now;
+                    if (shouldReset) {
+                        reportedUrls = Object.create(null);
+                        reportedCount = 0;
+                    }
                     scanLocalMediaElements(true);
                 });
             } catch (_) {}
@@ -1303,7 +1542,7 @@ object PageMediaSniffer {
                         var audioLang = extractAudioLangs(el, elLang);
                         if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
                         if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
-                        var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file'];
+                        var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd', 'data-source', 'data-playlist', 'data-url'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
                             if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
@@ -1324,17 +1563,48 @@ object PageMediaSniffer {
                         var href = links[l].href || '';
                         if (href) pushItem(href, '', links[l].textContent || docTitle || '', '', '', 0, '', docRef, docPoster);
                     }
+                    try {
+                        var perfView = (root.defaultView && root.defaultView.performance) ? root.defaultView.performance : (root === document ? window.performance : null);
+                        if (perfView && typeof perfView.getEntriesByType === 'function') {
+                            var perfSince = Number((root.defaultView ? root.defaultView.__browsonSpaRouteTime : window.__browsonSpaRouteTime) || 0);
+                            var resEntries = perfView.getEntriesByType('resource') || [];
+                            var minIdx = Math.max(0, resEntries.length - 120);
+                            for (var p = resEntries.length - 1; p >= minIdx; p--) {
+                                var re = resEntries[p];
+                                if (!re || !re.name) continue;
+                                if (perfSince > 0 && re.startTime < perfSince) break;
+                                var ru = String(re.name).trim();
+                                var rl = ru.toLowerCase();
+                                if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key|js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:$|[?#])/i.test(rl)) continue;
+                                if (/(?:doubleclick|googlesyndication|pagead|popads|exoclick|acscdn|cloudflareinsights)/i.test(rl)) continue;
+                                var isPerfStream = /\.(?:m3u8?|mpd)(?:$|[?#])/i.test(rl) || rl.indexOf('.m3u8') !== -1 || rl.indexOf('.mpd') !== -1 ||
+                                    /\/(?:master|playlist|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(rl) ||
+                                    /[?&](?:type=(?:m3u8|mpd|hls|dash)|format=(?:hls|dash|m3u8|mpd)|mime=application(?:%2f|\/)(?:vnd\.apple\.mpegurl|dash(?:\+|%2b)xml))/i.test(rl);
+                                var isPerfMedia = isPerfStream || /\.(?:mp4|webm|mkv|m4v|mov|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(rl) ||
+                                    /[?&]mime=(?:video|audio)/i.test(rl);
+                                if (isPerfMedia) {
+                                    pushItem(ru, isPerfStream ? 'stream' : '', docTitle || '', '', '', 0, '', docRef, docPoster);
+                                }
+                            }
+                        }
+                    } catch (_) {}
                     var scripts = root.querySelectorAll('script');
-                    var urlRegex = /https?:\\?\/\\?\/[^\s"'<>\\`\)\]]+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv)(?:[^\s"'<>\\`\)\]]*)?/gi;
+                    var urlRegex = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
                     var scriptFound = 0;
-                    for (var k = 0; k < scripts.length && scriptFound < 20; k++) {
+                    for (var k = 0; k < scripts.length && scriptFound < 25; k++) {
                         var txt = scripts[k].textContent || '';
                         if (!txt || (txt.indexOf('.m3u8') === -1 && txt.indexOf('.mp4') === -1 && txt.indexOf('.mpd') === -1 && txt.indexOf('.webm') === -1)) continue;
                         var slice = txt.length > 350000 ? txt.slice(0, 350000) : txt;
                         var match;
                         urlRegex.lastIndex = 0;
-                        while ((match = urlRegex.exec(slice)) !== null && scriptFound < 20) {
-                            var cand = match[0].replace(/\\u0026/gi, '&').replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+                        while ((match = urlRegex.exec(slice)) !== null && scriptFound < 25) {
+                            var cand = match[0]
+                                .replace(/\\u0026/gi, '&')
+                                .replace(/\\u002f/gi, '/')
+                                .replace(/\\u003f/gi, '?')
+                                .replace(/\\u003d/gi, '=')
+                                .replace(/\\\//g, '/')
+                                .replace(/&amp;/gi, '&');
                             if (!/\.(?:ts|m4s|vtt|srt)(?:$|[?#])/i.test(cand)) {
                                 scriptFound++;
                                 var kindHint = /\.m3u8?|\.mpd/i.test(cand) ? 'stream' : 'video';

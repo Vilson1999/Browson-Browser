@@ -1130,6 +1130,162 @@ class BrowserDownloadManager(
         return initialItem
     }
 
+    suspend fun enqueueLocalFileDownload(
+        tempFile: File,
+        fileName: String,
+        mimeType: String? = null,
+        sourceUrl: String = "",
+        targetDirectoryType: String? = null,
+        targetTreeUri: String? = null,
+        duplicateMode: DuplicateResolutionMode = DuplicateResolutionMode.KEEP_BOTH
+    ): DownloadItem = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val effectiveDirType = targetDirectoryType?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
+        val resolvedDir = getDownloadsDirectoryForType(appContext, targetDirectoryType)
+        val detectedMime = com.example.webview.BlobDownloadHelper.detectMimeTypeFromFile(tempFile)
+        val (resolvedMime, refinedName) = com.example.webview.BlobDownloadHelper.resolveBlobMimeAndFileName(
+            rawFileName = fileName,
+            declaredMime = mimeType,
+            detectedMagicMime = detectedMime
+        )
+        val safeUrl = sourceUrl.trim().take(512)
+        try {
+            if (!tempFile.exists() || !tempFile.isFile || tempFile.length() <= 0L) {
+                val failed = DownloadItem(
+                    id = id,
+                    fileName = refinedName,
+                    url = safeUrl,
+                    totalBytes = 0L,
+                    downloadedBytes = 0L,
+                    speedBytesPerSec = 0L,
+                    isDownloading = false,
+                    extension = extractDownloadExtension(refinedName),
+                    timestamp = System.currentTimeMillis(),
+                    systemDownloadId = -1L,
+                    mimeType = resolvedMime,
+                    status = DownloadStatus.FAILED,
+                    errorReason = "Downloaded file was empty",
+                    directoryType = targetDirectoryType,
+                    treeUri = targetTreeUri
+                )
+                repository.upsert(failed)
+                postCompletionNotification(failed)
+                notifyUser("Download failed: ${failed.errorReason}")
+                return@withContext failed
+            }
+
+            if (duplicateMode == DuplicateResolutionMode.OVERWRITE) {
+                val allDb = runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
+                val staleCompleted = allDb.filter {
+                    it.isCompleted && it.fileName.equals(refinedName, ignoreCase = true)
+                }
+                staleCompleted.forEach { old ->
+                    cancelAllNotificationsForItem(old.id)
+                    destinationsById.remove(old.id)
+                    streamSelectionsById.remove(old.id)
+                    speedTracker.remove(old.id)
+                    deleteLocalFileIfOwned(old)
+                    repository.deleteById(old.id)
+                }
+                runCatching { File(resolvedDir, refinedName).delete() }
+                runCatching { partFileFor(resolvedDir, refinedName).delete() }
+                if (!targetTreeUri.isNullOrBlank()) {
+                    findSafDocumentByName(appContext, targetTreeUri, refinedName)?.let { safUri ->
+                        runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, safUri) }
+                    }
+                }
+            }
+
+            val reservedNames = buildSet {
+                runCatching { repository.getAllOnce() }.getOrDefault(emptyList())
+                    .filter { !it.isCompleted }
+                    .forEach { add(it.fileName) }
+                synchronized(jobLock) {
+                    waitingQueue.forEach { add(it.item.fileName) }
+                }
+            }
+            val uniqueFileName = if (duplicateMode == DuplicateResolutionMode.OVERWRITE && refinedName !in reservedNames) {
+                refinedName
+            } else {
+                deduplicateFileName(appContext, refinedName, resolvedDir, reservedNames)
+            }
+            val ext = extractDownloadExtension(uniqueFileName)
+            val fileSize = tempFile.length()
+            resolvedDir.mkdirs()
+            val targetFile = File(resolvedDir, uniqueFileName)
+
+            val localUri = if (!targetTreeUri.isNullOrBlank()) {
+                val created = writeFileToSafTree(appContext, targetTreeUri, uniqueFileName, resolvedMime, tempFile)
+                if (created != null) {
+                    created.toString()
+                } else {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    Uri.fromFile(targetFile).toString()
+                }
+            } else {
+                val mediaUri = writeFileToVisibleMediaStoreEntry(
+                    appContext,
+                    effectiveDirType,
+                    uniqueFileName,
+                    resolvedMime,
+                    tempFile
+                )
+                if (mediaUri != null) {
+                    mediaUri.toString()
+                } else {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    Uri.fromFile(targetFile).toString()
+                }
+            }
+
+            val completed = DownloadItem(
+                id = id,
+                fileName = uniqueFileName,
+                url = safeUrl,
+                totalBytes = fileSize,
+                downloadedBytes = fileSize,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                extension = ext,
+                timestamp = System.currentTimeMillis(),
+                systemDownloadId = -1L,
+                localUri = localUri,
+                mimeType = resolvedMime,
+                status = DownloadStatus.COMPLETED,
+                directoryType = targetDirectoryType,
+                treeUri = targetTreeUri
+            )
+            repository.upsert(completed)
+            postCompletionNotification(completed)
+            notifyUser("Downloaded $uniqueFileName")
+            completed
+        } catch (err: Throwable) {
+            val failed = DownloadItem(
+                id = id,
+                fileName = refinedName,
+                url = safeUrl,
+                totalBytes = 0L,
+                downloadedBytes = 0L,
+                speedBytesPerSec = 0L,
+                isDownloading = false,
+                extension = extractDownloadExtension(refinedName),
+                timestamp = System.currentTimeMillis(),
+                systemDownloadId = -1L,
+                mimeType = resolvedMime,
+                status = DownloadStatus.FAILED,
+                errorReason = err.message ?: "Failed to save file",
+                directoryType = targetDirectoryType,
+                treeUri = targetTreeUri
+            )
+            repository.upsert(failed)
+            postCompletionNotification(failed)
+            notifyUser("Download failed: ${failed.errorReason}")
+            failed
+        } finally {
+            com.example.webview.BlobDownloadHelper.safeDeleteTempFile(appContext.cacheDir, tempFile.absolutePath)
+        }
+    }
+
     private fun hasAvailableSlotLocked(): Boolean {
         val limit = maxConcurrentDownloads
         return limit <= UNLIMITED_CONCURRENT_DOWNLOADS || activeHandles.size < limit
@@ -1618,15 +1774,15 @@ class BrowserDownloadManager(
                 val probeMimeHeader = probeResp.header("Content-Type")?.substringBefore(';')?.trim()
                 val probeEffectiveUrl = probeResp.request.url.toString()
                 val probeIsHls = DownloadMetadataUtils.isHlsMimeType(probeMimeHeader) ||
-                    DownloadMetadataUtils.isHlsUrl(probeEffectiveUrl)
+                    (!DownloadMetadataUtils.isDefiniteNonStreamMime(probeMimeHeader) &&
+                        DownloadMetadataUtils.isHlsUrl(probeEffectiveUrl))
                 val probeIsDash = !probeIsHls && (
                     DownloadMetadataUtils.isDashMimeType(probeMimeHeader) ||
-                        DownloadMetadataUtils.isDashUrl(probeEffectiveUrl)
+                        (!DownloadMetadataUtils.isDefiniteNonStreamMime(probeMimeHeader) &&
+                            DownloadMetadataUtils.isDashUrl(probeEffectiveUrl))
                     )
-                val probeIsMpegTs = !probeIsHls && !probeIsDash && (
-                    DownloadMetadataUtils.isMpegTsMimeType(probeMimeHeader) ||
-                        DownloadMetadataUtils.isMpegTsUrl(probeEffectiveUrl)
-                    )
+                val probeIsMpegTs = !probeIsHls && !probeIsDash &&
+                    DownloadMetadataUtils.isMpegTsStream(probeEffectiveUrl, probeMimeHeader)
                 if (probeIsHls || probeIsDash || probeIsMpegTs) {
                     probeResp.close()
                     handle.unregisterResponse(probeResp)
@@ -1882,11 +2038,13 @@ class BrowserDownloadManager(
 
                 val respIsHls = !isResumed && (
                     DownloadMetadataUtils.isHlsMimeType(respMimeHeader) ||
-                        DownloadMetadataUtils.isHlsUrl(effectiveUrl)
+                        (!DownloadMetadataUtils.isDefiniteNonStreamMime(respMimeHeader) &&
+                            DownloadMetadataUtils.isHlsUrl(effectiveUrl))
                     )
                 val respIsDash = !isResumed && !respIsHls && (
                     DownloadMetadataUtils.isDashMimeType(respMimeHeader) ||
-                        DownloadMetadataUtils.isDashUrl(effectiveUrl)
+                        (!DownloadMetadataUtils.isDefiniteNonStreamMime(respMimeHeader) &&
+                            DownloadMetadataUtils.isDashUrl(effectiveUrl))
                     )
                 if (respIsHls || respIsDash) {
                     activeResp.close()
@@ -1941,7 +2099,13 @@ class BrowserDownloadManager(
                 }
 
                 val rawByteStream = body.byteStream()
-                val sourceStream = if (!isResumed) {
+                val explicitMpegTs = !isResumed && DownloadMetadataUtils.isMpegTsStream(effectiveUrl, respMimeHeader)
+                val allowManifestSniff = !isResumed &&
+                    !DownloadMetadataUtils.isDefiniteNonStreamFile(respMimeHeader, resolvedFileName, respDisposition)
+                val allowMpegTsSniff = !isResumed &&
+                    !DownloadMetadataUtils.isNonMpegTsFile(respMimeHeader, resolvedFileName, respDisposition)
+                val shouldSniffStream = explicitMpegTs || allowManifestSniff || allowMpegTsSniff
+                val sourceStream = if (shouldSniffStream) {
                     val pushback = PushbackInputStream(rawByteStream, 768)
                     val peekBuf = ByteArray(768)
                     var peekRead = 0
@@ -1951,7 +2115,7 @@ class BrowserDownloadManager(
                         }.getOrDefault(-1)
                         if (n <= 0) break
                         peekRead += n
-                        if (peekRead >= 128 && (
+                        if (allowManifestSniff && peekRead >= 128 && (
                                 HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) ||
                                     DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead)
                                 )
@@ -1961,7 +2125,7 @@ class BrowserDownloadManager(
                     }
                     if (peekRead > 0) {
                         when {
-                            HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) -> {
+                            allowManifestSniff && HlsToMp4Downloader.isManifestBytes(peekBuf, peekRead) -> {
                                 pushback.unread(peekBuf, 0, peekRead)
                                 val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
                                 activeResp.close()
@@ -1979,7 +2143,7 @@ class BrowserDownloadManager(
                                 )
                                 return
                             }
-                            DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead) -> {
+                            allowManifestSniff && DashToMp4Downloader.isDashManifestBytes(peekBuf, peekRead) -> {
                                 pushback.unread(peekBuf, 0, peekRead)
                                 val manifestText = pushback.bufferedReader(Charsets.UTF_8).readText()
                                 activeResp.close()
@@ -1997,11 +2161,12 @@ class BrowserDownloadManager(
                                 )
                                 return
                             }
-                            DownloadMetadataUtils.isMpegTsStream(effectiveUrl, respMimeHeader) ||
+                            explicitMpegTs ||
                                 (
-                                    !HlsToMp4Downloader.startsWithIsoBmffBytes(peekBuf, peekRead) &&
+                                    allowMpegTsSniff &&
+                                        !HlsToMp4Downloader.startsWithIsoBmffBytes(peekBuf, peekRead) &&
                                         HlsToMp4Downloader.findMpegTsSyncOffset(peekBuf, peekRead).let { off ->
-                                            off == 0 || (off > 0 && peekRead >= off + 377)
+                                            off >= 0 && peekRead >= off + 377
                                         }
                                     ) -> {
                                 pushback.unread(peekBuf, 0, peekRead)
@@ -3054,49 +3219,61 @@ class BrowserDownloadManager(
             } else {
                 URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
             }
+            require(bytes.isNotEmpty()) { "Downloaded file was empty" }
+            val detectedMime = com.example.webview.BlobDownloadHelper.detectMimeTypeFromMagicBytes(
+                bytes,
+                bytes.size.coerceAtMost(16)
+            )
+            val (resolvedMime, refinedName) = com.example.webview.BlobDownloadHelper.resolveBlobMimeAndFileName(
+                rawFileName = fileName,
+                declaredMime = mimeType,
+                detectedMagicMime = detectedMime
+            )
+            val refinedExt = extractDownloadExtension(refinedName).ifBlank { extension }
+            val refinedTargetFile = File(targetDir, refinedName)
             val effectiveDirType = targetDirectoryType?.takeIf { it.isNotBlank() } ?: Environment.DIRECTORY_DOWNLOADS
             val localUri = if (!targetTreeUri.isNullOrBlank()) {
-                val created = writeBytesToSafTree(appContext, targetTreeUri, fileName, mimeType, bytes)
+                val created = writeBytesToSafTree(appContext, targetTreeUri, refinedName, resolvedMime, bytes)
                 if (created != null) {
                     created.toString()
                 } else {
-                    targetFile.writeBytes(bytes)
-                    Uri.fromFile(targetFile).toString()
+                    refinedTargetFile.writeBytes(bytes)
+                    Uri.fromFile(refinedTargetFile).toString()
                 }
             } else {
                 val mediaUri = writeBytesToVisibleMediaStoreEntry(
                     appContext,
                     effectiveDirType,
-                    fileName,
-                    mimeType,
+                    refinedName,
+                    resolvedMime,
                     bytes
                 )
                 if (mediaUri != null) {
                     mediaUri.toString()
                 } else {
-                    targetFile.writeBytes(bytes)
-                    Uri.fromFile(targetFile).toString()
+                    refinedTargetFile.writeBytes(bytes)
+                    Uri.fromFile(refinedTargetFile).toString()
                 }
             }
             destinationsById.remove(id)
             val completed = DownloadItem(
                 id = id,
-                fileName = fileName,
+                fileName = refinedName,
                 url = dataUrl.take(256),
                 totalBytes = bytes.size.toLong(),
                 downloadedBytes = bytes.size.toLong(),
                 speedBytesPerSec = 0L,
                 isDownloading = false,
-                extension = extension,
+                extension = refinedExt,
                 timestamp = System.currentTimeMillis(),
                 systemDownloadId = -1L,
                 localUri = localUri,
-                mimeType = mimeType,
+                mimeType = resolvedMime,
                 status = DownloadStatus.COMPLETED
             )
             repository.upsert(completed)
             postCompletionNotification(completed)
-            notifyUser("Downloaded $fileName")
+            notifyUser("Downloaded $refinedName")
             completed
         }.getOrElse { err ->
             destinationsById.remove(id)
@@ -3117,6 +3294,7 @@ class BrowserDownloadManager(
             )
             repository.upsert(failed)
             postCompletionNotification(failed)
+            notifyUser("Download failed: ${failed.errorReason}")
             failed
         }
     }
@@ -4493,6 +4671,70 @@ class BrowserDownloadManager(
                 out.write(bytes)
                 out.flush()
             } ?: return@runCatching null
+            docUri
+        }.getOrNull()
+
+        private fun writeFileToVisibleMediaStoreEntry(
+            context: Context,
+            directoryType: String,
+            fileName: String,
+            mimeType: String,
+            sourceFile: File
+        ): Uri? {
+            val itemUri = createVisibleMediaStoreEntry(context, directoryType, fileName, mimeType)
+                ?: return null
+            val totalWritten = runCatching {
+                sourceFile.inputStream().use { input ->
+                    context.contentResolver.openOutputStream(itemUri)?.use { out ->
+                        val copied = input.copyTo(out, bufferSize = 64 * 1024)
+                        out.flush()
+                        copied
+                    } ?: -1L
+                }
+            }.getOrDefault(-1L)
+            if (totalWritten <= 0L) {
+                runCatching { context.contentResolver.delete(itemUri, null, null) }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.SIZE, totalWritten)
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    context.contentResolver.update(itemUri, values, null, null)
+                }
+            }
+            return itemUri
+        }
+
+        private fun writeFileToSafTree(
+            context: Context,
+            treeUriString: String,
+            fileName: String,
+            mimeType: String,
+            sourceFile: File
+        ): Uri? = runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val docUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                mimeType.ifBlank { "application/octet-stream" },
+                fileName
+            ) ?: return@runCatching null
+            val copied = sourceFile.inputStream().use { input ->
+                context.contentResolver.openOutputStream(docUri)?.use { out ->
+                    val n = input.copyTo(out, bufferSize = 64 * 1024)
+                    out.flush()
+                    n
+                } ?: -1L
+            }
+            if (copied <= 0L) {
+                runCatching { DocumentsContract.deleteDocument(context.contentResolver, docUri) }
+                return@runCatching null
+            }
             docUri
         }.getOrNull()
 

@@ -24,10 +24,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -51,14 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.example.downloads.DownloadMetadataUtils
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.PageMediaSniffer
 import com.example.webview.SniffedMediaItem
@@ -77,9 +83,11 @@ fun PageMediaSheet(
     isWishlisted: Boolean = false,
     isBlacklisted: Boolean = false,
     onToggleWishlist: (() -> Unit)? = null,
-    onToggleBlacklist: (() -> Unit)? = null
+    onToggleBlacklist: (() -> Unit)? = null,
+    onCopyUrl: ((label: String, url: String) -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
+    val clipboardManager = LocalClipboardManager.current
     var selectedKindFilter by remember { mutableStateOf<SniffedMediaKind?>(null) }
     val availableKinds = remember(items) {
         items.map { it.kind }.distinct()
@@ -319,6 +327,11 @@ fun PageMediaSheet(
                             (item.isLiveStream && !item.isMetadataLoading) ||
                             item.isMseBlob
                         val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
+                        val isStreamingMedia = !isBlobUrl && (
+                            item.kind == SniffedMediaKind.STREAM ||
+                                item.isLiveStream ||
+                                DownloadMetadataUtils.isConvertibleStream(item.url, item.mimeHint)
+                            )
                         val isDownloadBlocked = item.isDrmProtected || item.isMseBlob
 
                         Surface(
@@ -468,6 +481,76 @@ fun PageMediaSheet(
                                     }
                                 }
 
+                                if (isStreamingMedia) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = appTheme.cardBg,
+                                        border = BorderStroke(1.dp, appTheme.cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("page_media_stream_link_$idx")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Link,
+                                                        contentDescription = null,
+                                                        tint = appTheme.primary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Stream link",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = appTheme.primary,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                Text(
+                                                    text = item.url,
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = appTheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BouncyIconButton(
+                                                onClick = {
+                                                    if (onCopyUrl != null) {
+                                                        onCopyUrl("Stream link", item.url)
+                                                    } else {
+                                                        clipboardManager.setText(AnnotatedString(item.url))
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("page_media_stream_copy_$idx")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ContentCopy,
+                                                    contentDescription = "Copy stream link",
+                                                    tint = appTheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -488,12 +571,16 @@ fun PageMediaSheet(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = "Open media in new tab",
+                                                contentDescription = if (isStreamingMedia) {
+                                                    "Open streaming video in new tab to play"
+                                                } else {
+                                                    "Open media in new tab"
+                                                },
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(5.dp))
                                             Text(
-                                                text = "Open",
+                                                text = if (isStreamingMedia) "Play" else "Open",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1

@@ -1088,6 +1088,15 @@ class MainActivity : FragmentActivity() {
                                                 referer = renderedWebUrl
                                             )
                                         },
+                                        onEnqueueLocalFileDownload = { tempFilePath, fileName, mime, sourceUrl, sizeBytes ->
+                                            viewModel.requestLocalFileDownloadConfirmation(
+                                                tempFilePath = tempFilePath,
+                                                fileName = fileName,
+                                                mimeType = mime,
+                                                sourceUrl = sourceUrl.ifBlank { renderedWebUrl },
+                                                fileSizeBytes = sizeBytes
+                                            )
+                                        },
                                         onClose = { viewModel.goHome() },
                                         onCloseTab = { viewModel.closeTab(renderedWebTabId) },
                                         onBackAtWebStart = { viewModel.handleBackAtWebStart() },

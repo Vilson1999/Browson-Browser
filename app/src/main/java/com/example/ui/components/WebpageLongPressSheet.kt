@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -52,7 +53,8 @@ fun WebpageLongPressSheet(
     onOpenInPrivateTab: (String) -> Unit,
     onCopyUrl: (label: String, url: String) -> Unit,
     onShareUrl: (title: String?, url: String) -> Unit,
-    onDownloadUrl: (url: String, suggestedMime: String?) -> Unit
+    onDownloadUrl: (url: String, suggestedMime: String?) -> Unit,
+    onScanStreamingVideo: (() -> Unit)? = null
 ) {
     val appTheme = LocalAppTheme.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -135,10 +137,14 @@ fun WebpageLongPressSheet(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (primaryUrl.startsWith("data:", ignoreCase = true)) {
-                                "$badgeText (embedded data)"
-                            } else {
-                                primaryUrl
+                            text = when {
+                                primaryUrl.startsWith("data:", ignoreCase = true) ->
+                                    "$badgeText (embedded data)"
+                                primaryUrl.startsWith("blob:", ignoreCase = true) &&
+                                    (target.mediaKind == WebMediaKind.VIDEO || target.mediaKind == WebMediaKind.AUDIO) &&
+                                    onScanStreamingVideo != null ->
+                                    "Blob stream — grab the .m3u8/.mpd link below"
+                                else -> primaryUrl
                             },
                             fontSize = 12.sp,
                             color = appTheme.onSurfaceVariant,
@@ -204,6 +210,23 @@ fun WebpageLongPressSheet(
             }
 
             if (mediaUrl != null) {
+                val isStreamableKind = target.mediaKind == WebMediaKind.VIDEO ||
+                    target.mediaKind == WebMediaKind.AUDIO
+                if (isStreamableKind && onScanStreamingVideo != null) {
+                    LongPressActionRow(
+                        icon = Icons.Filled.LiveTv,
+                        label = if (target.mediaKind == WebMediaKind.VIDEO) {
+                            "Grab Streaming Video Link"
+                        } else {
+                            "Grab Streaming Audio Link"
+                        },
+                        tag = "long_press_scan_streaming_video",
+                        onClick = {
+                            onDismiss()
+                            onScanStreamingVideo()
+                        }
+                    )
+                }
                 LongPressActionRow(
                     icon = Icons.Filled.Download,
                     label = "Download $mediaLabel",

@@ -142,6 +142,13 @@ interface TabWebViewPersistentCallbacks {
     fun savedLoginsForSite(url: String): List<com.example.model.SavedLoginEntry>
     fun onLoginCredentialsSubmitted(url: String, username: String, password: String)
     fun onEnqueueDownload(url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long): Boolean
+    fun onEnqueueLocalFileDownload(
+        tempFilePath: String,
+        fileName: String,
+        mimeType: String?,
+        sourceUrl: String,
+        fileSizeBytes: Long
+    ): Boolean = false
     fun onDownloadStarted(fileName: String, url: String, totalBytes: Long, ext: String)
     fun onOpenUrlInNewTab(url: String, isIncognito: Boolean)
     fun onVideoPlaybackChanged(playing: Boolean)
@@ -405,6 +412,10 @@ class TabWebViewSession(
     @Volatile var lastSmartCacheCaptureMs: Long = 0L,
     @Volatile var lastOpenedPopupKey: String? = null,
     @Volatile var lastOpenedPopupAtMs: Long = 0L,
+    @Volatile var lastTappedLinkUrl: String? = null,
+    @Volatile var lastTappedLinkAtMs: Long = 0L,
+    @Volatile var lastTappedInteractiveAtMs: Long = 0L,
+    @Volatile var lastTappedWasImageLink: Boolean = false,
     @Volatile var lastAutoMediaScanUrl: String? = null,
     @Volatile var hasInjectedThemeCss: Boolean = false,
     @Volatile var hasInjectedTextWrapCss: Boolean = false,
@@ -1642,6 +1653,8 @@ object SystemWebViewEngine {
                     append(WebViewScriptBuilders.buildFullscreenObserverJs()).append('\n')
                     append(WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
                     append(buildYouTubeBackgroundPlayHookJs()).append('\n')
+                    append(BlobDownloadHelper.buildDocumentStartBlobHookJs()).append('\n')
+                    append(WebViewScriptBuilders.buildLinkTapHelperJs()).append('\n')
                     append(WebLoginScripts.buildLoginCaptureJs())
                 }
                 WebViewCompat.addDocumentStartJavaScript(
@@ -4197,16 +4210,21 @@ object SystemWebViewEngine {
         url: String,
         antiTrackingStrict: Boolean,
         preferredColorScheme: String? = null,
-        dataSavingEnabled: Boolean = false
+        dataSavingEnabled: Boolean = false,
+        referer: String? = null
     ) {
         WebViewScriptBuilders.loadUrlWithPrivacyHeaders(
             webView,
             url,
             antiTrackingStrict,
             preferredColorScheme,
-            dataSavingEnabled
+            dataSavingEnabled,
+            referer
         )
     }
+
+    fun buildLinkTapHelperJs(): String =
+        WebViewScriptBuilders.buildLinkTapHelperJs()
 
     fun buildColorSchemeHookJs(): String =
         WebViewScriptBuilders.buildColorSchemeHookJs()

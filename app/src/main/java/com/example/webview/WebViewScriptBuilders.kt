@@ -276,12 +276,23 @@ internal object WebViewScriptBuilders {
         url: String,
         antiTrackingStrict: Boolean,
         preferredColorScheme: String? = null,
-        dataSavingEnabled: Boolean = false
+        dataSavingEnabled: Boolean = false,
+        referer: String? = null
     ) {
         val isHttp = url.startsWith("http://", ignoreCase = true) ||
             url.startsWith("https://", ignoreCase = true)
         val headers = if (isHttp) {
-            buildPrivacyHeaders(antiTrackingStrict, preferredColorScheme, dataSavingEnabled)
+            val base = buildPrivacyHeaders(antiTrackingStrict, preferredColorScheme, dataSavingEnabled)
+            val cleanRef = referer?.trim()?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            if (cleanRef != null && base.isNotEmpty()) {
+                base + ("Referer" to cleanRef)
+            } else if (cleanRef != null) {
+                mapOf("Referer" to cleanRef)
+            } else {
+                base
+            }
         } else {
             emptyMap()
         }
@@ -291,6 +302,114 @@ internal object WebViewScriptBuilders {
             webView.loadUrl(url)
         }
     }
+
+    fun isSignedOrDownloadUrl(url: String?): Boolean {
+        val lower = url?.trim()?.lowercase().orEmpty()
+        if (lower.isEmpty()) return false
+        val hasQuery = lower.contains('?')
+        if (hasQuery && (
+                lower.contains("signature=") ||
+                    lower.contains("x-amz-signature=") ||
+                    lower.contains("sig=") ||
+                    lower.contains("token=") ||
+                    lower.contains("expires=") ||
+                    lower.contains("hdnea=") ||
+                    lower.contains("download=") ||
+                    lower.contains("dl=1")
+                )
+        ) {
+            return true
+        }
+        val path = lower.substringBefore('?').substringBefore('#')
+        return path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".webm") ||
+            path.endsWith(".mov") || path.endsWith(".zip") || path.endsWith(".rar") ||
+            path.endsWith(".7z") || path.endsWith(".pdf") || path.endsWith(".apk") ||
+            path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".mp3") ||
+            path.endsWith(".m4a") || path.endsWith(".flac")
+    }
+
+    /**
+     * Passive capture-phase click observer that records real trusted user taps on
+     * image links (<a href><img/></a>), movie posters, image maps (<area>), and buttons
+     * so onCreateWindow can accurately resolve target URLs and async JS handlers.
+     */
+    fun buildLinkTapHelperJs(): String = """
+        (function() {
+            try {
+                if (window.__browsonLinkTapHooked) return;
+                window.__browsonLinkTapHooked = true;
+                var lastSentAt = 0;
+                var lastSentKey = '';
+                function findClosestTag(el, predicate) {
+                    var cur = (el && el.nodeType === 1) ? el : (el ? el.parentElement : null);
+                    var steps = 0;
+                    while (cur && steps < 10) {
+                        if (predicate(cur)) return cur;
+                        cur = cur.parentElement;
+                        steps++;
+                    }
+                    return null;
+                }
+                document.addEventListener('click', function(ev) {
+                    try {
+                        if (!ev || ev.isTrusted !== true) return;
+                        var tgt = ev.target;
+                        if (!tgt) return;
+                        var anchor = findClosestTag(tgt, function(el) {
+                            var t = (el.tagName || '').toUpperCase();
+                            return (t === 'A' || t === 'AREA') && (el.getAttribute && el.getAttribute('href') || el.href);
+                        });
+                        var imgEl = findClosestTag(tgt, function(el) {
+                            var t = (el.tagName || '').toUpperCase();
+                            return t === 'IMG' || t === 'PICTURE' || t === 'IMAGE';
+                        });
+                        var btnEl = findClosestTag(tgt, function(el) {
+                            var t = (el.tagName || '').toUpperCase();
+                            if (t === 'BUTTON') return true;
+                            var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
+                            if (role === 'button' || role === 'link') return true;
+                            return !!(el.hasAttribute && (el.hasAttribute('onclick') || el.hasAttribute('data-href') || el.hasAttribute('data-url')));
+                        });
+                        if (!anchor && !imgEl && !btnEl) return;
+
+                        var href = '';
+                        if (anchor) {
+                            var rawHref = anchor.getAttribute ? (anchor.getAttribute('href') || '') : '';
+                            var resolved = String(anchor.href || '').trim();
+                            if (resolved && resolved.indexOf('javascript:') !== 0 && rawHref !== '#') {
+                                href = resolved;
+                            } else if (anchor.getAttribute) {
+                                var dataUrl = String(anchor.getAttribute('data-href') || anchor.getAttribute('data-url') || '').trim();
+                                if (dataUrl) {
+                                    try { href = new URL(dataUrl, location.href).href; } catch (_) {}
+                                }
+                            }
+                        } else if (btnEl && btnEl.getAttribute) {
+                            var bd = String(btnEl.getAttribute('data-href') || btnEl.getAttribute('data-url') || '').trim();
+                            if (bd) {
+                                try { href = new URL(bd, location.href).href; } catch (_) {}
+                            }
+                        }
+
+                        var now = Date.now ? Date.now() : 0;
+                        var key = href + '|' + (imgEl ? '1' : '0');
+                        if (key === lastSentKey && now - lastSentAt < 80) return;
+                        lastSentKey = key;
+                        lastSentAt = now;
+
+                        if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                            window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                                type: 'link_tap',
+                                href: href.slice(0, 1024),
+                                isImageLink: !!(imgEl && (anchor || btnEl)),
+                                isInteractive: true
+                            }));
+                        }
+                    } catch (_) {}
+                }, { passive: true, capture: true });
+            } catch (_) {}
+        })();
+    """.trimIndent()
 
     fun buildAntiTrackingFingerprintGuardJs(): String = """
         (function() {
@@ -472,7 +591,7 @@ internal object WebViewScriptBuilders {
                 var y = Math.max(0, Math.min(window.innerHeight - 1, ${cssY.toInt()}));
                 var el = document.elementFromPoint(x, y);
                 if (!el) return '';
-                var linkEl = el.closest ? el.closest('a[href]') : null;
+                var linkEl = el.closest ? el.closest('a[href], area[href]') : null;
                 var linkUrl = linkEl && linkEl.href ? linkEl.href : '';
                 var linkText = linkEl ? ((linkEl.innerText || linkEl.getAttribute('aria-label') || linkEl.title || '').trim()) : '';
 

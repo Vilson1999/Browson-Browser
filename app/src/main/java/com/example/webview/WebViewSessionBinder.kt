@@ -56,6 +56,9 @@ object WebViewSessionBinder {
 
     internal const val VIDEO_PLAYBACK_OBSERVER_JS = WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS
     private const val MAX_BRIDGE_PAYLOAD_BYTES = 8 * 1024 * 1024
+    private val blobTransferExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "browson-blob-io").apply { isDaemon = true }
+    }
 
     fun isBlankOrAboutBlank(raw: String?): Boolean {
         val trimmed = raw?.trim().orEmpty()
@@ -71,16 +74,8 @@ object WebViewSessionBinder {
     private fun resolvePopupDisplayDomain(urlOrHost: String?, fallbackHost: String? = null): String =
         WebViewBinderHelpers.resolvePopupDisplayDomain(urlOrHost, fallbackHost)
 
-    internal fun hasSpaRouteOrEpisodeChanged(previousUrl: String?, currentUrl: String?): Boolean {
-        val prev = previousUrl?.substringBefore('#')?.trim().orEmpty()
-        val curr = currentUrl?.substringBefore('#')?.trim().orEmpty()
-        if (prev.isEmpty() || curr.isEmpty() || prev == curr) return false
-        val prevUri = runCatching { Uri.parse(prev) }.getOrNull() ?: return true
-        val currUri = runCatching { Uri.parse(curr) }.getOrNull() ?: return true
-        if (!prevUri.host.equals(currUri.host, ignoreCase = true)) return true
-        if (prevUri.encodedPath != currUri.encodedPath) return true
-        return prevUri.encodedQuery != currUri.encodedQuery
-    }
+    internal fun hasSpaRouteOrEpisodeChanged(previousUrl: String?, currentUrl: String?): Boolean =
+        PageMediaSniffer.hasRouteOrEpisodeChanged(previousUrl, currentUrl)
 
     fun bindSession(
         session: TabWebViewSession,
@@ -91,6 +86,7 @@ object WebViewSessionBinder {
         if (session.isDestroyed || session.isClientBound) return
         session.isClientBound = true
         val appContext = fallbackContext.applicationContext ?: fallbackContext
+        val blobTransferStore = BlobTransferStore(appContext.cacheDir)
 
         fun bridge(): TabWebViewHostBridge? = if (session.isDestroyed) null else session.hostBridge
         fun cfg(): TabWebViewHostConfig? = bridge()?.config
@@ -98,6 +94,34 @@ object WebViewSessionBinder {
         fun ui(): TabWebViewUiCallbacks? = bridge()?.ui
         fun activeCtx(): Context = ui()?.currentContext() ?: session.contextWrapper ?: appContext
         fun isCurrentTab(): Boolean = cfg()?.let { it.activeTabId.ifBlank { "default-single-tab" } == tabKey } == true
+
+        fun dispatchCompletedBlobTransfer(completed: CompletedBlobTransfer) {
+            session.webView.post {
+                if (session.isDestroyed) {
+                    BlobDownloadHelper.safeDeleteTempFile(appContext.cacheDir, completed.tempFile.absolutePath)
+                    return@post
+                }
+                val p = persistent()
+                if (p != null) {
+                    val handled = p.onEnqueueLocalFileDownload(
+                        tempFilePath = completed.tempFile.absolutePath,
+                        fileName = completed.fileName,
+                        mimeType = completed.mimeType,
+                        sourceUrl = completed.sourceUrl,
+                        fileSizeBytes = completed.sizeBytes
+                    )
+                    if (!handled) {
+                        val fallbackUrl = completed.sourceUrl.ifBlank { session.pageUrlRef.get().orEmpty() }
+                        val ext = BrowserDownloadManager.extractDownloadExtension(completed.fileName).ifBlank { "bin" }
+                        p.onDownloadStarted(completed.fileName, fallbackUrl, completed.sizeBytes, ext)
+                        ui()?.onNotifyDownloadFallback("Downloading ${completed.fileName}")
+                        BlobDownloadHelper.safeDeleteTempFile(appContext.cacheDir, completed.tempFile.absolutePath)
+                    }
+                } else {
+                    BlobDownloadHelper.safeDeleteTempFile(appContext.cacheDir, completed.tempFile.absolutePath)
+                }
+            }
+        }
 
         fun isMediaGrabberBlacklisted(targetUrl: String?, config: TabWebViewHostConfig?): Boolean =
             PageMediaSniffer.matchesSiteDomain(targetUrl, config?.mediaGrabberBlacklist.orEmpty())
@@ -204,7 +228,7 @@ object WebViewSessionBinder {
                 PageMediaSniffer.mergeMediaLists(existing.orEmpty(), filtered)
             }.orEmpty()
             val curTab = isCurrentTab()
-            if (curTab && liveCfg.showPageMediaSheet) {
+            if (curTab) {
                 session.webView.post {
                     if (!session.isDestroyed && isCurrentTab()) {
                         ui()?.onPageMediaSheetItemsUpdatedUi(merged)
@@ -215,7 +239,7 @@ object WebViewSessionBinder {
                 isMediaGrabberWishlisted(pageContextUrl, liveCfg) &&
                 filtered.any { !it.isMseBlob }
             ) {
-                val normalizedPageKey = pageContextUrl.substringBefore('#').trim()
+                val normalizedPageKey = PageMediaSniffer.normalizeMediaPageKey(pageContextUrl)
                 if (normalizedPageKey.isNotBlank() && session.lastAutoMediaScanUrl != normalizedPageKey) {
                     session.lastAutoMediaScanUrl = normalizedPageKey
                     if (curTab) {
@@ -275,9 +299,68 @@ object WebViewSessionBinder {
             }
         }
 
+        fun scheduleStaggeredMediaScans(wv: WebView?, targetUrl: String, delaysMs: LongArray) {
+            if (wv == null || session.isDestroyed) return
+            val liveCfg = cfg() ?: return
+            if (!liveCfg.pageMediaSniffingEnabled ||
+                isMediaGrabberBlacklisted(targetUrl, liveCfg) ||
+                SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
+            ) {
+                return
+            }
+            val scanGen = session.navigationGeneration.get()
+            delaysMs.forEach { delayMs ->
+                wv.postDelayed({
+                    if (!session.isDestroyed && session.navigationGeneration.get() == scanGen) {
+                        runDomMediaScanForSession(
+                            wv = wv,
+                            pageTitleSnapshot = session.pageTitle.ifBlank { wv.title ?: targetUrl },
+                            targetUrlSnapshot = targetUrl,
+                            notifyIfWishlistFound = true
+                        )
+                    }
+                }, delayMs)
+            }
+        }
+
         SystemWebViewEngine.installMediaSnifferHooks(session.webView)
         SystemWebViewEngine.setMediaBridgeHandler(session.webView) { rawJson ->
             if (session.isDestroyed) return@setMediaBridgeHandler
+            val parsedEvent = runCatching { JSONObject(rawJson) }.getOrNull()
+            if (parsedEvent?.optString("type") == "spa_route_changed") {
+                val nextUrl = parsedEvent.optString("url").trim()
+                val prevUrl = parsedEvent.optString("previousUrl").trim()
+                    .ifBlank { session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() } }
+                if (nextUrl.isNotBlank() &&
+                    (nextUrl.startsWith("http://", ignoreCase = true) ||
+                        nextUrl.startsWith("https://", ignoreCase = true)) &&
+                    hasSpaRouteOrEpisodeChanged(prevUrl, nextUrl)
+                ) {
+                    val prevHost = FilterListParser.extractHost(prevUrl)
+                    val nextHost = FilterListParser.extractHost(nextUrl)
+                    if (prevHost.isEmpty() || nextHost.isEmpty() || prevHost == nextHost) {
+                        session.webView.post {
+                            if (session.isDestroyed) return@post
+                            session.lastAutoMediaScanUrl = null
+                            session.lastHistoryUrlRef.set(nextUrl)
+                            session.currentDisplayUrl = nextUrl
+                            session.pageUrlRef.set(nextUrl)
+                            session.pageHostRef.set(runCatching { Uri.parse(nextUrl).host }.getOrNull())
+                            session.navigationGeneration.incrementAndGet()
+                            pool.sniffedMediaByTab.remove(tabKey)
+                            if (isCurrentTab()) {
+                                ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                            }
+                            scheduleStaggeredMediaScans(
+                                wv = session.webView,
+                                targetUrl = nextUrl,
+                                delaysMs = longArrayOf(350L, 1100L, 2200L, 3800L)
+                            )
+                        }
+                    }
+                }
+                return@setMediaBridgeHandler
+            }
             val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
             val titleSnapshot = session.pageTitle.ifBlank { session.webView.title.orEmpty() }.ifBlank { pageContextUrl }
             val bridgeItems = PageMediaSniffer.parseFrameBridgeMediaJson(rawJson, titleSnapshot)
@@ -602,6 +685,121 @@ object WebViewSessionBinder {
                                     }
                                 }
                             }
+                            "link_tap" -> {
+                                if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
+                                if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
+                                    return@addWebMessageListener
+                                }
+                                val href = json.optString("href").trim().take(1024)
+                                val isImageLink = json.optBoolean("isImageLink", false)
+                                val isInteractive = json.optBoolean("isInteractive", false)
+                                val nowMs = android.os.SystemClock.uptimeMillis()
+                                if (href.isNotBlank()) {
+                                    session.lastTappedLinkUrl = href
+                                    session.lastTappedLinkAtMs = nowMs
+                                    session.lastTappedWasImageLink = isImageLink
+                                }
+                                if (isInteractive) {
+                                    session.lastTappedInteractiveAtMs = nowMs
+                                }
+                            }
+                            "blob_start" -> {
+                                if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
+                                if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
+                                    return@addWebMessageListener
+                                }
+                                val transferId = json.optString("transferId")
+                                val safeName = json.optString("fileName").trim().take(180).takeIf { it.isNotBlank() }
+                                val mimeType = json.optString("mimeType").trim().take(96).takeIf { it.isNotBlank() }
+                                val totalSize = json.optLong("totalSize", 0L)
+                                val pageUrl = session.pageUrlRef.get().orEmpty()
+                                if (totalSize > BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES) {
+                                    post {
+                                        if (!session.isDestroyed) {
+                                            AppNotificationBus.show("File exceeds 64 MB browser export limit.", isError = true)
+                                        }
+                                    }
+                                    return@addWebMessageListener
+                                }
+                                blobTransferExecutor.execute {
+                                    blobTransferStore.start(transferId, safeName, mimeType, pageUrl, totalSize)
+                                }
+                            }
+                            "blob_chunk" -> {
+                                if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
+                                if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
+                                    return@addWebMessageListener
+                                }
+                                val transferId = json.optString("transferId")
+                                val chunk = json.optString("chunk")
+                                blobTransferExecutor.execute {
+                                    val ok = blobTransferStore.appendChunk(transferId, chunk)
+                                    if (!ok && !session.isDestroyed) {
+                                        post {
+                                            if (!session.isDestroyed && isCurrentTab()) {
+                                                AppNotificationBus.show("Blob download failed while reading data.", isError = true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "blob_end" -> {
+                                if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
+                                if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
+                                    return@addWebMessageListener
+                                }
+                                val transferId = json.optString("transferId")
+                                val safeName = json.optString("fileName").trim().take(180).takeIf { it.isNotBlank() }
+                                val mimeType = json.optString("mimeType").trim().take(96).takeIf { it.isNotBlank() }
+                                blobTransferExecutor.execute {
+                                    val completed = blobTransferStore.finish(transferId, safeName, mimeType)
+                                    if (completed != null) {
+                                        dispatchCompletedBlobTransfer(completed)
+                                    } else {
+                                        post {
+                                            if (!session.isDestroyed && isCurrentTab()) {
+                                                AppNotificationBus.show(BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE, isError = true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "blob_abort" -> {
+                                if (!isMainFrame) return@addWebMessageListener
+                                val transferId = json.optString("transferId")
+                                blobTransferExecutor.execute {
+                                    blobTransferStore.abort(transferId)
+                                }
+                            }
+                            "blob_fallback_url" -> {
+                                if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
+                                if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
+                                    return@addWebMessageListener
+                                }
+                                val fallbackUrl = json.optString("url").trim()
+                                if (!fallbackUrl.startsWith("http://", ignoreCase = true) &&
+                                    !fallbackUrl.startsWith("https://", ignoreCase = true)
+                                ) {
+                                    return@addWebMessageListener
+                                }
+                                val safeName = json.optString("fileName").trim().take(180).takeIf { it.isNotBlank() }
+                                val mimeType = json.optString("mimeType").trim().take(96).takeIf { it.isNotBlank() }
+                                val cd = safeName?.let { "attachment; filename=\"$it\"" }
+                                val ua = settings.userAgentString.orEmpty()
+                                post {
+                                    if (session.isDestroyed) return@post
+                                    val p = persistent()
+                                    if (p != null) {
+                                        val handled = p.onEnqueueDownload(fallbackUrl, ua, cd, mimeType, -1L)
+                                        if (!handled) {
+                                            val displayName = safeName ?: "download"
+                                            val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
+                                            p.onDownloadStarted(displayName, fallbackUrl, 0L, ext)
+                                            ui()?.onNotifyDownloadFallback("Downloading $displayName")
+                                        }
+                                    }
+                                }
+                            }
                             "blob_data" -> {
                                 if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
                                 if (originStr.startsWith("http", ignoreCase = true) && !isTrustedBridgeOrigin(originStr)) {
@@ -614,24 +812,23 @@ object WebViewSessionBinder {
                                 if (cleanData.length > MAX_BRIDGE_PAYLOAD_BYTES) {
                                     post {
                                         if (!session.isDestroyed) {
-                                            AppNotificationBus.show("Blob download exceeds 8 MB limit.", isError = true)
+                                            AppNotificationBus.show("Blob download exceeds 8 MB single-shot limit.", isError = true)
                                         }
                                     }
                                     return@addWebMessageListener
                                 }
                                 val safeName = json.optString("fileName").trim().take(180).takeIf { it.isNotBlank() }
                                 val mimeType = json.optString("mimeType").trim().takeIf { it.isNotBlank() }
-                                val cd = safeName?.let { "attachment; filename=\"$it\"" }
-                                post {
-                                    if (session.isDestroyed) return@post
-                                    val p = persistent()
-                                    if (p != null) {
-                                        val handled = p.onEnqueueDownload(cleanData, "", cd, mimeType, -1L)
-                                        if (!handled) {
-                                            val displayName = safeName ?: "download"
-                                            val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
-                                            p.onDownloadStarted(displayName, cleanData, 0L, ext)
-                                            ui()?.onNotifyDownloadFallback("Downloading $displayName")
+                                val pageUrl = session.pageUrlRef.get().orEmpty()
+                                blobTransferExecutor.execute {
+                                    val completed = blobTransferStore.saveSingleDataUri(cleanData, safeName, mimeType, pageUrl)
+                                    if (completed != null) {
+                                        dispatchCompletedBlobTransfer(completed)
+                                    } else {
+                                        post {
+                                            if (!session.isDestroyed && isCurrentTab()) {
+                                                AppNotificationBus.show(BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE, isError = true)
+                                            }
                                         }
                                     }
                                 }
@@ -639,7 +836,7 @@ object WebViewSessionBinder {
                             "blob_error" -> {
                                 if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
                                 val cleanMsg = json.optString("message").trim().take(240).takeIf { it.isNotBlank() }
-                                    ?: "Streamed blob URLs cannot be downloaded directly — use the .m3u8/.mpd stream link instead."
+                                    ?: BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE
                                 post {
                                     if (!session.isDestroyed) {
                                         AppNotificationBus.show(cleanMsg, isError = true)
@@ -662,6 +859,98 @@ object WebViewSessionBinder {
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
+                        fun onBlobStart(transferId: String?, fileName: String?, mimeType: String?, totalSize: Double) {
+                            if (session.isDestroyed || !isCurrentTab()) return
+                            if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
+                            val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
+                            val safeMime = mimeType?.trim()?.take(96)?.takeIf { it.contains("/") }
+                            val sizeLong = totalSize.toLong().coerceAtLeast(0L)
+                            val pageUrl = session.pageUrlRef.get().orEmpty()
+                            if (sizeLong > BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES) {
+                                post {
+                                    if (!session.isDestroyed) {
+                                        AppNotificationBus.show("File exceeds 64 MB browser export limit.", isError = true)
+                                    }
+                                }
+                                return
+                            }
+                            blobTransferExecutor.execute {
+                                blobTransferStore.start(transferId, safeName, safeMime, pageUrl, sizeLong)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onBlobChunk(transferId: String?, index: Int, chunk: String?) {
+                            if (session.isDestroyed || !isCurrentTab()) return
+                            if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
+                            blobTransferExecutor.execute {
+                                val ok = blobTransferStore.appendChunk(transferId, chunk)
+                                if (!ok && !session.isDestroyed) {
+                                    post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            AppNotificationBus.show("Blob download failed while reading data.", isError = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onBlobEnd(transferId: String?, fileName: String?, mimeType: String?) {
+                            if (session.isDestroyed || !isCurrentTab()) return
+                            if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
+                            val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
+                            val safeMime = mimeType?.trim()?.take(96)?.takeIf { it.contains("/") }
+                            blobTransferExecutor.execute {
+                                val completed = blobTransferStore.finish(transferId, safeName, safeMime)
+                                if (completed != null) {
+                                    dispatchCompletedBlobTransfer(completed)
+                                } else {
+                                    post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            AppNotificationBus.show(BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE, isError = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onBlobAbort(transferId: String?, reason: String?) {
+                            if (session.isDestroyed) return
+                            blobTransferExecutor.execute {
+                                blobTransferStore.abort(transferId)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onBlobFallbackUrl(url: String?, fileName: String?, mimeType: String?) {
+                            if (session.isDestroyed || !isCurrentTab()) return
+                            if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
+                            val fallbackUrl = url?.trim().orEmpty()
+                            if (!fallbackUrl.startsWith("http://", ignoreCase = true) &&
+                                !fallbackUrl.startsWith("https://", ignoreCase = true)
+                            ) return
+                            val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
+                            val safeMime = mimeType?.trim()?.take(96)?.takeIf { it.contains("/") }
+                            val cd = safeName?.let { "attachment; filename=\"$it\"" }
+                            post {
+                                if (session.isDestroyed) return@post
+                                val ua = settings.userAgentString.orEmpty()
+                                val p = persistent()
+                                if (p != null) {
+                                    val handled = p.onEnqueueDownload(fallbackUrl, ua, cd, safeMime, -1L)
+                                    if (!handled) {
+                                        val displayName = safeName ?: "download"
+                                        val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
+                                        p.onDownloadStarted(displayName, fallbackUrl, 0L, ext)
+                                        ui()?.onNotifyDownloadFallback("Downloading $displayName")
+                                    }
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
                         fun onBlobData(dataUrl: String?, fileName: String?, mimeType: String?) {
                             if (session.isDestroyed || !isCurrentTab()) return
                             if (!isTrustedBridgeOrigin(session.pageUrlRef.get())) return
@@ -670,7 +959,7 @@ object WebViewSessionBinder {
                             if (cleanData.length > MAX_BRIDGE_PAYLOAD_BYTES) {
                                 post {
                                     if (!session.isDestroyed) {
-                                        AppNotificationBus.show("Blob download exceeds 8 MB limit.", isError = true)
+                                        AppNotificationBus.show("Blob download exceeds 8 MB single-shot limit.", isError = true)
                                     }
                                 }
                                 return
@@ -679,17 +968,16 @@ object WebViewSessionBinder {
                             if (!header.contains(";base64") && !header.contains("/")) return
                             val safeName = fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() }
                             val safeMime = mimeType?.trim()?.take(96)?.takeIf { it.contains("/") }
-                            val cd = safeName?.let { "attachment; filename=\"$it\"" }
-                            post {
-                                if (session.isDestroyed) return@post
-                                val p = persistent()
-                                if (p != null) {
-                                    val handled = p.onEnqueueDownload(cleanData, "", cd, safeMime, -1L)
-                                    if (!handled) {
-                                        val displayName = safeName ?: "download"
-                                        val ext = BrowserDownloadManager.extractDownloadExtension(displayName).ifBlank { "bin" }
-                                        p.onDownloadStarted(displayName, cleanData, 0L, ext)
-                                        ui()?.onNotifyDownloadFallback("Downloading $displayName")
+                            val pageUrl = session.pageUrlRef.get().orEmpty()
+                            blobTransferExecutor.execute {
+                                val completed = blobTransferStore.saveSingleDataUri(cleanData, safeName, safeMime, pageUrl)
+                                if (completed != null) {
+                                    dispatchCompletedBlobTransfer(completed)
+                                } else {
+                                    post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            AppNotificationBus.show(BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE, isError = true)
+                                        }
                                     }
                                 }
                             }
@@ -699,7 +987,7 @@ object WebViewSessionBinder {
                         fun onBlobError(message: String?) {
                             if (session.isDestroyed || !isCurrentTab()) return
                             val cleanMsg = message?.trim()?.take(240)?.takeIf { it.isNotBlank() }
-                                ?: "Streamed blob URLs cannot be downloaded directly — use the .m3u8/.mpd stream link instead."
+                                ?: BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE
                             post {
                                 if (!session.isDestroyed) {
                                     AppNotificationBus.show(cleanMsg, isError = true)
@@ -1178,50 +1466,11 @@ object WebViewSessionBinder {
                 val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
 
                 if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
-                    val escapedUrl = JSONObject.quote(cleanUrl)
-                    val escapedName = JSONObject.quote(fileName)
-                    val escapedMime = JSONObject.quote(mimetype ?: "")
-                    val blobScript = """
-                        (function() {
-                            var sendData = function(dataUrl, mime) {
-                                if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
-                                    window.BrowsonSecureBridge.postMessage(JSON.stringify({
-                                        type: 'blob_data',
-                                        dataUrl: dataUrl,
-                                        fileName: $escapedName,
-                                        mimeType: mime
-                                    }));
-                                } else if (window.BrowsonBlobBridge) {
-                                    window.BrowsonBlobBridge.onBlobData(dataUrl, $escapedName, mime);
-                                }
-                            };
-                            var sendErr = function(msg) {
-                                if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
-                                    window.BrowsonSecureBridge.postMessage(JSON.stringify({
-                                        type: 'blob_error',
-                                        message: msg
-                                    }));
-                                } else if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
-                                    window.BrowsonBlobBridge.onBlobError(msg);
-                                }
-                            };
-                            try {
-                                fetch($escapedUrl).then(function(r) { return r.blob(); }).then(function(blob) {
-                                    var reader = new FileReader();
-                                    reader.onloadend = function() {
-                                        if (typeof reader.result === 'string') {
-                                            sendData(reader.result, $escapedMime || blob.type || '');
-                                        }
-                                    };
-                                    reader.readAsDataURL(blob);
-                                }).catch(function() {
-                                    sendErr('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                                });
-                            } catch (e) {
-                                sendErr('Streamed blob URLs cannot be fetched directly. Use the .m3u8/.mpd stream link instead.');
-                            }
-                        })();
-                    """.trimIndent()
+                    val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                        blobUrl = cleanUrl,
+                        fileName = fileName,
+                        mimeType = mimetype.orEmpty()
+                    )
                     runCatching { evaluateJavascript(blobScript, null) }
                     return@setDownloadListener
                 }
@@ -1243,6 +1492,127 @@ object WebViewSessionBinder {
                         ui()?.onFindMatchesUpdatedUi(activeMatchOrdinal, numberOfMatches, isDoneCounting)
                     }
                 }
+            }
+
+            fun handleExternalSchemeUrl(
+                targetUri: Uri,
+                rawUrl: String,
+                scheme: String,
+                hasGesture: Boolean,
+                ctx: Context,
+                hostView: WebView?,
+                liveCfg: TabWebViewHostConfig?
+            ): Boolean {
+                val extMode = liveCfg?.externalAppLinkMode ?: ExternalAppLinkMode.ASK
+                if (scheme == "intent") {
+                    val handled = runCatching {
+                        val intent = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val resolved = intent.resolveActivity(ctx.packageManager)
+                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                        val safeHttpFallback = fallbackUrl?.takeIf {
+                            it.isNotBlank() &&
+                                (it.startsWith("http://", ignoreCase = true) ||
+                                    it.startsWith("https://", ignoreCase = true))
+                        }
+                        if (!hasGesture && safeHttpFallback != null && extMode != ExternalAppLinkMode.OPEN_APP) {
+                            hostView?.let {
+                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                    it,
+                                    safeHttpFallback,
+                                    liveCfg?.antiTrackingStrictEnabled == true,
+                                    resolvePreferredColorScheme(liveCfg),
+                                    liveCfg?.dataSavingEnabled == true,
+                                    referer = session.pageUrlRef.get()
+                                )
+                            }
+                            true
+                        } else if (resolved != null && resolved.packageName != ctx.packageName) {
+                            when (extMode) {
+                                ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                                ExternalAppLinkMode.BROWSER_ONLY -> {
+                                    if (safeHttpFallback != null) {
+                                        hostView?.let {
+                                            SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                                it,
+                                                safeHttpFallback,
+                                                liveCfg?.antiTrackingStrictEnabled == true,
+                                                resolvePreferredColorScheme(liveCfg),
+                                                liveCfg?.dataSavingEnabled == true,
+                                                referer = session.pageUrlRef.get()
+                                            )
+                                        }
+                                    } else {
+                                        AppNotificationBus.show("Blocked external app launch", isError = true)
+                                    }
+                                }
+                                ExternalAppLinkMode.ASK -> {
+                                    val appLabel = runCatching {
+                                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                        ctx.packageManager.getApplicationLabel(ai).toString()
+                                    }.getOrDefault(resolved.packageName)
+                                    hostView?.post {
+                                        if (!session.isDestroyed && isCurrentTab()) {
+                                            ui()?.onExternalAppPromptUi(appLabel, intent)
+                                        }
+                                    }
+                                }
+                            }
+                            true
+                        } else if (safeHttpFallback != null) {
+                            hostView?.let {
+                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                    it,
+                                    safeHttpFallback,
+                                    liveCfg?.antiTrackingStrictEnabled == true,
+                                    resolvePreferredColorScheme(liveCfg),
+                                    liveCfg?.dataSavingEnabled == true,
+                                    referer = session.pageUrlRef.get()
+                                )
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                    if (handled) return true
+                }
+
+                val launchedOrPrompted = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val resolved = intent.resolveActivity(ctx.packageManager)
+                    if (resolved != null && resolved.packageName != ctx.packageName) {
+                        when (extMode) {
+                            ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
+                            ExternalAppLinkMode.BROWSER_ONLY -> AppNotificationBus.show("Blocked external app launch", isError = true)
+                            ExternalAppLinkMode.ASK -> {
+                                val appLabel = runCatching {
+                                    val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                                    ctx.packageManager.getApplicationLabel(ai).toString()
+                                }.getOrDefault(resolved.packageName)
+                                hostView?.post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.onExternalAppPromptUi(appLabel, intent)
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (!launchedOrPrompted && hasGesture && scheme.isNotBlank()) {
+                    hostView?.post {
+                        if (!session.isDestroyed && isCurrentTab()) {
+                            AppNotificationBus.show("No app found to open $scheme links", isError = true)
+                        }
+                    }
+                }
+                return true
             }
 
             webViewClient = object : WebViewClient() {
@@ -1371,7 +1741,10 @@ object WebViewSessionBinder {
                         }
                         val isGetRequest = request?.method == null || request.method.equals("GET", ignoreCase = true)
                         val isHttpRedirect = request?.isRedirect == true
-                        val preserveAuthUrl = !isGetRequest || isHttpRedirect || WebLoginScripts.isAuthFlowUrl(reqUrl)
+                        val preserveAuthUrl = !isGetRequest ||
+                            isHttpRedirect ||
+                            WebLoginScripts.isAuthFlowUrl(reqUrl) ||
+                            WebViewScriptBuilders.isSignedOrDownloadUrl(reqUrl)
                         if (liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
                             val httpsUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true)
                             val upgraded = if (preserveAuthUrl) httpsUrl else ContentBlockerEngine.stripTrackingQueryParams(httpsUrl)
@@ -1381,7 +1754,8 @@ object WebViewSessionBinder {
                                     upgraded,
                                     liveCfg?.antiTrackingStrictEnabled == true,
                                     resolvePreferredColorScheme(liveCfg),
-                                    liveCfg?.dataSavingEnabled == true
+                                    liveCfg?.dataSavingEnabled == true,
+                                    referer = currentPageUrl
                                 )
                             }
                             return true
@@ -1395,7 +1769,8 @@ object WebViewSessionBinder {
                                         cleanedUrl,
                                         liveCfg?.antiTrackingStrictEnabled == true,
                                         resolvePreferredColorScheme(liveCfg),
-                                        liveCfg?.dataSavingEnabled == true
+                                        liveCfg?.dataSavingEnabled == true,
+                                        referer = currentPageUrl
                                     )
                                 }
                                 return true
@@ -1408,103 +1783,15 @@ object WebViewSessionBinder {
                         return false
                     }
 
-                    val extMode = liveCfg?.externalAppLinkMode ?: ExternalAppLinkMode.ASK
-                    if (scheme == "intent") {
-                        val handled = runCatching {
-                            val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            val resolved = intent.resolveActivity(ctx.packageManager)
-                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                            val safeHttpFallback = fallbackUrl?.takeIf {
-                                it.isNotBlank() &&
-                                    (it.startsWith("http://", ignoreCase = true) ||
-                                        it.startsWith("https://", ignoreCase = true))
-                            }
-                            if (request?.hasGesture() != true && safeHttpFallback != null && extMode != ExternalAppLinkMode.OPEN_APP) {
-                                view?.let {
-                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                        it,
-                                        safeHttpFallback,
-                                        liveCfg?.antiTrackingStrictEnabled == true,
-                                        resolvePreferredColorScheme(liveCfg),
-                                        liveCfg?.dataSavingEnabled == true
-                                    )
-                                }
-                                true
-                            } else if (resolved != null && resolved.packageName != ctx.packageName) {
-                                when (extMode) {
-                                    ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
-                                    ExternalAppLinkMode.BROWSER_ONLY -> {
-                                        if (safeHttpFallback != null) {
-                                            view?.let {
-                                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                                    it,
-                                                    safeHttpFallback,
-                                                    liveCfg?.antiTrackingStrictEnabled == true,
-                                                    resolvePreferredColorScheme(liveCfg),
-                                                    liveCfg?.dataSavingEnabled == true
-                                                )
-                                            }
-                                        } else {
-                                            AppNotificationBus.show("Blocked external app launch", isError = true)
-                                        }
-                                    }
-                                    ExternalAppLinkMode.ASK -> {
-                                        val appLabel = runCatching {
-                                            val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
-                                            ctx.packageManager.getApplicationLabel(ai).toString()
-                                        }.getOrDefault(resolved.packageName)
-                                        view?.post {
-                                            if (!session.isDestroyed && isCurrentTab()) {
-                                                ui()?.onExternalAppPromptUi(appLabel, intent)
-                                            }
-                                        }
-                                    }
-                                }
-                                true
-                            } else {
-                                if (safeHttpFallback != null) {
-                                    view?.let {
-                                        SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                            it,
-                                            safeHttpFallback,
-                                            liveCfg?.antiTrackingStrictEnabled == true,
-                                            resolvePreferredColorScheme(liveCfg),
-                                            liveCfg?.dataSavingEnabled == true
-                                        )
-                                    }
-                                }
-                                true
-                            }
-                        }.getOrDefault(false)
-                        if (handled) return true
-                    }
-
-                    runCatching {
-                        val intent = Intent(Intent.ACTION_VIEW, reqUri).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        val resolved = intent.resolveActivity(ctx.packageManager)
-                        if (resolved != null && resolved.packageName != ctx.packageName) {
-                            when (extMode) {
-                                ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
-                                ExternalAppLinkMode.BROWSER_ONLY -> AppNotificationBus.show("Blocked external app launch", isError = true)
-                                ExternalAppLinkMode.ASK -> {
-                                    val appLabel = runCatching {
-                                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
-                                        ctx.packageManager.getApplicationLabel(ai).toString()
-                                    }.getOrDefault(resolved.packageName)
-                                    view?.post {
-                                        if (!session.isDestroyed && isCurrentTab()) {
-                                            ui()?.onExternalAppPromptUi(appLabel, intent)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    return true
+                    return handleExternalSchemeUrl(
+                        targetUri = reqUri,
+                        rawUrl = reqUrl,
+                        scheme = scheme,
+                        hasGesture = request?.hasGesture() == true,
+                        ctx = ctx,
+                        hostView = view,
+                        liveCfg = liveCfg
+                    )
                 }
 
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -1776,6 +2063,7 @@ object WebViewSessionBinder {
                         session.lastSmartCacheCaptureMs = 0L
                         pool.sniffedMediaByTab.remove(tabKey)
                         if (isCurrentTabNow) {
+                            ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
                             ui()?.onVideoWakeLockChanged(isVideoPlaying = false, isMediaPlaying = false)
                         }
                     }
@@ -2014,7 +2302,8 @@ object WebViewSessionBinder {
                     val isCurrentTabNow = isCurrentTab()
                     val targetUrl = url ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                     val previousHistoryUrl = session.lastHistoryUrlRef.getAndSet(targetUrl)
-                    val baseChanged = targetUrl.substringBefore('#') != previousHistoryUrl?.substringBefore('#')
+                    val baseChanged = PageMediaSniffer.normalizeMediaPageKey(targetUrl) !=
+                        PageMediaSniffer.normalizeMediaPageKey(previousHistoryUrl)
 
                     url?.let {
                         session.currentDisplayUrl = it
@@ -2048,7 +2337,7 @@ object WebViewSessionBinder {
                             if (spaRouteChanged) {
                                 session.navigationGeneration.incrementAndGet()
                                 pool.sniffedMediaByTab.remove(tabKey)
-                                if (isCurrentTabNow && liveCfg?.showPageMediaSheet == true) {
+                                if (isCurrentTabNow) {
                                     ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
                                 }
                                 val returnedToYouTubeNonWatch = SystemWebViewEngine.isYouTubeNonWatchPageUrl(targetUrl) && (
@@ -2102,21 +2391,11 @@ object WebViewSessionBinder {
                                     scanAndApplyWebpageTheme(view)
                                 }
                             }, 250L)
-                            if (liveCfg?.pageMediaSniffingEnabled == true &&
-                                !isMediaGrabberBlacklisted(targetUrl, liveCfg) &&
-                                !SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
-                            ) {
-                                view?.postDelayed({
-                                    if (!session.isDestroyed && session.navigationGeneration.get() == spaNavGen) {
-                                        runDomMediaScanForSession(
-                                            wv = view,
-                                            pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
-                                            targetUrlSnapshot = targetUrl,
-                                            notifyIfWishlistFound = true
-                                        )
-                                    }
-                                }, 550L)
-                            }
+                            scheduleStaggeredMediaScans(
+                                wv = view,
+                                targetUrl = targetUrl,
+                                delaysMs = longArrayOf(350L, 1100L, 2200L, 3800L)
+                            )
                         }
                     }
                     val historyPageKey = url?.let { SystemWebViewEngine.normalizePreviewPageKey(it) }.orEmpty()
@@ -2353,6 +2632,8 @@ object WebViewSessionBinder {
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
                                 append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
+                                append(BlobDownloadHelper.buildDocumentStartBlobHookJs()).append('\n')
+                                append(SystemWebViewEngine.buildLinkTapHelperJs()).append('\n')
                             }
                             if (!inYouTube) {
                                 append(
@@ -2431,16 +2712,11 @@ object WebViewSessionBinder {
                             targetUrlSnapshot = targetUrl,
                             notifyIfWishlistFound = true
                         )
-                        view?.postDelayed({
-                            if (!session.isDestroyed && session.navigationGeneration.get() == finishNavGen) {
-                                runDomMediaScanForSession(
-                                    wv = view,
-                                    pageTitleSnapshot = session.pageTitle.ifBlank { view.title ?: targetUrl },
-                                    targetUrlSnapshot = targetUrl,
-                                    notifyIfWishlistFound = true
-                                )
-                            }
-                        }, 700L)
+                        scheduleStaggeredMediaScans(
+                            wv = view,
+                            targetUrl = targetUrl,
+                            delaysMs = longArrayOf(700L, 1800L)
+                        )
                     }
                     view?.postDelayed({
                         if (!session.isDestroyed && session.navigationGeneration.get() == finishNavGen) {
@@ -3083,10 +3359,23 @@ object WebViewSessionBinder {
                     } else {
                         null
                     }
-                    val hitExtra = if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
-                        hit.extra?.trim().orEmpty()
-                    } else {
-                        ""
+                    val nowUptime = android.os.SystemClock.uptimeMillis()
+                    val freshTappedLink = session.lastTappedLinkUrl
+                        ?.takeIf { it.isNotBlank() && (nowUptime - session.lastTappedLinkAtMs) in 0L..2500L }
+                        .orEmpty()
+                    val hitExtra = when (hit?.type) {
+                        WebView.HitTestResult.SRC_ANCHOR_TYPE -> hit.extra?.trim().orEmpty()
+                        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> freshTappedLink.ifBlank { hit.extra?.trim().orEmpty() }
+                        else -> ""
+                    }
+                    val hasRecentTrustedInteractiveTap =
+                        transport != null &&
+                            session.lastTappedInteractiveAtMs > 0L &&
+                            (nowUptime - session.lastTappedInteractiveAtMs) in 0L..1500L
+                    val effectiveUserGesture = isUserGesture || hasRecentTrustedInteractiveTap
+                    if (!isUserGesture && hasRecentTrustedInteractiveTap) {
+                        // Single-use grace window for async JS click handlers on links, posters, and buttons
+                        session.lastTappedInteractiveAtMs = 0L
                     }
 
                     fun routeNewWindowUrl(cleanTarget: String, defaultRule: String) {
@@ -3194,8 +3483,8 @@ object WebViewSessionBinder {
                     }
 
                     if (inYouTubeWindow) {
-                        if (!isUserGesture) return false
-                    } else if (shouldBlockPopups && !isUserGesture &&
+                        if (!effectiveUserGesture) return false
+                    } else if (shouldBlockPopups && !effectiveUserGesture &&
                         !ContentBlockerEngine.isPopupHostTemporarilyAllowed(currentPageHost)
                     ) {
                         val hitHost = runCatching { Uri.parse(hitExtra).host?.lowercase() }.getOrNull()
@@ -3302,21 +3591,74 @@ object WebViewSessionBinder {
                     // With a transport, always inspect the real target URL so click-hijack /
                     // popunder scripts cannot cause stale anchor URLs to re-open in new tabs.
                     if (transport == null) {
-                        if (hitExtra.startsWith("http://", ignoreCase = true) ||
-                            hitExtra.startsWith("https://", ignoreCase = true)
+                        if (hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE &&
+                            freshTappedLink.isBlank() &&
+                            view != null
                         ) {
-                            routeNewWindowUrl(hitExtra, "popup-target-blank")
+                            val hrefHandler = object : android.os.Handler(android.os.Looper.getMainLooper()) {
+                                override fun handleMessage(msg: Message) {
+                                    if (session.isDestroyed) return
+                                    val anchorUrl = msg.data?.getString("url")?.trim().orEmpty()
+                                    val candidate = anchorUrl.ifBlank { hitExtra }
+                                    if (candidate.startsWith("http://", ignoreCase = true) ||
+                                        candidate.startsWith("https://", ignoreCase = true)
+                                    ) {
+                                        routeNewWindowUrl(candidate, "popup-image-link")
+                                    } else if (candidate.isNotBlank()) {
+                                        val parsed = runCatching { Uri.parse(candidate) }.getOrNull()
+                                        val scheme = parsed?.scheme?.lowercase().orEmpty()
+                                        if (parsed != null && scheme.isNotBlank()) {
+                                            handleExternalSchemeUrl(parsed, candidate, scheme, true, activeCtx(), view, cfg())
+                                        }
+                                    }
+                                }
+                            }
+                            runCatching {
+                                view.requestFocusNodeHref(hrefHandler.obtainMessage())
+                            }.onFailure {
+                                if (hitExtra.startsWith("http://", ignoreCase = true) ||
+                                    hitExtra.startsWith("https://", ignoreCase = true)
+                                ) {
+                                    routeNewWindowUrl(hitExtra, "popup-target-blank")
+                                }
+                            }
+                            return false
+                        }
+                        val resolvedDirect = freshTappedLink.ifBlank { hitExtra }
+                        if (resolvedDirect.startsWith("http://", ignoreCase = true) ||
+                            resolvedDirect.startsWith("https://", ignoreCase = true)
+                        ) {
+                            routeNewWindowUrl(resolvedDirect, "popup-target-blank")
+                        } else if (resolvedDirect.startsWith("intent://", ignoreCase = true) ||
+                            resolvedDirect.startsWith("mailto:", ignoreCase = true) ||
+                            resolvedDirect.startsWith("tel:", ignoreCase = true) ||
+                            resolvedDirect.startsWith("sms:", ignoreCase = true) ||
+                            resolvedDirect.startsWith("magnet:", ignoreCase = true)
+                        ) {
+                            runCatching {
+                                val parsed = Uri.parse(resolvedDirect)
+                                val scheme = parsed.scheme?.lowercase().orEmpty()
+                                if (scheme.isNotBlank()) {
+                                    handleExternalSchemeUrl(parsed, resolvedDirect, scheme, true, activeCtx(), view, cfg())
+                                }
+                            }
                         }
                         return false
                     }
 
                     val inspectorView = WebView(activeCtx()).apply {
                         settings.javaScriptEnabled = jsEnabled
-                        settings.domStorageEnabled = false
+                        settings.domStorageEnabled = !incog
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         view?.settings?.userAgentString?.takeIf { it.isNotBlank() }?.let {
                             settings.userAgentString = it
+                        }
+                        runCatching {
+                            val cm = SystemWebViewEngine.cookieManagerForProfile(incog)
+                            val allowThirdParty = view?.let { cm.acceptThirdPartyCookies(it) } ?: !incog
+                            cm.setAcceptThirdPartyCookies(this, allowThirdParty)
                         }
                         webChromeClient = object : WebChromeClient() {
                             override fun onCreateWindow(
@@ -3326,47 +3668,107 @@ object WebViewSessionBinder {
                                 childResultMsg: Message?
                             ): Boolean = false
                         }
-                        webViewClient = object : WebViewClient() {
-                            var handled = false
-                            private fun destroyInspector() {
-                                post {
-                                    runCatching {
-                                        stopLoading()
-                                        destroy()
+                        var inspectorHandled = false
+                        var postDownloadInFlight = false
+                        fun destroyInspector(target: WebView) {
+                            target.post {
+                                runCatching {
+                                    target.stopLoading()
+                                    target.destroy()
+                                }
+                            }
+                        }
+                        setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
+                            if (inspectorHandled || session.isDestroyed) return@setDownloadListener
+                            val cleanDl = dlUrl?.trim().orEmpty()
+                            if (cleanDl.isBlank()) return@setDownloadListener
+                            inspectorHandled = true
+                            val resolvedMime = BrowserDownloadManager.resolveMimeType(cleanDl, mimetype)
+                            val fileName = BrowserDownloadManager.guessSafeFileName(cleanDl, contentDisposition, resolvedMime)
+                            if (cleanDl.startsWith("blob:", ignoreCase = true)) {
+                                val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                                    blobUrl = cleanDl,
+                                    fileName = fileName,
+                                    mimeType = mimetype.orEmpty()
+                                )
+                                runCatching { view?.evaluateJavascript(blobScript, null) }
+                            } else {
+                                val p = persistent()
+                                if (p != null) {
+                                    val handled = p.onEnqueueDownload(
+                                        cleanDl,
+                                        userAgent.orEmpty(),
+                                        contentDisposition,
+                                        mimetype,
+                                        contentLength
+                                    )
+                                    if (!handled) {
+                                        val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
+                                        p.onDownloadStarted(fileName, cleanDl, contentLength.coerceAtLeast(0L), ext)
+                                        ui()?.onNotifyDownloadFallback("Downloading $fileName")
                                     }
                                 }
                             }
-
+                            destroyInspector(this)
+                        }
+                        webViewClient = object : WebViewClient() {
                             private fun inspectAndRoute(targetUrl: String?): Boolean {
-                                if (handled) return true
+                                if (inspectorHandled) return true
                                 val cleanTarget = targetUrl?.trim().orEmpty()
                                 val lowerTarget = cleanTarget.lowercase()
                                 if (cleanTarget.isEmpty() ||
                                     lowerTarget.startsWith("about:") ||
-                                    lowerTarget.startsWith("javascript:") ||
-                                    lowerTarget.startsWith("data:")
+                                    lowerTarget.startsWith("javascript:")
                                 ) {
                                     return false
                                 }
-                                if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
-                                    handled = true
-                                    routeNewWindowUrl(cleanTarget, "popup-window")
-                                    destroyInspector()
+                                if (lowerTarget.startsWith("blob:")) {
+                                    inspectorHandled = true
+                                    val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                                        blobUrl = cleanTarget,
+                                        fileName = BrowserDownloadManager.guessSafeFileName(cleanTarget, null, null),
+                                        mimeType = ""
+                                    )
+                                    runCatching { view?.evaluateJavascript(blobScript, null) }
+                                    destroyInspector(this@apply)
                                     return true
                                 }
-                                if (lowerTarget.startsWith("intent://")) {
-                                    handled = true
-                                    runCatching {
-                                        val intent = Intent.parseUri(cleanTarget, Intent.URI_INTENT_SCHEME)
-                                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                                        if (!fallbackUrl.isNullOrBlank() &&
-                                            (fallbackUrl.startsWith("http://", ignoreCase = true) ||
-                                                fallbackUrl.startsWith("https://", ignoreCase = true))
-                                        ) {
-                                            routeNewWindowUrl(fallbackUrl, "popup-window")
+                                if (lowerTarget.startsWith("data:")) {
+                                    inspectorHandled = true
+                                    val resolvedMime = BrowserDownloadManager.resolveMimeType(cleanTarget, null)
+                                    val fileName = BrowserDownloadManager.guessSafeFileName(cleanTarget, null, resolvedMime)
+                                    val p = persistent()
+                                    if (p != null) {
+                                        val handled = p.onEnqueueDownload(cleanTarget, "", null, resolvedMime, -1L)
+                                        if (!handled) {
+                                            val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
+                                            p.onDownloadStarted(fileName, cleanTarget, 0L, ext)
+                                            ui()?.onNotifyDownloadFallback("Downloading $fileName")
                                         }
                                     }
-                                    destroyInspector()
+                                    destroyInspector(this@apply)
+                                    return true
+                                }
+                                if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
+                                    inspectorHandled = true
+                                    routeNewWindowUrl(cleanTarget, "popup-window")
+                                    destroyInspector(this@apply)
+                                    return true
+                                }
+                                val parsedUri = runCatching { Uri.parse(cleanTarget) }.getOrNull()
+                                val scheme = parsedUri?.scheme?.lowercase().orEmpty()
+                                if (parsedUri != null && scheme.isNotBlank()) {
+                                    inspectorHandled = true
+                                    handleExternalSchemeUrl(
+                                        targetUri = parsedUri,
+                                        rawUrl = cleanTarget,
+                                        scheme = scheme,
+                                        hasGesture = effectiveUserGesture,
+                                        ctx = activeCtx(),
+                                        hostView = view,
+                                        liveCfg = cfg()
+                                    )
+                                    destroyInspector(this@apply)
                                     return true
                                 }
                                 return false
@@ -3374,13 +3776,23 @@ object WebViewSessionBinder {
 
                             override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
                                 if (req?.method.equals("POST", ignoreCase = true)) {
+                                    // Keep POST running in inspector so download responses still trigger setDownloadListener
+                                    postDownloadInFlight = true
                                     return false
                                 }
                                 return inspectAndRoute(req?.url?.toString())
                             }
 
                             override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
-                                if (url?.startsWith("http", ignoreCase = true) == true) {
+                                if (!postDownloadInFlight && url?.startsWith("http", ignoreCase = true) == true) {
+                                    inspectAndRoute(url)
+                                }
+                            }
+
+                            override fun onPageFinished(v: WebView?, url: String?) {
+                                if (postDownloadInFlight && !inspectorHandled &&
+                                    url?.startsWith("http", ignoreCase = true) == true
+                                ) {
                                     inspectAndRoute(url)
                                 }
                             }
@@ -3390,7 +3802,7 @@ object WebViewSessionBinder {
                                 stopLoading()
                                 destroy()
                             }
-                        }, 6000L)
+                        }, 12000L)
                     }
                     transport.webView = inspectorView
                     resultMsg.sendToTarget()

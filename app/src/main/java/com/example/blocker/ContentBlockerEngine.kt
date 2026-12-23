@@ -1135,6 +1135,7 @@ object ContentBlockerEngine {
 
         val host = FilterListParser.extractHost(url)
         if (com.example.webview.WebLoginScripts.isAuthFlowUrl(url) ||
+            com.example.webview.WebViewScriptBuilders.isSignedOrDownloadUrl(url) ||
             host == "accounts.google.com" ||
             host.startsWith("auth.") ||
             host.startsWith("login.") ||
@@ -1211,18 +1212,18 @@ object ContentBlockerEngine {
         val snap = snapshot
 
         val maxTotal = when (current.adBlockerMode) {
-            AdBlockerMode.LITE -> 140
-            AdBlockerMode.NORMAL -> 240
-            AdBlockerMode.HIGH -> 360
+            AdBlockerMode.LITE -> 180
+            AdBlockerMode.NORMAL -> 300
+            AdBlockerMode.HIGH -> 420
         }
         val selectors = ArrayList<String>(maxTotal)
         val seen = HashSet<String>()
 
         if (current.popupBlockerEnabled) {
             val popupLimit = when (current.adBlockerMode) {
-                AdBlockerMode.LITE -> 60
-                AdBlockerMode.NORMAL -> 130
-                AdBlockerMode.HIGH -> 160
+                AdBlockerMode.LITE -> 80
+                AdBlockerMode.NORMAL -> 160
+                AdBlockerMode.HIGH -> 220
             }
             snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = popupLimit).forEach { sel ->
                 if (selectors.size < maxTotal && seen.add(sel)) {

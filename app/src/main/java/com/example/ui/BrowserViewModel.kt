@@ -2537,8 +2537,47 @@ class BrowserViewModel(
         }
     }
 
+    fun requestLocalFileDownloadConfirmation(
+        tempFilePath: String,
+        fileName: String,
+        mimeType: String? = null,
+        sourceUrl: String = "",
+        fileSizeBytes: Long = -1L
+    ) {
+        val cleanPath = tempFilePath.trim()
+        if (cleanPath.isBlank()) return
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val resolvedSize = if (fileSizeBytes >= 0L) fileSizeBytes else runCatching { java.io.File(cleanPath).length() }.getOrDefault(-1L)
+        if (!_uiState.value.popupDownloadMenuEnabled) {
+            enqueueLocalFileDownload(
+                tempFilePath = cleanPath,
+                fileName = fileName,
+                mimeType = resolvedMime,
+                sourceUrl = sourceUrl,
+                targetDirectoryType = _uiState.value.downloadDirectoryType,
+                targetTreeUri = _uiState.value.downloadTreeUri
+            )
+            return
+        }
+        val reqId = UUID.randomUUID().toString()
+        val request = PendingDownloadRequest(
+            id = reqId,
+            url = sourceUrl,
+            fileName = fileName,
+            mimeType = resolvedMime,
+            contentLength = resolvedSize,
+            localTempFilePath = cleanPath
+        )
+        _uiState.update { it.copy(pendingDownloadRequest = request) }
+    }
+
     fun dismissPendingDownload() {
+        val dismissedPath = _uiState.value.pendingDownloadRequest?.localTempFilePath
         _uiState.update { it.copy(pendingDownloadRequest = null) }
+        val cacheDir = appContextRef?.cacheDir
+        if (cacheDir != null && !dismissedPath.isNullOrBlank()) {
+            com.example.webview.BlobDownloadHelper.safeDeleteTempFile(cacheDir, dismissedPath)
+        }
     }
 
     fun selectDownloadPresetLocation(preset: DownloadFolderPreset) {
@@ -2576,19 +2615,31 @@ class BrowserViewModel(
             else -> baseName
         }
         val mgr = downloadManager
+        val localTempPath = req.localTempFilePath?.takeIf { it.isNotBlank() }
         if (mgr == null) {
-            enqueueWebDownload(
-                url = req.url,
-                userAgent = req.userAgent,
-                contentDisposition = req.contentDisposition,
-                mimeType = req.mimeType,
-                contentLength = req.contentLength,
-                referer = req.referer,
-                overrideFileName = finalName,
-                targetDirectoryType = state.downloadDirectoryType,
-                targetTreeUri = state.downloadTreeUri,
-                selectedStreamOption = selectedOption
-            )
+            if (localTempPath != null) {
+                enqueueLocalFileDownload(
+                    tempFilePath = localTempPath,
+                    fileName = finalName,
+                    mimeType = req.mimeType,
+                    sourceUrl = req.url,
+                    targetDirectoryType = state.downloadDirectoryType,
+                    targetTreeUri = state.downloadTreeUri
+                )
+            } else {
+                enqueueWebDownload(
+                    url = req.url,
+                    userAgent = req.userAgent,
+                    contentDisposition = req.contentDisposition,
+                    mimeType = req.mimeType,
+                    contentLength = req.contentLength,
+                    referer = req.referer,
+                    overrideFileName = finalName,
+                    targetDirectoryType = state.downloadDirectoryType,
+                    targetTreeUri = state.downloadTreeUri,
+                    selectedStreamOption = selectedOption
+                )
+            }
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -2620,6 +2671,15 @@ class BrowserViewModel(
                         )
                     )
                 }
+            } else if (localTempPath != null) {
+                enqueueLocalFileDownload(
+                    tempFilePath = localTempPath,
+                    fileName = finalName,
+                    mimeType = req.mimeType,
+                    sourceUrl = req.url,
+                    targetDirectoryType = state.downloadDirectoryType,
+                    targetTreeUri = state.downloadTreeUri
+                )
             } else {
                 enqueueWebDownload(
                     url = req.url,
@@ -2638,7 +2698,12 @@ class BrowserViewModel(
     }
 
     fun dismissDuplicateDownloadPrompt() {
+        val dismissedPath = _uiState.value.pendingDuplicateDownloadPrompt?.request?.localTempFilePath
         _uiState.update { it.copy(pendingDuplicateDownloadPrompt = null) }
+        val cacheDir = appContextRef?.cacheDir
+        if (cacheDir != null && !dismissedPath.isNullOrBlank()) {
+            com.example.webview.BlobDownloadHelper.safeDeleteTempFile(cacheDir, dismissedPath)
+        }
     }
 
     fun resolveDuplicateDownload(mode: DuplicateResolutionMode) {
@@ -2646,6 +2711,19 @@ class BrowserViewModel(
         val prompt = state.pendingDuplicateDownloadPrompt ?: return
         _uiState.update { it.copy(pendingDuplicateDownloadPrompt = null) }
         val req = prompt.request
+        val localTempPath = req.localTempFilePath?.takeIf { it.isNotBlank() }
+        if (localTempPath != null) {
+            enqueueLocalFileDownload(
+                tempFilePath = localTempPath,
+                fileName = prompt.finalFileName,
+                mimeType = req.mimeType,
+                sourceUrl = req.url,
+                targetDirectoryType = state.downloadDirectoryType,
+                targetTreeUri = state.downloadTreeUri,
+                duplicateMode = mode
+            )
+            return
+        }
         val selectedOption = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
         enqueueWebDownload(
             url = req.url,
@@ -2660,6 +2738,38 @@ class BrowserViewModel(
             selectedStreamOption = selectedOption,
             duplicateMode = mode
         )
+    }
+
+    fun enqueueLocalFileDownload(
+        tempFilePath: String,
+        fileName: String,
+        mimeType: String? = null,
+        sourceUrl: String = "",
+        targetDirectoryType: String? = _uiState.value.downloadDirectoryType,
+        targetTreeUri: String? = _uiState.value.downloadTreeUri,
+        duplicateMode: DuplicateResolutionMode = DuplicateResolutionMode.KEEP_BOTH
+    ) {
+        val mgr = downloadManager
+        val tempFile = java.io.File(tempFilePath)
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                mgr.enqueueLocalFileDownload(
+                    tempFile = tempFile,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    sourceUrl = sourceUrl,
+                    targetDirectoryType = targetDirectoryType,
+                    targetTreeUri = targetTreeUri,
+                    duplicateMode = duplicateMode
+                )
+            }
+        } else {
+            val ext = BrowserDownloadManager.extractDownloadExtension(fileName).ifBlank { "bin" }
+            addDownloadItem(fileName, sourceUrl, runCatching { tempFile.length() }.getOrDefault(0L), ext)
+            appContextRef?.cacheDir?.let { cacheDir ->
+                com.example.webview.BlobDownloadHelper.safeDeleteTempFile(cacheDir, tempFilePath)
+            }
+        }
     }
 
     fun enqueueWebDownload(

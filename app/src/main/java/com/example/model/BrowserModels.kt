@@ -476,7 +476,8 @@ data class PendingDownloadRequest(
     val selectedStreamOptionId: String? = null,
     val isProbingStreamQualities: Boolean = false,
     val thumbnailUrl: String? = null,
-    val streamDurationSeconds: Double = 0.0
+    val streamDurationSeconds: Double = 0.0,
+    val localTempFilePath: String? = null
 )
 
 data class PendingDuplicateDownloadPrompt(
