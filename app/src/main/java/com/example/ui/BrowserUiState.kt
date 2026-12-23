@@ -253,8 +253,6 @@ data class BrowserUiState(
     val customSearchEngines: List<CustomSearchEngine> = emptyList(),
     val sessionRestoreMode: SessionRestoreMode = SessionRestoreMode.RESTORE_LAST,
     val suggestionsPrivacyMode: SuggestionsPrivacyMode = SuggestionsPrivacyMode.SEARCH_ENGINE,
-    val showRestoreSessionPrompt: Boolean = false,
-    val pendingRestoreTabsCount: Int = 0,
     val lockIncognito: Boolean = false,
     val lockSavedLogins: Boolean = false,
     val offlinePages: List<OfflinePageItem> = emptyList(),

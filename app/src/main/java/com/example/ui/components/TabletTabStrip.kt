@@ -63,10 +63,23 @@ fun TabletTabStrip(
     val appTheme = LocalAppTheme.current
     val listState = rememberLazyListState()
 
-    LaunchedEffect(activeTabId, tabs.size) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tabIds = tabs.map { it.id }
+
+    LaunchedEffect(activeTabId, tabIds) {
         val activeIndex = tabs.indexOfFirst { it.id == activeTabId }
-        if (activeIndex >= 0) {
-            runCatching { listState.animateScrollToItem(activeIndex) }
+        if (activeIndex < 0) return@LaunchedEffect
+        val layoutInfo = listState.layoutInfo
+        val viewportWidth = layoutInfo.viewportSize.width
+        val itemWidth = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }?.size
+            ?: with(density) { 150.dp.toPx() }.toInt()
+        val centerOffset = if (viewportWidth > 0) -((viewportWidth - itemWidth) / 2) else 0
+        runCatching {
+            if (appTheme.isAnimationEnabled) {
+                listState.animateScrollToItem(activeIndex, centerOffset)
+            } else {
+                listState.scrollToItem(activeIndex, centerOffset)
+            }
         }
     }
 

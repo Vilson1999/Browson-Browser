@@ -59,13 +59,15 @@ data class SmartCacheStats(
     val cachedTabsCount: Int = 0,
     val cachedPagesCount: Int = 0,
     val smartCacheBytes: Long = 0L,
-    val unnecessaryCacheBytes: Long = 0L
+    val unnecessaryCacheBytes: Long = 0L,
+    val deepCleanableBytes: Long = 0L
 )
 
 data class CacheCleanupReport(
     val deletedFiles: Int = 0,
     val freedBytes: Long = 0L,
-    val retainedPages: Int = 0
+    val retainedPages: Int = 0,
+    val isDeepClean: Boolean = false
 )
 
 /**
@@ -74,11 +76,19 @@ data class CacheCleanupReport(
  * - Up to 2 previous webpages (i - 1, i - 2)
  * - Up to 1 forward webpage (i + 1, only when the user navigated back from it)
  *
- * Also cleans orphaned tab caches and unnecessary browser/WebView cache bloat on exit
- * without touching persistent user data (cookies, saved logins, offline pages, bookmarks, history).
+ * Also cleans orphaned tab caches and unnecessary browser/WebView cache bloat safely:
+ * - Smart Clean (default / exit): skips Service Worker CacheStorage & Shared Dictionary,
+ *   cleans shader/GPU/code caches only when oversized (> 24 MB), skips fresh temp files (< 24h),
+ *   and enforces a 7-day TTL + 40 MB global LRU cap across smart_cache.
+ * - Deep Clean (manual): additionally clears shader/GPU/code caches unconditionally plus
+ *   Service Worker CacheStorage and Shared Dictionary.
+ *
+ * Never touches cookies, Local Storage, IndexedDB, saved logins, bookmarks, history,
+ * offline pages, or active/paused downloads.
  */
 object SmartCacheManager {
     private const val SMART_CACHE_DIR = "smart_cache"
+    private const val TAB_PREVIEWS_DIR = "tab_previews"
     private const val META_FILE_NAME = "meta.json"
     private const val MAX_PREVIOUS_PAGES = 2
     private const val MAX_FORWARD_PAGES = 1
@@ -87,6 +97,10 @@ object SmartCacheManager {
     private const val MINIMAL_FORWARD_PAGES = 0
     const val MINIMAL_WINDOW_PAGES = 1 + MINIMAL_PREVIOUS_PAGES + MINIMAL_FORWARD_PAGES // 2
     private const val MAX_UNCOMPRESSED_HTML_BYTES = 2 * 1024 * 1024 // 2 MB per page safety cap
+    const val MAX_TOTAL_SMART_CACHE_BYTES = 40L * 1024L * 1024L // 40 MB global LRU cap
+    const val MAX_SNAPSHOT_AGE_MS = 7L * 24L * 60L * 60L * 1000L // 7-day expiry TTL
+    const val SHADER_CACHE_SIZE_THRESHOLD_BYTES = 24L * 1024L * 1024L // 24 MB threshold
+    const val TEMP_FILE_MIN_AGE_MS = 24L * 60L * 60L * 1000L // 24h age threshold for temp files
 
     private val lock = Any()
 
@@ -288,6 +302,11 @@ object SmartCacheManager {
         if (window != null && urlKey !in window.allowedKeys) {
             return null
         }
+        if (noStoreHint) {
+            // Do not cache sensitive no-store / no-cache pages on disk; remove any stale copy for this URL.
+            removeSnapshotForUrl(context, tabId, urlKey)
+            return null
+        }
         val htmlBytes = html.toByteArray(Charsets.UTF_8)
         if (htmlBytes.isEmpty() || htmlBytes.size > MAX_UNCOMPRESSED_HTML_BYTES) {
             return null
@@ -334,6 +353,28 @@ object SmartCacheManager {
             entries.add(0, entry)
             writeMetaLocked(dir, entries)
             return entry
+        }
+    }
+
+    private fun removeSnapshotForUrl(context: Context, tabId: String, urlKey: String) {
+        synchronized(lock) {
+            val dir = tabCacheDir(context, tabId)
+            if (!dir.isDirectory) return
+            val existing = readMetaLocked(dir)
+            val removed = existing.filter { it.urlKey == urlKey }
+            val remaining = existing.filterNot { it.urlKey == urlKey }
+            removed.forEach { entry ->
+                deleteRecursively(File(dir, entry.fileName))
+            }
+            val hashFile = File(dir, "${sha256Hex(urlKey)}.html.gz")
+            if (hashFile.exists()) {
+                deleteRecursively(hashFile)
+            }
+            if (remaining.isEmpty()) {
+                deleteRecursively(dir)
+            } else if (removed.size != 0) {
+                writeMetaLocked(dir, remaining)
+            }
         }
     }
 
@@ -510,7 +551,13 @@ object SmartCacheManager {
         }
     }
 
-    fun inspectStats(context: Context, activeNormalTabIds: Set<String>): SmartCacheStats {
+    fun inspectStats(
+        context: Context,
+        activeNormalTabIds: Set<String>,
+        nowMs: Long = System.currentTimeMillis(),
+        maxSnapshotAgeMs: Long = MAX_SNAPSHOT_AGE_MS,
+        shaderThresholdBytes: Long = SHADER_CACHE_SIZE_THRESHOLD_BYTES
+    ): SmartCacheStats {
         synchronized(lock) {
             val root = smartCacheRoot(context)
             val allowedDirNames = activeNormalTabIds.map(::sanitizeTabDirName).toSet()
@@ -529,17 +576,18 @@ object SmartCacheManager {
                         unnecessaryBytes += directorySizeBytes(tabDir)
                     } else {
                         val entries = readMetaLocked(tabDir)
-                        val validFiles = entries.mapNotNull { entry ->
-                            File(tabDir, entry.fileName).takeIf { it.isFile && it.length() > 0L }
+                        val validEntries = entries.filter { entry ->
+                            val f = File(tabDir, entry.fileName)
+                            f.isFile && f.length() > 0L && !isExpired(entry, nowMs, maxSnapshotAgeMs)
                         }
-                        if (validFiles.isNotEmpty()) {
+                        if (validEntries.isNotEmpty()) {
                             tabsCount++
-                            pagesCount += validFiles.size.coerceAtMost(MAX_WINDOW_PAGES)
+                            pagesCount += validEntries.size.coerceAtMost(MAX_WINDOW_PAGES)
                         }
-                        val validNames = validFiles.map { it.name }.toSet() + META_FILE_NAME
+                        val validNames = validEntries.map { it.fileName }.toSet() + META_FILE_NAME
                         tabDir.listFiles()?.forEach { f ->
                             val size = directorySizeBytes(f)
-                            if (f.name in validNames) {
+                            if (f.name in validNames && validEntries.isNotEmpty()) {
                                 smartBytes += size
                             } else {
                                 unnecessaryBytes += size
@@ -549,13 +597,21 @@ object SmartCacheManager {
                 }
             }
 
-            unnecessaryBytes += measureUnnecessarySystemCacheBytes(context)
+            val buckets = collectCacheTargetBuckets(context, activeNormalTabIds, nowMs)
+            val gentleBytes = measureTargetBytes(buckets.gentleTargets)
+            val shaderBytes = measureTargetBytes(buckets.shaderAndCodeTargets)
+            val deepOnlyBytes = measureTargetBytes(buckets.deepOnlyTargets)
+            val shaderIsOversized = shaderBytes > shaderThresholdBytes
+
+            unnecessaryBytes += gentleBytes + if (shaderIsOversized) shaderBytes else 0L
+            val deepExtraBytes = deepOnlyBytes + if (shaderIsOversized) 0L else shaderBytes
 
             return SmartCacheStats(
                 cachedTabsCount = tabsCount,
                 cachedPagesCount = pagesCount,
                 smartCacheBytes = smartBytes,
-                unnecessaryCacheBytes = unnecessaryBytes
+                unnecessaryCacheBytes = unnecessaryBytes,
+                deepCleanableBytes = deepExtraBytes
             )
         }
     }
@@ -565,7 +621,12 @@ object SmartCacheManager {
         activeNormalTabIds: Set<String>,
         retainActiveSmartCache: Boolean,
         clearUnnecessarySystemCache: Boolean = true,
-        maxPagesPerTab: Int = MAX_WINDOW_PAGES
+        maxPagesPerTab: Int = MAX_WINDOW_PAGES,
+        deepClean: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+        maxTotalSmartCacheBytes: Long = MAX_TOTAL_SMART_CACHE_BYTES,
+        maxSnapshotAgeMs: Long = MAX_SNAPSHOT_AGE_MS,
+        shaderThresholdBytes: Long = SHADER_CACHE_SIZE_THRESHOLD_BYTES
     ): CacheCleanupReport {
         val effectivePageCap = maxPagesPerTab.coerceIn(1, MAX_WINDOW_PAGES)
         synchronized(lock) {
@@ -583,6 +644,8 @@ object SmartCacheManager {
                     }
                 } else {
                     val allowedDirNames = activeNormalTabIds.map(::sanitizeTabDirName).toSet()
+                    val retainedByTab = linkedMapOf<File, MutableList<SmartCacheEntry>>()
+
                     root.listFiles()?.forEach { child ->
                         if (!child.isDirectory) {
                             val bytes = child.length()
@@ -599,19 +662,15 @@ object SmartCacheManager {
                                 freedBytes += bytes
                             }
                         } else {
-                            // Keep only valid entries up to effectivePageCap
+                            // Drop expired (> 7d) and invalid entries, then cap per tab
                             val entries = readMetaLocked(child)
-                                .filter { File(child, it.fileName).let { f -> f.isFile && f.length() > 0L } }
-                                .sortedBy {
-                                    when (it.slot) {
-                                        SmartCacheSlot.CURRENT -> 0
-                                        SmartCacheSlot.PREVIOUS_1 -> 1
-                                        SmartCacheSlot.PREVIOUS_2 -> 2
-                                        SmartCacheSlot.FORWARD_1 -> 3
-                                    }
+                                .filter { entry ->
+                                    val f = File(child, entry.fileName)
+                                    f.isFile && f.length() > 0L && !isExpired(entry, nowMs, maxSnapshotAgeMs)
                                 }
+                                .sortedBy { slotPriority(it.slot) }
                                 .take(effectivePageCap)
-                            retainedPages += entries.size
+                                .toMutableList()
                             val validNames = entries.map { it.fileName }.toSet() + META_FILE_NAME
                             child.listFiles()?.forEach { f ->
                                 if (f.name !in validNames) {
@@ -629,16 +688,65 @@ object SmartCacheManager {
                                     freedBytes += bytes
                                 }
                             } else {
-                                writeMetaLocked(child, entries)
+                                retainedByTab[child] = entries
                             }
+                        }
+                    }
+
+                    // Enforce global smart_cache size cap (40 MB LRU): evict non-CURRENT oldest first, then CURRENT oldest
+                    var totalSmartBytes = retainedByTab.entries.sumOf { (dir, list) ->
+                        list.sumOf { File(dir, it.fileName).length() }
+                    }
+                    if (totalSmartBytes > maxTotalSmartCacheBytes) {
+                        val candidates = mutableListOf<Pair<File, SmartCacheEntry>>()
+                        retainedByTab.forEach { (dir, list) ->
+                            list.forEach { entry -> candidates.add(dir to entry) }
+                        }
+                        val evictionOrder = candidates.sortedWith(
+                            compareBy<Pair<File, SmartCacheEntry>>(
+                                { if (it.second.slot == SmartCacheSlot.CURRENT) 1 else 0 },
+                                { it.second.cachedAtMs }
+                            )
+                        )
+                        for ((dir, entry) in evictionOrder) {
+                            if (totalSmartBytes <= maxTotalSmartCacheBytes) break
+                            val file = File(dir, entry.fileName)
+                            val size = if (file.isFile) file.length() else 0L
+                            if (deleteRecursively(file)) {
+                                deletedFiles++
+                                freedBytes += size
+                                totalSmartBytes = (totalSmartBytes - size).coerceAtLeast(0L)
+                            }
+                            retainedByTab[dir]?.removeAll { it.fileName == entry.fileName }
+                        }
+                    }
+
+                    retainedByTab.forEach { (dir, entries) ->
+                        if (entries.isEmpty()) {
+                            val (files, bytes) = countFilesAndBytes(dir)
+                            if (deleteRecursively(dir)) {
+                                deletedFiles += files
+                                freedBytes += bytes
+                            }
+                        } else {
+                            retainedPages += entries.size
+                            writeMetaLocked(dir, entries)
                         }
                     }
                 }
             }
 
-            if (clearUnnecessarySystemCache) {
-                val extraTargets = collectUnnecessaryCacheTargets(context)
-                extraTargets.forEach { target ->
+            if (clearUnnecessarySystemCache || deepClean) {
+                val buckets = collectCacheTargetBuckets(context, activeNormalTabIds, nowMs)
+                val shaderBytes = measureTargetBytes(buckets.shaderAndCodeTargets)
+                val shouldCleanShaders = deepClean || shaderBytes > shaderThresholdBytes
+                val targetsToClean = buildList {
+                    addAll(buckets.gentleTargets)
+                    if (shouldCleanShaders) addAll(buckets.shaderAndCodeTargets)
+                    if (deepClean) addAll(buckets.deepOnlyTargets)
+                }.distinctBy { it.absolutePath }
+
+                targetsToClean.forEach { target ->
                     if (target.exists()) {
                         val (files, bytes) = countFilesAndBytes(target)
                         if (deleteRecursively(target)) {
@@ -652,14 +760,33 @@ object SmartCacheManager {
             return CacheCleanupReport(
                 deletedFiles = deletedFiles,
                 freedBytes = freedBytes,
-                retainedPages = retainedPages
+                retainedPages = retainedPages,
+                isDeepClean = deepClean
             )
         }
     }
 
-    private fun measureUnnecessarySystemCacheBytes(context: Context): Long {
+    private fun slotPriority(slot: SmartCacheSlot): Int = when (slot) {
+        SmartCacheSlot.CURRENT -> 0
+        SmartCacheSlot.PREVIOUS_1 -> 1
+        SmartCacheSlot.PREVIOUS_2 -> 2
+        SmartCacheSlot.FORWARD_1 -> 3
+    }
+
+    private fun isExpired(entry: SmartCacheEntry, nowMs: Long, maxSnapshotAgeMs: Long): Boolean {
+        if (entry.cachedAtMs <= 0L || maxSnapshotAgeMs <= 0L) return false
+        return (nowMs - entry.cachedAtMs) > maxSnapshotAgeMs
+    }
+
+    private data class CacheTargetBuckets(
+        val gentleTargets: List<File>,
+        val shaderAndCodeTargets: List<File>,
+        val deepOnlyTargets: List<File>
+    )
+
+    private fun measureTargetBytes(targets: List<File>): Long {
         var total = 0L
-        collectUnnecessaryCacheTargets(context).forEach { target ->
+        targets.forEach { target ->
             if (target.exists()) {
                 total += directorySizeBytes(target)
             }
@@ -667,36 +794,63 @@ object SmartCacheManager {
         return total
     }
 
-    private fun collectUnnecessaryCacheTargets(context: Context): List<File> {
-        val targets = mutableListOf<File>()
+    private fun collectCacheTargetBuckets(
+        context: Context,
+        activeNormalTabIds: Set<String>,
+        nowMs: Long
+    ): CacheTargetBuckets {
+        val gentleTargets = mutableListOf<File>()
+        val shaderAndCodeTargets = mutableListOf<File>()
+        val deepOnlyTargets = mutableListOf<File>()
+        val allowedTabPreviewNames = activeNormalTabIds.map(::sanitizeTabDirName).toSet()
+
         val cacheDir = context.cacheDir
         if (cacheDir != null && cacheDir.isDirectory) {
             cacheDir.listFiles()?.forEach { child ->
                 when (child.name) {
                     SMART_CACHE_DIR -> Unit // managed strictly by smart cache window logic
-                    "screenshots" -> targets.add(child) // share temp PNGs; saved gallery screenshots live in Pictures/Browson
+                    "screenshots" -> gentleTargets.add(child) // share temp PNGs; saved gallery screenshots live in Pictures/Browson
+                    TAB_PREVIEWS_DIR -> {
+                        if (child.isDirectory) {
+                            child.listFiles()?.forEach { preview ->
+                                val baseName = preview.nameWithoutExtension
+                                val sanitized = sanitizeTabDirName(baseName)
+                                if (sanitized !in allowedTabPreviewNames && baseName !in activeNormalTabIds) {
+                                    gentleTargets.add(preview)
+                                }
+                            }
+                        }
+                    }
                     else -> {
-                        // Clean temporary cache files and WebView shader/code/crash/temp directories
-                        if (child.isFile ||
+                        when {
                             child.name.contains("GPUCache", ignoreCase = true) ||
-                            child.name.contains("ShaderCache", ignoreCase = true) ||
-                            child.name.contains("Code Cache", ignoreCase = true) ||
+                                child.name.contains("ShaderCache", ignoreCase = true) ||
+                                child.name.contains("Code Cache", ignoreCase = true) -> {
+                                shaderAndCodeTargets.add(child)
+                            }
                             child.name.contains("Crash", ignoreCase = true) ||
-                            child.name.startsWith("org.chromium.", ignoreCase = true) ||
-                            child.name.endsWith(".tmp", ignoreCase = true)
-                        ) {
-                            targets.add(child)
+                                child.name.startsWith("org.chromium.", ignoreCase = true) -> {
+                                gentleTargets.add(child)
+                            }
+                            child.isFile -> {
+                                val ageMs = (nowMs - child.lastModified()).coerceAtLeast(0L)
+                                if (ageMs >= TEMP_FILE_MIN_AGE_MS) {
+                                    gentleTargets.add(child)
+                                }
+                            }
                         }
                     }
                 }
             }
             val webViewSub = File(cacheDir, "WebView")
             if (webViewSub.isDirectory) {
-                listOf("Default/GPUCache", "Default/Code Cache", "Default/DawnGraphiteCache", "Default/DawnWebGPUCache", "Default/Cache/Cache_Data/temp")
+                listOf("Default/GPUCache", "Default/Code Cache", "Default/DawnGraphiteCache", "Default/DawnWebGPUCache")
                     .forEach { rel ->
                         val f = File(webViewSub, rel)
-                        if (f.exists()) targets.add(f)
+                        if (f.exists()) shaderAndCodeTargets.add(f)
                     }
+                val httpTemp = File(webViewSub, "Default/Cache/Cache_Data/temp")
+                if (httpTemp.exists()) gentleTargets.add(httpTemp)
             }
         }
 
@@ -707,7 +861,7 @@ object SmartCacheManager {
                         child.name.contains("cache", ignoreCase = true) ||
                         child.isFile
                     ) {
-                        targets.add(child)
+                        shaderAndCodeTargets.add(child)
                     }
                 }
             }
@@ -715,7 +869,7 @@ object SmartCacheManager {
 
         val appWebViewDir = runCatching { File(context.dataDir, "app_webview") }.getOrNull()
         if (appWebViewDir != null && appWebViewDir.isDirectory) {
-            // Only remove unnecessary shader/GPU/empty variation bloat; NEVER touch Cookies, Local Storage, IndexedDB, or databases.
+            // NEVER touch Cookies, Local Storage, IndexedDB, or databases in any mode.
             listOf(
                 "Default/GPUCache",
                 "Default/Code Cache",
@@ -723,24 +877,34 @@ object SmartCacheManager {
                 "Default/DawnWebGPUCache",
                 "Default/GrShaderCache",
                 "Default/ShaderCache",
-                "Default/Shared Dictionary",
-                "Default/Service Worker/CacheStorage",
                 "ShaderCache",
-                "GrShaderCache",
-                "Crashpad"
+                "GrShaderCache"
             ).forEach { rel ->
                 val f = File(appWebViewDir, rel)
-                if (f.exists()) targets.add(f)
+                if (f.exists()) shaderAndCodeTargets.add(f)
             }
+            listOf(
+                "Default/Shared Dictionary",
+                "Default/Service Worker/CacheStorage"
+            ).forEach { rel ->
+                val f = File(appWebViewDir, rel)
+                if (f.exists()) deepOnlyTargets.add(f)
+            }
+            val crashpad = File(appWebViewDir, "Crashpad")
+            if (crashpad.exists()) gentleTargets.add(crashpad)
             listOf("variations_seed", "variations_seed_new").forEach { seedName ->
                 val seedFile = File(appWebViewDir, seedName)
                 if (seedFile.isFile && seedFile.length() == 0L) {
-                    targets.add(seedFile)
+                    gentleTargets.add(seedFile)
                 }
             }
         }
 
-        return targets.distinctBy { it.absolutePath }
+        return CacheTargetBuckets(
+            gentleTargets = gentleTargets.distinctBy { it.absolutePath },
+            shaderAndCodeTargets = shaderAndCodeTargets.distinctBy { it.absolutePath },
+            deepOnlyTargets = deepOnlyTargets.distinctBy { it.absolutePath }
+        )
     }
 
     private fun readMetaLocked(tabDir: File): List<SmartCacheEntry> {

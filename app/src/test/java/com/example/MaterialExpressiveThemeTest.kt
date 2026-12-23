@@ -17,7 +17,10 @@ import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.theme.AmoledBackground
 import com.example.ui.theme.BrowsonTheme
+import com.example.ui.theme.IncognitoPurpleDark
+import com.example.ui.theme.IncognitoPurpleLight
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.NormalColorPresets
 import com.example.ui.theme.paletteForUiDesignTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,5 +181,65 @@ class MaterialExpressiveThemeTest {
         composeRule.waitForIdle()
         assertTrue(materialEnabledState.value)
         composeRule.onNodeWithText("Material 3 Expressive UI, theme & colors").assertIsDisplayed()
+    }
+
+    @Test
+    fun `incognito mode switches theme primary to purple and restores normal color when exiting incognito`() {
+        val isIncognitoState = androidx.compose.runtime.mutableStateOf(false)
+        val normalAccentHex = 0xFFDC2626L
+        var observedPrimary = Color.Unspecified
+        var observedDarkIncognitoPrimary = Color.Unspecified
+        var observedExpressiveIncognitoPrimary = Color.Unspecified
+
+        composeRule.setContent {
+            BrowsonTheme(
+                themeMode = ThemeMode.LIGHT,
+                materialDesignUi = false,
+                customPrimaryHex = normalAccentHex,
+                isIncognito = isIncognitoState.value
+            ) {
+                observedPrimary = LocalAppTheme.current.primary
+            }
+            BrowsonTheme(
+                themeMode = ThemeMode.DARK,
+                materialDesignUi = false,
+                customPrimaryHex = normalAccentHex,
+                isIncognito = true
+            ) {
+                observedDarkIncognitoPrimary = LocalAppTheme.current.primary
+            }
+            BrowsonTheme(
+                themeMode = ThemeMode.LIGHT,
+                materialDesignUi = true,
+                customPrimaryHex = normalAccentHex,
+                isIncognito = true
+            ) {
+                observedExpressiveIncognitoPrimary = LocalAppTheme.current.primary
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(Color(normalAccentHex), observedPrimary)
+        assertEquals(IncognitoPurpleDark, observedDarkIncognitoPrimary)
+        assertEquals(IncognitoPurpleLight, observedExpressiveIncognitoPrimary)
+
+        isIncognitoState.value = true
+        composeRule.waitForIdle()
+        assertEquals(IncognitoPurpleLight, observedPrimary)
+
+        isIncognitoState.value = false
+        composeRule.waitForIdle()
+        assertEquals(Color(normalAccentHex), observedPrimary)
+    }
+
+    @Test
+    fun `appearance solid colors and ui design tiers are all distinct`() {
+        assertEquals(NormalColorPresets.size, NormalColorPresets.map { it.colorHex }.toSet().size)
+        assertEquals(NormalColorPresets.size, NormalColorPresets.map { it.id }.toSet().size)
+        assertEquals(NormalColorPresets.size, NormalColorPresets.map { it.name.split(" ").first() }.toSet().size)
+
+        val tierPrimaries = UiDesignTier.entries.map { paletteForUiDesignTier(it, isDark = false).primary }
+        assertEquals(UiDesignTier.entries.size, tierPrimaries.toSet().size)
+        assertFalse(IncognitoPurpleLight in tierPrimaries)
     }
 }

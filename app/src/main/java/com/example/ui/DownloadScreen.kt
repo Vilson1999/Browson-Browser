@@ -575,7 +575,11 @@ fun DownloadScreen(
             ) {
                 val contentMaxWidth = adaptiveMaxContentWidth(computeWindowWidthClass(maxWidth), compactFallback = maxWidth)
                 Column(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize()) {
-                    AnimatedVisibility(visible = isSearchExpanded) {
+                    AnimatedVisibility(
+                        visible = isSearchExpanded,
+                        enter = appTheme.panelEnterTransition(160),
+                        exit = appTheme.panelExitTransition(120)
+                    ) {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },

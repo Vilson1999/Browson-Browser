@@ -229,10 +229,16 @@ internal object WebViewScriptBuilders {
             preferredColorScheme = "light"
         )
         com.example.model.WebpageThemeOverride.AUTO -> when {
-            forceDarkWeb || browserIsDark == true -> ResolvedWebpageTheme(
+            forceDarkWeb -> ResolvedWebpageTheme(
                 cssMode = WebpageCssThemeMode.FORCE_DARK,
                 skipDarkIfAlreadyDark = true,
                 useInvertFallback = true,
+                preferredColorScheme = "dark"
+            )
+            browserIsDark == true -> ResolvedWebpageTheme(
+                cssMode = WebpageCssThemeMode.FORCE_DARK,
+                skipDarkIfAlreadyDark = true,
+                useInvertFallback = false,
                 preferredColorScheme = "dark"
             )
             browserIsDark == false -> ResolvedWebpageTheme(
@@ -1048,12 +1054,15 @@ internal object WebViewScriptBuilders {
                     }
 
                     // Rewrite accessible @media (prefers-color-scheme: ...) rules & <link>/<style> media attrs
+                    var allowInvertFallback = ${if (useInvertFallback) "true" else "false"};
+                    var siteHasPrefersColorSchemeMedia = false;
                     var matchTrueExpr = '(min-width: 0px)';
                     var matchFalseExpr = '(min-width: 9999999px)';
                     function rewriteMediaText(origText) {
                         if (!origText || origText.toLowerCase().indexOf('prefers-color-scheme') === -1) {
                             return null;
                         }
+                        siteHasPrefersColorSchemeMedia = true;
                         var updated = origText.replace(
                             /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi,
                             function(_, val) {
@@ -1131,7 +1140,7 @@ internal object WebViewScriptBuilders {
                                 node.setAttribute(attr, targetScheme);
                             }
                         }
-                        if (node.classList) {
+                        if (allowInvertFallback && node.classList) {
                             if (targetScheme === 'dark' && node.classList.contains('light') && !node.classList.contains('dark')) {
                                 node.setAttribute('data-browson-class-toggled', 'light-to-dark');
                                 node.classList.remove('light');
@@ -1152,36 +1161,61 @@ internal object WebViewScriptBuilders {
                         else htmlEl.removeAttribute('dark');
                     }
 
+                    var meta = document.querySelector('meta[name="color-scheme"]');
+                    var existingMetaScheme = meta
+                        ? ((meta.hasAttribute('data-browson-orig-scheme') ? meta.getAttribute('data-browson-orig-scheme') : meta.getAttribute('content')) || '').toLowerCase()
+                        : '';
+                    var siteDeclaresBothSchemes = existingMetaScheme.indexOf('dark') !== -1 && existingMetaScheme.indexOf('light') !== -1;
+                    var siteSupportsTargetScheme = siteDeclaresBothSchemes ||
+                        existingMetaScheme.indexOf(targetScheme) !== -1 ||
+                        siteHasPrefersColorSchemeMedia ||
+                        isYouTube;
+                    var shouldApplyColorScheme = allowInvertFallback || siteSupportsTargetScheme;
+
                     if (htmlEl) {
-                        htmlEl.style.colorScheme = targetScheme;
+                        htmlEl.style.colorScheme = shouldApplyColorScheme ? targetScheme : '';
                     }
                     var head = document.head || htmlEl;
-                    if (head) {
-                        var meta = document.querySelector('meta[name="color-scheme"]');
+                    if (head && shouldApplyColorScheme) {
                         if (!meta) {
-                            meta = document.createElement('meta');
-                            meta.setAttribute('name', 'color-scheme');
-                            meta.setAttribute('data-browson-orig-scheme', '');
-                            head.appendChild(meta);
-                        } else if (!meta.hasAttribute('data-browson-orig-scheme')) {
-                            meta.setAttribute('data-browson-orig-scheme', meta.getAttribute('content') || '');
+                            if (allowInvertFallback) {
+                                meta = document.createElement('meta');
+                                meta.setAttribute('name', 'color-scheme');
+                                meta.setAttribute('data-browson-orig-scheme', '');
+                                meta.setAttribute('content', targetScheme);
+                                head.appendChild(meta);
+                            }
+                        } else if (allowInvertFallback || siteDeclaresBothSchemes) {
+                            if (!meta.hasAttribute('data-browson-orig-scheme')) {
+                                meta.setAttribute('data-browson-orig-scheme', meta.getAttribute('content') || '');
+                            }
+                            meta.setAttribute('content', targetScheme);
+                        } else {
+                            browsonRestoreMetaScheme();
                         }
-                        meta.setAttribute('content', targetScheme);
+                    } else if (!allowInvertFallback) {
+                        browsonRestoreMetaScheme();
                     }
 
                     var st = document.getElementById('browson-force-dark-style');
-                    if (!st) {
+                    if (!st && shouldApplyColorScheme) {
                         st = document.createElement('style');
                         st.id = 'browson-force-dark-style';
                         (document.head || document.documentElement).appendChild(st);
                     }
-                    var allowInvertFallback = ${if (useInvertFallback) "true" else "false"};
                     if (!allowInvertFallback) {
                         window.__browsonAppliedFallbackScheme = null;
                         if (htmlEl) htmlEl.style.filter = '';
-                        st.disabled = false;
-                        st.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
-                    } else if (!fallbackAlreadyActive) {
+                        if (st) {
+                            if (siteSupportsTargetScheme) {
+                                st.disabled = false;
+                                st.textContent = 'html { color-scheme: ' + targetScheme + ' !important; }';
+                            } else {
+                                st.textContent = '';
+                                st.disabled = true;
+                            }
+                        }
+                    } else if (!fallbackAlreadyActive && st) {
                         // Start Stage 1 with native color-scheme hint ONLY (no invert filter yet)
                         if (htmlEl) htmlEl.style.filter = '';
                         st.disabled = false;

@@ -2254,9 +2254,20 @@ object BuiltInBaselineFilters {
                     "vidoomy.com",
                     "vidverto.io"
                 )
+                val highTierAdOnlySubresources = setOf(
+                    "effectivegatecpm.com",
+                    "highperformanceformat.com",
+                    "topcreativeformat.com",
+                    "profitableratecpm.com",
+                    "monetag.com",
+                    "onclickmega.com",
+                    "wayfarerorthodox.com"
+                )
                 diamondPopupDomains.forEach {
                     bucket.addDomainRule(it, thirdPartyOnly = false, isPopup = true)
-                    bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
+                    if (it !in highTierAdOnlySubresources) {
+                        bucket.addDomainRule(it, thirdPartyOnly = true, isPopup = false)
+                    }
                 }
                 listOf(
                     "/popunder",

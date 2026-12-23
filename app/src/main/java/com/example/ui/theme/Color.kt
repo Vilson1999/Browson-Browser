@@ -7,6 +7,12 @@ val BrowsonRed = Color(0xFFE53935)
 val BrowsonBlue = Color(0xFF2563EB)
 val BrowsonGreen = Color(0xFF10B981)
 
+// Default Incognito mode purple accent colors
+val IncognitoPurpleLight = Color(0xFF7C3AED)
+val IncognitoPurpleDark = Color(0xFFA855F7)
+val IncognitoPurpleSecondaryLight = Color(0xFF9333EA)
+val IncognitoPurpleSecondaryDark = Color(0xFFD8B4FE)
+
 // Clean neutral surface base used in sheets and wallpaper presets
 val NinetyFivePercentWhite = Color(0xFFF4F6FA)
 val EightyPercentWhite = NinetyFivePercentWhite
@@ -159,45 +165,45 @@ val LiteDarkPalette = UiTierPalette(
     bookmarkAddBg = Color(0xFF142938)
 )
 
-// 2. BALANCE (Lite ↔ Normal) — Nordic Sage-Linen & Emerald-Amber (2 GB+ RAM)
+// 2. BALANCE (Lite ↔ Normal) — Warm Sand & Amber Gold (2 GB+ RAM)
 val LiteBalanceLightPalette = UiTierPalette(
-    background = Color(0xFFEFF5F1),
-    surface = Color(0xFFFAFDFB),
-    surfaceVariant = Color(0xFFE0ECE5),
-    cardBg = Color(0xFFFAFDFB),
-    cardBorder = Color(0xFFD0E1D7),
+    background = Color(0xFFFAF6EE),
+    surface = Color(0xFFFFFDF9),
+    surfaceVariant = Color(0xFFF1E8D6),
+    cardBg = Color(0xFFFFFDF9),
+    cardBorder = Color(0xFFE6D7BE),
     searchBarBg = Color(0xFFFFFFFF),
-    searchBarBorder = Color(0xFFC5DACD),
-    iconBg = Color(0xFFE4F1EA),
-    iconBorder = Color(0xFFC9DFD3),
-    toolbarBg = Color(0xFFF6FBF8),
-    toolbarBorder = Color(0xFFCEE0D6),
-    primary = Color(0xFF047857),
+    searchBarBorder = Color(0xFFDCC9A9),
+    iconBg = Color(0xFFF7EBD6),
+    iconBorder = Color(0xFFE4D0AE),
+    toolbarBg = Color(0xFFFDF9F2),
+    toolbarBorder = Color(0xFFE2D1B4),
+    primary = Color(0xFFB45309),
     secondary = Color(0xFFD97706),
-    onSurface = Color(0xFF10221A),
-    onSurfaceVariant = Color(0xFF435D52),
-    speedDialAddBg = Color(0xFFDCF5E9),
-    bookmarkAddBg = Color(0xFFFEF3C7)
+    onSurface = Color(0xFF261A0A),
+    onSurfaceVariant = Color(0xFF665134),
+    speedDialAddBg = Color(0xFFFEF3C7),
+    bookmarkAddBg = Color(0xFFFDE68A)
 )
 
 val LiteBalanceDarkPalette = UiTierPalette(
-    background = Color(0xFF0F1714),
-    surface = Color(0xFF15211C),
-    surfaceVariant = Color(0xFF1E2F28),
-    cardBg = Color(0xFF15211C),
-    cardBorder = Color(0xFF253A31),
-    searchBarBg = Color(0xFF192822),
-    searchBarBorder = Color(0xFF2B4238),
-    iconBg = Color(0xFF1D2F27),
-    iconBorder = Color(0xFF2C453B),
-    toolbarBg = Color(0xFF131E19),
-    toolbarBorder = Color(0xFF253A31),
-    primary = Color(0xFF34D399),
-    secondary = Color(0xFFFBBF24),
-    onSurface = Color(0xFFEAF5F0),
-    onSurfaceVariant = Color(0xFF93AFA3),
-    speedDialAddBg = Color(0xFF153226),
-    bookmarkAddBg = Color(0xFF312814)
+    background = Color(0xFF17120B),
+    surface = Color(0xFF211A10),
+    surfaceVariant = Color(0xFF2F2517),
+    cardBg = Color(0xFF211A10),
+    cardBorder = Color(0xFF3E301D),
+    searchBarBg = Color(0xFF271F13),
+    searchBarBorder = Color(0xFF473722),
+    iconBg = Color(0xFF2E2416),
+    iconBorder = Color(0xFF4B3A24),
+    toolbarBg = Color(0xFF1C160E),
+    toolbarBorder = Color(0xFF3E301D),
+    primary = Color(0xFFFBBF24),
+    secondary = Color(0xFFF59E0B),
+    onSurface = Color(0xFFFCF6EB),
+    onSurfaceVariant = Color(0xFFC2B193),
+    speedDialAddBg = Color(0xFF352811),
+    bookmarkAddBg = Color(0xFF2C200D)
 )
 
 // 3. NORMAL — Modern Pearl-Indigo & Royal Blue (3 GB+ RAM)
@@ -241,90 +247,90 @@ val NormalDarkPalette = UiTierPalette(
     bookmarkAddBg = Color(0xFF132E30)
 )
 
-// 4. BALANCE (Normal ↔ High) — Iris-Lavender Mist & Vivid Violet (3 GB+ RAM)
+// 4. BALANCE (Normal ↔ High) — Fresh Sage Mist & Emerald Green (3 GB+ RAM)
 val HighBalanceLightPalette = UiTierPalette(
-    background = Color(0xFFF3F0FA),
-    backgroundEnd = Color(0xFFEBE6F7),
-    surface = Color(0xFFFCFAFF),
-    surfaceVariant = Color(0xFFE7E0F6),
-    cardBg = Color(0xFFFCFAFF),
-    cardBorder = Color(0xFFDAD0F0),
+    background = Color(0xFFEFF7F2),
+    backgroundEnd = Color(0xFFE2F1E8),
+    surface = Color(0xFFFBFEFC),
+    surfaceVariant = Color(0xFFDCEEE3),
+    cardBg = Color(0xFFFBFEFC),
+    cardBorder = Color(0xFFC8E2D2),
     searchBarBg = Color(0xFFFFFFFF),
-    searchBarBorder = Color(0xFFCFC3EA),
-    iconBg = Color(0xFFEDE6FA),
-    iconBorder = Color(0xFFD4C8EE),
-    toolbarBg = Color(0xFFFAF7FF),
-    toolbarBorder = Color(0xFFD4C8EE),
-    primary = Color(0xFF7C3AED),
-    secondary = Color(0xFF0284C7),
-    onSurface = Color(0xFF1B1433),
-    onSurfaceVariant = Color(0xFF564A73),
-    speedDialAddBg = Color(0xFFEDE9FE),
-    bookmarkAddBg = Color(0xFFE0F2FE)
+    searchBarBorder = Color(0xFFBADBC7),
+    iconBg = Color(0xFFE2F4E9),
+    iconBorder = Color(0xFFC1DFCD),
+    toolbarBg = Color(0xFFF6FCF8),
+    toolbarBorder = Color(0xFFC5E0D0),
+    primary = Color(0xFF059669),
+    secondary = Color(0xFF16A34A),
+    onSurface = Color(0xFF0E241A),
+    onSurfaceVariant = Color(0xFF3F5E4F),
+    speedDialAddBg = Color(0xFFD1FAE5),
+    bookmarkAddBg = Color(0xFFDCFCE7)
 )
 
 val HighBalanceDarkPalette = UiTierPalette(
-    background = Color(0xFF110E1D),
-    backgroundEnd = Color(0xFF181229),
-    surface = Color(0xFF1A152C),
-    surfaceVariant = Color(0xFF251E3E),
-    cardBg = Color(0xFF1A152C),
-    cardBorder = Color(0xFF332952),
-    searchBarBg = Color(0xFF211A37),
-    searchBarBorder = Color(0xFF3B305E),
-    iconBg = Color(0xFF261E41),
-    iconBorder = Color(0xFF3E3363),
-    toolbarBg = Color(0xFF1D1731),
-    toolbarBorder = Color(0xFF3B305E),
-    primary = Color(0xFFA78BFA),
-    secondary = Color(0xFF38BDF8),
-    onSurface = Color(0xFFF3EEFF),
-    onSurfaceVariant = Color(0xFFA89CC4),
-    speedDialAddBg = Color(0xFF2D1F4D),
-    bookmarkAddBg = Color(0xFF142A40)
+    background = Color(0xFF0B1611),
+    backgroundEnd = Color(0xFF102119),
+    surface = Color(0xFF13241C),
+    surfaceVariant = Color(0xFF1C3328),
+    cardBg = Color(0xFF13241C),
+    cardBorder = Color(0xFF264536),
+    searchBarBg = Color(0xFF182C23),
+    searchBarBorder = Color(0xFF2D5040),
+    iconBg = Color(0xFF1C3529),
+    iconBorder = Color(0xFF315644),
+    toolbarBg = Color(0xFF14271E),
+    toolbarBorder = Color(0xFF2A4A3B),
+    primary = Color(0xFF34D399),
+    secondary = Color(0xFF4ADE80),
+    onSurface = Color(0xFFECFDF5),
+    onSurfaceVariant = Color(0xFF91B8A5),
+    speedDialAddBg = Color(0xFF143A2A),
+    bookmarkAddBg = Color(0xFF153624)
 )
 
-// 5. HIGH — Warm Ivory-Champagne / Velvet Espresso & Crimson-Gold (Flagship)
+// 5. HIGH — Warm Rose-Ivory / Velvet Espresso & Crimson Red (Flagship)
 val HighLightPalette = UiTierPalette(
-    background = Color(0xFFFAF4EE),
-    backgroundEnd = Color(0xFFF1E5DC),
-    surface = Color(0xFFFFFDFB),
-    surfaceVariant = Color(0xFFF4E6DF),
-    cardBg = Color(0xFFFFFDFB),
-    cardBorder = Color(0xFFE8D3CA),
+    background = Color(0xFFFAF2F2),
+    backgroundEnd = Color(0xFFF2E2E2),
+    surface = Color(0xFFFFFCFC),
+    surfaceVariant = Color(0xFFF5E3E3),
+    cardBg = Color(0xFFFFFCFC),
+    cardBorder = Color(0xFFE9CCCC),
     searchBarBg = Color(0xFFFFFFFF),
-    searchBarBorder = Color(0xFFE3C8BD),
-    iconBg = Color(0xFFFCEAE6),
-    iconBorder = Color(0xFFEACFC5),
-    toolbarBg = Color(0xFFFFFBF8),
-    toolbarBorder = Color(0xFFE3C8BD),
-    primary = Color(0xFFE11D48),
-    secondary = Color(0xFFB45309),
-    onSurface = Color(0xFF231214),
-    onSurfaceVariant = Color(0xFF6B4D50),
-    speedDialAddBg = Color(0xFFFFE4E6),
-    bookmarkAddBg = Color(0xFFFEF3C7)
+    searchBarBorder = Color(0xFFE2BEBE),
+    iconBg = Color(0xFFFBE6E6),
+    iconBorder = Color(0xFFEAC7C7),
+    toolbarBg = Color(0xFFFFF8F8),
+    toolbarBorder = Color(0xFFE3C2C2),
+    primary = Color(0xFFDC2626),
+    secondary = Color(0xFF991B1B),
+    onSurface = Color(0xFF261010),
+    onSurfaceVariant = Color(0xFF6B4747),
+    speedDialAddBg = Color(0xFFFEE2E2),
+    bookmarkAddBg = Color(0xFFFECACA)
 )
 
 val HighDarkPalette = UiTierPalette(
-    background = Color(0xFF140B10),
-    backgroundEnd = Color(0xFF1F1119),
-    surface = Color(0xFF21131B),
-    surfaceVariant = Color(0xFF2F1B27),
-    cardBg = Color(0xFF21131B),
-    cardBorder = Color(0xFF432836),
-    searchBarBg = Color(0xFF281721),
-    searchBarBorder = Color(0xFF4F2F40),
-    iconBg = Color(0xFF331C28),
-    iconBorder = Color(0xFF533142),
-    toolbarBg = Color(0xFF261620),
-    toolbarBorder = Color(0xFF4E2F3F),
-    primary = Color(0xFFFB7185),
-    secondary = Color(0xFFFBBF24),
-    onSurface = Color(0xFFFFF1F2),
-    onSurfaceVariant = Color(0xFFC4A0AC),
-    speedDialAddBg = Color(0xFF3F1725),
-    bookmarkAddBg = Color(0xFF382714)
+    background = Color(0xFF160B0B),
+    backgroundEnd = Color(0xFF221111),
+    surface = Color(0xFF241313),
+    surfaceVariant = Color(0xFF331B1B),
+    cardBg = Color(0xFF241313),
+    cardBorder = Color(0xFF472828),
+    searchBarBg = Color(0xFF2C1717),
+    searchBarBorder = Color(0xFF542F2F),
+    iconBg = Color(0xFF371C1C),
+    iconBorder = Color(0xFF593131),
+    toolbarBg = Color(0xFF281515),
+    toolbarBorder = Color(0xFF522E2E),
+    primary = Color(0xFFF87171),
+    secondary = Color(0xFFEF4444),
+    onSurface = Color(0xFFFEF2F2),
+    onSurfaceVariant = Color(0xFFC9A0A0),
+    speedDialAddBg = Color(0xFF421818),
+    bookmarkAddBg = Color(0xFF361414)
 )
 
 data class UiGradientPreset(val id: String, val name: String, val colors: List<Color>)
@@ -345,24 +351,24 @@ val UiGradientPresets = listOf(
 data class NormalColorPreset(val id: String, val name: String, val color: Color, val colorHex: Long)
 
 val NormalColorPresets = listOf(
-    NormalColorPreset("red", "Browson Red", Color(0xFFE53935), 0xFFE53935),
-    NormalColorPreset("blue", "Royal Blue", Color(0xFF2563EB), 0xFF2563EB),
-    NormalColorPreset("green", "Emerald Green", Color(0xFF10B981), 0xFF10B981),
-    NormalColorPreset("purple", "Vivid Purple", Color(0xFF8B5CF6), 0xFF8B5CF6),
-    NormalColorPreset("amber", "Amber Gold", Color(0xFFF59E0B), 0xFFF59E0B),
-    NormalColorPreset("cyan", "Cyan Teal", Color(0xFF06B6D4), 0xFF06B6D4),
-    NormalColorPreset("pink", "Magenta Rose", Color(0xFFEC4899), 0xFFEC4899),
-    NormalColorPreset("orange", "Deep Orange", Color(0xFFEA580C), 0xFFEA580C),
-    NormalColorPreset("indigo", "Electric Indigo", Color(0xFF4F46E5), 0xFF4F46E5),
-    NormalColorPreset("lime", "Lime Mint", Color(0xFF84CC16), 0xFF84CC16),
-    NormalColorPreset("crimson", "Crimson Berry", Color(0xFFBE123C), 0xFFBE123C),
-    NormalColorPreset("sky", "Sky Azure", Color(0xFF0EA5E9), 0xFF0EA5E9),
-    NormalColorPreset("teal", "Ocean Teal", Color(0xFF0D9488), 0xFF0D9488),
-    NormalColorPreset("fuchsia", "Fuchsia Pop", Color(0xFFD946EF), 0xFFD946EF),
-    NormalColorPreset("coral", "Sunset Coral", Color(0xFFFF6B6B), 0xFFFF6B6B),
-    NormalColorPreset("bronze", "Warm Bronze", Color(0xFFB45309), 0xFFB45309),
-    NormalColorPreset("forest", "Forest Pine", Color(0xFF15803D), 0xFF15803D),
-    NormalColorPreset("navy", "Cobalt Navy", Color(0xFF1D4ED8), 0xFF1D4ED8),
-    NormalColorPreset("orchid", "Orchid Plum", Color(0xFF9333EA), 0xFF9333EA),
-    NormalColorPreset("slate", "Slate Steel", Color(0xFF475569), 0xFF475569)
+    NormalColorPreset("red", "Red", Color(0xFFDC2626), 0xFFDC2626),
+    NormalColorPreset("blue", "Blue", Color(0xFF2563EB), 0xFF2563EB),
+    NormalColorPreset("yellow", "Yellow", Color(0xFFFACC15), 0xFFFACC15),
+    NormalColorPreset("green", "Green", Color(0xFF15803D), 0xFF15803D),
+    NormalColorPreset("purple", "Purple", Color(0xFF7C3AED), 0xFF7C3AED),
+    NormalColorPreset("orange", "Orange", Color(0xFFF97316), 0xFFF97316),
+    NormalColorPreset("cyan", "Cyan", Color(0xFF06B6D4), 0xFF06B6D4),
+    NormalColorPreset("pink", "Pink", Color(0xFFEC4899), 0xFFEC4899),
+    NormalColorPreset("lime", "Lime", Color(0xFF84CC16), 0xFF84CC16),
+    NormalColorPreset("brown", "Brown", Color(0xFF78350F), 0xFF78350F),
+    NormalColorPreset("teal", "Teal", Color(0xFF0F766E), 0xFF0F766E),
+    NormalColorPreset("maroon", "Maroon", Color(0xFF881337), 0xFF881337),
+    NormalColorPreset("sky", "Sky", Color(0xFF7DD3FC), 0xFF7DD3FC),
+    NormalColorPreset("sand", "Sand", Color(0xFFC29B61), 0xFFC29B61),
+    NormalColorPreset("plum", "Plum", Color(0xFF701A75), 0xFF701A75),
+    NormalColorPreset("mint", "Mint", Color(0xFF6EE7B7), 0xFF6EE7B7),
+    NormalColorPreset("blush", "Blush", Color(0xFFFDA4AF), 0xFFFDA4AF),
+    NormalColorPreset("olive", "Olive", Color(0xFF6B705C), 0xFF6B705C),
+    NormalColorPreset("lavender", "Lavender", Color(0xFFC4B5FD), 0xFFC4B5FD),
+    NormalColorPreset("gray", "Gray", Color(0xFF64748B), 0xFF64748B)
 )

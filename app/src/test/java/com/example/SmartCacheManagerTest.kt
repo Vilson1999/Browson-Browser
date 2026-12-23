@@ -59,13 +59,14 @@ class SmartCacheManagerTest {
         historyUrls: List<String>,
         currentIndex: Int,
         isIncognito: Boolean = false,
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        noStoreHint: Boolean = false
     ) {
         val json = JSONObject()
             .put("url", url)
             .put("title", title)
             .put("scrollY", scrollY)
-            .put("noStoreHint", true)
+            .put("noStoreHint", noStoreHint)
             .put("html", "<html><head><title>$title</title></head><body><h1>$title</h1></body></html>")
             .toString()
         val quoted = JSONObject.quote(json)
@@ -231,13 +232,33 @@ class SmartCacheManagerTest {
         saveFakeJsPage(closedTab, closedUrl, "Old", 0, listOf(closedUrl), 0)
 
         // Create unnecessary cache artifacts
+        val nowMs = System.currentTimeMillis()
         val tempScreenshots = File(context.cacheDir, "screenshots").apply { mkdirs() }
         val shotFile = File(tempScreenshots, "share_preview.png").apply { writeText("png-temp") }
-        val tmpCache = File(context.cacheDir, "stale_download.tmp").apply { writeText("stale") }
+        val tmpCache = File(context.cacheDir, "stale_download.tmp").apply {
+            writeText("stale")
+            setLastModified(nowMs - SmartCacheManager.TEMP_FILE_MIN_AGE_MS - 60_000L)
+        }
+        val freshPart = File(context.cacheDir, "recent.part").apply {
+            writeText("in-flight")
+            setLastModified(nowMs - 60_000L)
+        }
+        val previewsDir = File(context.cacheDir, "tab_previews").apply { mkdirs() }
+        val activePreview = File(previewsDir, "$activeTab.png").apply { writeText("active-preview") }
+        val orphanPreview = File(previewsDir, "$closedTab.png").apply { writeText("orphan-preview") }
+
         val webViewDataDir = File(context.dataDir, "app_webview/Default").apply { mkdirs() }
         val gpuCacheFile = File(webViewDataDir, "GPUCache/shader.bin").apply {
             parentFile?.mkdirs()
             writeText("shader-blob")
+        }
+        val cacheStorageFile = File(webViewDataDir, "Service Worker/CacheStorage/data.bin").apply {
+            parentFile?.mkdirs()
+            writeText("pwa-cache")
+        }
+        val sharedDictFile = File(webViewDataDir, "Shared Dictionary/dict.bin").apply {
+            parentFile?.mkdirs()
+            writeText("shared-dict")
         }
         val cookiesFile = File(webViewDataDir, "Cookies").apply { writeText("session=keep-me") }
         val offlinePageFile = File(context.filesDir, "offline_pages/saved.mhtml").apply {
@@ -245,35 +266,113 @@ class SmartCacheManagerTest {
             writeText("saved-offline-page")
         }
 
-        val statsBefore = SmartCacheManager.inspectStats(context, setOf(activeTab))
+        val statsBefore = SmartCacheManager.inspectStats(context, setOf(activeTab), nowMs = nowMs)
         assertEquals(1, statsBefore.cachedTabsCount)
         assertTrue(statsBefore.unnecessaryCacheBytes > 0L)
+        assertTrue(statsBefore.deepCleanableBytes > 0L)
 
-        val report = SmartCacheManager.cleanUnnecessaryCacheOnExit(
+        // Smart Clean (gentle default): removes closed tab cache, screenshots, stale tmp, orphan preview; spares small shaders, CacheStorage, Shared Dictionary, fresh .part
+        val smartReport = SmartCacheManager.cleanUnnecessaryCacheOnExit(
             context = context,
             activeNormalTabIds = setOf(activeTab),
             retainActiveSmartCache = true,
-            clearUnnecessarySystemCache = true
+            clearUnnecessarySystemCache = true,
+            deepClean = false,
+            nowMs = nowMs
         )
 
-        assertTrue(report.deletedFiles >= 4)
-        assertEquals(1, report.retainedPages)
+        assertTrue(smartReport.deletedFiles >= 4)
+        assertFalse(smartReport.isDeepClean)
+        assertEquals(1, smartReport.retainedPages)
         assertNotNull("Active tab smart cache must survive exit", SmartCacheManager.getEntryForUrl(context, activeTab, activeUrl))
         assertNull("Closed tab smart cache must be cleaned", SmartCacheManager.getEntryForUrl(context, closedTab, closedUrl))
         assertFalse(shotFile.exists())
         assertFalse(tmpCache.exists())
+        assertFalse(orphanPreview.exists())
+        assertTrue("Active tab preview must survive", activePreview.exists())
+        assertTrue("Fresh temp file (< 24h) must survive", freshPart.exists())
+        assertTrue("Small GPUCache must survive routine Smart Clean", gpuCacheFile.exists())
+        assertTrue("Service Worker CacheStorage must survive routine Smart Clean", cacheStorageFile.exists())
+        assertTrue("Shared Dictionary must survive routine Smart Clean", sharedDictFile.exists())
+        assertTrue("Cookies / saved logins must NOT be deleted", cookiesFile.exists())
+        assertTrue("Saved offline pages must NOT be deleted", offlinePageFile.exists())
+
+        // Deep Clean (manual): also deletes GPUCache, CacheStorage, Shared Dictionary; still never touches Cookies or offline pages
+        val deepReport = SmartCacheManager.cleanUnnecessaryCacheOnExit(
+            context = context,
+            activeNormalTabIds = setOf(activeTab),
+            retainActiveSmartCache = true,
+            clearUnnecessarySystemCache = true,
+            deepClean = true,
+            nowMs = nowMs
+        )
+        assertTrue(deepReport.isDeepClean)
         assertFalse(gpuCacheFile.exists())
-        assertTrue("Cookies / saved logins must NOT be deleted on exit", cookiesFile.exists())
-        assertTrue("Saved offline pages must NOT be deleted on exit", offlinePageFile.exists())
+        assertFalse(cacheStorageFile.exists())
+        assertFalse(sharedDictFile.exists())
+        assertTrue("Cookies / saved logins must NOT be deleted by Deep Clean", cookiesFile.exists())
+        assertTrue("Saved offline pages must NOT be deleted by Deep Clean", offlinePageFile.exists())
 
         // Verify retainActiveSmartCache = false clears active smart cache as well (e.g. START_CLEAN_HOME)
         SmartCacheManager.cleanUnnecessaryCacheOnExit(
             context = context,
             activeNormalTabIds = setOf(activeTab),
             retainActiveSmartCache = false,
-            clearUnnecessarySystemCache = true
+            clearUnnecessarySystemCache = true,
+            nowMs = nowMs
         )
         assertNull(SmartCacheManager.getEntryForUrl(context, activeTab, activeUrl))
+    }
+
+    @Test
+    fun `noStoreHint skips disk capture and removes stale cached snapshot for same url`() {
+        val tabId = "tab-bank"
+        val url = "https://bank.example/account"
+        SmartCacheManager.savePageSnapshot(context, tabId, url, "Account", "<html><body>Public shell</body></html>", noStoreHint = false)
+        assertNotNull(SmartCacheManager.getEntryForUrl(context, tabId, url))
+
+        val skipped = SmartCacheManager.savePageSnapshot(context, tabId, url, "Account", "<html><body>Sensitive</body></html>", noStoreHint = true)
+        assertNull(skipped)
+        assertNull("Stale snapshot must be removed when page switches to no-store", SmartCacheManager.getEntryForUrl(context, tabId, url))
+    }
+
+    @Test
+    fun `smart cache enforces 7 day TTL and global LRU cap`() {
+        val tabA = "tab-a"
+        val tabB = "tab-b"
+        val nowMs = System.currentTimeMillis()
+        val u1 = "https://site.example/one"
+        val u2 = "https://site.example/two"
+        val largeHtml = "<html><body>" + "x".repeat(4096) + "</body></html>"
+
+        SmartCacheManager.savePageSnapshot(context, tabA, u1, "One", largeHtml, noStoreHint = false)
+        SmartCacheManager.savePageSnapshot(context, tabB, u2, "Two", largeHtml, noStoreHint = false)
+
+        // Advance past 7-day TTL -> both expired entries are removed
+        val futureMs = nowMs + SmartCacheManager.MAX_SNAPSHOT_AGE_MS + 10_000L
+        val ttlReport = SmartCacheManager.cleanUnnecessaryCacheOnExit(
+            context = context,
+            activeNormalTabIds = setOf(tabA, tabB),
+            retainActiveSmartCache = true,
+            clearUnnecessarySystemCache = false,
+            nowMs = futureMs
+        )
+        assertEquals(0, ttlReport.retainedPages)
+        assertNull(SmartCacheManager.getEntryForUrl(context, tabA, u1))
+        assertNull(SmartCacheManager.getEntryForUrl(context, tabB, u2))
+
+        // Global cap test: save two snapshots and set cap to 1 byte so oldest is evicted
+        SmartCacheManager.savePageSnapshot(context, tabA, u1, "One", largeHtml, noStoreHint = false)
+        Thread.sleep(10)
+        SmartCacheManager.savePageSnapshot(context, tabB, u2, "Two", largeHtml, noStoreHint = false)
+        val capReport = SmartCacheManager.cleanUnnecessaryCacheOnExit(
+            context = context,
+            activeNormalTabIds = setOf(tabA, tabB),
+            retainActiveSmartCache = true,
+            clearUnnecessarySystemCache = false,
+            maxTotalSmartCacheBytes = 10L
+        )
+        assertEquals(0, capReport.retainedPages)
     }
 
     @Test
@@ -281,6 +380,7 @@ class SmartCacheManagerTest {
         var smartToggleValue: Boolean? = null
         var exitCleanValue: Boolean? = null
         var cleanNowClicks = 0
+        var deepCleanClicks = 0
 
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
@@ -292,7 +392,8 @@ class SmartCacheManagerTest {
                             cachedTabsCount = 2,
                             cachedPagesCount = 5,
                             smartCacheBytes = 42_000L,
-                            unnecessaryCacheBytes = 128_000L
+                            unnecessaryCacheBytes = 128_000L,
+                            deepCleanableBytes = 256_000L
                         )
                     ),
                     initialSubPage = SettingsMenuPage.SMART_FEATURES,
@@ -332,7 +433,8 @@ class SmartCacheManagerTest {
                     onResetAllSettings = {},
                     onToggleSmartCache = { smartToggleValue = it },
                     onToggleClearUnnecessaryCacheOnExit = { exitCleanValue = it },
-                    onCleanUnnecessaryCacheNow = { cleanNowClicks++ }
+                    onCleanUnnecessaryCacheNow = { cleanNowClicks++ },
+                    onDeepCleanCacheNow = { deepCleanClicks++ }
                 )
             }
         }
@@ -344,11 +446,16 @@ class SmartCacheManagerTest {
         composeRule.onNodeWithTag("toggle_clear_cache_on_exit").assertIsDisplayed().performClick()
         listNode.performScrollToNode(hasTestTag("smart_cache_stats_text"))
         composeRule.onNodeWithTag("smart_cache_stats_text").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("deep_clean_stats_text"))
+        composeRule.onNodeWithTag("deep_clean_stats_text").assertIsDisplayed()
         listNode.performScrollToNode(hasTestTag("clean_unnecessary_cache_now_btn"))
         composeRule.onNodeWithTag("clean_unnecessary_cache_now_btn").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("deep_clean_cache_btn"))
+        composeRule.onNodeWithTag("deep_clean_cache_btn").assertIsDisplayed().performClick()
 
         assertEquals(false, smartToggleValue)
         assertEquals(false, exitCleanValue)
         assertEquals(1, cleanNowClicks)
+        assertEquals(1, deepCleanClicks)
     }
 }

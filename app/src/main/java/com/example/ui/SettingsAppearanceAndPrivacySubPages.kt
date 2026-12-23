@@ -71,9 +71,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -261,10 +263,15 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (selected) {
+                                        val checkTint = if (ColorUtils.calculateLuminance(preset.color.toArgb()) > 0.55) {
+                                            Color(0xFF0F172A)
+                                        } else {
+                                            Color.White
+                                        }
                                         Icon(
                                             imageVector = Icons.Filled.Check,
                                             contentDescription = "Selected ${preset.name}",
-                                            tint = Color.White,
+                                            tint = checkTint,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }

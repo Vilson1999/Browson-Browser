@@ -615,32 +615,6 @@ object AdultContentBlocker {
         return false
     }
 
-    private fun decodePathSafely(rawPath: String): String {
-        if (!rawPath.contains('%')) return rawPath
-        return runCatching {
-            java.net.URLDecoder.decode(rawPath, "UTF-8").lowercase(Locale.US)
-        }.getOrDefault(rawPath)
-    }
-
-    private fun matchesStrictNsfwSubreddit(decodedPath: String): Boolean {
-        val marker = "/r/"
-        var idx = decodedPath.indexOf(marker)
-        while (idx >= 0) {
-            val start = idx + marker.length
-            var end = start
-            while (end < decodedPath.length) {
-                val c = decodedPath[end]
-                if ((c in 'a'..'z') || (c in '0'..'9') || c == '_') end++ else break
-            }
-            if (end > start) {
-                val sub = decodedPath.substring(start, end)
-                if (sub in STRICT_NSFW_SUBREDDITS) return true
-            }
-            idx = decodedPath.indexOf(marker, end)
-        }
-        return false
-    }
-
     private fun splitTokens(input: String): List<String> {
         val out = ArrayList<String>(8)
         var start = -1

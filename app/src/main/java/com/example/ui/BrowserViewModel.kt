@@ -106,8 +106,6 @@ class BrowserViewModel(
     private var downloadRepository: DownloadRepository? = null
     private var downloadManager: BrowserDownloadManager? = null
     private var appContextRef: Context? = null
-    private var stashedRestoreTabs: List<BrowserTab> = emptyList()
-    private var stashedRestoreActiveTabId: String? = null
     private val previewBitmapCache = PreviewBitmapCache(maxBytes = MAX_TAB_PREVIEW_CACHE_BYTES)
     internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
     private val tabLastActiveAtMs = mutableMapOf<String, Long>()
@@ -195,6 +193,7 @@ class BrowserViewModel(
 
         val restoreMode = SiteSettingsStore.getSessionRestoreMode()
         val shouldClearTabStatesOnStart = restoreMode == SessionRestoreMode.START_CLEAN_HOME
+        var shouldPersistNormalTabsOnStart = false
 
         _uiState.update { state ->
             val appliedBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
@@ -227,15 +226,13 @@ class BrowserViewModel(
                 )
             }
 
-            val restoredWebTabs = applied.tabs.filter { !it.isHome && it.url.isNotBlank() }
             val restoredState = when (restoreMode) {
                 SessionRestoreMode.START_CLEAN_HOME -> {
                     val freshHome = BrowserTab("tab-1", "Home", "", isHome = true)
-                    stashedRestoreTabs = emptyList()
-                    stashedRestoreActiveTabId = null
                     applied.copy(
                         tabs = listOf(freshHome),
                         activeTabId = freshHome.id,
+                        isIncognitoMode = false,
                         isViewingWeb = false,
                         currentUrl = "",
                         searchInput = "",
@@ -244,32 +241,45 @@ class BrowserViewModel(
                         canGoForward = false
                     )
                 }
-                SessionRestoreMode.ASK_EVERY_TIME -> {
-                    if (restoredWebTabs.isNotEmpty()) {
-                        stashedRestoreTabs = applied.tabs
-                        stashedRestoreActiveTabId = applied.activeTabId
-                        val freshHome = BrowserTab("tab-1", "Home", "", isHome = true)
+                SessionRestoreMode.ALWAYS_OPEN_NEW_TAB -> {
+                    val existingHomeTab = applied.tabs.firstOrNull { it.isHome || it.url.isBlank() }
+                    if (existingHomeTab != null) {
+                        if (applied.activeTabId != existingHomeTab.id) {
+                            shouldPersistNormalTabsOnStart = true
+                        }
                         applied.copy(
-                            tabs = listOf(freshHome),
-                            activeTabId = freshHome.id,
+                            activeTabId = existingHomeTab.id,
+                            isIncognitoMode = false,
+                            isViewingWeb = false,
+                            currentUrl = "",
+                            searchInput = "",
+                            webPageTitle = existingHomeTab.title.ifBlank { "New Tab" },
+                            canGoBack = false,
+                            canGoForward = false
+                        )
+                    } else {
+                        val existingIds = (applied.tabs + applied.incognitoTabs).map { it.id }.toSet()
+                        var newId: String
+                        do {
+                            newId = "tab-${UUID.randomUUID().toString().take(8)}"
+                        } while (newId in existingIds)
+                        val newHomeTab = BrowserTab(newId, "New Tab", "", isHome = true, isIncognito = false)
+                        val updatedTabs = insertTabAfterActive(applied.tabs, applied.activeTabId, newHomeTab)
+                        shouldPersistNormalTabsOnStart = true
+                        applied.copy(
+                            tabs = updatedTabs,
+                            activeTabId = newHomeTab.id,
+                            isIncognitoMode = false,
                             isViewingWeb = false,
                             currentUrl = "",
                             searchInput = "",
                             webPageTitle = "New Tab",
                             canGoBack = false,
-                            canGoForward = false,
-                            showRestoreSessionPrompt = true,
-                            pendingRestoreTabsCount = restoredWebTabs.size
+                            canGoForward = false
                         )
-                    } else {
-                        stashedRestoreTabs = emptyList()
-                        stashedRestoreActiveTabId = null
-                        applied
                     }
                 }
                 SessionRestoreMode.RESTORE_LAST -> {
-                    stashedRestoreTabs = emptyList()
-                    stashedRestoreActiveTabId = null
                     applied
                 }
             }
@@ -302,6 +312,9 @@ class BrowserViewModel(
                 restoredState
             }
             recomputeTabPolicy(syncedState, bumpedTabId = syncedState.activeTabId)
+        }
+        if (shouldPersistNormalTabsOnStart) {
+            persistNormalTabs()
         }
         syncTabFreezeTicker()
         BackgroundYouTubeMediaHost.setHostListener(backgroundMediaHostListener)
@@ -438,7 +451,6 @@ class BrowserViewModel(
         downloadManager?.release()
         previewBitmapCache.clear()
         tabLastActiveAtMs.clear()
-        stashedRestoreTabs = emptyList()
         super.onCleared()
     }
 
@@ -3028,6 +3040,19 @@ class BrowserViewModel(
         }
     }
 
+    private fun insertTabBeforeActive(
+        list: List<BrowserTab>,
+        activeTabId: String,
+        newTab: BrowserTab
+    ): List<BrowserTab> {
+        val activeIdx = list.indexOfFirst { it.id == activeTabId }
+        return if (activeIdx >= 0) {
+            list.toMutableList().apply { add(activeIdx, newTab) }
+        } else {
+            listOf(newTab) + list
+        }
+    }
+
     fun addNewTab(isIncognito: Boolean = _uiState.value.isIncognitoMode) {
         val existingIds = (_uiState.value.tabs + _uiState.value.incognitoTabs).map { it.id }.toSet()
         val prefix = if (isIncognito) "incog-tab" else "tab"
@@ -3138,7 +3163,7 @@ class BrowserViewModel(
             val prevActiveId = state.activeTabId
             val sameMode = isIncognito == state.isIncognitoMode
             val nextIncognitoTabs = if (isIncognito) {
-                if (sameMode) insertTabAfterActive(state.incognitoTabs, prevActiveId, newTab)
+                if (sameMode) insertTabBeforeActive(state.incognitoTabs, prevActiveId, newTab)
                 else state.incognitoTabs + newTab
             } else {
                 state.incognitoTabs
@@ -3146,7 +3171,7 @@ class BrowserViewModel(
             val nextNormalTabs = if (isIncognito) {
                 state.tabs
             } else {
-                if (sameMode) insertTabAfterActive(state.tabs, prevActiveId, newTab)
+                if (sameMode) insertTabBeforeActive(state.tabs, prevActiveId, newTab)
                 else state.tabs + newTab
             }
             if (openInBackground) {
@@ -3866,6 +3891,9 @@ class BrowserViewModel(
         val appCtx = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val result = HomeWallpaperStore.importWallpaperFromUri(appCtx, uri)
+            result.onSuccess { item ->
+                HomeWallpaperStore.getOrLoadWallpaperBitmapSync(appCtx, item, maxDimension = 1600)
+            }
             withContext(Dispatchers.Main) {
                 result.onSuccess { item ->
                     _uiState.update { state ->
@@ -4211,7 +4239,7 @@ class BrowserViewModel(
         _uiState.update { it.copy(smartCacheStats = stats) }
     }
 
-    fun cleanUnnecessaryCacheNow() {
+    fun cleanUnnecessaryCacheNow(deepClean: Boolean = false) {
         val ctx = appContextRef ?: return
         val state = _uiState.value
         val activeIds = activeNormalWebTabIds(state)
@@ -4226,15 +4254,17 @@ class BrowserViewModel(
                 activeNormalTabIds = activeIds,
                 retainActiveSmartCache = true,
                 clearUnnecessarySystemCache = true,
-                maxPagesPerTab = maxPagesPerTab
+                maxPagesPerTab = maxPagesPerTab,
+                deepClean = deepClean
             )
             val stats = com.example.webview.SmartCacheManager.inspectStats(ctx, activeIds)
             val freedLabel = formatSmartBytes(report.freedBytes)
             val pagesLabel = if (state.smartCacheEnabled) "smart pages" else "cached pages"
+            val modeLabel = if (report.isDeepClean) "Deep Clean" else "Smart Clean"
             val msg = if (report.deletedFiles > 0) {
-                "Cleaned ${report.deletedFiles} cached files ($freedLabel) • Kept ${report.retainedPages} $pagesLabel"
+                "$modeLabel removed ${report.deletedFiles} files ($freedLabel) • Kept ${report.retainedPages} $pagesLabel"
             } else {
-                "Cache already clean • Keeping ${report.retainedPages} $pagesLabel"
+                "$modeLabel: already clean • Keeping ${report.retainedPages} $pagesLabel"
             }
             _uiState.update {
                 it.copy(
@@ -4243,6 +4273,10 @@ class BrowserViewModel(
                 )
             }
         }
+    }
+
+    fun deepCleanCacheNow() {
+        cleanUnnecessaryCacheNow(deepClean = true)
     }
 
     fun cleanupCacheOnExit(sync: Boolean = true) {
@@ -4826,45 +4860,6 @@ class BrowserViewModel(
 
     // Session restore, custom search engines, privacy & security locks,
     // per-site rules, offline reading list, tab groups, PiP playback state, backup export/import
-    fun confirmRestoreSession(restore: Boolean) {
-        val saved = stashedRestoreTabs
-        val savedActive = stashedRestoreActiveTabId
-        stashedRestoreTabs = emptyList()
-        stashedRestoreActiveTabId = null
-        if (restore && saved.isNotEmpty()) {
-            val sanitizedSaved = saved.map(::sanitizeTabForDisplay)
-            val targetTab = sanitizedSaved.firstOrNull { it.id == savedActive } ?: sanitizedSaved.last()
-            _uiState.update { state ->
-                state.copy(
-                    tabs = sanitizedSaved,
-                    activeTabId = targetTab.id,
-                    isIncognitoMode = false,
-                    isViewingWeb = !targetTab.isHome && targetTab.url.isNotBlank(),
-                    currentUrl = if (targetTab.isHome) "" else targetTab.url,
-                    searchInput = if (targetTab.isHome) "" else targetTab.url,
-                    webPageTitle = targetTab.title,
-                    navigationTriggerId = state.navigationTriggerId + 1,
-                    showRestoreSessionPrompt = false,
-                    pendingRestoreTabsCount = 0
-                )
-            }
-            persistNormalTabs()
-        } else {
-            _uiState.update {
-                it.copy(
-                    showRestoreSessionPrompt = false,
-                    pendingRestoreTabsCount = 0
-                )
-            }
-            appContextRef?.let { ctx ->
-                viewModelScope.launch(Dispatchers.IO) {
-                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
-                }
-            }
-            persistNormalTabs()
-        }
-    }
-
     fun setSessionRestoreMode(mode: SessionRestoreMode) {
         SiteSettingsStore.setSessionRestoreMode(mode)
         _uiState.update { it.copy(sessionRestoreMode = mode) }

@@ -99,6 +99,10 @@ android {
         "/META-INF/NOTICE*",
         "/META-INF/DEPENDENCIES",
         "/META-INF/INDEX.LIST",
+        "/META-INF/*.kotlin_module",
+        "/META-INF/proguard/*",
+        "/META-INF/maven/**",
+        "kotlin-tooling-metadata.json",
         "DebugProbesKt.bin"
       )
     }
@@ -107,7 +111,7 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.maxHeapSize = "1536m"
+        it.maxHeapSize = "1280m"
         it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         it.jvmArgs(
           "--enable-native-access=ALL-UNNAMED",

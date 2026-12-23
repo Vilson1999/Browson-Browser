@@ -92,15 +92,18 @@ fun BottomToolbar(
     useUiDesignTierStyle: Boolean = false,
     siteBarColorArgb: Int? = null,
     wallpaperTintColorArgb: Int? = null,
-    forceSolidThemeBar: Boolean = false
+    forceSolidThemeBar: Boolean = false,
+    floatingBackdropColor: Color? = null
 ) {
     val appTheme = LocalAppTheme.current
     val hasWallpaperTint = !forceSolidThemeBar && wallpaperTintColorArgb != null
     val effectiveBarColorArgb = if (forceSolidThemeBar) null else (wallpaperTintColorArgb ?: siteBarColorArgb)
     val hasSiteBarColor = effectiveBarColorArgb != null
     val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
-    val toolbarSurfaceBg = rememberThemeAwareColor(
-        targetValue = effectiveBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
+    // Keep wallpaper tint completely isolated from the animated site/theme color state so switching
+    // Home -> Web never animates out from the wallpaper's dominant color at full opacity.
+    val siteOrThemeToolbarBg = rememberThemeAwareColor(
+        targetValue = siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
         animationSpec = appTheme.colorMotionSpec(baseMs = 200),
         label = "bottom_toolbar_bg_color"
     )
@@ -179,10 +182,10 @@ fun BottomToolbar(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (hasWallpaperTint && isFloating) {
-                    Modifier.background(Color.Transparent)
-                } else {
-                    Modifier
+                when {
+                    hasWallpaperTint && isFloating -> Modifier.background(Color.Transparent)
+                    isFloating && floatingBackdropColor != null -> Modifier.background(floatingBackdropColor)
+                    else -> Modifier
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -200,8 +203,8 @@ fun BottomToolbar(
         }
         val solidBarBg = when {
             forceSolidThemeBar -> appTheme.toolbarBg
-            hasWallpaperTint -> toolbarSurfaceBg.copy(alpha = 0.10f)
-            else -> toolbarSurfaceBg
+            hasWallpaperTint -> Color(wallpaperTintColorArgb!!).copy(alpha = 0.10f)
+            else -> siteOrThemeToolbarBg
         }
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!isFloating || includeNavigationBarsPadding || forceSolidThemeBar) {

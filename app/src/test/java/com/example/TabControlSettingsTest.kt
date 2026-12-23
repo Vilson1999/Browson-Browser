@@ -9,10 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
 import com.example.model.BrowserTab
@@ -187,7 +189,9 @@ class TabControlSettingsTest {
         }
 
         composeTestRule.waitForIdle()
-        // Frozen badge renders on frozen tab card
+        // Selected tab-2 opens centered; scroll to left neighbor tab-1 to verify its frozen badge
+        composeTestRule.onNodeWithTag("tabs_main_row").performScrollToNode(hasTestTag("tab_poster_tab-1"))
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("tab_frozen_badge_tab-1", useUnmergedTree = true).assertIsDisplayed()
 
         // Open Tabs options menu -> removed items must not exist, Close All Tabs triggers callback

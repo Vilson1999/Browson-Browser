@@ -688,16 +688,22 @@ internal fun BrowserLoadingProgressBar(
     topOffsetPxProvider: () -> Int,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
-    val shimmerShiftState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "google_glowbar_shift"
-    )
+    val appTheme = LocalAppTheme.current
+    val shimmerShiftState = if (appTheme.isAnimationEnabled) {
+        val infiniteTransition = rememberInfiniteTransition(label = "google_glowbar")
+        val durationMs = if (appTheme.animationType == com.example.model.AnimationType.LITE) 1600 else 1100
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = durationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "google_glowbar_shift"
+        )
+    } else {
+        null
+    }
     val glowColors = remember {
         listOf(
             Color(0xFF4285F4),
@@ -716,7 +722,7 @@ internal fun BrowserLoadingProgressBar(
         if (currentProgress < 1f) {
             val filledWidth = size.width * currentProgress.coerceIn(0.04f, 1f)
             val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
-            val startX = (shimmerShiftState.value * spanWidth) - spanWidth
+            val startX = ((shimmerShiftState?.value ?: 0f) * spanWidth) - spanWidth
             val brush = Brush.horizontalGradient(
                 colors = glowColors,
                 startX = startX,

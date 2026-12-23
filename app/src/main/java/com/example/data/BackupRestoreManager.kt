@@ -567,9 +567,9 @@ object BackupRestoreManager {
             suggestionsPrivacyMode = runCatching {
                 SuggestionsPrivacyMode.valueOf(s.optString("suggestionsPrivacyMode", SuggestionsPrivacyMode.SEARCH_ENGINE.name))
             }.getOrDefault(SuggestionsPrivacyMode.SEARCH_ENGINE),
-            sessionRestoreMode = runCatching {
-                SessionRestoreMode.valueOf(s.optString("sessionRestoreMode", SessionRestoreMode.RESTORE_LAST.name))
-            }.getOrDefault(SessionRestoreMode.RESTORE_LAST),
+            sessionRestoreMode = SessionRestoreMode.fromStoredName(
+                s.optString("sessionRestoreMode", SessionRestoreMode.RESTORE_LAST.name)
+            ),
             desktopMode = s.optBoolean("desktopMode", false),
             javaScriptEnabled = s.optBoolean("javaScriptEnabled", true),
             blockThirdPartyCookies = s.optBoolean("blockThirdPartyCookies", false),

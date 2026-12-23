@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.LruCache
 import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,6 +46,65 @@ object HomeWallpaperStore {
     fun findBuiltIn(id: String?): HomeWallpaperItem? = BuiltInWallpapers.findById(id)
 
     private val ALLOWED_EXTENSIONS = setOf("jpg", "jpeg", "png")
+    private val cacheLock = Any()
+
+    @Volatile
+    private var activeWallpaperCacheKey: String? = null
+
+    @Volatile
+    private var activeWallpaperBitmap: Bitmap? = null
+
+    private const val THUMBNAIL_CACHE_MAX_BYTES = 8 * 1024 * 1024
+    private val thumbnailCache = object : LruCache<String, Bitmap>(THUMBNAIL_CACHE_MAX_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
+
+    private fun wallpaperCacheKey(item: HomeWallpaperItem, maxDimension: Int): String =
+        "${item.id}|${item.fileName}|$maxDimension"
+
+    fun getCachedWallpaperBitmap(item: HomeWallpaperItem?, maxDimension: Int = 1600): Bitmap? {
+        if (item == null) return null
+        val targetKey = wallpaperCacheKey(item, maxDimension)
+        val cachedKey = activeWallpaperCacheKey
+        val cachedBitmap = activeWallpaperBitmap
+        return if (cachedKey == targetKey && cachedBitmap != null && !cachedBitmap.isRecycled) {
+            cachedBitmap
+        } else {
+            null
+        }
+    }
+
+    fun getOrLoadWallpaperBitmapSync(
+        context: Context,
+        item: HomeWallpaperItem,
+        maxDimension: Int = 1600
+    ): Bitmap? = loadWallpaperBitmap(context, item, maxDimension)
+
+    fun clearActiveWallpaperCache() {
+        synchronized(cacheLock) {
+            activeWallpaperCacheKey = null
+            activeWallpaperBitmap = null
+        }
+    }
+
+    fun getCachedThumbnail(item: HomeWallpaperItem, maxDimension: Int = 360): Bitmap? {
+        val key = wallpaperCacheKey(item, maxDimension)
+        return synchronized(cacheLock) {
+            thumbnailCache.get(key)?.takeIf { !it.isRecycled }
+        }
+    }
+
+    private fun evictWallpaperFromCaches(itemId: String) {
+        val prefix = "$itemId|"
+        synchronized(cacheLock) {
+            if (activeWallpaperCacheKey?.startsWith(prefix) == true) {
+                activeWallpaperCacheKey = null
+                activeWallpaperBitmap = null
+            }
+            val keysToRemove = thumbnailCache.snapshot().keys.filter { it.startsWith(prefix) }
+            keysToRemove.forEach { thumbnailCache.remove(it) }
+        }
+    }
 
     fun resolveSupportedExtension(mimeType: String?, displayName: String?): String? {
         val normalizedMime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -145,6 +205,7 @@ object HomeWallpaperStore {
 
     fun deleteWallpaperFile(context: Context, item: HomeWallpaperItem) {
         if (isBuiltIn(item)) return
+        evictWallpaperFromCaches(item.id)
         runCatching {
             val dir = getWallpaperDir(context).canonicalFile
             val target = File(dir, item.fileName).canonicalFile
@@ -247,23 +308,42 @@ object HomeWallpaperStore {
     }
 
     fun loadWallpaperBitmap(context: Context, item: HomeWallpaperItem, maxDimension: Int = 1600): Bitmap? {
-        if (isBuiltIn(item)) {
+        getCachedWallpaperBitmap(item, maxDimension)?.let { return it }
+        val loaded = if (isBuiltIn(item)) {
             val h = maxDimension.coerceIn(256, 1600)
             val w = (h * 9f / 16f).roundToInt().coerceAtLeast(144)
-            return runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+            runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+        } else {
+            val file = resolveWallpaperFile(context, item) ?: return null
+            runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
         }
-        val file = resolveWallpaperFile(context, item) ?: return null
-        return runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
+        if (loaded != null && !loaded.isRecycled) {
+            val key = wallpaperCacheKey(item, maxDimension)
+            synchronized(cacheLock) {
+                activeWallpaperCacheKey = key
+                activeWallpaperBitmap = loaded
+            }
+        }
+        return loaded
     }
 
     fun loadWallpaperThumbnail(context: Context, item: HomeWallpaperItem, maxDimension: Int = 360): Bitmap? {
-        if (isBuiltIn(item)) {
+        getCachedThumbnail(item, maxDimension)?.let { return it }
+        val loaded = if (isBuiltIn(item)) {
             val h = maxDimension.coerceIn(160, 480)
             val w = (h * 0.76f).roundToInt().coerceAtLeast(120)
-            return runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+            runCatching { BuiltInWallpapers.renderBitmap(item.id, w, h) }.getOrNull()
+        } else {
+            val file = resolveWallpaperFile(context, item) ?: return null
+            runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
         }
-        val file = resolveWallpaperFile(context, item) ?: return null
-        return runCatching { decodeSampledBitmap(file, maxDimension) }.getOrNull()
+        if (loaded != null && !loaded.isRecycled) {
+            val key = wallpaperCacheKey(item, maxDimension)
+            synchronized(cacheLock) {
+                thumbnailCache.put(key, loaded)
+            }
+        }
+        return loaded
     }
 
     fun createBlurredEdgeStrip(source: Bitmap, isTop: Boolean): Bitmap {

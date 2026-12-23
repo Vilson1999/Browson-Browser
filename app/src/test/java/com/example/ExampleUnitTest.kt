@@ -262,8 +262,18 @@ class ExampleUnitTest {
     )
     assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_DARK, autoDark.cssMode)
     assertTrue(autoDark.skipDarkIfAlreadyDark)
-    assertTrue(autoDark.useInvertFallback)
+    assertFalse(autoDark.useInvertFallback)
     assertEquals("dark", autoDark.preferredColorScheme)
+
+    val globalForceDark = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
+      override = com.example.model.WebpageThemeOverride.AUTO,
+      forceDarkWeb = true,
+      browserIsDark = false
+    )
+    assertEquals(com.example.webview.WebpageCssThemeMode.FORCE_DARK, globalForceDark.cssMode)
+    assertTrue(globalForceDark.skipDarkIfAlreadyDark)
+    assertTrue(globalForceDark.useInvertFallback)
+    assertEquals("dark", globalForceDark.preferredColorScheme)
 
     val autoLight = com.example.webview.SystemWebViewEngine.resolveWebpageTheme(
       override = com.example.model.WebpageThemeOverride.AUTO,

@@ -69,7 +69,7 @@ fun LazyListScope.settingsRootItems(
     val startupLabel = when (uiState.sessionRestoreMode) {
         SessionRestoreMode.RESTORE_LAST -> "Restore"
         SessionRestoreMode.START_CLEAN_HOME -> "Home"
-        SessionRestoreMode.ASK_EVERY_TIME -> "Ask"
+        SessionRestoreMode.ALWAYS_OPEN_NEW_TAB -> "New Tab"
     }
 
     item {

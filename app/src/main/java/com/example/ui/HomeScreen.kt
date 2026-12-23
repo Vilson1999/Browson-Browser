@@ -832,8 +832,8 @@ private fun NarrowPillItem(
     val appTheme = LocalAppTheme.current
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f)
     val pillScale by animateFloatAsState(
-        targetValue = if (isSelected && appTheme.effectiveAnimationType == AnimationType.NORMAL) 1.03f else 1f,
-        animationSpec = appTheme.motionSpec(baseMs = 180, dampingRatio = 0.58f, baseStiffness = 500f),
+        targetValue = if (isSelected && appTheme.effectiveAnimationType == AnimationType.NORMAL) 1.02f else 1f,
+        animationSpec = appTheme.motionSpec(baseMs = 160, dampingRatio = 0.76f, baseStiffness = 520f),
         label = "home_pill_scale"
     )
     val bgColor = if (isSelected) selectedPillColor else unselectedBg

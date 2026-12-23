@@ -324,9 +324,9 @@ class WholeBrowserAuditTest {
             onToggleHideToolbarOnScroll = { hideToolbar = it }
         )
 
-        scrollSubpageToTag("session_restore_ask_every_time")
-        composeRule.onNodeWithTag("session_restore_ask_every_time").performClick()
-        assertEquals(SessionRestoreMode.ASK_EVERY_TIME, restoreMode)
+        scrollSubpageToTag("session_restore_always_open_new_tab")
+        composeRule.onNodeWithTag("session_restore_always_open_new_tab").performClick()
+        assertEquals(SessionRestoreMode.ALWAYS_OPEN_NEW_TAB, restoreMode)
 
         scrollSubpageToTag("toggle_home_speed_dials")
         composeRule.onNodeWithTag("toggle_home_speed_dials").performClick()

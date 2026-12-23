@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -1559,7 +1560,8 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
     onRefreshSmartCacheStats: () -> Unit,
     onToggleSmartCache: (Boolean) -> Unit,
     onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit,
-    onCleanUnnecessaryCacheNow: () -> Unit
+    onCleanUnnecessaryCacheNow: () -> Unit,
+    onDeepCleanCacheNow: () -> Unit = {}
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -1598,7 +1600,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
             Spacer(modifier = Modifier.height(8.dp))
             val cacheModeLabel = if (uiState.smartCacheEnabled) "Smart Window" else "Basic Cache (1 previous page)"
             Text(
-                text = "$cacheModeLabel: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)})",
+                text = "$cacheModeLabel: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)} / 40.0 MB cap)",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurface,
@@ -1606,13 +1608,26 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Unnecessary cache detected: ${formatCacheSize(stats.unnecessaryCacheBytes)}",
+                text = "Smart Clean reclaimable: ${formatCacheSize(stats.unnecessaryCacheBytes)}",
                 fontSize = 11.5.sp,
                 color = appTheme.onSurfaceVariant,
                 modifier = Modifier.testTag("unnecessary_cache_stats_text")
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Deep Clean extra (shaders & site cache): ${formatCacheSize(stats.deepCleanableBytes)}",
+                fontSize = 11.5.sp,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.testTag("deep_clean_stats_text")
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Auto-expires pages after 7 days and skips private no-store pages. Never deletes logins, cookies, history, bookmarks, downloads, or offline pages.",
+                fontSize = 11.sp,
+                color = appTheme.onSurfaceVariant.copy(alpha = 0.85f)
+            )
             uiState.lastCacheCleanupMessage?.let { cleanupMsg ->
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = cleanupMsg,
                     fontSize = 11.5.sp,
@@ -1622,16 +1637,44 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
-            BouncyOutlinedButton(
-                onClick = { onCleanUnnecessaryCacheNow() },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("clean_unnecessary_cache_now_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.smart_cache_clean_now), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                BouncyOutlinedButton(
+                    onClick = { onCleanUnnecessaryCacheNow() },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("clean_unnecessary_cache_now_btn")
+                ) {
+                    Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.smart_cache_clean_now),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                BouncyOutlinedButton(
+                    onClick = { onDeepCleanCacheNow() },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("deep_clean_cache_btn")
+                ) {
+                    Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.smart_cache_deep_clean),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

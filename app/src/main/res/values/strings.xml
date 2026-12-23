@@ -110,8 +110,9 @@
     <string name="smart_cache_enabled_title">Smart Page Cache (Back &amp; Forward)</string>
     <string name="smart_cache_enabled_desc">Full back &amp; forward (1 prev when off)</string>
     <string name="smart_cache_exit_clean_title">Clear Unnecessary Cache on Exit</string>
-    <string name="smart_cache_exit_clean_desc">Clear temp data on exit</string>
-    <string name="smart_cache_clean_now">Clean Unnecessary Cache Now</string>
+    <string name="smart_cache_exit_clean_desc">Gentle cleanup of temp bloat; keeps logins &amp; offline data</string>
+    <string name="smart_cache_clean_now">Smart Clean</string>
+    <string name="smart_cache_deep_clean">Deep Clean</string>
     <string name="recent_searches_clear_all">Clear All</string>
     <string name="action_paste_into_address_bar">Paste URL into address bar</string>
     <string name="tabs_close_all">Close All Tabs</string>

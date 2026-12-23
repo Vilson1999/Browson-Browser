@@ -169,17 +169,22 @@ fun MonogramBox(
 class BouncyClickController(
     val interactionSource: MutableInteractionSource,
     private val scaleProvider: () -> Float,
-    val isPressedOrPulsing: Boolean,
+    private val pressedOrPulsingProvider: () -> Boolean,
     private val triggerPulse: () -> Unit
 ) {
     val scale: Float
         get() = scaleProvider()
+
+    val isPressedOrPulsing: Boolean
+        get() = pressedOrPulsingProvider()
 
     fun wrap(onClick: () -> Unit): () -> Unit = {
         triggerPulse()
         onClick()
     }
 }
+
+private class AnimationJobHolder(var job: Job? = null)
 
 @Composable
 fun rememberBouncyClickAnimation(
@@ -193,42 +198,42 @@ fun rememberBouncyClickAnimation(
     var isPulsing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scaleAnim = remember { Animatable(1f) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val jobHolder = remember { AnimationJobHolder() }
 
     LaunchedEffect(isPressed) {
         if (isPressed) {
             if (!appTheme.isAnimationEnabled) {
+                jobHolder.job?.cancel()
+                jobHolder.job = null
                 scaleAnim.snapTo(1f)
                 return@LaunchedEffect
             }
-            activeJob?.cancel()
-            activeJob = scope.launch {
-                val target = if (appTheme.animationType == AnimationType.LITE) {
-                    targetPressedScale.coerceAtLeast(0.94f)
-                } else {
-                    targetPressedScale
-                }
+            jobHolder.job?.cancel()
+            jobHolder.job = scope.launch {
+                val isLite = appTheme.animationType == AnimationType.LITE
+                val target = if (isLite) targetPressedScale.coerceAtLeast(0.95f) else targetPressedScale.coerceAtLeast(0.88f)
+                val downMs = appTheme.scaledDuration((pulseDurationMs * 0.55f).toInt().coerceIn(30, 70), minMs = 14)
                 scaleAnim.animateTo(
                     targetValue = target,
-                    animationSpec = tween(durationMillis = appTheme.scaledDuration(55, minMs = 20))
+                    animationSpec = tween(durationMillis = downMs)
                 )
             }
         } else if (!isPulsing) {
-            activeJob?.cancel()
-            activeJob = scope.launch {
+            jobHolder.job?.cancel()
+            jobHolder.job = scope.launch {
                 when {
                     !appTheme.isAnimationEnabled -> scaleAnim.snapTo(1f)
                     appTheme.animationType == AnimationType.LITE -> scaleAnim.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = appTheme.scaledDuration(90, minMs = 25))
+                        animationSpec = tween(durationMillis = appTheme.scaledDuration(75, minMs = 18))
                     )
                     else -> {
                         val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
                         scaleAnim.animateTo(
                             targetValue = 1f,
                             animationSpec = spring(
-                                dampingRatio = 0.36f,
-                                stiffness = (420f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
+                                dampingRatio = 0.62f,
+                                stiffness = (560f / (scaleFactor * scaleFactor)).coerceIn(260f, 14000f)
                             )
                         )
                     }
@@ -241,31 +246,35 @@ fun rememberBouncyClickAnimation(
         BouncyClickController(
             interactionSource = interactionSource,
             scaleProvider = { scaleAnim.value },
-            isPressedOrPulsing = isPressed || isPulsing,
+            pressedOrPulsingProvider = { isPressed || isPulsing },
             triggerPulse = {
                 if (!appTheme.isAnimationEnabled) return@BouncyClickController
-                activeJob?.cancel()
-                activeJob = scope.launch {
+                jobHolder.job?.cancel()
+                jobHolder.job = scope.launch {
                     isPulsing = true
                     try {
                         val isLite = appTheme.animationType == AnimationType.LITE
-                        val target = if (isLite) targetPressedScale.coerceAtLeast(0.94f) else targetPressedScale
-                        scaleAnim.animateTo(
-                            targetValue = target,
-                            animationSpec = tween(durationMillis = appTheme.scaledDuration(45, minMs = 16))
-                        )
+                        val target = if (isLite) targetPressedScale.coerceAtLeast(0.95f) else targetPressedScale.coerceAtLeast(0.88f)
+                        // Skip redundant down-tween if the press animation already brought the view near target
+                        if (scaleAnim.value > target + 0.025f) {
+                            val downMs = appTheme.scaledDuration((pulseDurationMs * 0.5f).toInt().coerceIn(28, 60), minMs = 12)
+                            scaleAnim.animateTo(
+                                targetValue = target,
+                                animationSpec = tween(durationMillis = downMs)
+                            )
+                        }
                         if (isLite) {
                             scaleAnim.animateTo(
                                 targetValue = 1f,
-                                animationSpec = tween(durationMillis = appTheme.scaledDuration(85, minMs = 25))
+                                animationSpec = tween(durationMillis = appTheme.scaledDuration(75, minMs = 18))
                             )
                         } else {
                             val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
                             scaleAnim.animateTo(
                                 targetValue = 1f,
                                 animationSpec = spring(
-                                    dampingRatio = 0.36f,
-                                    stiffness = (420f / (scaleFactor * scaleFactor)).coerceIn(220f, 12000f)
+                                    dampingRatio = 0.62f,
+                                    stiffness = (560f / (scaleFactor * scaleFactor)).coerceIn(260f, 14000f)
                                 )
                             )
                         }

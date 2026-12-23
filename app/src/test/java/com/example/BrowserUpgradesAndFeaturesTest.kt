@@ -165,33 +165,51 @@ class BrowserUpgradesAndFeaturesTest {
         BrowserPreferencesStore.init(context)
         BrowserPreferencesStore.saveNormalTabs(
             tabs = listOf(
-                BrowserTab("tab-1", "Home", "", isHome = true),
-                BrowserTab("tab-2", "Kotlin", "https://kotlinlang.org", isHome = false)
+                BrowserTab("tab-1", "Kotlin", "https://kotlinlang.org", isHome = false),
+                BrowserTab("tab-2", "Android", "https://developer.android.com", isHome = false)
             ),
-            activeTabId = "tab-2"
+            activeTabId = "tab-1"
         )
 
         SiteSettingsStore.init(context)
-        SiteSettingsStore.setSessionRestoreMode(SessionRestoreMode.ASK_EVERY_TIME)
+        SiteSettingsStore.setSessionRestoreMode(SessionRestoreMode.ALWAYS_OPEN_NEW_TAB)
 
-        val vmAsk = BrowserViewModel()
-        vmAsk.attachPersistence(context)
+        // When no Home tab exists, opens a new Home tab right next to active tab without closing old tabs
+        val vmNewTab = BrowserViewModel()
+        vmNewTab.attachPersistence(context)
         runBlocking { kotlinx.coroutines.delay(150) }
 
-        assertTrue(vmAsk.uiState.value.showRestoreSessionPrompt)
-        assertEquals(1, vmAsk.uiState.value.pendingRestoreTabsCount)
-        assertFalse(vmAsk.uiState.value.isViewingWeb)
-        assertTrue(vmAsk.uiState.value.historyItems.isEmpty())
+        val tabsAfterLaunch = vmNewTab.uiState.value.tabs
+        assertEquals(3, tabsAfterLaunch.size)
+        assertEquals("https://kotlinlang.org", tabsAfterLaunch[0].url)
+        assertTrue(tabsAfterLaunch[1].isHome)
+        assertEquals("https://developer.android.com", tabsAfterLaunch[2].url)
+        assertEquals(tabsAfterLaunch[1].id, vmNewTab.uiState.value.activeTabId)
+        assertFalse(vmNewTab.uiState.value.isViewingWeb)
+        assertTrue(vmNewTab.uiState.value.historyItems.isEmpty())
 
-        vmAsk.confirmRestoreSession(true)
-        assertFalse(vmAsk.uiState.value.showRestoreSessionPrompt)
-        assertTrue(vmAsk.uiState.value.isViewingWeb)
-        assertEquals("https://kotlinlang.org", vmAsk.uiState.value.currentUrl)
+        // When a Home tab already exists, does NOT open another Home tab (just focuses it)
+        BrowserPreferencesStore.saveNormalTabs(
+            tabs = listOf(
+                BrowserTab("tab-1", "Kotlin", "https://kotlinlang.org", isHome = false),
+                BrowserTab("tab-home", "Home", "", isHome = true)
+            ),
+            activeTabId = "tab-1"
+        )
+        val vmExistingHome = BrowserViewModel()
+        vmExistingHome.attachPersistence(context)
+        runBlocking { kotlinx.coroutines.delay(150) }
+
+        assertEquals(2, vmExistingHome.uiState.value.tabs.size)
+        assertEquals("tab-home", vmExistingHome.uiState.value.activeTabId)
+        assertFalse(vmExistingHome.uiState.value.isViewingWeb)
+
+        // Legacy ASK_EVERY_TIME migrates seamlessly to ALWAYS_OPEN_NEW_TAB
+        assertEquals(SessionRestoreMode.ALWAYS_OPEN_NEW_TAB, SessionRestoreMode.fromStoredName("ASK_EVERY_TIME"))
 
         SiteSettingsStore.setSessionRestoreMode(SessionRestoreMode.START_CLEAN_HOME)
         val vmClean = BrowserViewModel()
         vmClean.attachPersistence(context)
-        assertFalse(vmClean.uiState.value.showRestoreSessionPrompt)
         assertFalse(vmClean.uiState.value.isViewingWeb)
         assertEquals(1, vmClean.uiState.value.tabs.size)
         assertTrue(vmClean.uiState.value.tabs.first().isHome)
@@ -223,14 +241,14 @@ class BrowserUpgradesAndFeaturesTest {
 
         val sourceVm = BrowserViewModel()
         sourceVm.setDnsProvider(DnsProvider.QUAD9)
-        sourceVm.setSessionRestoreMode(SessionRestoreMode.ASK_EVERY_TIME)
+        sourceVm.setSessionRestoreMode(SessionRestoreMode.ALWAYS_OPEN_NEW_TAB)
         sourceVm.setSuggestionsPrivacyMode(SuggestionsPrivacyMode.LOCAL_ONLY)
         sourceVm.addCustomDns("MyDNS", "https://dns.example.org/dns-query", forceDoh = true)
 
         val exportedJson = sourceVm.exportFullBackupJson()
         val parsed = BackupRestoreManager.parseBackupJson(exportedJson).getOrThrow()
         assertEquals(DnsProvider.QUAD9, parsed.dnsProvider)
-        assertEquals(SessionRestoreMode.ASK_EVERY_TIME, parsed.sessionRestoreMode)
+        assertEquals(SessionRestoreMode.ALWAYS_OPEN_NEW_TAB, parsed.sessionRestoreMode)
         assertEquals(SuggestionsPrivacyMode.LOCAL_ONLY, parsed.suggestionsPrivacyMode)
         assertTrue(parsed.customSearchEngines.any { it.name == "Kagi" })
         assertTrue(parsed.siteRules.any { it.domain == "news.ycombinator.com" && it.zoomPercent == 115 })

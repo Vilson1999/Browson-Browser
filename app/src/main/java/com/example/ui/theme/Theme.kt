@@ -61,6 +61,7 @@ data class AppThemeColors(
     val mode: ThemeMode,
     val isDark: Boolean,
     val isAmoled: Boolean,
+    val isIncognito: Boolean = false,
     val isMaterialDesignUi: Boolean = false,
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     val floatingToolbarEnabled: Boolean = false,
@@ -250,16 +251,16 @@ data class AppThemeColors(
     val effectiveAnimationType: AnimationType?
         get() = if (isAnimationEnabled) animationType else null
 
-    fun scaledDuration(baseMs: Int, minMs: Int = 20): Int {
+    fun scaledDuration(baseMs: Int, minMs: Int = 16): Int {
         if (!isAnimationEnabled) return 0
-        val factor = if (animationType == AnimationType.LITE) 0.65f else 1f
+        val factor = if (animationType == AnimationType.LITE) 0.55f else 1f
         return (baseMs * factor * animationScale).roundToInt().coerceAtLeast(minMs)
     }
 
     fun <T> motionSpec(
-        baseMs: Int = 240,
-        dampingRatio: Float = 0.68f,
-        baseStiffness: Float = 420f
+        baseMs: Int = 220,
+        dampingRatio: Float = 0.78f,
+        baseStiffness: Float = 480f
     ): FiniteAnimationSpec<T> {
         if (!isAnimationEnabled) return snap()
         return if (animationType == AnimationType.LITE) {
@@ -268,57 +269,57 @@ data class AppThemeColors(
             val scale = animationScale.coerceAtLeast(0.25f)
             spring(
                 dampingRatio = dampingRatio,
-                stiffness = (baseStiffness / (scale * scale)).coerceIn(180f, 20000f)
+                stiffness = (baseStiffness / (scale * scale)).coerceIn(220f, 20000f)
             )
         }
     }
 
-    fun <T> colorMotionSpec(baseMs: Int = 200): FiniteAnimationSpec<T> {
+    fun <T> colorMotionSpec(baseMs: Int = 180): FiniteAnimationSpec<T> {
         if (!isAnimationEnabled) return snap()
         return tween(durationMillis = scaledDuration(baseMs), easing = FastOutSlowInEasing)
     }
 
-    fun panelEnterTransition(baseMs: Int = 180): EnterTransition {
+    fun panelEnterTransition(baseMs: Int = 170): EnterTransition {
         if (!isAnimationEnabled) return EnterTransition.None
         val ms = scaledDuration(baseMs)
         return if (animationType == AnimationType.LITE) {
-            fadeIn(tween(ms))
+            fadeIn(tween(ms, easing = FastOutSlowInEasing))
         } else {
-            fadeIn(tween(ms)) + expandVertically(motionSpec(baseMs, dampingRatio = 0.72f))
+            fadeIn(tween(ms, easing = FastOutSlowInEasing)) + expandVertically(motionSpec(baseMs, dampingRatio = 0.80f, baseStiffness = 500f))
         }
     }
 
-    fun panelExitTransition(baseMs: Int = 140): ExitTransition {
+    fun panelExitTransition(baseMs: Int = 130): ExitTransition {
         if (!isAnimationEnabled) return ExitTransition.None
         val ms = scaledDuration(baseMs)
         return if (animationType == AnimationType.LITE) {
-            fadeOut(tween(ms))
+            fadeOut(tween(ms, easing = FastOutSlowInEasing))
         } else {
-            fadeOut(tween(ms)) + shrinkVertically(tween(ms, easing = FastOutSlowInEasing))
+            fadeOut(tween(ms, easing = FastOutSlowInEasing)) + shrinkVertically(tween(ms, easing = FastOutSlowInEasing))
         }
     }
 
-    fun popupEnterTransition(baseMs: Int = 180): EnterTransition {
+    fun popupEnterTransition(baseMs: Int = 170): EnterTransition {
         if (!isAnimationEnabled) return EnterTransition.None
         val ms = scaledDuration(baseMs)
         return if (animationType == AnimationType.LITE) {
-            fadeIn(tween(ms))
+            fadeIn(tween(ms, easing = FastOutSlowInEasing))
         } else {
-            fadeIn(tween(ms)) + scaleIn(
-                initialScale = 0.90f,
-                animationSpec = motionSpec(baseMs, dampingRatio = 0.62f, baseStiffness = 500f)
+            fadeIn(tween(ms, easing = FastOutSlowInEasing)) + scaleIn(
+                initialScale = 0.94f,
+                animationSpec = motionSpec(baseMs, dampingRatio = 0.76f, baseStiffness = 520f)
             )
         }
     }
 
-    fun popupExitTransition(baseMs: Int = 130): ExitTransition {
+    fun popupExitTransition(baseMs: Int = 120): ExitTransition {
         if (!isAnimationEnabled) return ExitTransition.None
         val ms = scaledDuration(baseMs)
         return if (animationType == AnimationType.LITE) {
-            fadeOut(tween(ms))
+            fadeOut(tween(ms, easing = FastOutSlowInEasing))
         } else {
-            fadeOut(tween(ms)) + scaleOut(
-                targetScale = 0.94f,
+            fadeOut(tween(ms, easing = FastOutSlowInEasing)) + scaleOut(
+                targetScale = 0.96f,
                 animationSpec = tween(ms, easing = FastOutSlowInEasing)
             )
         }
@@ -366,9 +367,13 @@ fun rememberThemeAwareColor(
     label: String
 ): Color {
     val appTheme = LocalAppTheme.current
-    val currentThemeKey = (if (appTheme.isDark) 1 else 0) or
-        (if (appTheme.isAmoled) 2 else 0) or
-        (if (appTheme.isMaterialDesignUi) 4 else 0)
+    val currentThemeKey = Triple(
+        (if (appTheme.isDark) 1 else 0) or
+            (if (appTheme.isAmoled) 2 else 0) or
+            (if (appTheme.isMaterialDesignUi) 4 else 0),
+        appTheme.uiDesignTier,
+        appTheme.primary
+    )
     val lastThemeKey = remember { mutableStateOf(currentThemeKey) }
     val themeJustChanged = lastThemeKey.value != currentThemeKey
     SideEffect {
@@ -395,6 +400,7 @@ fun BrowsonTheme(
     animationType: AnimationType = AnimationType.NORMAL,
     uiGradientId: String? = null,
     customPrimaryHex: Long? = null,
+    isIncognito: Boolean = false,
     useTopBarForStatusBar: Boolean = false,
     useToolbarForNavigationBar: Boolean = true,
     statusBarColorOverride: Color? = null,
@@ -420,6 +426,9 @@ fun BrowsonTheme(
     }
     val resolvedGradient = explicitGradient ?: tierAtmosphereGradient
     val customPrimary = customPrimaryHex?.let { Color(it) }
+    val incognitoPrimary = if (isDark) IncognitoPurpleDark else IncognitoPurpleLight
+    val incognitoSecondary = if (isDark) IncognitoPurpleSecondaryDark else IncognitoPurpleSecondaryLight
+    val accentOverride = if (isIncognito) incognitoPrimary else customPrimary
 
     val expressiveScheme: ColorScheme? = if (materialDesignUi) {
         val baseScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -431,18 +440,33 @@ fun BrowsonTheme(
         } else {
             materialExpressiveFallbackScheme(isDark)
         }
-        val withAccent = if (customPrimary != null) {
-            val onCustomPrimary = if (ColorUtils.calculateLuminance(customPrimary.toArgb()) > 0.55) {
+        val withAccent = if (accentOverride != null) {
+            val onCustomPrimary = if (ColorUtils.calculateLuminance(accentOverride.toArgb()) > 0.55) {
                 Color(0xFF0B1115)
             } else {
                 Color.White
             }
-            baseScheme.copy(
-                primary = customPrimary,
-                onPrimary = onCustomPrimary,
-                primaryContainer = customPrimary.copy(alpha = if (isDark) 0.28f else 0.16f),
-                onPrimaryContainer = baseScheme.onSurface
-            )
+            if (isIncognito) {
+                baseScheme.copy(
+                    primary = incognitoPrimary,
+                    onPrimary = onCustomPrimary,
+                    primaryContainer = incognitoPrimary.copy(alpha = if (isDark) 0.28f else 0.16f),
+                    onPrimaryContainer = baseScheme.onSurface,
+                    secondary = incognitoSecondary,
+                    secondaryContainer = incognitoSecondary.copy(alpha = if (isDark) 0.24f else 0.15f),
+                    onSecondaryContainer = baseScheme.onSurface,
+                    tertiary = incognitoSecondary,
+                    tertiaryContainer = incognitoSecondary.copy(alpha = if (isDark) 0.22f else 0.14f),
+                    onTertiaryContainer = baseScheme.onSurface
+                )
+            } else {
+                baseScheme.copy(
+                    primary = accentOverride,
+                    onPrimary = onCustomPrimary,
+                    primaryContainer = accentOverride.copy(alpha = if (isDark) 0.28f else 0.16f),
+                    onPrimaryContainer = baseScheme.onSurface
+                )
+            }
         } else {
             baseScheme
         }
@@ -476,6 +500,7 @@ fun BrowsonTheme(
             mode = resolvedMode,
             isDark = isDark,
             isAmoled = isAmoled,
+            isIncognito = isIncognito,
             isMaterialDesignUi = true,
             uiDesignTier = uiDesignTier,
             floatingToolbarEnabled = floatingToolbarEnabled,
@@ -512,10 +537,18 @@ fun BrowsonTheme(
         val baseSurface = if (isAmoled) AmoledSurface else tierPalette.surface
         val baseSurfaceVariant = if (isAmoled) AmoledSurfaceVariant else tierPalette.surfaceVariant
         val baseOutline = if (isAmoled) tierPalette.cardBorder.copy(alpha = 0.65f) else tierPalette.cardBorder
-        val baseIconBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.14f) else tierPalette.iconBg
-        val baseIconBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.28f) else tierPalette.iconBorder
-        val effectivePrimary = customPrimary ?: tierPalette.primary
-        val effectiveSecondary = tierPalette.secondary
+        val effectivePrimary = if (isIncognito) incognitoPrimary else (customPrimary ?: tierPalette.primary)
+        val effectiveSecondary = if (isIncognito) incognitoSecondary else tierPalette.secondary
+        val baseIconBg = when {
+            isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.18f else 0.11f)
+            isAmoled -> tierPalette.primary.copy(alpha = 0.14f)
+            else -> tierPalette.iconBg
+        }
+        val baseIconBorder = when {
+            isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.34f else 0.24f)
+            isAmoled -> tierPalette.primary.copy(alpha = 0.28f)
+            else -> tierPalette.iconBorder
+        }
         val cardBgResolved = if (isAmoled) SectionCardBgAmoled else tierPalette.cardBg
         val onPrimaryResolved = if (ColorUtils.calculateLuminance(effectivePrimary.toArgb()) > 0.55) {
             Color(0xFF0B1115)
@@ -527,6 +560,7 @@ fun BrowsonTheme(
             mode = resolvedMode,
             isDark = isDark,
             isAmoled = isAmoled,
+            isIncognito = isIncognito,
             isMaterialDesignUi = false,
             uiDesignTier = uiDesignTier,
             floatingToolbarEnabled = floatingToolbarEnabled,
@@ -535,17 +569,33 @@ fun BrowsonTheme(
             surface = baseSurface,
             surfaceVariant = baseSurfaceVariant,
             topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else baseSurface,
-            topBarBorder = baseOutline,
+            topBarBorder = if (isIncognito) effectivePrimary.copy(alpha = if (isDark) 0.30f else 0.22f) else baseOutline,
             cardBg = cardBgResolved,
             cardBorder = baseOutline,
             searchBarBg = if (isAmoled) SearchBarBgAmoled else tierPalette.searchBarBg,
-            searchBarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.26f) else tierPalette.searchBarBorder,
+            searchBarBorder = when {
+                isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.40f else 0.30f)
+                isAmoled -> tierPalette.primary.copy(alpha = 0.26f)
+                else -> tierPalette.searchBarBorder
+            },
             iconBg = baseIconBg,
             iconBorder = baseIconBorder,
-            speedDialAddBg = if (isAmoled) tierPalette.primary.copy(alpha = 0.16f) else tierPalette.speedDialAddBg,
-            bookmarkAddBg = if (isAmoled) tierPalette.secondary.copy(alpha = 0.16f) else tierPalette.bookmarkAddBg,
+            speedDialAddBg = when {
+                isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.22f else 0.14f)
+                isAmoled -> tierPalette.primary.copy(alpha = 0.16f)
+                else -> tierPalette.speedDialAddBg
+            },
+            bookmarkAddBg = when {
+                isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.18f else 0.12f)
+                isAmoled -> tierPalette.secondary.copy(alpha = 0.16f)
+                else -> tierPalette.bookmarkAddBg
+            },
             toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else tierPalette.toolbarBg,
-            toolbarBorder = if (isAmoled) tierPalette.primary.copy(alpha = 0.24f) else tierPalette.toolbarBorder,
+            toolbarBorder = when {
+                isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.32f else 0.24f)
+                isAmoled -> tierPalette.primary.copy(alpha = 0.24f)
+                else -> tierPalette.toolbarBorder
+            },
             primary = effectivePrimary,
             secondary = effectiveSecondary,
             onSurface = if (isAmoled) AmoledOnSurface else tierPalette.onSurface,
@@ -555,7 +605,7 @@ fun BrowsonTheme(
             animationType = animationType,
             uiGradientId = uiGradientId,
             uiGradientColors = resolvedGradient,
-            customPrimaryColor = customPrimary
+            customPrimaryColor = accentOverride
         )
 
         colorScheme = if (isDark) {

@@ -140,14 +140,14 @@ class BrowserEnhancementsTest {
         vm.openUrlInNewTab("https://third.example.com", isIncognito = false)
         val t3 = vm.uiState.value.activeTabId
 
-        // Pin middle tab (t2): order must remain [t1, t2, t3]
+        // Pin middle tab (t2): order is [t3, t2, t1] since links open on the left
         vm.toggleTabPinned(t2)
-        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertEquals(listOf(t3, t2, t1), vm.uiState.value.tabs.map { it.id })
         assertTrue(vm.uiState.value.tabs[1].isPinned)
 
         // Manual close must ignore pinned tab
         vm.closeTab(t2)
-        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertEquals(listOf(t3, t2, t1), vm.uiState.value.tabs.map { it.id })
 
         // Close all must preserve pinned tab (t2) and close unpinned tabs (t1, t3)
         vm.closeAllTabs()
@@ -161,13 +161,13 @@ class BrowserEnhancementsTest {
         assertEquals(listOf(t2), vm.uiState.value.tabs.map { it.id })
         assertEquals(2, vm.uiState.value.closedTabsHistory.size)
 
-        // Unpin t2 keeps it in place and allows closing
+        // Unpin t2 keeps it in place and allows closing; link-opened t4 sits on the left of t2
         vm.openUrlInNewTab("https://fourth.example.com", isIncognito = false)
         val t4 = vm.uiState.value.activeTabId
-        assertEquals(listOf(t2, t4), vm.uiState.value.tabs.map { it.id })
+        assertEquals(listOf(t4, t2), vm.uiState.value.tabs.map { it.id })
         vm.toggleTabPinned(t2)
-        assertEquals(listOf(t2, t4), vm.uiState.value.tabs.map { it.id })
-        assertFalse(vm.uiState.value.tabs.first().isPinned)
+        assertEquals(listOf(t4, t2), vm.uiState.value.tabs.map { it.id })
+        assertFalse(vm.uiState.value.tabs.last().isPinned)
 
         vm.closeTab(t2)
         assertEquals(listOf(t4), vm.uiState.value.tabs.map { it.id })
@@ -199,7 +199,7 @@ class BrowserEnhancementsTest {
         vm.openUrlInNewTab("https://priv2.example.com", isIncognito = true)
         val p2 = vm.uiState.value.activeTabId
         vm.toggleTabPinned(p1)
-        assertEquals(listOf(p1, p2), vm.uiState.value.incognitoTabs.map { it.id })
+        assertEquals(listOf(p2, p1), vm.uiState.value.incognitoTabs.map { it.id })
 
         vm.closeAllTabs()
         assertTrue(vm.uiState.value.isIncognitoMode)
@@ -227,7 +227,7 @@ class BrowserEnhancementsTest {
     }
 
     @Test
-    fun `new tabs and background tabs always open right after active tab`() {
+    fun `new tabs open on right side and link tabs open on left side of active tab`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vm = BrowserViewModel()
         vm.attachPersistence(context)
@@ -239,22 +239,22 @@ class BrowserEnhancementsTest {
         val t2 = vm.uiState.value.activeTabId
         vm.openUrlInNewTab("https://tab3.example.com", isIncognito = false)
         val t3 = vm.uiState.value.activeTabId
-        assertEquals(listOf(t1, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertEquals(listOf(t3, t2, t1), vm.uiState.value.tabs.map { it.id })
 
-        // Select t1 and open a background normal tab -> inserted at index 1, active stays t1
-        vm.selectTab(t1)
+        // Select t2 (middle) and open a background link tab -> inserted on LEFT of t2 (index 1), active stays t2
+        vm.selectTab(t2)
         vm.openUrlInNewTab("https://bg.example.com", isIncognito = false, openInBackground = true)
         val bg = vm.uiState.value.tabs[1].id
-        assertEquals(listOf(t1, bg, t2, t3), vm.uiState.value.tabs.map { it.id })
-        assertEquals(t1, vm.uiState.value.activeTabId)
+        assertEquals(listOf(t3, bg, t2, t1), vm.uiState.value.tabs.map { it.id })
+        assertEquals(t2, vm.uiState.value.activeTabId)
         assertFalse(vm.uiState.value.isIncognitoMode)
-        assertEquals("https://tab1.example.com", vm.uiState.value.currentUrl)
+        assertEquals("https://tab2.example.com", vm.uiState.value.currentUrl)
         assertTrue(vm.uiState.value.isViewingWeb)
 
-        // Open a foreground new tab from t1 -> inserted right after t1 and becomes active
+        // Open a foreground new tab from t2 -> inserted on RIGHT of t2 (index 3) and becomes active
         vm.addNewTab(isIncognito = false)
         val fg = vm.uiState.value.activeTabId
-        assertEquals(listOf(t1, fg, bg, t2, t3), vm.uiState.value.tabs.map { it.id })
+        assertEquals(listOf(t3, bg, t2, fg, t1), vm.uiState.value.tabs.map { it.id })
 
         // Open a private background tab while in normal mode -> stays in normal mode on fg
         vm.openUrlInNewTab("https://priv-bg.example.com", isIncognito = true, openInBackground = true)

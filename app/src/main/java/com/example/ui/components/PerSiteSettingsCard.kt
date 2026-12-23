@@ -269,7 +269,11 @@ fun PerSiteSettingsStorageCard(
                                 )
                             }
 
-                            AnimatedVisibility(visible = isExpanded) {
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = appTheme.panelEnterTransition(160),
+                                exit = appTheme.panelExitTransition(120)
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = appTheme.surfaceVariant.copy(alpha = 0.4f),

@@ -69,7 +69,11 @@ jobs:
               "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "${MISSING[@]}" < /dev/null
             fi
             if [ "$NEED_36_1" = true ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" < /dev/null || true
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" < /dev/null
+            fi
+            if [ ! -d "$SDK_ROOT/platforms/android-36.1" ]; then
+              echo "::error::Android SDK platform android-36.1 is missing under $SDK_ROOT/platforms." >&2
+              exit 1
             fi
           else
             echo "Required Android SDK components are already installed."
@@ -111,18 +115,22 @@ jobs:
               "https://repo1.maven.org/maven2/$ROBO_REL_DIR/$ROBO_JAR" \
               -o "$ROBO_DIR/$ROBO_JAR" || rm -f "$ROBO_DIR/$ROBO_JAR"
           fi
-          ROBO_ARGS=""
+          ROBO_ARGS=()
           if [ -s "$ROBO_DIR/$ROBO_JAR" ]; then
             ln -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR" 2>/dev/null || \
               cp -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR"
-            ROBO_ARGS="-Drobolectric.offline=true -Drobolectric.dependency.dir=$ROBO_DIR"
+            ROBO_ARGS+=("-Drobolectric.offline=true" "-Drobolectric.dependency.dir=$ROBO_DIR")
           fi
-          if ! ./gradlew :app:testDebugUnitTest --build-cache --parallel --stacktrace --console=plain $ROBO_ARGS; then
+          set -o pipefail
+          LOG_FILE="${RUNNER_TEMP:-/tmp}/unit-tests.log"
+          if ! ./gradlew :app:testDebugUnitTest --build-cache --parallel --max-workers=2 --stacktrace --console=plain "${ROBO_ARGS[@]}" 2>&1 | tee "$LOG_FILE"; then
             echo "=== Failed test summary ==="
             if [ -d app/build/test-results/testDebugUnitTest ]; then
               grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
             else
               echo "No test result XML directory was generated (failure occurred before tests ran)."
+              echo "=== Build failure excerpt ==="
+              grep -nE "^e: |FAILED$|\* What went wrong:|Caused by:" "$LOG_FILE" | head -n 40 || true
             fi
             exit 1
           fi
@@ -194,7 +202,11 @@ jobs:
               "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "${MISSING[@]}" < /dev/null
             fi
             if [ "$NEED_36_1" = true ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" < /dev/null || true
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" < /dev/null
+            fi
+            if [ ! -d "$SDK_ROOT/platforms/android-36.1" ]; then
+              echo "::error::Android SDK platform android-36.1 is missing under $SDK_ROOT/platforms." >&2
+              exit 1
             fi
           else
             echo "Required Android SDK components are already installed."
@@ -307,7 +319,7 @@ jobs:
           echo "signing_mode=github-secret" >> "$GITHUB_OUTPUT"
 
       - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
-        run: ./gradlew :app:assembleRelease -PenableAbiSplits=true --build-cache --parallel --stacktrace --console=plain
+        run: ./gradlew :app:assembleRelease -PenableAbiSplits=true -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --build-cache --parallel --max-workers=2 --stacktrace --console=plain
 
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks

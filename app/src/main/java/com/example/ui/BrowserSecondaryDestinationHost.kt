@@ -261,6 +261,7 @@ fun BrowserSecondaryDestinationHost(
             onToggleSmartCache = { viewModel.setSmartCacheEnabled(it) },
             onToggleClearUnnecessaryCacheOnExit = { viewModel.setClearUnnecessaryCacheOnExit(it) },
             onCleanUnnecessaryCacheNow = { viewModel.cleanUnnecessaryCacheNow() },
+            onDeepCleanCacheNow = { viewModel.deepCleanCacheNow() },
             onRefreshSmartCacheStats = { viewModel.refreshSmartCacheStats() },
             onToggleAutoBackupEnabled = { enabled ->
                 viewModel.setAutoBackupEnabled(enabled)

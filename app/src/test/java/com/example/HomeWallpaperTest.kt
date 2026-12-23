@@ -108,4 +108,21 @@ class HomeWallpaperTest {
         val missingSelectionState = enabledState.copy(selectedHomeWallpaperId = "unknown")
         assertNull(missingSelectionState.activeHomeWallpaper)
     }
+
+    @Test
+    fun activeWallpaperBitmapIsCachedUntilCleared() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val builtIn = HomeWallpaperStore.BUILT_IN_WALLPAPERS.first()
+
+        HomeWallpaperStore.clearActiveWallpaperCache()
+        assertNull(HomeWallpaperStore.getCachedWallpaperBitmap(builtIn, maxDimension = 256))
+
+        val loaded = HomeWallpaperStore.loadWallpaperBitmap(context, builtIn, maxDimension = 256)
+        assertNotNull(loaded)
+        val cached = HomeWallpaperStore.getCachedWallpaperBitmap(builtIn, maxDimension = 256)
+        assertTrue(cached === loaded)
+
+        HomeWallpaperStore.clearActiveWallpaperCache()
+        assertNull(HomeWallpaperStore.getCachedWallpaperBitmap(builtIn, maxDimension = 256))
+    }
 }

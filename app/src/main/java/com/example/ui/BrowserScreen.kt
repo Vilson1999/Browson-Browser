@@ -348,7 +348,7 @@ fun BrowserScreen(
     val effectiveWebIsDark = when (effectiveWebpageThemeOverride) {
         WebpageThemeOverride.FORCE_DARK -> true
         WebpageThemeOverride.FORCE_LIGHT -> false
-        WebpageThemeOverride.AUTO -> browserIsDark || forceDarkWeb
+        WebpageThemeOverride.AUTO -> forceDarkWeb
     }
     val latestForceDark by rememberUpdatedState(forceDarkWeb)
     val latestBrowserIsDark by rememberUpdatedState(browserIsDark)

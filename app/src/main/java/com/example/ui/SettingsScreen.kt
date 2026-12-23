@@ -233,6 +233,7 @@ fun SettingsScreen(
     onToggleSmartCache: (Boolean) -> Unit = {},
     onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit = {},
     onCleanUnnecessaryCacheNow: () -> Unit = {},
+    onDeepCleanCacheNow: () -> Unit = {},
     onRefreshSmartCacheStats: () -> Unit = {},
     onToggleSmartTabControl: (Boolean) -> Unit = {},
     onToggleRunningTabLimit: (Boolean) -> Unit = {},
@@ -566,7 +567,8 @@ fun SettingsScreen(
                 onRefreshSmartCacheStats = onRefreshSmartCacheStats,
                 onToggleSmartCache = onToggleSmartCache,
                 onToggleClearUnnecessaryCacheOnExit = onToggleClearUnnecessaryCacheOnExit,
-                onCleanUnnecessaryCacheNow = onCleanUnnecessaryCacheNow
+                onCleanUnnecessaryCacheNow = onCleanUnnecessaryCacheNow,
+                onDeepCleanCacheNow = onDeepCleanCacheNow
             )
             SettingsMenuPage.SAVED_LOGINS -> settingsSavedLoginsSubPage(
                 uiState = uiState,

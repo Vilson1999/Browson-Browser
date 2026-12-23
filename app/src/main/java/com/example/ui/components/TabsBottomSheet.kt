@@ -241,21 +241,10 @@ fun TabsBottomSheet(
     val iconTintInactive = appTheme.onSurfaceVariant
     val actionBtnTint = appTheme.onSurface
 
-    LaunchedEffect(activeTabId, isIncognitoMode, mainEntries.size) {
-        val selectedIndex = mainEntries.indexOfFirst { entry ->
-            when (entry) {
-                is TabMenuEntry.SingleTab -> entry.tab.id == activeTabId
-                is TabMenuEntry.GroupFolder -> entry.tabs.any { it.id == activeTabId }
-            }
-        }
-        if (selectedIndex >= 0) listState.scrollToItem(selectedIndex)
-    }
-
-    LaunchedEffect(openedGroupName, activeTabId) {
-        val folder = openedFolder ?: return@LaunchedEffect
-        val idx = folder.tabs.indexOfFirst { it.id == activeTabId }
-        if (idx >= 0) folderListState.scrollToItem(idx)
-    }
+    var hasCenteredMainInitially by remember(isIncognitoMode) { mutableStateOf(false) }
+    var hasCenteredFolderInitially by remember(openedGroupName) { mutableStateOf(false) }
+    var lastMovedMainKey by remember { mutableStateOf<String?>(null) }
+    var lastMovedFolderKey by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
         when {
@@ -323,11 +312,73 @@ fun TabsBottomSheet(
         val cardWidth = cardHeight * (9f / 16f)
         val panelHeight = cardHeight + chromeHeight
 
-        val activeItemCount = (openedFolder?.tabs?.size ?: mainEntries.size).coerceAtLeast(1)
-        val horizontalContentPadding = when (activeItemCount) {
-            1 -> ((maxWidth - cardWidth) / 2f).coerceAtLeast(baseSidePadding)
-            2 -> ((maxWidth - (cardWidth * 2 + spacing)) / 2f).coerceAtLeast(baseSidePadding)
-            else -> baseSidePadding
+        val horizontalContentPadding = ((maxWidth - cardWidth) / 2f).coerceAtLeast(baseSidePadding)
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
+        val cardWidthPx = with(density) { cardWidth.toPx() }
+        val horizontalPaddingPx = with(density) { horizontalContentPadding.toPx() }
+        val centerScrollOffsetPx = (horizontalPaddingPx - (viewportWidthPx - cardWidthPx) / 2f).toInt()
+
+        val mainEntryKeys = remember(mainEntries) { mainEntries.map { it.key } }
+        LaunchedEffect(activeTabId, isIncognitoMode, mainEntryKeys, openedGroupName, centerScrollOffsetPx, lastMovedMainKey) {
+            if (openedGroupName != null) return@LaunchedEffect
+            val movedIdx = lastMovedMainKey?.let { key -> mainEntryKeys.indexOf(key) } ?: -1
+            if (movedIdx >= 0) {
+                lastMovedMainKey = null
+                runCatching {
+                    if (appTheme.isAnimationEnabled) {
+                        listState.animateScrollToItem(movedIdx, centerScrollOffsetPx)
+                    } else {
+                        listState.scrollToItem(movedIdx, centerScrollOffsetPx)
+                    }
+                }
+                return@LaunchedEffect
+            }
+            val selectedIndex = mainEntries.indexOfFirst { entry ->
+                when (entry) {
+                    is TabMenuEntry.SingleTab -> entry.tab.id == activeTabId
+                    is TabMenuEntry.GroupFolder -> entry.tabs.any { it.id == activeTabId }
+                }
+            }
+            if (selectedIndex >= 0) {
+                runCatching {
+                    if (!hasCenteredMainInitially || !appTheme.isAnimationEnabled) {
+                        listState.scrollToItem(selectedIndex, centerScrollOffsetPx)
+                        hasCenteredMainInitially = true
+                    } else {
+                        listState.animateScrollToItem(selectedIndex, centerScrollOffsetPx)
+                    }
+                }
+            }
+        }
+
+        val folderTabIds = remember(openedFolder) { openedFolder?.tabs?.map { "tab:${it.id}" }.orEmpty() }
+        LaunchedEffect(openedGroupName, activeTabId, folderTabIds, centerScrollOffsetPx, lastMovedFolderKey) {
+            val folder = openedFolder ?: return@LaunchedEffect
+            val movedIdx = lastMovedFolderKey?.let { key -> folderTabIds.indexOf(key) } ?: -1
+            if (movedIdx >= 0) {
+                lastMovedFolderKey = null
+                runCatching {
+                    if (appTheme.isAnimationEnabled) {
+                        folderListState.animateScrollToItem(movedIdx, centerScrollOffsetPx)
+                    } else {
+                        folderListState.scrollToItem(movedIdx, centerScrollOffsetPx)
+                    }
+                }
+                return@LaunchedEffect
+            }
+            val selectedIdx = folder.tabs.indexOfFirst { it.id == activeTabId }
+                .takeIf { it >= 0 }
+                ?: if (folder.tabs.isNotEmpty()) 0 else -1
+            if (selectedIdx >= 0) {
+                runCatching {
+                    if (!hasCenteredFolderInitially || !appTheme.isAnimationEnabled) {
+                        folderListState.scrollToItem(selectedIdx, centerScrollOffsetPx)
+                        hasCenteredFolderInitially = true
+                    } else {
+                        folderListState.animateScrollToItem(selectedIdx, centerScrollOffsetPx)
+                    }
+                }
+            }
         }
 
         val slotStepPx = with(density) { (cardWidth + spacing).toPx() }
@@ -439,8 +490,14 @@ fun TabsBottomSheet(
             clearDragState()
             if (src != null && tgt != null && src != tgt && zone != null) {
                 when (zone) {
-                    DragHoverZone.LEFT_20 -> handleReorder(src, tgt, placeAfter = false)
-                    DragHoverZone.RIGHT_20 -> handleReorder(src, tgt, placeAfter = true)
+                    DragHoverZone.LEFT_20 -> {
+                        if (openedFolder != null) lastMovedFolderKey = src else lastMovedMainKey = src
+                        handleReorder(src, tgt, placeAfter = false)
+                    }
+                    DragHoverZone.RIGHT_20 -> {
+                        if (openedFolder != null) lastMovedFolderKey = src else lastMovedMainKey = src
+                        handleReorder(src, tgt, placeAfter = true)
+                    }
                     DragHoverZone.CENTER_60 -> if (allowCenterGrouping) handleGroup(src, tgt)
                 }
             }

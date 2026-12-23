@@ -490,9 +490,14 @@ private fun WallpaperSavedTile(
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
     var showMenu by remember { mutableStateOf(false) }
-    val thumbnail by produceState<Bitmap?>(initialValue = null, key1 = item.id, key2 = item.fileName) {
-        value = withContext(Dispatchers.IO) {
-            HomeWallpaperStore.loadWallpaperThumbnail(context, item, maxDimension = 420)
+    val initialThumbnail = remember(item.id, item.fileName) {
+        HomeWallpaperStore.getCachedThumbnail(item, maxDimension = 420)
+    }
+    val thumbnail by produceState<Bitmap?>(initialValue = initialThumbnail, key1 = item.id, key2 = item.fileName) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                HomeWallpaperStore.loadWallpaperThumbnail(context, item, maxDimension = 420)
+            }
         }
     }
 

@@ -120,18 +120,38 @@ object DataSavingOptimizer {
                     }
                 } catch (e) {}
 
-                // 3. Rewrite known image CDN URLs to ~30-40% lighter quality/dimensions
+                // 3. Safely detect signed URLs and animated image/GIF assets
+                function isSignedUrl(urlObj) {
+                    try {
+                        var path = urlObj.pathname || '';
+                        var search = (urlObj.search || '').toLowerCase();
+                        if (/\/s--[a-z0-9_-]+--\//i.test(path)) return true;
+                        if (/[?&](signature|sig|x-amz-|x-goog-|token|auth|expires|policy|hmac|md5|hash|se)=/i.test(search)) {
+                            return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
+                function isAnimatedImagePath(path) {
+                    return /\.(gif|apng)(\?|#|$)/i.test(path || '');
+                }
+
+                // Rewrite known unsigned image CDN URLs to lighter quality/dimensions
+                // (never modifies signed URLs; every rewrite is guarded by an onerror fallback)
                 function rewriteImageUrl(rawUrl) {
                     if (!rawUrl || typeof rawUrl !== 'string') return null;
                     if (rawUrl.indexOf('data:') === 0 || rawUrl.indexOf('blob:') === 0) return null;
                     if (rawUrl.indexOf('http://') !== 0 && rawUrl.indexOf('https://') !== 0) return null;
                     try {
                         var u = new URL(rawUrl, location.href);
+                        if (isSignedUrl(u)) return null;
                         var host = (u.hostname || '').toLowerCase();
                         var path = u.pathname || '';
+                        var isAnimated = isAnimatedImagePath(path);
 
                         // YouTube thumbnails
-                        if (host === 'i.ytimg.com' || host === 'img.youtube.com') {
+                        if (!isAnimated && (host === 'i.ytimg.com' || host === 'img.youtube.com')) {
                             var ytNext = path
                                 .replace('/maxresdefault.', '/hqdefault.')
                                 .replace('/sddefault.', '/mqdefault.');
@@ -142,10 +162,11 @@ object DataSavingOptimizer {
                             return null;
                         }
 
-                        // Cloudinary
+                        // Cloudinary (safe unsigned transforms only; converts heavy GIFs to eco WebP/AVIF when supported)
                         if (host.indexOf('res.cloudinary.com') !== -1 && path.indexOf('/image/upload/') !== -1) {
                             if (path.indexOf('q_auto:eco') === -1 && path.indexOf('/q_') === -1 && path.indexOf(',q_') === -1) {
-                                u.pathname = path.replace('/image/upload/', '/image/upload/q_auto:eco,f_auto/');
+                                var clTransform = isAnimated ? '/image/upload/q_auto:eco,f_auto,fl_lossy/' : '/image/upload/q_auto:eco,f_auto/';
+                                u.pathname = path.replace('/image/upload/', clTransform);
                                 return u.toString();
                             }
                             return null;
@@ -161,7 +182,7 @@ object DataSavingOptimizer {
                         }
 
                         // Unsplash
-                        if (host === 'images.unsplash.com') {
+                        if (!isAnimated && host === 'images.unsplash.com') {
                             var changedUn = false;
                             var unQ = parseInt(u.searchParams.get('q') || '', 10);
                             if (isNaN(unQ) || unQ > 55) { u.searchParams.set('q', '55'); changedUn = true; }
@@ -171,7 +192,7 @@ object DataSavingOptimizer {
                             return changedUn ? u.toString() : null;
                         }
 
-                        // Shopify CDN
+                        // Shopify CDN (static images only)
                         if (host === 'cdn.shopify.com' && /\.(jpe?g|png|webp)$/i.test(path)) {
                             var shW = parseInt(u.searchParams.get('width') || '', 10);
                             if (isNaN(shW) || shW > 720) {
@@ -181,8 +202,8 @@ object DataSavingOptimizer {
                             return null;
                         }
 
-                        // WordPress Jetpack Photon
-                        if (/^i[0-3]\.wp\.com$/.test(host)) {
+                        // WordPress Jetpack Photon (static images only; leave GIFs plain)
+                        if (!isAnimated && /^i[0-3]\.wp\.com$/.test(host) && /\.(jpe?g|png|webp)$/i.test(path)) {
                             var wpQ = parseInt(u.searchParams.get('quality') || '', 10);
                             if (isNaN(wpQ) || wpQ > 60) {
                                 u.searchParams.set('quality', '60');
@@ -191,8 +212,9 @@ object DataSavingOptimizer {
                             return null;
                         }
 
-                        // Googleusercontent / Blogger sized images
-                        if (host.endsWith('.googleusercontent.com') || host.endsWith('.ggpht.com')) {
+                        // Googleusercontent / Blogger sized images (skip animated flags like -rw or gif)
+                        if (!isAnimated && (host.endsWith('.googleusercontent.com') || host.endsWith('.ggpht.com')) &&
+                            path.indexOf('-rw') === -1 && !u.search) {
                             var gNext = path.replace(/([=\/])(s0|s1600|s1920|s2048|s2560|w1600|w1920|w2048)(?=[-\/]|$)/i, '$1w720');
                             if (gNext !== path) {
                                 u.pathname = gNext;
@@ -203,35 +225,117 @@ object DataSavingOptimizer {
                     return null;
                 }
 
-                // 4. Trim srcset to 1x / lightweight candidate
+                // 4. Comma-safe srcset parser (preserves commas inside Cloudinary/Imgix/CDN transform URLs)
+                function parseSrcsetCandidates(srcset) {
+                    var result = [];
+                    var s = String(srcset || '');
+                    var len = s.length;
+                    var i = 0;
+                    while (i < len) {
+                        while (i < len && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r' || s[i] === ',')) {
+                            i++;
+                        }
+                        if (i >= len) break;
+                        var urlStart = i;
+                        while (i < len && s[i] !== ' ' && s[i] !== '\t' && s[i] !== '\n' && s[i] !== '\r') {
+                            i++;
+                        }
+                        var url = s.slice(urlStart, i);
+                        var trailingComma = url.length > 0 && url[url.length - 1] === ',';
+                        if (trailingComma) {
+                            url = url.replace(/,+$/, '');
+                        }
+                        var desc = '';
+                        if (!trailingComma) {
+                            while (i < len && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r')) {
+                                i++;
+                            }
+                            var descStart = i;
+                            while (i < len && s[i] !== ',') {
+                                i++;
+                            }
+                            desc = s.slice(descStart, i).trim();
+                            if (i < len && s[i] === ',') i++;
+                        }
+                        if (url) {
+                            result.push({ url: url, desc: desc });
+                        }
+                    }
+                    return result;
+                }
+
+                // Trim srcset to a reliable lightweight 1x / ~480-800w candidate
                 function downgradeSrcset(srcset) {
                     if (!srcset || typeof srcset !== 'string') return null;
-                    var parts = srcset.split(',').map(function(p) { return p.trim(); }).filter(Boolean);
-                    if (parts.length <= 1) return null;
+                    var candidates = parseSrcsetCandidates(srcset);
+                    if (candidates.length <= 1) return null;
                     var best = null;
                     var bestScore = Infinity;
-                    for (var i = 0; i < parts.length; i++) {
-                        var tokens = parts[i].split(/\s+/);
-                        if (!tokens.length) continue;
-                        var url = tokens[0];
-                        var desc = tokens[1] || '1x';
+                    for (var i = 0; i < candidates.length; i++) {
+                        var cand = candidates[i];
+                        var url = cand.url;
+                        var desc = cand.desc || '1x';
                         var score = 1000;
                         if (/^\d+(?:\.\d+)?x$/i.test(desc)) {
                             var d = parseFloat(desc);
                             score = d <= 1.05 ? d : d * 100;
                         } else if (/^\d+w$/i.test(desc)) {
                             var w = parseInt(desc, 10);
-                            score = w >= 360 ? w : (10000 - w);
+                            score = w >= 420 ? w : (10000 - w);
                         }
                         if (score < bestScore) {
                             bestScore = score;
-                            best = url + (desc ? ' ' + desc : '');
+                            best = url + (cand.desc ? ' ' + cand.desc : '');
                         }
                     }
-                    if (!best) return null;
-                    return best;
+                    return best || null;
                 }
 
+                // Restore original src/srcset if any rewritten image or GIF fails to load
+                function attachImageFallback(img) {
+                    if (!img || img.hasAttribute('data-browson-fallback-bound')) return;
+                    img.setAttribute('data-browson-fallback-bound', '1');
+                    img.addEventListener('error', function() {
+                        try {
+                            var restored = false;
+                            if (img.hasAttribute('data-browson-orig-srcset')) {
+                                var origSet = img.getAttribute('data-browson-orig-srcset');
+                                img.removeAttribute('data-browson-orig-srcset');
+                                if (origSet) {
+                                    img.setAttribute('srcset', origSet);
+                                    restored = true;
+                                }
+                            }
+                            if (img.hasAttribute('data-browson-orig-src')) {
+                                var origSrc = img.getAttribute('data-browson-orig-src');
+                                img.removeAttribute('data-browson-orig-src');
+                                if (origSrc) {
+                                    img.setAttribute('src', origSrc);
+                                    restored = true;
+                                }
+                            }
+                            var parent = img.parentElement;
+                            if (parent && (parent.tagName || '').toUpperCase() === 'PICTURE') {
+                                var sources = parent.querySelectorAll('source[data-browson-orig-srcset]');
+                                for (var s = 0; s < sources.length; s++) {
+                                    var srcEl = sources[s];
+                                    var oSet = srcEl.getAttribute('data-browson-orig-srcset');
+                                    srcEl.removeAttribute('data-browson-orig-srcset');
+                                    if (oSet) {
+                                        srcEl.setAttribute('srcset', oSet);
+                                        restored = true;
+                                    }
+                                }
+                            }
+                            if (restored) {
+                                img.setAttribute('data-browson-skip-rewrite', '1');
+                                img.removeAttribute('loading');
+                            }
+                        } catch (e) {}
+                    }, true);
+                }
+
+                // Keep CSS non-breaking so fade-in images, SVG loaders, and GIFs always render cleanly
                 function applyStyle(enabled) {
                     var existing = document.getElementById(STYLE_ID);
                     if (!enabled) {
@@ -244,12 +348,37 @@ object DataSavingOptimizer {
                     var st = document.createElement('style');
                     st.id = STYLE_ID;
                     st.textContent =
-                        '*, *::before, *::after { ' +
-                        'animation-duration: 0.01ms !important; ' +
-                        'animation-iteration-count: 1 !important; ' +
-                        'transition-duration: 0.01ms !important; ' +
-                        'scroll-behavior: auto !important; }';
+                        'html, body { scroll-behavior: auto !important; } ' +
+                        'img, picture, svg, video { image-rendering: auto; }';
                     host.appendChild(st);
+                }
+
+                function shouldLazyLoadImg(img, rawSrc) {
+                    if (img.getAttribute('loading')) return false;
+                    var fp = (img.getAttribute('fetchpriority') || '').toLowerCase();
+                    if (fp === 'high') return false;
+                    if (isAnimatedImagePath(rawSrc || '')) return false;
+                    try {
+                        var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+                        if (rect && rect.height > 0 && rect.width > 0) {
+                            // Keep above-the-fold and small icon images eager so they never stay blank
+                            if (rect.top < (window.innerHeight || 800) * 1.1) return false;
+                            if (rect.width < 120 && rect.height < 120) return false;
+                        } else {
+                            // Not laid out yet; avoid forcing lazy on potential hero/carousel images
+                            return false;
+                        }
+                    } catch (e) {
+                        return false;
+                    }
+                    return true;
+                }
+
+                function isGifLikeVideo(video) {
+                    var isMuted = video.muted || video.hasAttribute('muted');
+                    var isLoop = video.loop || video.hasAttribute('loop');
+                    var hasControls = video.hasAttribute('controls');
+                    return isMuted && isLoop && !hasControls;
                 }
 
                 function optimizeNode(root) {
@@ -261,66 +390,100 @@ object DataSavingOptimizer {
                         var rel = (root.getAttribute('rel') || '').toLowerCase();
                         var asType = (root.getAttribute('as') || '').toLowerCase();
                         if (rel === 'prefetch' || rel === 'prerender' ||
-                            (rel === 'preload' && (asType === 'image' || asType === 'video' || asType === 'audio'))) {
+                            (rel === 'preload' && (asType === 'video' || asType === 'audio'))) {
                             if (root.parentNode) root.parentNode.removeChild(root);
                             return;
                         }
                     }
 
-                    // Downgrade <img> & lazy-load images/GIFs
+                    // Optimize <img> safely with automatic fallback to original URL on error
                     if (tag === 'IMG') {
-                        if (!root.getAttribute('loading')) root.setAttribute('loading', 'lazy');
+                        if (root.hasAttribute('data-browson-skip-rewrite')) return;
                         if (!root.getAttribute('decoding')) root.setAttribute('decoding', 'async');
+                        var src = root.getAttribute('src') || '';
+                        if (shouldLazyLoadImg(root, src)) {
+                            root.setAttribute('loading', 'lazy');
+                        }
+                        var changed = false;
                         var srcset = root.getAttribute('srcset');
                         if (srcset && !root.hasAttribute('data-browson-orig-srcset')) {
                             var lightSet = downgradeSrcset(srcset);
                             if (lightSet && lightSet !== srcset) {
                                 root.setAttribute('data-browson-orig-srcset', srcset);
                                 root.setAttribute('srcset', lightSet);
+                                changed = true;
                             }
                         }
-                        var src = root.getAttribute('src');
                         if (src && !root.hasAttribute('data-browson-orig-src')) {
                             var lightSrc = rewriteImageUrl(src);
                             if (lightSrc && lightSrc !== src) {
                                 root.setAttribute('data-browson-orig-src', src);
                                 root.setAttribute('src', lightSrc);
+                                changed = true;
                             }
                         }
+                        if (changed) attachImageFallback(root);
                     }
 
-                    // Downgrade <picture><source>
+                    // Downgrade <picture><source> safely and wire fallback to sibling <img>
                     if (tag === 'SOURCE') {
                         var sSet = root.getAttribute('srcset');
                         if (sSet && !root.hasAttribute('data-browson-orig-srcset')) {
+                            var parentPic = root.parentElement;
+                            var sibImg = parentPic && (parentPic.tagName || '').toUpperCase() === 'PICTURE'
+                                ? parentPic.querySelector('img')
+                                : null;
+                            if (sibImg && sibImg.hasAttribute('data-browson-skip-rewrite')) return;
                             var lsSet = downgradeSrcset(sSet);
                             if (lsSet && lsSet !== sSet) {
                                 root.setAttribute('data-browson-orig-srcset', sSet);
                                 root.setAttribute('srcset', lsSet);
+                                if (sibImg) attachImageFallback(sibImg);
                             }
                         }
                     }
 
-                    // Prevent eager buffering / autoplay on <video>
+                    // Handle <video> (preserve first frame on GIF-like looping muted videos so they never look blank)
                     if (tag === 'VIDEO') {
+                        var gifLike = isGifLikeVideo(root);
                         if (root.hasAttribute('autoplay')) {
                             root.setAttribute('data-browson-had-autoplay', '1');
                             root.removeAttribute('autoplay');
                             root.autoplay = false;
                             try { if (!root.dataset.browsonUserPlayed) root.pause(); } catch (e) {}
                         }
-                        var desiredPreload = root.getAttribute('poster') ? 'none' : 'metadata';
+                        var desiredPreload = gifLike
+                            ? 'metadata'
+                            : (root.getAttribute('poster') ? 'none' : 'metadata');
                         if (!root.hasAttribute('data-browson-orig-preload')) {
                             root.setAttribute('data-browson-orig-preload', root.getAttribute('preload') || '');
                         }
                         if (root.getAttribute('preload') !== desiredPreload) {
                             root.setAttribute('preload', desiredPreload);
                         }
+                        if (gifLike && !root.hasAttribute('data-browson-gif-tap')) {
+                            root.setAttribute('data-browson-gif-tap', '1');
+                            root.addEventListener('click', function() {
+                                try {
+                                    root.dataset.browsonUserPlayed = '1';
+                                    if (root.paused) {
+                                        var p = root.play();
+                                        if (p && typeof p.catch === 'function') p.catch(function() {});
+                                    } else {
+                                        root.pause();
+                                    }
+                                } catch (e) {}
+                            });
+                        }
                     }
                 }
 
+                var lastYtCapMs = 0;
                 function capYouTubeQuality() {
                     if (!isEnabled()) return;
+                    var now = Date.now();
+                    if (now - lastYtCapMs < 1500) return;
+                    lastYtCapMs = now;
                     try {
                         var host = (location && location.hostname ? location.hostname : '').toLowerCase();
                         if (host.indexOf('youtube.com') === -1) return;
@@ -393,8 +556,25 @@ object DataSavingOptimizer {
                     }
                 }, true);
 
-                // Observe dynamic DOM additions when enabled
+                // Batched MutationObserver for smooth scrolling and low CPU overhead
                 if (typeof MutationObserver === 'function') {
+                    var pendingNodes = [];
+                    var flushScheduled = false;
+                    var flushPending = function() {
+                        flushScheduled = false;
+                        if (!isEnabled()) {
+                            pendingNodes.length = 0;
+                            return;
+                        }
+                        var batch = pendingNodes.splice(0, 64);
+                        for (var b = 0; b < batch.length; b++) {
+                            optimizeTree(batch[b]);
+                        }
+                        if (pendingNodes.length > 0 && !flushScheduled) {
+                            flushScheduled = true;
+                            setTimeout(flushPending, 40);
+                        }
+                    };
                     var observer = new MutationObserver(function(mutations) {
                         if (!isEnabled()) return;
                         for (var i = 0; i < mutations.length; i++) {
@@ -403,8 +583,16 @@ object DataSavingOptimizer {
                             for (var j = 0; j < added.length; j++) {
                                 var node = added[j];
                                 if (node && node.nodeType === 1) {
-                                    optimizeTree(node);
+                                    pendingNodes.push(node);
                                 }
+                            }
+                        }
+                        if (pendingNodes.length > 0 && !flushScheduled) {
+                            flushScheduled = true;
+                            if (typeof window.requestAnimationFrame === 'function') {
+                                window.requestAnimationFrame(flushPending);
+                            } else {
+                                setTimeout(flushPending, 40);
                             }
                         }
                     });

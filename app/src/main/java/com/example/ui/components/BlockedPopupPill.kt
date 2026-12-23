@@ -74,27 +74,28 @@ fun BlockedPopupPill(
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
 
+    val isLiteAnim = appTheme.animationType == com.example.model.AnimationType.LITE
     AnimatedVisibility(
         visible = notice != null,
-        enter = if (!appTheme.isAnimationEnabled) {
-            fadeIn(animationSpec = tween(0))
-        } else {
-            slideInVertically(
-                initialOffsetY = { it / 2 },
+        enter = when {
+            !appTheme.isAnimationEnabled -> androidx.compose.animation.EnterTransition.None
+            isLiteAnim -> fadeIn(animationSpec = tween(appTheme.scaledDuration(140)))
+            else -> slideInVertically(
+                initialOffsetY = { it / 3 },
                 animationSpec = appTheme.motionSpec(
-                    baseMs = 220,
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    baseStiffness = Spring.StiffnessMediumLow
+                    baseMs = 200,
+                    dampingRatio = 0.78f,
+                    baseStiffness = 500f
                 )
             ) + fadeIn(animationSpec = tween(fadeMs))
         },
-        exit = if (!appTheme.isAnimationEnabled) {
-            fadeOut(animationSpec = tween(0))
-        } else {
-            slideOutVertically(
-                targetOffsetY = { it / 2 },
-                animationSpec = tween(appTheme.scaledDuration(180))
-            ) + fadeOut(animationSpec = tween(appTheme.scaledDuration(160)))
+        exit = when {
+            !appTheme.isAnimationEnabled -> androidx.compose.animation.ExitTransition.None
+            isLiteAnim -> fadeOut(animationSpec = tween(appTheme.scaledDuration(110)))
+            else -> slideOutVertically(
+                targetOffsetY = { it / 3 },
+                animationSpec = tween(appTheme.scaledDuration(150))
+            ) + fadeOut(animationSpec = tween(appTheme.scaledDuration(130)))
         },
         modifier = modifier
     ) {
@@ -104,8 +105,8 @@ fun BlockedPopupPill(
             val animatedOffset by animateOffsetAsState(
                 targetValue = dragOffset,
                 animationSpec = appTheme.motionSpec(
-                    baseMs = 180,
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    baseMs = 160,
+                    dampingRatio = 0.80f,
                     baseStiffness = Spring.StiffnessMedium
                 ),
                 label = "blocked_popup_pill_drag"

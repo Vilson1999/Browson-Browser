@@ -12,7 +12,15 @@ import java.util.concurrent.ConcurrentHashMap
 enum class SessionRestoreMode(val label: String, val summary: String) {
     RESTORE_LAST("Restore last session", "Reopen your previous tabs when Browson starts"),
     START_CLEAN_HOME("Start clean on Home", "Always open a clean Home tab on launch"),
-    ASK_EVERY_TIME("Ask on launch", "Choose whether to restore previous web tabs or start fresh")
+    ALWAYS_OPEN_NEW_TAB("Always open new tab", "Keep previous tabs open and open a new Home tab next to the active tab");
+
+    companion object {
+        fun fromStoredName(raw: String?): SessionRestoreMode = when (raw) {
+            "ASK_EVERY_TIME" -> ALWAYS_OPEN_NEW_TAB
+            null, "" -> RESTORE_LAST
+            else -> runCatching { valueOf(raw) }.getOrDefault(RESTORE_LAST)
+        }
+    }
 }
 
 enum class SuggestionsPrivacyMode(val label: String, val summary: String) {
@@ -133,9 +141,9 @@ object SiteSettingsStore {
             }
         }
 
-        sessionRestoreModeCache = runCatching {
-            SessionRestoreMode.valueOf(p.getString(KEY_SESSION_RESTORE_MODE, SessionRestoreMode.RESTORE_LAST.name)!!)
-        }.getOrDefault(SessionRestoreMode.RESTORE_LAST)
+        sessionRestoreModeCache = SessionRestoreMode.fromStoredName(
+            p.getString(KEY_SESSION_RESTORE_MODE, SessionRestoreMode.RESTORE_LAST.name)
+        )
 
         suggestionsPrivacyModeCache = runCatching {
             SuggestionsPrivacyMode.valueOf(

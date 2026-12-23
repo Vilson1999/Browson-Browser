@@ -617,7 +617,11 @@ private fun DeviceSyncHeroCard(
                 }
 
                 val session = syncState.activeSession
-                AnimatedVisibility(visible = session != null) {
+                AnimatedVisibility(
+                    visible = session != null,
+                    enter = appTheme.panelEnterTransition(170),
+                    exit = appTheme.panelExitTransition(130)
+                ) {
                     if (session != null) {
                         ActiveSessionPanel(
                             session = session,

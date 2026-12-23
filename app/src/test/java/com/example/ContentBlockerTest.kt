@@ -566,6 +566,13 @@ class ContentBlockerTest {
         assertTrue(dataSavingJs.contains("wrapped.addListener = function"))
         assertTrue(dataSavingJs.contains("wrapped.removeListener = function"))
         assertTrue(dataSavingJs.contains("wrapped.dispatchEvent = function"))
+        assertTrue(dataSavingJs.contains("function isSignedUrl("))
+        assertTrue(dataSavingJs.contains("function parseSrcsetCandidates("))
+        assertTrue(dataSavingJs.contains("function attachImageFallback("))
+        assertTrue(dataSavingJs.contains("data-browson-skip-rewrite"))
+        assertTrue(dataSavingJs.contains("function isGifLikeVideo("))
+        assertTrue(!dataSavingJs.contains("animation-duration: 0.01ms"))
+        assertTrue(!dataSavingJs.contains("transition-duration: 0.01ms"))
 
         val cosmeticGuardJs = com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS
         assertTrue(cosmeticGuardJs.contains("__pws_root__"))

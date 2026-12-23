@@ -248,6 +248,16 @@ class MainActivity : FragmentActivity() {
         ensureBoundedCoilImageLoader(appCtx)
         com.example.sync.DeviceSyncStore.init(appCtx)
         viewModel.attachPersistence(appCtx)
+        viewModel.uiState.value.activeHomeWallpaper?.let { activeWp ->
+            com.example.data.HomeWallpaperStore.getOrLoadWallpaperBitmapSync(
+                appCtx,
+                activeWp,
+                maxDimension = 1600
+            )
+            window.setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(activeWp.dominantColorHex.toInt())
+            )
+        }
         handleIncomingIntent(intent)
 
         // Stage 2: Kick off WebView warmup immediately in parallel with background store initialization
@@ -652,30 +662,49 @@ class MainActivity : FragmentActivity() {
                 null
             }
 
-            val activeHomeWallpaper = if (!isSecondaryScreenOpen && !uiState.isViewingWeb && !activeVideoFullscreen) {
-                uiState.activeHomeWallpaper
-            } else {
-                null
+            val selectedHomeWallpaper = uiState.activeHomeWallpaper
+            val homeWallpaperColorArgb = selectedHomeWallpaper?.dominantColorHex?.toInt()
+            val cachedHomeWallpaperBitmap = remember(selectedHomeWallpaper?.id, selectedHomeWallpaper?.fileName) {
+                com.example.data.HomeWallpaperStore.getCachedWallpaperBitmap(
+                    selectedHomeWallpaper,
+                    maxDimension = 1600
+                )
             }
-            val homeWallpaperColorArgb = activeHomeWallpaper?.dominantColorHex?.toInt()
-            val homeWallpaperBitmap by produceState<Bitmap?>(
-                initialValue = null,
-                key1 = activeHomeWallpaper?.id,
-                key2 = activeHomeWallpaper?.fileName
-            ) {
-                val target = activeHomeWallpaper
-                value = if (target == null) {
-                    null
+            var loadedHomeWallpaperBitmap by remember { mutableStateOf(cachedHomeWallpaperBitmap) }
+            LaunchedEffect(selectedHomeWallpaper?.id, selectedHomeWallpaper?.fileName) {
+                val target = selectedHomeWallpaper
+                if (target == null) {
+                    loadedHomeWallpaperBitmap = null
+                    com.example.data.HomeWallpaperStore.clearActiveWallpaperCache()
                 } else {
-                    withContext(Dispatchers.IO) {
-                        com.example.data.HomeWallpaperStore.loadWallpaperBitmap(
-                            this@MainActivity,
-                            target,
-                            maxDimension = 1600
-                        )
+                    val cached = com.example.data.HomeWallpaperStore.getCachedWallpaperBitmap(
+                        target,
+                        maxDimension = 1600
+                    )
+                    if (cached != null) {
+                        loadedHomeWallpaperBitmap = cached
+                    } else {
+                        val loaded = withContext(Dispatchers.IO) {
+                            com.example.data.HomeWallpaperStore.loadWallpaperBitmap(
+                                this@MainActivity,
+                                target,
+                                maxDimension = 1600
+                            )
+                        }
+                        val current = viewModel.uiState.value.activeHomeWallpaper
+                        if (current?.id == target.id && current.fileName == target.fileName) {
+                            loadedHomeWallpaperBitmap = loaded
+                        }
                     }
                 }
             }
+            val homeWallpaperBitmap = if (selectedHomeWallpaper == null) {
+                null
+            } else {
+                cachedHomeWallpaperBitmap ?: loadedHomeWallpaperBitmap
+            }
+            val isHomeWallpaperBarSurface = !isSecondaryScreenOpen && !uiState.isViewingWeb && !activeVideoFullscreen && homeWallpaperBitmap != null
+            val homeWallpaperBarColorArgb = if (isHomeWallpaperBarSurface) homeWallpaperColorArgb else null
 
             BrowsonTheme(
                 themeMode = uiState.themeMode,
@@ -689,10 +718,11 @@ class MainActivity : FragmentActivity() {
                 animationType = uiState.animationType,
                 uiGradientId = null,
                 customPrimaryHex = uiState.customPrimaryHex,
+                isIncognito = uiState.isIncognitoMode,
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
                 useToolbarForNavigationBar = uiState.isViewingWeb || uiState.showTabsSheet,
-                statusBarColorOverride = statusBarSiteColor ?: homeWallpaperColorArgb?.let { Color(it) },
-                navigationBarColorOverride = if (uiState.showTabsSheet) null else homeWallpaperColorArgb?.let { Color(it) }
+                statusBarColorOverride = statusBarSiteColor ?: homeWallpaperBarColorArgb?.let { Color(it) },
+                navigationBarColorOverride = if (uiState.showTabsSheet) null else homeWallpaperBarColorArgb?.let { Color(it) }
             ) {
                 com.example.ui.components.IncognitoImeScope(enabled = uiState.isIncognitoMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -893,6 +923,7 @@ class MainActivity : FragmentActivity() {
                                     siteBarColorArgb = null,
                                     wallpaperTintColorArgb = if (!uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null) homeWallpaperColorArgb else null,
                                     forceSolidThemeBar = uiState.showTabsSheet,
+                                    floatingBackdropColor = if (uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null) appTheme.background else null,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -1335,12 +1366,12 @@ class MainActivity : FragmentActivity() {
                                     if (animateTabTransitions) {
                                         val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
                                         val isLiteAnim = appTheme.animationType == AnimationType.LITE
-                                        val inBaseMs = if (isLiteAnim) 140 else 190
-                                        val outBaseMs = if (isLiteAnim) 120 else 150
-                                        val inMs = (appTheme.scaledDuration(inBaseMs) * tabScale).toInt()
-                                            .coerceIn(if (isLiteAnim) 95 else 120, inBaseMs)
-                                        val outMs = (appTheme.scaledDuration(outBaseMs) * tabScale).toInt()
-                                            .coerceIn(if (isLiteAnim) 80 else 100, outBaseMs)
+                                        val inBaseMs = if (isLiteAnim) 130 else 180
+                                        val outBaseMs = if (isLiteAnim) 105 else 140
+                                        val inMs = (appTheme.scaledDuration(inBaseMs, minMs = 16) * tabScale).toInt()
+                                            .coerceIn(16, inBaseMs)
+                                        val outMs = (appTheme.scaledDuration(outBaseMs, minMs = 16) * tabScale).toInt()
+                                            .coerceIn(16, outBaseMs)
                                         val enterSpec = tween<Float>(durationMillis = inMs, easing = FastOutSlowInEasing)
                                         val exitSpec = tween<Float>(durationMillis = outMs, easing = FastOutSlowInEasing)
                                         val enterTransition = if (isLiteAnim) {
@@ -1800,27 +1831,6 @@ class MainActivity : FragmentActivity() {
                                 viewModel.submitSearch(scanned)
                             },
                             onDismiss = { showQrScanner = false }
-                        )
-                    }
-
-                    if (uiState.showRestoreSessionPrompt) {
-                        AlertDialog(
-                            onDismissRequest = { viewModel.confirmRestoreSession(false) },
-                            title = { Text("Restore previous session?") },
-                            text = {
-                                val count = uiState.pendingRestoreTabsCount
-                                Text("You had $count open web ${if (count == 1) "tab" else "tabs"} from your last session.")
-                            },
-                            confirmButton = {
-                                TextButton(onClick = { viewModel.confirmRestoreSession(true) }) {
-                                    Text("Restore Tabs")
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { viewModel.confirmRestoreSession(false) }) {
-                                    Text("Start Clean")
-                                }
-                            }
                         )
                     }
 
