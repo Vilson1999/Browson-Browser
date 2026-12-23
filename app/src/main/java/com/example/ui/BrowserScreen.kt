@@ -184,7 +184,7 @@ fun BrowserScreen(
     webZoomPercent: Int = 100,
     pinchToZoomEnabled: Boolean = true,
     textWrapEnabled: Boolean = false,
-    pageMediaSniffingEnabled: Boolean = true,
+    pageMediaSniffingEnabled: Boolean = false,
     detectHlsStreamsEnabled: Boolean = true,
     detectAudioMediaEnabled: Boolean = true,
     mediaGrabberWishlist: List<String> = emptyList(),
@@ -285,7 +285,7 @@ fun BrowserScreen(
     onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
     savedScrollY: Int = 0,
     onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> },
-    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?) -> Unit)? = null,
+    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?, thumbnailUrl: String?) -> Unit)? = null,
     backgroundMediaPlaybackEnabled: Boolean = true,
     youtubeBackgroundPlayEnabled: Boolean = true,
     onTabMediaPlaybackChanged: (
@@ -553,14 +553,17 @@ fun BrowserScreen(
         tabKeySnapshot: String,
         pageTitleSnapshot: String,
         targetUrlSnapshot: String?,
-        notifyIfWishlistFound: Boolean = false
+        notifyIfWishlistFound: Boolean = false,
+        manualTrigger: Boolean = false
     ) {
         val activeSessionForScan = pool.peek(tabKeySnapshot)
         if (wv == null || activeSessionForScan?.isDestroyed == true) return
-        if (!latestPageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot)) {
-            pool.sniffedMediaByTab.remove(tabKeySnapshot)
-            if (tabKeySnapshot == latestActiveTabId.ifBlank { "default-single-tab" }) {
-                pageMediaSheetItems = emptyList()
+        if ((!manualTrigger && !latestPageMediaSniffingEnabled) || isMediaGrabberBlacklisted(targetUrlSnapshot)) {
+            if (isMediaGrabberBlacklisted(targetUrlSnapshot)) {
+                pool.sniffedMediaByTab.remove(tabKeySnapshot)
+                if (tabKeySnapshot == latestActiveTabId.ifBlank { "default-single-tab" }) {
+                    pageMediaSheetItems = emptyList()
+                }
             }
             return
         }
@@ -613,7 +616,8 @@ fun BrowserScreen(
             tabKeySnapshot = effectiveTabKey,
             pageTitleSnapshot = pageTitle,
             targetUrlSnapshot = currentDisplayUrl,
-            notifyIfWishlistFound = false
+            notifyIfWishlistFound = false,
+            manualTrigger = true
         )
     }
 
@@ -622,7 +626,8 @@ fun BrowserScreen(
         suggestedMime: String?,
         refererUrl: String? = null,
         suggestedTitle: String? = null,
-        isStreamHint: Boolean = false
+        isStreamHint: Boolean = false,
+        thumbnailUrl: String? = null
     ) {
         val ua = webViewInstance?.settings?.userAgentString.orEmpty()
         val cleanUrl = mediaUrl.trim()
@@ -702,7 +707,7 @@ fun BrowserScreen(
                 preferredTitle = suggestedTitle
             )
             if (mediaEnqueueHandler != null) {
-                mediaEnqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L, refererUrl)
+                mediaEnqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L, refererUrl, thumbnailUrl)
             } else if (enqueueHandler != null) {
                 enqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L)
             } else {
@@ -1549,11 +1554,11 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(mediaGrabberWishlist, mediaGrabberBlacklist, pageMediaSniffingEnabled, currentDisplayUrl, activeTabId) {
-        if (!pageMediaSniffingEnabled || isMediaGrabberBlacklisted(currentDisplayUrl)) {
+        if (isMediaGrabberBlacklisted(currentDisplayUrl)) {
             pool.sniffedMediaByTab.remove(effectiveTabKey)
             pageMediaSheetItems = emptyList()
             activeSession?.lastAutoMediaScanUrl = null
-        } else if (isMediaGrabberWishlisted(currentDisplayUrl) && hasPageCommitted) {
+        } else if (pageMediaSniffingEnabled && isMediaGrabberWishlisted(currentDisplayUrl) && hasPageCommitted) {
             runDomMediaScanForSession(
                 wv = webViewInstance,
                 tabKeySnapshot = effectiveTabKey,
@@ -1865,7 +1870,9 @@ fun BrowserScreen(
                         pageMediaSheetItems = emptyList()
                     } else {
                         pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                        refreshDomMediaScan()
+                        if (latestPageMediaSniffingEnabled) {
+                            refreshDomMediaScan()
+                        }
                     }
                     showPageMediaSheet = true
                 }
@@ -2511,7 +2518,9 @@ fun BrowserScreen(
                                 pageMediaSheetItems = emptyList()
                             } else {
                                 pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                                refreshDomMediaScan()
+                                if (latestPageMediaSniffingEnabled) {
+                                    refreshDomMediaScan()
+                                }
                             }
                             showPageMediaSheet = true
                         },
@@ -3342,13 +3351,15 @@ fun BrowserScreen(
                         onRemoveMediaGrabberWishlistSite(mediaHost)
                     } else {
                         onAddMediaGrabberWishlistSite(mediaHost)
-                        runDomMediaScanForSession(
-                            wv = webViewInstance,
-                            tabKeySnapshot = effectiveTabKey,
-                            pageTitleSnapshot = pageTitle,
-                            targetUrlSnapshot = currentDisplayUrl,
-                            notifyIfWishlistFound = false
-                        )
+                        if (latestPageMediaSniffingEnabled) {
+                            runDomMediaScanForSession(
+                                wv = webViewInstance,
+                                tabKeySnapshot = effectiveTabKey,
+                                pageTitleSnapshot = pageTitle,
+                                targetUrlSnapshot = currentDisplayUrl,
+                                notifyIfWishlistFound = false
+                            )
+                        }
                     }
                 }
             } else null,
@@ -3356,7 +3367,9 @@ fun BrowserScreen(
                 {
                     if (currentIsBlacklisted) {
                         onRemoveMediaGrabberBlacklistSite(mediaHost)
-                        refreshDomMediaScan()
+                        if (latestPageMediaSniffingEnabled) {
+                            refreshDomMediaScan()
+                        }
                     } else {
                         onAddMediaGrabberBlacklistSite(mediaHost)
                         pool.sniffedMediaByTab.remove(effectiveTabKey)
@@ -3374,13 +3387,65 @@ fun BrowserScreen(
                 }
             },
             onDownloadItem = { item ->
-                triggerDownloadForMediaUrl(
-                    mediaUrl = item.url,
-                    suggestedMime = item.mimeHint,
-                    refererUrl = item.refererUrl,
-                    suggestedTitle = item.title,
-                    isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
-                )
+                val isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
+                val isStreamTarget = isStreamHint ||
+                    BrowserDownloadManager.isConvertibleStream(item.url, item.mimeHint)
+                val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
+                if (isStreamTarget && wv != null) {
+                    val posterJs = """
+                        (function() {
+                            try {
+                                var vids = document.querySelectorAll('video');
+                                for (var i = 0; i < vids.length; i++) {
+                                    var p = vids[i].getAttribute('poster') || vids[i].poster;
+                                    if (p && /^https?:\/\//i.test(p)) return p;
+                                }
+                                var metas = document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"], meta[name="twitter:image:src"]');
+                                for (var j = 0; j < metas.length; j++) {
+                                    var c = metas[j].getAttribute('content');
+                                    if (c && /^https?:\/\//i.test(c)) return c;
+                                }
+                            } catch (e) {}
+                            return '';
+                        })();
+                    """.trimIndent()
+                    val dispatched = runCatching {
+                        wv.evaluateJavascript(posterJs) { raw ->
+                            val thumb = runCatching {
+                                if (raw.isNullOrBlank() || raw == "null") null
+                                else org.json.JSONTokener(raw).nextValue()?.toString()?.takeIf {
+                                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                                }
+                            }.getOrNull()
+                            triggerDownloadForMediaUrl(
+                                mediaUrl = item.url,
+                                suggestedMime = item.mimeHint,
+                                refererUrl = item.refererUrl,
+                                suggestedTitle = item.title,
+                                isStreamHint = isStreamHint,
+                                thumbnailUrl = thumb
+                            )
+                        }
+                        true
+                    }.getOrDefault(false)
+                    if (!dispatched) {
+                        triggerDownloadForMediaUrl(
+                            mediaUrl = item.url,
+                            suggestedMime = item.mimeHint,
+                            refererUrl = item.refererUrl,
+                            suggestedTitle = item.title,
+                            isStreamHint = isStreamHint
+                        )
+                    }
+                } else {
+                    triggerDownloadForMediaUrl(
+                        mediaUrl = item.url,
+                        suggestedMime = item.mimeHint,
+                        refererUrl = item.refererUrl,
+                        suggestedTitle = item.title,
+                        isStreamHint = isStreamHint
+                    )
+                }
                 showPageMediaSheet = false
             },
             onCopyUrl = { item ->

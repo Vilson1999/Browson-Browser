@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -570,13 +571,33 @@ class HlsToMp4Downloader(
                 unregisterCall = {}
             )
             when (val parsed = parsePlaylist(effectiveUrl, bodyText)) {
-                is ParsedHlsPlaylist.Master -> extractMasterQualityOptions(parsed.master)
+                is ParsedHlsPlaylist.Master -> {
+                    val sampleVariantUrl = pickBestVariant(parsed.master.variants)?.url
+                    val durationSec = if (!sampleVariantUrl.isNullOrBlank()) {
+                        runCatching {
+                            val (mediaUrl, mediaBody) = fetchText(
+                                url = sampleVariantUrl,
+                                userAgent = userAgent,
+                                referer = referer,
+                                isStillActive = { true },
+                                registerCall = {},
+                                unregisterCall = {}
+                            )
+                            val mediaParsed = parsePlaylist(mediaUrl, mediaBody)
+                            if (mediaParsed is ParsedHlsPlaylist.Media) {
+                                mediaParsed.media.segments.sumOf { it.durationSeconds }
+                            } else 0.0
+                        }.getOrDefault(0.0)
+                    } else 0.0
+                    extractMasterQualityOptions(parsed.master, durationSeconds = durationSec)
+                }
                 is ParsedHlsPlaylist.Media -> listOf(
                     StreamQualityOption(
                         id = "audio_only",
                         label = "Audio Only",
                         subtitle = ".m4a",
-                        isAudioOnly = true
+                        isAudioOnly = true,
+                        audioLabel = "Default"
                     )
                 )
             }
@@ -832,8 +853,9 @@ class HlsToMp4Downloader(
                         audioPlaylist = separateAudio ?: resolvedVideo.audioPlaylist ?: resolvedVideo.videoPlaylist
                     )
                 } else {
+                    var audioFetchError: Throwable? = null
                     val resolvedAudio = if (!matchedAudioUri.isNullOrBlank() && matchedAudioUri != chosenVariant.url) {
-                        runCatching {
+                        try {
                             val res = resolveMediaPlaylists(
                                 url = matchedAudioUri,
                                 initialBody = null,
@@ -847,9 +869,20 @@ class HlsToMp4Downloader(
                                 depth = depth + 1
                             )
                             res.videoPlaylist ?: res.audioPlaylist
-                        }.getOrNull()
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            audioFetchError = t
+                            null
+                        }
                     } else {
                         null
+                    }
+                    if (resolvedAudio == null && audioFetchError != null && !variantHasEmbeddedAudio(chosenVariant.codecs)) {
+                        throw HlsConversionException(
+                            "Failed to download separate audio track: ${audioFetchError.message ?: "unavailable"}",
+                            audioFetchError
+                        )
                     }
                     ResolvedPlaylists(
                         videoPlaylist = resolvedVideo.videoPlaylist,
@@ -1079,7 +1112,11 @@ class HlsToMp4Downloader(
         onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): Pair<String, ByteArray> {
         var lastError: Throwable? = null
-        for (attempt in 0..1) {
+        var sendOrigin = !referer.isNullOrBlank()
+        var droppedOriginOnce = false
+        var attempt = 0
+        val maxAttempts = 3
+        while (attempt < maxAttempts) {
             currentCoroutineContext().ensureActive()
             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
@@ -1089,8 +1126,10 @@ class HlsToMp4Downloader(
                 .header("Accept", "*/*")
             if (!referer.isNullOrBlank()) {
                 builder.header("Referer", referer)
-                deriveOriginHeader(referer)?.let { origin ->
-                    builder.header("Origin", origin)
+                if (sendOrigin) {
+                    deriveOriginHeader(referer)?.let { origin ->
+                        builder.header("Origin", origin)
+                    }
                 }
             }
             val cookies = cookieProvider(url)
@@ -1110,14 +1149,27 @@ class HlsToMp4Downloader(
                 if (cause != null) runCatching { call.cancel() }
             }
             var response: Response? = null
+            var retryDelayMs: Long? = null
             try {
                 response = call.execute()
                 if (!isStillActive()) throw CancellationException("Download paused or cancelled")
-                if (!response.isSuccessful && response.code != 206) {
-                    val msg = when (response.code) {
-                        401, 403 -> "Access denied (HTTP ${response.code})"
+                val code = response.code
+                if (!response.isSuccessful && code != 206) {
+                    if (code == 403 && sendOrigin && !droppedOriginOnce) {
+                        droppedOriginOnce = true
+                        sendOrigin = false
+                        continue
+                    }
+                    val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+                    val msg = when (code) {
+                        401, 403 -> "Access denied (HTTP $code)"
                         404 -> "Stream segment not found (HTTP 404)"
-                        else -> "HTTP ${response.code}"
+                        else -> "HTTP $code"
+                    }
+                    if (retryable && attempt < maxAttempts - 1) {
+                        retryDelayMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                            ?.times(1000L)?.coerceIn(250L, 3000L)
+                            ?: if (attempt == 0) 350L else 900L
                     }
                     throw IOException(msg)
                 }
@@ -1145,12 +1197,15 @@ class HlsToMp4Downloader(
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt == 1 || !isStillActive()) throw t
+                if (attempt >= maxAttempts - 1 || !isStillActive()) throw t
+                val waitMs = retryDelayMs ?: if (attempt == 0) 350L else 900L
+                delay(waitMs)
             } finally {
                 watcher?.dispose()
                 unregisterCall(call)
                 runCatching { response?.close() }
             }
+            attempt++
         }
         throw lastError ?: IOException("Stream download failed")
     }
@@ -1339,9 +1394,32 @@ class HlsToMp4Downloader(
             )
         }
 
+        fun isMp4CompatibleVariant(variant: HlsVariant): Boolean {
+            val c = variant.codecs.orEmpty().lowercase(Locale.US)
+            if (c.isBlank()) return true
+            val parts = c.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return true
+            val hasIncompatibleVideo = parts.any {
+                it.startsWith("vp09") || it.startsWith("vp9") || it.startsWith("vp8") ||
+                    it.startsWith("av01") || it.startsWith("av1")
+            }
+            val hasCompatibleVideo = parts.any {
+                it.startsWith("avc1") || it.startsWith("avc3") ||
+                    it.startsWith("hvc1") || it.startsWith("hev1")
+            }
+            return if (hasIncompatibleVideo && !hasCompatibleVideo) false else true
+        }
+
+        fun variantHasEmbeddedAudio(codecs: String?): Boolean {
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            if (c.isBlank()) return true // unknown: allow fallback rather than false failure
+            return c.contains("mp4a") || c.contains("aac") || c.contains("mp3") || c.contains("ac-3") || c.contains("ec-3")
+        }
+
         fun pickBestVariant(variants: List<HlsVariant>): HlsVariant? {
             if (variants.isEmpty()) return null
-            return variants.maxWithOrNull(
+            val compatible = variants.filter { isMp4CompatibleVariant(it) }.ifEmpty { variants }
+            return compatible.maxWithOrNull(
                 compareBy<HlsVariant>(
                     { it.height },
                     { it.width },
@@ -1350,10 +1428,14 @@ class HlsToMp4Downloader(
             )
         }
 
-        fun extractMasterQualityOptions(master: HlsMasterPlaylist): List<StreamQualityOption> {
+        fun extractMasterQualityOptions(
+            master: HlsMasterPlaylist,
+            durationSeconds: Double = 0.0
+        ): List<StreamQualityOption> {
             val options = mutableListOf<StreamQualityOption>()
             val sortedVariants = master.variants.sortedWith(
                 compareByDescending<HlsVariant> { it.height }
+                    .thenByDescending { isMp4CompatibleVariant(it) }
                     .thenByDescending { it.width }
                     .thenByDescending { it.bandwidth }
             )
@@ -1371,6 +1453,18 @@ class HlsToMp4Downloader(
                         if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
                         else "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     } else ""
+                    val audioRendition = variant.audioGroupId?.takeIf { it.isNotBlank() }?.let { groupId ->
+                        val candidates = master.mediaRenditions.filter { it.type == "AUDIO" && it.groupId == groupId }
+                        candidates.firstOrNull { it.isDefault }
+                            ?: candidates.firstOrNull { it.isAutoSelect }
+                            ?: candidates.firstOrNull()
+                    }
+                    val audioLabel = DashToMp4Downloader.formatStreamLanguageLabel(
+                        audioRendition?.name?.takeIf { it.isNotBlank() } ?: audioRendition?.language
+                    )
+                    val estBytes = if (durationSeconds > 0.0 && variant.bandwidth > 0L) {
+                        ((variant.bandwidth.toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
+                    } else -1L
                     options += StreamQualityOption(
                         id = "hls_${variant.height}_${variant.bandwidth}_$idx",
                         label = primaryLabel,
@@ -1378,21 +1472,32 @@ class HlsToMp4Downloader(
                         height = variant.height,
                         bandwidth = variant.bandwidth,
                         isAudioOnly = false,
-                        variantUrl = variant.url
+                        variantUrl = variant.url,
+                        audioLabel = audioLabel,
+                        estimatedBytes = estBytes
                     )
                 }
             }
-            val hasAudioTrack = master.mediaRenditions.any {
-                it.type == "AUDIO" && !it.uri.isNullOrBlank()
-            } || master.variants.isNotEmpty()
+            val defaultAudio = master.mediaRenditions.firstOrNull {
+                it.type == "AUDIO" && (it.isDefault || it.isAutoSelect)
+            } ?: master.mediaRenditions.firstOrNull { it.type == "AUDIO" }
+            val hasAudioTrack = defaultAudio?.uri?.isNotBlank() == true || master.variants.isNotEmpty()
             if (hasAudioTrack) {
+                val audioLabel = DashToMp4Downloader.formatStreamLanguageLabel(
+                    defaultAudio?.name?.takeIf { it.isNotBlank() } ?: defaultAudio?.language
+                )
+                val estAudioBytes = if (durationSeconds > 0.0) {
+                    ((128_000.0 / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
+                } else -1L
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",
                     subtitle = ".m4a",
                     height = 0,
                     bandwidth = 0L,
-                    isAudioOnly = true
+                    isAudioOnly = true,
+                    audioLabel = audioLabel,
+                    estimatedBytes = estAudioBytes
                 )
             }
             return options
@@ -1451,7 +1556,7 @@ class HlsToMp4Downloader(
                 return 0
             }
             if (length < 190) return -1
-            val scanLimit = minOf(length - 189, 4096)
+            val scanLimit = minOf(length - 189, 65536)
             for (offset in 0..scanLimit) {
                 if (bytes[offset] == 0x47.toByte() && bytes[offset + 188] == 0x47.toByte()) {
                     val doubleCheckOk = (offset + 376 >= length) || bytes[offset + 376] == 0x47.toByte()

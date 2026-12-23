@@ -1163,14 +1163,15 @@ class MainActivity : FragmentActivity() {
                                         onTabScrollYChanged = { tabId, scrollY ->
                                             viewModel.updateTabScrollY(tabId, scrollY)
                                         },
-                                        onEnqueueMediaDownload = { dlUrl, ua, cd, mime, len, mediaReferer ->
+                                        onEnqueueMediaDownload = { dlUrl, ua, cd, mime, len, mediaReferer, thumbUrl ->
                                             viewModel.requestDownloadConfirmation(
                                                 url = dlUrl,
                                                 userAgent = ua,
                                                 contentDisposition = cd,
                                                 mimeType = mime,
                                                 contentLength = len,
-                                                referer = mediaReferer?.takeIf { it.isNotBlank() } ?: renderedWebUrl
+                                                referer = mediaReferer?.takeIf { it.isNotBlank() } ?: renderedWebUrl,
+                                                thumbnailUrl = thumbUrl
                                             )
                                         },
                                         backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
@@ -1459,6 +1460,7 @@ class MainActivity : FragmentActivity() {
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
+                                        .background(if (uiState.showTabsSheet) appTheme.toolbarBg else Color.Transparent)
                                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                         .clipToBounds()
                                         .zIndex(2f)

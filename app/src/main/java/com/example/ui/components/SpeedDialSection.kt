@@ -60,7 +60,8 @@ fun SpeedDialSection(
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {},
     columns: Int = 5,
-    onAddToBookmarkClick: ((SpeedDialItem) -> Unit)? = null
+    onAddToBookmarkClick: ((SpeedDialItem) -> Unit)? = null,
+    tileBackgroundAlpha: Float = 1f
 ) {
     val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
@@ -108,6 +109,7 @@ fun SpeedDialSection(
                                         onDrop = handleDrop,
                                         onDragActiveChange = onDragActiveChange,
                                         onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
+                                        tileBackgroundAlpha = tileBackgroundAlpha,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -121,6 +123,7 @@ fun SpeedDialSection(
                                         onDropAction = handleDrop,
                                         onDragActiveChange = onDragActiveChange,
                                         tileTagPrefix = "speed_dial",
+                                        tileBackgroundAlpha = tileBackgroundAlpha,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -146,13 +149,15 @@ internal fun SquareRoundedSpeedDialItem(
     dragState: HomeGridDragState = rememberHomeGridDragState(),
     onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
-    onAddToBookmark: (() -> Unit)? = null
+    onAddToBookmark: (() -> Unit)? = null,
+    tileBackgroundAlpha: Float = 1f
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val itemColor = Color(item.colorHex)
     val tileShape = RoundedCornerShape(14.dp)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
+    val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
     HomeGridSlotDropWrapper(
         targetId = item.id,
@@ -161,6 +166,8 @@ internal fun SquareRoundedSpeedDialItem(
     ) { _, isDropTarget ->
         val tileBg = when {
             isDropTarget -> appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
+            resolvedTileAlpha < 1f -> (if (appTheme.usesExpressiveTiles) itemColor else appTheme.surfaceVariant)
+                .copy(alpha = resolvedTileAlpha)
             appTheme.usesExpressiveTiles -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
             else -> appTheme.surfaceVariant
         }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -50,14 +51,18 @@ data class DashRepresentationTrack(
     val bandwidth: Long,
     val isDrmProtected: Boolean,
     val initSegment: DashSegmentRef?,
-    val segments: List<DashSegmentRef>
+    val segments: List<DashSegmentRef>,
+    val indexRange: Pair<Long, Long>? = null,
+    val baseFileUrl: String? = null,
+    val language: String? = null
 )
 
 data class ParsedDashMpd(
     val baseUrl: String,
     val durationSeconds: Double,
     val videoTracks: List<DashRepresentationTrack>,
-    val audioTracks: List<DashRepresentationTrack>
+    val audioTracks: List<DashRepresentationTrack>,
+    val isDynamic: Boolean = false
 )
 
 class DashToMp4Downloader(
@@ -140,6 +145,9 @@ class DashToMp4Downloader(
             if (hasDrm) {
                 throw HlsConversionException("DRM-protected DASH stream cannot be converted to MP4")
             }
+            if (parsed.isDynamic) {
+                throw HlsConversionException("Live/dynamic DASH streams without fixed segments are not supported yet")
+            }
             throw HlsConversionException("No playable video or audio tracks found in DASH manifest")
         }
 
@@ -148,9 +156,42 @@ class DashToMp4Downloader(
         }
 
         val safeAudio = bestAudio?.takeUnless { it.isDrmProtected }
-        val totalSegments = (bestVideo?.segments?.size ?: 0) + (safeAudio?.segments?.size ?: 0) +
-            (if (bestVideo?.initSegment != null) 1 else 0) +
-            (if (safeAudio?.initSegment != null) 1 else 0)
+
+        suspend fun resolveSidxIfNeeded(track: DashRepresentationTrack?): DashRepresentationTrack? {
+            if (track == null) return null
+            val idxRange = track.indexRange ?: return track
+            val sourceUrl = track.baseFileUrl ?: track.segments.firstOrNull()?.url ?: return track
+            val sidxBytes = runCatching {
+                fetchBytesWithFinalUrl(
+                    url = sourceUrl,
+                    userAgent = userAgent,
+                    referer = referer,
+                    rangeStart = idxRange.first,
+                    rangeEnd = idxRange.second,
+                    isStillActive = isStillActive,
+                    registerCall = registerCall,
+                    unregisterCall = unregisterCall,
+                    onThrottleBytes = null
+                ).second
+            }.getOrNull() ?: return track
+            val subsegments = parseSidxSegmentRanges(
+                sidxBytes = sidxBytes,
+                firstReferencedOffset = idxRange.second + 1L,
+                sourceUrl = sourceUrl
+            )
+            return if (subsegments.isNotEmpty()) {
+                track.copy(segments = subsegments)
+            } else {
+                track
+            }
+        }
+
+        val resolvedVideo = resolveSidxIfNeeded(bestVideo)
+        val resolvedAudio = resolveSidxIfNeeded(safeAudio)
+
+        val totalSegments = (resolvedVideo?.segments?.size ?: 0) + (resolvedAudio?.segments?.size ?: 0) +
+            (if (resolvedVideo?.initSegment != null) 1 else 0) +
+            (if (resolvedAudio?.initSegment != null) 1 else 0)
 
         if (totalSegments <= 0) {
             throw HlsConversionException("DASH manifest contains no media segments")
@@ -213,25 +254,25 @@ class DashToMp4Downloader(
                                 reportProgress(completedUnits.get() == totalSegments)
                                 return@withPermit
                             }
-                            val data = fetchBytesWithFinalUrl(
+                            val tmp = File(workDir, "${prefix}_seg_$idx.tmp")
+                            val written = fetchToFileWithFinalUrl(
                                 url = segRef.url,
                                 userAgent = userAgent,
                                 referer = referer,
                                 rangeStart = segRef.byteRangeStart,
                                 rangeEnd = segRef.byteRangeEnd,
+                                targetFile = tmp,
                                 isStillActive = isStillActive,
                                 registerCall = registerCall,
                                 unregisterCall = unregisterCall,
                                 onThrottleBytes = onThrottleBytes
                             ).second
-                            val tmp = File(workDir, "${prefix}_seg_$idx.tmp")
-                            tmp.writeBytes(data)
                             if (target.exists()) target.delete()
                             if (!tmp.renameTo(target)) {
-                                target.writeBytes(data)
+                                tmp.copyTo(target, overwrite = true)
                                 tmp.delete()
                             }
-                            downloadedBytes.addAndGet(data.size.toLong())
+                            downloadedBytes.addAndGet(written)
                             completedUnits.incrementAndGet()
                             reportProgress(completedUnits.get() == totalSegments)
                         }
@@ -239,7 +280,9 @@ class DashToMp4Downloader(
                 }.awaitAll()
             }
 
-            val runFile = File(workDir, "${prefix}_run_0.mp4")
+            val trackIsWebm = isWebmTrack(track.mimeType, track.codecs)
+            val ext = if (trackIsWebm) "webm" else "mp4"
+            val runFile = File(workDir, "${prefix}_run_0.$ext")
             FileOutputStream(runFile, false).use { out ->
                 if (initBytes != null) {
                     out.write(initBytes)
@@ -250,16 +293,16 @@ class DashToMp4Downloader(
                 }
                 out.flush()
             }
-            return HlsTrackRun(file = runFile, isFmp4 = true, audioOnly = markAudioOnly)
+            return HlsTrackRun(file = runFile, isFmp4 = !trackIsWebm, audioOnly = markAudioOnly)
         }
 
-        val videoRuns = if (bestVideo != null) {
-            listOf(downloadTrackFile("dash_video", bestVideo, markAudioOnly = false))
+        val videoRuns = if (resolvedVideo != null) {
+            listOf(downloadTrackFile("dash_video", resolvedVideo, markAudioOnly = false))
         } else {
             emptyList()
         }
-        val audioRuns = if (safeAudio != null) {
-            listOf(downloadTrackFile("dash_audio", safeAudio, markAudioOnly = audioOnly))
+        val audioRuns = if (resolvedAudio != null) {
+            listOf(downloadTrackFile("dash_audio", resolvedAudio, markAudioOnly = audioOnly))
         } else {
             emptyList()
         }
@@ -300,53 +343,22 @@ class DashToMp4Downloader(
         unregisterCall: (Call) -> Unit,
         onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): Pair<String, ByteArray> {
-        var lastError: Throwable? = null
-        for (attempt in 0..1) {
-            currentCoroutineContext().ensureActive()
-            if (!isStillActive()) throw CancellationException("Download paused or cancelled")
-
-            val builder = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent.ifBlank { DEFAULT_UA })
-                .header("Accept", "*/*")
-            if (!referer.isNullOrBlank()) {
-                builder.header("Referer", referer)
-                deriveOriginHeader(referer)?.let { origin ->
-                    builder.header("Origin", origin)
-                }
-            }
-            val cookies = cookieProvider(url)
-            if (!cookies.isNullOrBlank()) {
-                builder.header("Cookie", cookies)
-            }
-            if (rangeStart != null && rangeEnd != null && rangeEnd >= rangeStart) {
-                builder.header("Range", "bytes=$rangeStart-$rangeEnd")
-            }
-
-            val call = httpClient.newCall(builder.build())
-            registerCall(call)
-            val job = currentCoroutineContext()[kotlinx.coroutines.Job]
-            val watcher = job?.invokeOnCompletion { cause ->
-                if (cause != null) runCatching { call.cancel() }
-            }
-            var response: Response? = null
-            try {
-                response = call.execute()
-                if (!isStillActive()) throw CancellationException("Download paused or cancelled")
-                if (!response.isSuccessful && response.code != 206) {
-                    val msg = when (response.code) {
-                        401, 403 -> "Access denied (HTTP ${response.code})"
-                        404 -> "DASH segment not found (HTTP 404)"
-                        else -> "HTTP ${response.code}"
-                    }
-                    throw IOException(msg)
-                }
-                val body = response.body ?: throw IOException("Empty DASH response")
-                val finalUrl = response.request.url.toString()
-                if (onThrottleBytes == null) {
-                    return finalUrl to body.bytes()
-                }
-                val baos = ByteArrayOutputStream()
+        val baos = ByteArrayOutputStream()
+        val finalUrl = executeWithRetries(
+            url = url,
+            userAgent = userAgent,
+            referer = referer,
+            rangeStart = rangeStart,
+            rangeEnd = rangeEnd,
+            isStillActive = isStillActive,
+            registerCall = registerCall,
+            unregisterCall = unregisterCall
+        ) { response ->
+            baos.reset()
+            val body = response.body ?: throw IOException("Empty DASH response")
+            if (onThrottleBytes == null) {
+                baos.write(body.bytes())
+            } else {
                 val chunk = ByteArray(16 * 1024)
                 body.byteStream().use { input ->
                     while (true) {
@@ -360,17 +372,149 @@ class DashToMp4Downloader(
                         }
                     }
                 }
-                return finalUrl to baos.toByteArray()
+            }
+        }
+        return finalUrl to baos.toByteArray()
+    }
+
+    private suspend fun fetchToFileWithFinalUrl(
+        url: String,
+        userAgent: String,
+        referer: String?,
+        rangeStart: Long?,
+        rangeEnd: Long?,
+        targetFile: File,
+        isStillActive: () -> Boolean,
+        registerCall: (Call) -> Unit,
+        unregisterCall: (Call) -> Unit,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null
+    ): Pair<String, Long> {
+        var bytesWritten = 0L
+        val finalUrl = executeWithRetries(
+            url = url,
+            userAgent = userAgent,
+            referer = referer,
+            rangeStart = rangeStart,
+            rangeEnd = rangeEnd,
+            isStillActive = isStillActive,
+            registerCall = registerCall,
+            unregisterCall = unregisterCall
+        ) { response ->
+            bytesWritten = 0L
+            val body = response.body ?: throw IOException("Empty DASH response")
+            FileOutputStream(targetFile, false).use { out ->
+                val chunk = ByteArray(32 * 1024)
+                body.byteStream().use { input ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        if (read > 0) {
+                            if (onThrottleBytes != null) onThrottleBytes(read)
+                            out.write(chunk, 0, read)
+                            bytesWritten += read.toLong()
+                        }
+                    }
+                }
+                out.flush()
+            }
+        }
+        return finalUrl to bytesWritten
+    }
+
+    private suspend fun executeWithRetries(
+        url: String,
+        userAgent: String,
+        referer: String?,
+        rangeStart: Long?,
+        rangeEnd: Long?,
+        isStillActive: () -> Boolean,
+        registerCall: (Call) -> Unit,
+        unregisterCall: (Call) -> Unit,
+        consumer: suspend (Response) -> Unit
+    ): String {
+        var lastError: Throwable? = null
+        var sendOrigin = !referer.isNullOrBlank()
+        var droppedOriginOnce = false
+        var attempt = 0
+        val maxAttempts = 3
+        while (attempt < maxAttempts) {
+            currentCoroutineContext().ensureActive()
+            if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent.ifBlank { DEFAULT_UA })
+                .header("Accept", "*/*")
+            if (!referer.isNullOrBlank()) {
+                builder.header("Referer", referer)
+                if (sendOrigin) {
+                    deriveOriginHeader(referer)?.let { origin ->
+                        builder.header("Origin", origin)
+                    }
+                }
+            }
+            val cookies = cookieProvider(url)
+            if (!cookies.isNullOrBlank()) {
+                builder.header("Cookie", cookies)
+            }
+            if (rangeStart != null && rangeStart >= 0L) {
+                val rangeValue = if (rangeEnd != null && rangeEnd >= rangeStart) {
+                    "bytes=$rangeStart-$rangeEnd"
+                } else {
+                    "bytes=$rangeStart-"
+                }
+                builder.header("Range", rangeValue)
+            }
+
+            val call = httpClient.newCall(builder.build())
+            registerCall(call)
+            val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+            val watcher = job?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { call.cancel() }
+            }
+            var response: Response? = null
+            var retryDelayMs: Long? = null
+            try {
+                response = call.execute()
+                if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                val code = response.code
+                if (!response.isSuccessful && code != 206) {
+                    if (code == 403 && sendOrigin && !droppedOriginOnce) {
+                        droppedOriginOnce = true
+                        sendOrigin = false
+                        continue
+                    }
+                    val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+                    val msg = when (code) {
+                        401, 403 -> "Access denied (HTTP $code)"
+                        404 -> "DASH segment not found (HTTP 404)"
+                        else -> "HTTP $code"
+                    }
+                    if (retryable && attempt < maxAttempts - 1) {
+                        retryDelayMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                            ?.times(1000L)?.coerceIn(250L, 3000L)
+                            ?: if (attempt == 0) 350L else 900L
+                    }
+                    throw IOException(msg)
+                }
+                val finalUrl = response.request.url.toString()
+                consumer(response)
+                return finalUrl
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt == 1 || !isStillActive()) throw t
+                if (attempt >= maxAttempts - 1 || !isStillActive()) throw t
+                val waitMs = retryDelayMs ?: if (attempt == 0) 350L else 900L
+                delay(waitMs)
             } finally {
                 watcher?.dispose()
                 unregisterCall(call)
                 runCatching { response?.close() }
             }
+            attempt++
         }
         throw lastError ?: IOException("DASH download failed")
     }
@@ -383,17 +527,133 @@ class DashToMp4Downloader(
             Regex("""^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$""", RegexOption.IGNORE_CASE)
         private val DASH_TOKEN_REGEX = Regex("""\$([A-Za-z]+)(?:%0(\d+)d)?\$""")
 
+        private val MPD_TAG_REGEX = Regex("""<MPD(?:\s|>|/)""", RegexOption.IGNORE_CASE)
+
         fun isDashManifestBytes(bytes: ByteArray, length: Int = bytes.size): Boolean {
             if (length <= 0) return false
-            val slice = String(bytes, 0, minOf(length, 512), Charsets.UTF_8)
+            val slice = String(bytes, 0, minOf(length, 2048), Charsets.UTF_8)
             return isDashManifestContent(slice)
         }
 
         fun isDashManifestContent(textOrPrefix: String?): Boolean {
             val cleaned = textOrPrefix?.trimStart('\uFEFF', ' ', '\t', '\r', '\n').orEmpty()
-            if (cleaned.startsWith("<MPD", ignoreCase = true)) return true
-            return cleaned.startsWith("<?xml", ignoreCase = true) &&
-                cleaned.contains("<MPD", ignoreCase = true)
+            if (cleaned.isEmpty()) return false
+            val window = if (cleaned.length > 4096) cleaned.substring(0, 4096) else cleaned
+            if (window.startsWith("<MPD", ignoreCase = true)) return true
+            return (window.startsWith("<?xml", ignoreCase = true) || window.startsWith("<!--")) &&
+                MPD_TAG_REGEX.containsMatchIn(window)
+        }
+
+        fun isWebmTrack(mimeType: String?, codecs: String?): Boolean {
+            val m = mimeType.orEmpty().lowercase(Locale.US)
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            return m.contains("webm") ||
+                c.startsWith("vp8") || c.startsWith("vp9") || c.startsWith("vp09") ||
+                c.contains("opus") || c.contains("vorbis")
+        }
+
+        fun isMp4CompatibleVideo(mimeType: String?, codecs: String?): Boolean {
+            val m = mimeType.orEmpty().lowercase(Locale.US)
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            if (isWebmTrack(m, c)) return false
+            if (c.startsWith("av01") || c.startsWith("av1")) return false
+            return m.contains("mp4") || c.contains("avc") || c.contains("hev") || c.contains("hvc") || c.isBlank()
+        }
+
+        fun isMp4CompatibleAudio(mimeType: String?, codecs: String?): Boolean {
+            val m = mimeType.orEmpty().lowercase(Locale.US)
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            if (isWebmTrack(m, c)) return false
+            return m.contains("mp4") || c.contains("mp4a") || c.contains("aac") || c.isBlank()
+        }
+
+        fun parseSidxSegmentRanges(
+            sidxBytes: ByteArray,
+            firstReferencedOffset: Long,
+            sourceUrl: String
+        ): List<DashSegmentRef> {
+            if (sidxBytes.size < 32) return emptyList()
+            fun readU32(off: Int): Long =
+                ((sidxBytes[off].toLong() and 0xFF) shl 24) or
+                    ((sidxBytes[off + 1].toLong() and 0xFF) shl 16) or
+                    ((sidxBytes[off + 2].toLong() and 0xFF) shl 8) or
+                    (sidxBytes[off + 3].toLong() and 0xFF)
+            fun readU16(off: Int): Int =
+                ((sidxBytes[off].toInt() and 0xFF) shl 8) or (sidxBytes[off + 1].toInt() and 0xFF)
+            fun readU64(off: Int): Long =
+                (readU32(off) shl 32) or (readU32(off + 4) and 0xFFFFFFFFL)
+
+            var pos = 0
+            while (pos + 8 <= sidxBytes.size) {
+                val boxSize = readU32(pos).toInt()
+                val boxType = String(sidxBytes, pos + 4, 4, Charsets.US_ASCII)
+                if (boxSize < 8) return emptyList()
+                if (boxType == "sidx") {
+                    val end = minOf(pos + boxSize, sidxBytes.size)
+                    var p = pos + 8
+                    if (p + 4 > end) return emptyList()
+                    val version = sidxBytes[p].toInt() and 0xFF
+                    p += 4 // version + flags
+                    p += 8 // reference_ID + timescale
+                    if (version == 0) {
+                        if (p + 8 > end) return emptyList()
+                        p += 4 // earliest_presentation_time
+                        val firstOffset = readU32(p)
+                        p += 4
+                        if (p + 4 > end) return emptyList()
+                        p += 2 // reserved
+                        val refCount = readU16(p)
+                        p += 2
+                        var cursor = firstReferencedOffset + firstOffset
+                        val out = ArrayList<DashSegmentRef>(minOf(refCount, 5000))
+                        repeat(minOf(refCount, 5000)) {
+                            if (p + 12 > end) return out
+                            val word0 = readU32(p)
+                            val refType = (word0 ushr 31) and 1L
+                            val refSize = word0 and 0x7FFFFFFFL
+                            p += 12
+                            if (refType == 0L && refSize > 0L) {
+                                out += DashSegmentRef(
+                                    url = sourceUrl,
+                                    byteRangeStart = cursor,
+                                    byteRangeEnd = cursor + refSize - 1L
+                                )
+                            }
+                            cursor += refSize
+                        }
+                        return out
+                    } else {
+                        if (p + 16 > end) return emptyList()
+                        p += 8 // earliest_presentation_time
+                        val firstOffset = readU64(p)
+                        p += 8
+                        if (p + 4 > end) return emptyList()
+                        p += 2 // reserved
+                        val refCount = readU16(p)
+                        p += 2
+                        var cursor = firstReferencedOffset + firstOffset
+                        val out = ArrayList<DashSegmentRef>(minOf(refCount, 5000))
+                        repeat(minOf(refCount, 5000)) {
+                            if (p + 12 > end) return out
+                            val word0 = readU32(p)
+                            val refType = (word0 ushr 31) and 1L
+                            val refSize = word0 and 0x7FFFFFFFL
+                            p += 12
+                            if (refType == 0L && refSize > 0L) {
+                                out += DashSegmentRef(
+                                    url = sourceUrl,
+                                    byteRangeStart = cursor,
+                                    byteRangeEnd = cursor + refSize - 1L
+                                )
+                            }
+                            cursor += refSize
+                        }
+                        return out
+                    }
+                }
+                pos += boxSize
+            }
+            return emptyList()
         }
 
         fun parseIsoDurationSeconds(raw: String?): Double {
@@ -472,9 +732,9 @@ class DashToMp4Downloader(
         private data class MutableSegmentTemplate(
             var initialization: String? = null,
             var media: String? = null,
-            var timescale: Long = 1L,
-            var duration: Long = 0L,
-            var startNumber: Long = 1L,
+            var timescale: Long? = null,
+            var duration: Long? = null,
+            var startNumber: Long? = null,
             val timeline: MutableList<Triple<Long?, Long, Long>> = mutableListOf() // (t, d, r)
         )
 
@@ -482,6 +742,12 @@ class DashToMp4Downloader(
             var initUrl: String? = null,
             var initRange: String? = null,
             val mediaUrls: MutableList<Pair<String, String?>> = mutableListOf()
+        )
+
+        private data class MutableSegmentBase(
+            var indexRange: String? = null,
+            var initUrl: String? = null,
+            var initRange: String? = null
         )
 
         private data class MutableRepBuilder(
@@ -494,8 +760,48 @@ class DashToMp4Downloader(
             var baseUrl: String? = null,
             var hasDrm: Boolean = false,
             var segmentTemplate: MutableSegmentTemplate? = null,
-            var segmentList: MutableSegmentList? = null
+            var segmentList: MutableSegmentList? = null,
+            var segmentBase: MutableSegmentBase? = null
         )
+
+        private fun mergeTemplates(
+            parent: MutableSegmentTemplate?,
+            child: MutableSegmentTemplate?
+        ): MutableSegmentTemplate? {
+            if (parent == null) return child
+            if (child == null) return parent
+            return MutableSegmentTemplate(
+                initialization = child.initialization ?: parent.initialization,
+                media = child.media ?: parent.media,
+                timescale = child.timescale ?: parent.timescale,
+                duration = child.duration ?: parent.duration,
+                startNumber = child.startNumber ?: parent.startNumber,
+                timeline = if (child.timeline.isNotEmpty()) child.timeline else parent.timeline
+            )
+        }
+
+        private fun mergeSegmentBases(
+            parent: MutableSegmentBase?,
+            child: MutableSegmentBase?
+        ): MutableSegmentBase? {
+            if (parent == null) return child
+            if (child == null) return parent
+            return MutableSegmentBase(
+                indexRange = child.indexRange ?: parent.indexRange,
+                initUrl = child.initUrl ?: parent.initUrl,
+                initRange = child.initRange ?: parent.initRange
+            )
+        }
+
+        private data class PeriodCandidate(
+            val durationSeconds: Double,
+            val videoTracks: List<DashRepresentationTrack>,
+            val audioTracks: List<DashRepresentationTrack>
+        ) {
+            val totalSegments: Int
+                get() = (videoTracks.maxOfOrNull { it.segments.size } ?: 0) +
+                    (audioTracks.maxOfOrNull { it.segments.size } ?: 0)
+        }
 
         fun parseMpd(mpdUrl: String, xmlBody: String): ParsedDashMpd {
             val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
@@ -504,28 +810,32 @@ class DashToMp4Downloader(
 
             var mpdBaseUrl = mpdUrl
             var durationSeconds = 0.0
+            var isDynamic = false
             var periodBaseUrl: String? = null
             var periodDurationSec = 0.0
 
             var inPeriod = false
-            var periodCaptured = false
             var inAdaptationSet = false
             var inRepresentation = false
 
             var adaptContentType: String? = null
             var adaptMimeType: String? = null
             var adaptCodecs: String? = null
+            var adaptLang: String? = null
             var adaptBaseUrl: String? = null
             var adaptHasDrm = false
             var adaptSegTemplate: MutableSegmentTemplate? = null
             var adaptSegList: MutableSegmentList? = null
+            var adaptSegBase: MutableSegmentBase? = null
 
             var currentRep: MutableRepBuilder? = null
             var activeTemplateTarget: MutableSegmentTemplate? = null
             var activeListTarget: MutableSegmentList? = null
+            var activeBaseTarget: MutableSegmentBase? = null
 
-            val videoTracks = mutableListOf<DashRepresentationTrack>()
-            val audioTracks = mutableListOf<DashRepresentationTrack>()
+            var periodVideoTracks = mutableListOf<DashRepresentationTrack>()
+            var periodAudioTracks = mutableListOf<DashRepresentationTrack>()
+            val periods = mutableListOf<PeriodCandidate>()
 
             fun buildTrackFromRep(rep: MutableRepBuilder): DashRepresentationTrack? {
                 val effectiveMime = (rep.mimeType ?: adaptMimeType).orEmpty().lowercase(Locale.US)
@@ -539,27 +849,32 @@ class DashToMp4Downloader(
                 val codecs = rep.codecs ?: adaptCodecs
                 val isDrm = rep.hasDrm || adaptHasDrm
 
-                val tpl = rep.segmentTemplate ?: adaptSegTemplate
+                val tpl = mergeTemplates(adaptSegTemplate, rep.segmentTemplate)
                 val list = rep.segmentList ?: adaptSegList
+                val segBase = mergeSegmentBases(adaptSegBase, rep.segmentBase)
 
                 var initRef: DashSegmentRef? = null
+                var indexRange: Pair<Long, Long>? = null
                 val segRefs = mutableListOf<DashSegmentRef>()
 
                 if (tpl != null && !tpl.media.isNullOrBlank()) {
+                    val timescale = (tpl.timescale ?: 1L).coerceAtLeast(1L)
+                    val durationVal = tpl.duration ?: 0L
+                    val startNumber = tpl.startNumber ?: 1L
                     if (!tpl.initialization.isNullOrBlank()) {
-                        val initRel = formatDashTemplate(tpl.initialization!!, rep.id, rep.bandwidth, tpl.startNumber, 0L)
+                        val initRel = formatDashTemplate(tpl.initialization!!, rep.id, rep.bandwidth, startNumber, 0L)
                         initRef = DashSegmentRef(resolveUrl(repBase, initRel))
                     }
                     val entries = mutableListOf<DashTimelineEntry>()
                     if (tpl.timeline.isNotEmpty()) {
-                        var currentNum = tpl.startNumber
+                        var currentNum = startNumber
                         var currentTime = 0L
                         for ((explicitT, d, r) in tpl.timeline) {
                             if (explicitT != null) currentTime = explicitT
                             val repeats = when {
                                 r >= 0L -> r
                                 d > 0L && periodDurationSec > 0.0 ->
-                                    ((periodDurationSec * tpl.timescale - currentTime) / d.toDouble()).toLong().coerceAtLeast(0L)
+                                    ((periodDurationSec * timescale - currentTime) / d.toDouble()).toLong().coerceAtLeast(0L)
                                 else -> 0L
                             }.coerceAtMost(5000L)
                             for (k in 0L..repeats) {
@@ -567,19 +882,21 @@ class DashToMp4Downloader(
                                 currentTime += d
                             }
                         }
-                    } else if (tpl.duration > 0L) {
+                    } else if (durationVal > 0L) {
                         val totalDur = if (periodDurationSec > 0.0) periodDurationSec else durationSeconds
-                        val segSec = tpl.duration.toDouble() / tpl.timescale.coerceAtLeast(1L).toDouble()
+                        val segSec = durationVal.toDouble() / timescale.toDouble()
                         val count = if (totalDur > 0.0 && segSec > 0.0) {
                             ceil(totalDur / segSec).toInt().coerceIn(1, 5000)
+                        } else if (isDynamic) {
+                            0
                         } else {
                             1
                         }
-                        var currentNum = tpl.startNumber
+                        var currentNum = startNumber
                         var currentTime = 0L
                         for (i in 0 until count) {
                             entries += DashTimelineEntry(currentNum++, currentTime)
-                            currentTime += tpl.duration
+                            currentTime += durationVal
                         }
                     }
                     for (entry in entries) {
@@ -595,6 +912,24 @@ class DashToMp4Downloader(
                         val r = parseRangePair(mRange)
                         segRefs += DashSegmentRef(resolveUrl(repBase, mUrl), r?.first, r?.second)
                     }
+                } else if (segBase != null) {
+                    val initRange = parseRangePair(segBase.initRange)
+                    val parsedIndex = parseRangePair(segBase.indexRange)
+                    indexRange = parsedIndex
+                    val initTarget = if (!segBase.initUrl.isNullOrBlank()) {
+                        resolveUrl(repBase, segBase.initUrl!!)
+                    } else {
+                        repBase
+                    }
+                    if (initRange != null || !segBase.initUrl.isNullOrBlank()) {
+                        initRef = DashSegmentRef(initTarget, initRange?.first, initRange?.second)
+                    }
+                    val mediaStart = when {
+                        parsedIndex != null -> parsedIndex.second + 1L
+                        initRange != null && initTarget == repBase -> initRange.second + 1L
+                        else -> null
+                    }
+                    segRefs += DashSegmentRef(repBase, mediaStart, null)
                 } else if (!rep.baseUrl.isNullOrBlank() || !adaptBaseUrl.isNullOrBlank()) {
                     segRefs += DashSegmentRef(repBase)
                 }
@@ -610,7 +945,10 @@ class DashToMp4Downloader(
                     bandwidth = rep.bandwidth,
                     isDrmProtected = isDrm,
                     initSegment = initRef,
-                    segments = segRefs
+                    segments = segRefs,
+                    indexRange = indexRange,
+                    baseFileUrl = if (indexRange != null) repBase else null,
+                    language = adaptLang
                 )
             }
 
@@ -624,23 +962,29 @@ class DashToMp4Downloader(
                                 durationSeconds = parseIsoDurationSeconds(
                                     parser.getAttributeValue(null, "mediaPresentationDuration")
                                 )
+                                isDynamic = parser.getAttributeValue(null, "type")
+                                    .equals("dynamic", ignoreCase = true)
                             }
-                            name.equals("Period", ignoreCase = true) && !periodCaptured -> {
+                            name.equals("Period", ignoreCase = true) -> {
                                 inPeriod = true
                                 periodBaseUrl = mpdBaseUrl
                                 periodDurationSec = parseIsoDurationSeconds(
                                     parser.getAttributeValue(null, "duration")
                                 ).takeIf { it > 0.0 } ?: durationSeconds
+                                periodVideoTracks = mutableListOf()
+                                periodAudioTracks = mutableListOf()
                             }
                             inPeriod && name.equals("AdaptationSet", ignoreCase = true) -> {
                                 inAdaptationSet = true
                                 adaptContentType = parser.getAttributeValue(null, "contentType")
                                 adaptMimeType = parser.getAttributeValue(null, "mimeType")
                                 adaptCodecs = parser.getAttributeValue(null, "codecs")
+                                adaptLang = parser.getAttributeValue(null, "lang")
                                 adaptBaseUrl = periodBaseUrl ?: mpdBaseUrl
                                 adaptHasDrm = false
                                 adaptSegTemplate = null
                                 adaptSegList = null
+                                adaptSegBase = null
                             }
                             inAdaptationSet && name.equals("Representation", ignoreCase = true) -> {
                                 inRepresentation = true
@@ -659,10 +1003,14 @@ class DashToMp4Downloader(
                                 val isActualDrm = scheme.contains("edef8ba9") || // Widevine
                                     scheme.contains("9a04f079") || // PlayReady
                                     scheme.contains("e2719d58") || // ClearKey
+                                    scheme.contains("94ce86fb") || // FairPlay
+                                    scheme.contains("f239e769") || // Adobe PrimeTime
                                     scheme.contains("mp4protection") ||
                                     valAttr.contains("cenc") ||
-                                    valAttr.contains("cbcs")
-                                if (isActualDrm || scheme.isNotBlank()) {
+                                    valAttr.contains("cbcs") ||
+                                    valAttr.contains("cens") ||
+                                    valAttr.contains("cbc1")
+                                if (isActualDrm) {
                                     if (inRepresentation) currentRep?.hasDrm = true
                                     else if (inAdaptationSet) adaptHasDrm = true
                                 }
@@ -692,9 +1040,9 @@ class DashToMp4Downloader(
                                 val tpl = MutableSegmentTemplate(
                                     initialization = parser.getAttributeValue(null, "initialization"),
                                     media = parser.getAttributeValue(null, "media"),
-                                    timescale = parser.getAttributeValue(null, "timescale")?.toLongOrNull() ?: 1L,
-                                    duration = parser.getAttributeValue(null, "duration")?.toLongOrNull() ?: 0L,
-                                    startNumber = parser.getAttributeValue(null, "startNumber")?.toLongOrNull() ?: 1L
+                                    timescale = parser.getAttributeValue(null, "timescale")?.toLongOrNull(),
+                                    duration = parser.getAttributeValue(null, "duration")?.toLongOrNull(),
+                                    startNumber = parser.getAttributeValue(null, "startNumber")?.toLongOrNull()
                                 )
                                 activeTemplateTarget = tpl
                                 if (inRepresentation) currentRep?.segmentTemplate = tpl
@@ -714,9 +1062,24 @@ class DashToMp4Downloader(
                                 if (inRepresentation) currentRep?.segmentList = list
                                 else if (inAdaptationSet) adaptSegList = list
                             }
-                            name.equals("Initialization", ignoreCase = true) && activeListTarget != null -> {
-                                activeListTarget!!.initUrl = parser.getAttributeValue(null, "sourceURL")
-                                activeListTarget!!.initRange = parser.getAttributeValue(null, "range")
+                            name.equals("SegmentBase", ignoreCase = true) -> {
+                                val segBase = MutableSegmentBase(
+                                    indexRange = parser.getAttributeValue(null, "indexRange")
+                                )
+                                activeBaseTarget = segBase
+                                if (inRepresentation) currentRep?.segmentBase = segBase
+                                else if (inAdaptationSet) adaptSegBase = segBase
+                            }
+                            name.equals("Initialization", ignoreCase = true) -> {
+                                val srcUrl = parser.getAttributeValue(null, "sourceURL")
+                                val range = parser.getAttributeValue(null, "range")
+                                if (activeListTarget != null) {
+                                    activeListTarget!!.initUrl = srcUrl
+                                    activeListTarget!!.initRange = range
+                                } else if (activeBaseTarget != null) {
+                                    activeBaseTarget!!.initUrl = srcUrl
+                                    activeBaseTarget!!.initRange = range
+                                }
                             }
                             name.equals("SegmentURL", ignoreCase = true) && activeListTarget != null -> {
                                 val media = parser.getAttributeValue(null, "media")
@@ -732,11 +1095,12 @@ class DashToMp4Downloader(
                         when {
                             name.equals("SegmentTemplate", ignoreCase = true) -> activeTemplateTarget = null
                             name.equals("SegmentList", ignoreCase = true) -> activeListTarget = null
+                            name.equals("SegmentBase", ignoreCase = true) -> activeBaseTarget = null
                             name.equals("Representation", ignoreCase = true) -> {
                                 currentRep?.let { rep ->
                                     buildTrackFromRep(rep)?.let { built ->
-                                        if (built.kind == "video") videoTracks += built
-                                        else if (built.kind == "audio") audioTracks += built
+                                        if (built.kind == "video") periodVideoTracks += built
+                                        else if (built.kind == "audio") periodAudioTracks += built
                                     }
                                 }
                                 currentRep = null
@@ -747,14 +1111,22 @@ class DashToMp4Downloader(
                                 adaptContentType = null
                                 adaptMimeType = null
                                 adaptCodecs = null
+                                adaptLang = null
                                 adaptBaseUrl = null
                                 adaptHasDrm = false
                                 adaptSegTemplate = null
                                 adaptSegList = null
+                                adaptSegBase = null
                             }
                             name.equals("Period", ignoreCase = true) && inPeriod -> {
+                                if (periodVideoTracks.isNotEmpty() || periodAudioTracks.isNotEmpty()) {
+                                    periods += PeriodCandidate(
+                                        durationSeconds = periodDurationSec,
+                                        videoTracks = periodVideoTracks.toList(),
+                                        audioTracks = periodAudioTracks.toList()
+                                    )
+                                }
                                 inPeriod = false
-                                periodCaptured = true
                             }
                         }
                     }
@@ -762,21 +1134,27 @@ class DashToMp4Downloader(
                 eventType = parser.next()
             }
 
+            val bestPeriod = periods.maxWithOrNull(
+                compareBy<PeriodCandidate>(
+                    { (it.videoTracks + it.audioTracks).any { t -> !t.isDrmProtected } },
+                    { it.durationSeconds },
+                    { it.totalSegments }
+                )
+            )
             return ParsedDashMpd(
                 baseUrl = mpdBaseUrl,
-                durationSeconds = periodDurationSec.takeIf { it > 0.0 } ?: durationSeconds,
-                videoTracks = videoTracks,
-                audioTracks = audioTracks
+                durationSeconds = bestPeriod?.durationSeconds?.takeIf { it > 0.0 } ?: durationSeconds,
+                videoTracks = bestPeriod?.videoTracks.orEmpty(),
+                audioTracks = bestPeriod?.audioTracks.orEmpty(),
+                isDynamic = isDynamic
             )
         }
 
         fun pickBestVideoTrack(tracks: List<DashRepresentationTrack>): DashRepresentationTrack? {
             if (tracks.isEmpty()) return null
             val unencrypted = tracks.filterNot { it.isDrmProtected }.ifEmpty { tracks }
-            val mp4Compatible = unencrypted.filter { t ->
-                val c = t.codecs.orEmpty().lowercase(Locale.US)
-                t.mimeType.contains("mp4") || c.contains("avc") || c.contains("hev") || c.contains("hvc")
-            }.ifEmpty { unencrypted }
+            val mp4Compatible = unencrypted.filter { isMp4CompatibleVideo(it.mimeType, it.codecs) }
+                .ifEmpty { unencrypted }
             return mp4Compatible.maxWithOrNull(
                 compareBy<DashRepresentationTrack>({ it.height }, { it.width }, { it.bandwidth })
             )
@@ -785,18 +1163,47 @@ class DashToMp4Downloader(
         fun pickBestAudioTrack(tracks: List<DashRepresentationTrack>): DashRepresentationTrack? {
             if (tracks.isEmpty()) return null
             val unencrypted = tracks.filterNot { it.isDrmProtected }.ifEmpty { tracks }
-            val mp4Compatible = unencrypted.filter { t ->
-                val c = t.codecs.orEmpty().lowercase(Locale.US)
-                t.mimeType.contains("mp4") || c.contains("mp4a") || c.contains("aac")
-            }.ifEmpty { unencrypted }
+            val mp4Compatible = unencrypted.filter { isMp4CompatibleAudio(it.mimeType, it.codecs) }
+                .ifEmpty { unencrypted }
             return mp4Compatible.maxByOrNull { it.bandwidth }
+        }
+
+        fun formatStreamLanguageLabel(raw: String?): String {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return "Default"
+            val code = clean.substringBefore('-').substringBefore('_').lowercase(Locale.US)
+            return when (code) {
+                "en", "eng" -> "English"
+                "hi", "hin" -> "Hindi"
+                "ja", "jp", "jpn" -> "Japanese"
+                "ko", "kor" -> "Korean"
+                "es", "spa" -> "Spanish"
+                "fr", "fra", "fre" -> "French"
+                "de", "deu", "ger" -> "German"
+                "it", "ita" -> "Italian"
+                "pt", "por" -> "Portuguese"
+                "ru", "rus" -> "Russian"
+                "zh", "zho", "chi" -> "Chinese"
+                "ar", "ara" -> "Arabic"
+                "ta", "tam" -> "Tamil"
+                "te", "tel" -> "Telugu"
+                "bn", "ben" -> "Bengali"
+                "ml", "mal" -> "Malayalam"
+                "und", "mul" -> "Default"
+                else -> clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            }
         }
 
         fun extractDashQualityOptions(parsed: ParsedDashMpd): List<StreamQualityOption> {
             val options = mutableListOf<StreamQualityOption>()
+            val bestAudio = pickBestAudioTrack(parsed.audioTracks)?.takeUnless { it.isDrmProtected }
+            val audioLabel = formatStreamLanguageLabel(bestAudio?.language)
+            val audioBw = bestAudio?.bandwidth ?: 0L
+            val durSec = parsed.durationSeconds
             val unencryptedVideos = parsed.videoTracks.filterNot { it.isDrmProtected }
                 .sortedWith(
                     compareByDescending<DashRepresentationTrack> { it.height }
+                        .thenByDescending { isMp4CompatibleVideo(it.mimeType, it.codecs) }
                         .thenByDescending { it.width }
                         .thenByDescending { it.bandwidth }
                 )
@@ -814,6 +1221,9 @@ class DashToMp4Downloader(
                         if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
                         else "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     } else ""
+                    val estBytes = if (durSec > 0.0 && track.bandwidth > 0L) {
+                        (((track.bandwidth + audioBw).toDouble() / 8.0) * durSec).toLong().coerceAtLeast(1024L)
+                    } else -1L
                     options += StreamQualityOption(
                         id = "dash_${track.id}_${track.height}_$idx",
                         label = label,
@@ -821,19 +1231,25 @@ class DashToMp4Downloader(
                         height = track.height,
                         bandwidth = track.bandwidth,
                         isAudioOnly = false,
-                        trackId = track.id
+                        trackId = track.id,
+                        audioLabel = audioLabel,
+                        estimatedBytes = estBytes
                     )
                 }
             }
-            val hasUnencryptedAudio = parsed.audioTracks.any { !it.isDrmProtected }
-            if (hasUnencryptedAudio) {
+            if (bestAudio != null) {
+                val audioEstBytes = if (durSec > 0.0 && audioBw > 0L) {
+                    ((audioBw.toDouble() / 8.0) * durSec).toLong().coerceAtLeast(1024L)
+                } else -1L
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",
                     subtitle = ".m4a",
                     height = 0,
-                    bandwidth = 0L,
-                    isAudioOnly = true
+                    bandwidth = audioBw,
+                    isAudioOnly = true,
+                    audioLabel = audioLabel,
+                    estimatedBytes = audioEstBytes
                 )
             }
             return options

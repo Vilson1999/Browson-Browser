@@ -450,7 +450,9 @@ data class StreamQualityOption(
     val bandwidth: Long = 0L,
     val isAudioOnly: Boolean = false,
     val variantUrl: String? = null,
-    val trackId: String? = null
+    val trackId: String? = null,
+    val audioLabel: String = "",
+    val estimatedBytes: Long = -1L
 )
 
 data class ExistingDownloadMatch(
@@ -472,7 +474,9 @@ data class PendingDownloadRequest(
     val isStreamConversion: Boolean = false,
     val streamQualityOptions: List<StreamQualityOption> = emptyList(),
     val selectedStreamOptionId: String? = null,
-    val isProbingStreamQualities: Boolean = false
+    val isProbingStreamQualities: Boolean = false,
+    val thumbnailUrl: String? = null,
+    val streamDurationSeconds: Double = 0.0
 )
 
 data class PendingDuplicateDownloadPrompt(

@@ -264,7 +264,7 @@ data class BrowserUiState(
     val externalAppLinkMode: ExternalAppLinkMode = ExternalAppLinkMode.ASK,
     val pullToRefreshEnabled: Boolean = true,
     val swipeToolbarToSwitchTabsEnabled: Boolean = true,
-    val pageMediaSniffingEnabled: Boolean = true,
+    val pageMediaSniffingEnabled: Boolean = false,
     val detectHlsStreamsEnabled: Boolean = true,
     val detectAudioMediaEnabled: Boolean = true,
     val backgroundMediaPlaybackEnabled: Boolean = true,

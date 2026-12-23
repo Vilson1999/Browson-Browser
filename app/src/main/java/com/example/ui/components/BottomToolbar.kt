@@ -204,11 +204,11 @@ fun BottomToolbar(
             else -> toolbarSurfaceBg
         }
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (!isFloating || includeNavigationBarsPadding) {
+            if (!isFloating || includeNavigationBarsPadding || forceSolidThemeBar) {
                 Box(
                     modifier = Modifier
                         .then(
-                            if (!isFloating) {
+                            if (!isFloating || forceSolidThemeBar) {
                                 Modifier.matchParentSize()
                             } else {
                                 Modifier

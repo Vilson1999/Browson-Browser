@@ -697,12 +697,14 @@ internal fun HomeFolderTile(
     onDropAction: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
     tileTagPrefix: String,
+    tileBackgroundAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     var showFolderMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val tileBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val tileShape = RoundedCornerShape(14.dp)
+    val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
     val folderVisual = remember(folder.id, folder.name, items) {
         items.firstOrNull()?.copy(id = folder.id, title = folder.name)
             ?: HomeTileVisualData(
@@ -722,7 +724,7 @@ internal fun HomeFolderTile(
         val tileBg = if (isDropTarget) {
             appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
         } else {
-            appTheme.surfaceVariant
+            appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedTileAlpha)
         }
         val tileBorderColor = if (isDropTarget) appTheme.primary else appTheme.cardBorder
         val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp

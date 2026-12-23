@@ -196,14 +196,43 @@ fun PageMediaSheet(
                         border = BorderStroke(1.dp, appTheme.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "No downloadable video, audio, or stream URLs detected yet. Start playback on the page and tap Rescan.",
-                            fontSize = 13.sp,
-                            color = appTheme.onSurfaceVariant,
+                        Column(
                             modifier = Modifier
-                                .padding(14.dp)
-                                .testTag("page_media_empty_text")
-                        )
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Media Grabber does not auto-run. Play a video or audio on the page, then tap Scan to find downloadable streams.",
+                                fontSize = 13.sp,
+                                color = appTheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("page_media_empty_text")
+                            )
+                            BouncyButton(
+                                onClick = onRescan,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = appTheme.primary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("page_media_manual_scan_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Scan page for media",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Scan Page",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 } else {
                     items.forEachIndexed { idx, item ->

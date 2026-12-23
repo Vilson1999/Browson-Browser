@@ -54,7 +54,8 @@ fun TopAddressBar(
     onFocusChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     onQrScanClick: (() -> Unit)? = null,
-    onVoiceSearchClick: (() -> Unit)? = null
+    onVoiceSearchClick: (() -> Unit)? = null,
+    backgroundAlpha: Float = 1f
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
@@ -64,6 +65,7 @@ fun TopAddressBar(
         RoundedCornerShape(8.dp)
     }
     val focusRequester = remember { FocusRequester() }
+    val resolvedBgAlpha = backgroundAlpha.coerceIn(0f, 1f)
 
     Surface(
         modifier = modifier
@@ -74,7 +76,7 @@ fun TopAddressBar(
                 runCatching { focusRequester.requestFocus() }
                 onFocusChange(true)
             },
-        color = appTheme.searchBarBg,
+        color = appTheme.searchBarBg.copy(alpha = appTheme.searchBarBg.alpha * resolvedBgAlpha),
         shape = barShape,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp

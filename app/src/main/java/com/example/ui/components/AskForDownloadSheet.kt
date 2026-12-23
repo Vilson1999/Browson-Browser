@@ -244,6 +244,44 @@ fun AskForDownloadSheet(
                     .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (isStreamConversion) {
+                    StreamDownloadSheetContent(
+                        request = request,
+                        displayFileName = displayFileName,
+                        editedFileName = editedFileName,
+                        isEditingName = isEditingName,
+                        selectedQualityId = selectedQualityId,
+                        isAudioOnlySelected = isAudioOnlySelected,
+                        resolvedLocationDisplay = resolvedLocationDisplay,
+                        availableBytes = availableBytes,
+                        securityVerdict = securityVerdict,
+                        isDangerousDownload = isDangerousDownload,
+                        showSecurityBanner = showSecurityBanner,
+                        onEditedFileNameChange = { editedFileName = it },
+                        onStartEditingName = { isEditingName = true },
+                        onFinishEditingName = {
+                            editedFileName = editedFileName.trim().ifBlank { request.fileName }
+                            isEditingName = false
+                        },
+                        onSelectOption = { option ->
+                            val sourceName = editedFileName.ifBlank { request.fileName }
+                            if (option?.isAudioOnly == true) {
+                                editedFileName = DownloadMetadataUtils.ensureM4aFileName(sourceName)
+                                lastAutoName = DownloadMetadataUtils.ensureM4aFileName(lastAutoName)
+                            } else {
+                                editedFileName = DownloadMetadataUtils.ensureMp4FileName(sourceName)
+                                lastAutoName = DownloadMetadataUtils.ensureMp4FileName(lastAutoName)
+                            }
+                            selectedQualityId = option?.id
+                            onSelectStreamOption(option?.id)
+                        },
+                        onChooseCustomFolder = onChooseCustomFolder,
+                        onClose = onCancel,
+                        onDownload = { onDownload(displayFileName) }
+                    )
+                    return@Column
+                }
+
                 // Drag handle accent
                 Box(
                     modifier = Modifier

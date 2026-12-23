@@ -180,10 +180,13 @@ object WebViewSessionBinder {
         fun mergeAndNotifyMediaItems(
             rawItems: List<SniffedMediaItem>,
             pageContextUrl: String,
-            notifyIfWishlistFound: Boolean
+            notifyIfWishlistFound: Boolean,
+            manualTrigger: Boolean = false
         ) {
             val liveCfg = cfg() ?: return
-            if (!liveCfg.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(pageContextUrl, liveCfg)) {
+            if ((!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
+                isMediaGrabberBlacklisted(pageContextUrl, liveCfg)
+            ) {
                 return
             }
             val filtered = rawItems.filter { item ->
@@ -229,14 +232,19 @@ object WebViewSessionBinder {
             wv: WebView?,
             pageTitleSnapshot: String,
             targetUrlSnapshot: String?,
-            notifyIfWishlistFound: Boolean = false
+            notifyIfWishlistFound: Boolean = false,
+            manualTrigger: Boolean = false
         ) {
             if (wv == null || session.isDestroyed) return
             val config = cfg() ?: return
-            if (!config.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, config)) {
-                pool.sniffedMediaByTab.remove(tabKey)
-                if (isCurrentTab()) {
-                    ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+            if ((!manualTrigger && !config.pageMediaSniffingEnabled) ||
+                isMediaGrabberBlacklisted(targetUrlSnapshot, config)
+            ) {
+                if (isMediaGrabberBlacklisted(targetUrlSnapshot, config)) {
+                    pool.sniffedMediaByTab.remove(tabKey)
+                    if (isCurrentTab()) {
+                        ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
+                    }
                 }
                 return
             }
@@ -244,8 +252,12 @@ object WebViewSessionBinder {
                 wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
                     if (session.isDestroyed) return@evaluateJavascript
                     val liveCfg = cfg() ?: return@evaluateJavascript
-                    if (!liveCfg.pageMediaSniffingEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)) {
-                        pool.sniffedMediaByTab.remove(tabKey)
+                    if ((!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
+                        isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)
+                    ) {
+                        if (isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)) {
+                            pool.sniffedMediaByTab.remove(tabKey)
+                        }
                         return@evaluateJavascript
                     }
                     val pageContext = targetUrlSnapshot.orEmpty().ifBlank {
@@ -255,7 +267,8 @@ object WebViewSessionBinder {
                     mergeAndNotifyMediaItems(
                         rawItems = domItems,
                         pageContextUrl = pageContext,
-                        notifyIfWishlistFound = notifyIfWishlistFound
+                        notifyIfWishlistFound = notifyIfWishlistFound,
+                        manualTrigger = manualTrigger
                     )
                 }
             }

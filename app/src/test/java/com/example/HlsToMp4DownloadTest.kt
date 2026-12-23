@@ -614,6 +614,208 @@ class HlsToMp4DownloadTest {
         }
     }
 
+    @Test
+    fun `parseMpd merges SegmentTemplate, parses SegmentBase sidx, picks longest period, and ignores non-DRM ContentProtection`() {
+        val mpd = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!-- long comment header before MPD -->
+            <MPD type="static" mediaPresentationDuration="PT30S">
+              <Period duration="PT5S">
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="bumper" width="1280" height="720" bandwidth="1500000">
+                    <BaseURL>https://cdn.example.org/bumper.mp4</BaseURL>
+                  </Representation>
+                </AdaptationSet>
+              </Period>
+              <Period duration="PT25S">
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <ContentProtection schemeIdUri="urn:example:custom-non-drm-metadata"/>
+                  <SegmentTemplate timescale="1000" duration="5000" initialization="v-${'$'}RepresentationID${'$'}/init.mp4" media="v-${'$'}RepresentationID${'$'}/seg-${'$'}Number${'$'}.m4s"/>
+                  <Representation id="1080p" width="1920" height="1080" bandwidth="4000000" codecs="avc1.640028">
+                    <SegmentTemplate startNumber="10"/>
+                  </Representation>
+                  <Representation id="1080p_vp9" width="1920" height="1080" bandwidth="5000000" codecs="vp09.00.40.08"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+
+        assertTrue(DashToMp4Downloader.isDashManifestContent(mpd))
+        val parsed = DashToMp4Downloader.parseMpd("https://cdn.example.org/dash/manifest.mpd", mpd)
+        assertEquals(25.0, parsed.durationSeconds, 0.01)
+        val best = DashToMp4Downloader.pickBestVideoTrack(parsed.videoTracks)!!
+        assertEquals("1080p", best.id)
+        assertFalse(best.isDrmProtected)
+        assertEquals("https://cdn.example.org/dash/v-1080p/init.mp4", best.initSegment?.url)
+        assertEquals(5, best.segments.size)
+        assertEquals("https://cdn.example.org/dash/v-1080p/seg-10.m4s", best.segments[0].url)
+
+        val segBaseMpd = """
+            <MPD mediaPresentationDuration="PT10S">
+              <Period>
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="vod" width="1280" height="720" bandwidth="2000000" codecs="avc1.4d401f">
+                    <BaseURL>https://cdn.example.org/vod.mp4</BaseURL>
+                    <SegmentBase indexRange="800-843">
+                      <Initialization range="0-799"/>
+                    </SegmentBase>
+                  </Representation>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val parsedBase = DashToMp4Downloader.parseMpd("https://cdn.example.org/vod.mpd", segBaseMpd)
+        val track = parsedBase.videoTracks.single()
+        assertEquals(0L, track.initSegment?.byteRangeStart)
+        assertEquals(799L, track.initSegment?.byteRangeEnd)
+        assertEquals(800L to 843L, track.indexRange)
+
+        // Build minimal sidx v0 box with 2 subsegments (1000 bytes and 2000 bytes, first_offset = 0)
+        val sidx = ByteArray(44)
+        sidx[3] = 44 // box size
+        sidx[4] = 's'.code.toByte()
+        sidx[5] = 'i'.code.toByte()
+        sidx[6] = 'd'.code.toByte()
+        sidx[7] = 'x'.code.toByte()
+        // refCount = 2 at offset 30..31
+        sidx[31] = 2
+        // ref 0 size = 1000 at offset 32..35
+        sidx[34] = ((1000 shr 8) and 0xFF).toByte()
+        sidx[35] = (1000 and 0xFF).toByte()
+        // ref 1 size = 2000 at offset 44? Oops ref 1 is at 44 so total size 56!
+        val sidxFull = ByteArray(56)
+        System.arraycopy(sidx, 0, sidxFull, 0, 44)
+        sidxFull[3] = 56
+        sidxFull[46] = ((2000 shr 8) and 0xFF).toByte()
+        sidxFull[47] = (2000 and 0xFF).toByte()
+        val refs = DashToMp4Downloader.parseSidxSegmentRanges(sidxFull, 844L, "https://cdn.example.org/vod.mp4")
+        assertEquals(2, refs.size)
+        assertEquals(844L, refs[0].byteRangeStart)
+        assertEquals(1843L, refs[0].byteRangeEnd)
+        assertEquals(1844L, refs[1].byteRangeStart)
+        assertEquals(3843L, refs[1].byteRangeEnd)
+    }
+
+    @Test
+    fun `pickBestVariant prefers MP4-compatible H264 over AV1 and VP9`() {
+        val masterBody = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=3840x2160,CODECS="av01.0.12M.08,opus"
+            4k_av1.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+            1080p_h264.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="vp09.00.40.08,opus"
+            1080p_vp9.m3u8
+        """.trimIndent()
+        val master = (HlsToMp4Downloader.parsePlaylist("https://cdn.example.org/master.m3u8", masterBody)
+            as ParsedHlsPlaylist.Master).master
+        val best = HlsToMp4Downloader.pickBestVariant(master.variants)!!
+        assertEquals("https://cdn.example.org/1080p_h264.m3u8", best.url)
+
+        val options = HlsToMp4Downloader.extractMasterQualityOptions(master)
+        val opt1080 = options.first { it.label == "1080p" }
+        assertEquals("https://cdn.example.org/1080p_h264.m3u8", opt1080.variantUrl)
+    }
+
+    @Test
+    fun `normalizeSegmentPayload strips fake headers larger than 4KB`() {
+        val tsPacket1 = ByteArray(188) { 0x11 }.apply { set(0, 0x47) }
+        val tsPacket2 = ByteArray(188) { 0x22 }.apply { set(0, 0x47) }
+        val largeFakeHeader = ByteArray(12_000) { 0x55 }
+        val normalized = HlsToMp4Downloader.normalizeSegmentPayload(largeFakeHeader + tsPacket1 + tsPacket2)
+        assertArrayEquals(tsPacket1 + tsPacket2, normalized)
+    }
+
+    @Test
+    fun `HLS downloader retries without Origin on 403 and backs off on 503`(): Unit = runBlocking {
+        val tsPacket = ByteArray(376) { 0x1A }.apply {
+            set(0, 0x47)
+            set(188, 0x47)
+        }
+        val segAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(start = true) {
+            while (!serverSocket.isClosed) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true) {
+                    runCatching {
+                        client.use { sock ->
+                            val reader = sock.getInputStream().bufferedReader()
+                            val requestLine = reader.readLine() ?: return@use
+                            val path = requestLine.substringAfter(' ').substringBefore(' ')
+                            var hasOrigin = false
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                                if (line.startsWith("Origin:", ignoreCase = true)) hasOrigin = true
+                            }
+                            val out = sock.getOutputStream()
+                            fun respond(status: String, ct: String, body: ByteArray) {
+                                val hdr = (
+                                    "HTTP/1.1 $status\r\n" +
+                                        "Content-Type: $ct\r\n" +
+                                        "Content-Length: ${body.size}\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray(Charsets.US_ASCII)
+                                out.write(hdr)
+                                out.write(body)
+                                out.flush()
+                            }
+                            when {
+                                path.startsWith("/strict/index.m3u8") -> {
+                                    if (hasOrigin) {
+                                        respond("403 Forbidden", "text/plain", ByteArray(0))
+                                    } else {
+                                        val body = "#EXTM3U\n#EXTINF:2.0,\n/strict/seg0.ts\n#EXT-X-ENDLIST".toByteArray()
+                                        respond("200 OK", "application/vnd.apple.mpegurl", body)
+                                    }
+                                }
+                                path.startsWith("/strict/seg0.ts") -> {
+                                    if (segAttempts.incrementAndGet() == 1) {
+                                        respond("503 Service Unavailable", "text/plain", ByteArray(0))
+                                    } else {
+                                        respond("200 OK", "video/mp2t", tsPacket)
+                                    }
+                                }
+                                else -> respond("404 Not Found", "text/plain", ByteArray(0))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val workDir = File(context.cacheDir, "hls_retry_test").apply { mkdirs() }
+        val outFile = File(workDir, "out.mp4")
+        try {
+            val downloader = HlsToMp4Downloader(
+                httpClient = OkHttpClient.Builder().build(),
+                muxerEngine = HlsMp4MuxerEngine { videoRuns, _, dst, cb ->
+                    dst.writeBytes(videoRuns.flatMap { it.file.readBytes().toList() }.toByteArray())
+                    cb(1f)
+                }
+            )
+            val result = downloader.downloadAndConvertToMp4(
+                playlistUrl = "http://127.0.0.1:$port/strict/index.m3u8",
+                userAgent = "TestAgent",
+                referer = "https://strict.example.org/watch",
+                workDir = workDir,
+                outputPartMp4File = outFile,
+                isStillActive = { true },
+                registerCall = {},
+                unregisterCall = {},
+                onProgress = { _, _ -> }
+            )
+            assertEquals(1, result.segmentCount)
+            assertArrayEquals(tsPacket, outFile.readBytes())
+        } finally {
+            workDir.deleteRecursively()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

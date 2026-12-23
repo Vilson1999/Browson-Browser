@@ -2396,7 +2396,8 @@ class BrowserViewModel(
         contentDisposition: String? = null,
         mimeType: String? = null,
         contentLength: Long = -1L,
-        referer: String? = null
+        referer: String? = null,
+        thumbnailUrl: String? = null
     ) {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isBlank()) return
@@ -2436,6 +2437,8 @@ class BrowserViewModel(
         }
 
         val reqId = UUID.randomUUID().toString()
+        val resolvedThumbnail = thumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.playingMediaByTab[_uiState.value.activeTabId]?.artworkUrl?.takeIf { it.isNotBlank() }
         val request = PendingDownloadRequest(
             id = reqId,
             url = trimmedUrl,
@@ -2446,7 +2449,8 @@ class BrowserViewModel(
             contentLength = initialLength,
             referer = referer,
             isStreamConversion = isStream,
-            isProbingStreamQualities = shouldProbeStreamQualities
+            isProbingStreamQualities = shouldProbeStreamQualities,
+            thumbnailUrl = resolvedThumbnail
         )
         _uiState.update { it.copy(pendingDownloadRequest = request) }
 
@@ -4668,7 +4672,7 @@ class BrowserViewModel(
                 externalAppLinkMode = ExternalAppLinkMode.ASK,
                 pullToRefreshEnabled = true,
                 swipeToolbarToSwitchTabsEnabled = true,
-                pageMediaSniffingEnabled = true,
+                pageMediaSniffingEnabled = false,
                 detectHlsStreamsEnabled = true,
                 detectAudioMediaEnabled = true,
                 backgroundMediaPlaybackEnabled = true,

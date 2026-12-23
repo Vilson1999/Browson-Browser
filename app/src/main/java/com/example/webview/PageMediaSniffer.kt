@@ -757,13 +757,14 @@ object PageMediaSniffer {
 
             function inspectTextPayload(reqUrl, contentType, bodyText) {
                 if (!bodyText || typeof bodyText !== 'string') return;
-                var trimmed = bodyText.trimStart();
+                var trimmed = bodyText.replace(/^\uFEFF/, '').trimStart();
                 if (trimmed.indexOf('#EXTM3U') === 0) {
                     var isMaster = trimmed.indexOf('#EXT-X-STREAM-INF') !== -1 || trimmed.indexOf('#EXT-X-MEDIA:') !== -1;
                     reportItem(reqUrl, 'stream', 'application/vnd.apple.mpegurl', '', 0, '', false, !isMaster);
                     return;
                 }
-                if (trimmed.indexOf('<MPD') !== -1 && trimmed.indexOf('<MPD') < 256) {
+                var head = trimmed.length > 4096 ? trimmed.slice(0, 4096) : trimmed;
+                if (/<mpd(?:\s|>|\/)/i.test(head) && (head.indexOf('<') === 0)) {
                     reportItem(reqUrl, 'stream', 'application/dash+xml', '', 0, '', false, false);
                     return;
                 }
@@ -830,17 +831,23 @@ object PageMediaSniffer {
                                     reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
                                 } else if (resp && resp.clone &&
                                     !shouldSkipTextPayloadScan(finalUrl, ct) &&
-                                    (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 || ct.indexOf('octet-stream') !== -1)) {
-                                    var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist)/i.test(finalUrl);
-                                    var hasSmallSizedBody = cl > 0 && cl <= 262144;
-                                    var shouldRead = (isManifestHint && (cl === 0 || cl <= 262144)) ||
-                                        (hasSmallSizedBody && (
-                                            /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play)/i.test(finalUrl) ||
-                                            ct.indexOf('json') !== -1 || ct.indexOf('text/plain') === 0
-                                        ));
+                                    (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 ||
+                                        ct.indexOf('xml') !== -1 || ct.indexOf('octet-stream') !== -1)) {
+                                    var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls)/i.test(finalUrl);
+                                    var withinScanLimit = cl === 0 || cl <= 1048576;
+                                    var isStructuredText = ct.indexOf('json') !== -1 ||
+                                        ct.indexOf('xml') !== -1 ||
+                                        ct.indexOf('text/plain') === 0;
+                                    var shouldRead = withinScanLimit && (
+                                        isManifestHint ||
+                                        isStructuredText ||
+                                        /(?:index[-_]|\/api\/|\/ajax\/|source|server|embed|episode|play|stream)/i.test(finalUrl)
+                                    );
                                     if (shouldRead) {
                                         resp.clone().text().then(function(txt) {
-                                            inspectTextPayload(finalUrl, ct, txt);
+                                            if (txt && txt.length <= 1048576) {
+                                                inspectTextPayload(finalUrl, ct, txt);
+                                            }
                                         }).catch(function() {});
                                     }
                                 }
@@ -879,7 +886,7 @@ object PageMediaSniffer {
                                             reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
                                         } else if (!shouldSkipTextPayloadScan(finalUrl, ct) &&
                                             (xhr.responseType === '' || xhr.responseType === 'text') &&
-                                            typeof xhr.responseText === 'string' && xhr.responseText.length <= 262144) {
+                                            typeof xhr.responseText === 'string' && xhr.responseText.length <= 1048576) {
                                             inspectTextPayload(finalUrl, ct, xhr.responseText);
                                         }
                                     } catch (_) {}

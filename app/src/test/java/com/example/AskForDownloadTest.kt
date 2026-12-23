@@ -270,4 +270,118 @@ class AskForDownloadTest {
         viewModel.setPopupDownloadMenuEnabled(true)
         viewModel.saveAllStateOnExit(sync = true)
     }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
+    fun `stream download popup renders thumbnail left, title right, quality audio size rows, and pill buttons`() {
+        val options = listOf(
+            com.example.model.StreamQualityOption(
+                id = "1080p",
+                label = "1080p",
+                subtitle = "176 MB",
+                bandwidth = 4_000_000L,
+                height = 1080,
+                audioLabel = "English",
+                estimatedBytes = 176L * 1024L * 1024L
+            ),
+            com.example.model.StreamQualityOption(
+                id = "360p",
+                label = "360p",
+                subtitle = "76 MB",
+                bandwidth = 1_000_000L,
+                height = 360,
+                audioLabel = "English",
+                estimatedBytes = 76L * 1024L * 1024L
+            ),
+            com.example.model.StreamQualityOption(
+                id = "720p",
+                label = "720p",
+                subtitle = "123 MB",
+                bandwidth = 2_200_000L,
+                height = 720,
+                audioLabel = "English",
+                estimatedBytes = 123L * 1024L * 1024L
+            ),
+            com.example.model.StreamQualityOption(
+                id = "audio_only",
+                label = "Audio Only",
+                subtitle = "M4A Audio",
+                bandwidth = 128_000L,
+                isAudioOnly = true,
+                audioLabel = "English",
+                estimatedBytes = 12L * 1024L * 1024L
+            )
+        )
+        val selectedId = androidx.compose.runtime.mutableStateOf<String?>("720p")
+        var closeClicked = false
+        var downloadClickedName: String? = null
+
+        val req = PendingDownloadRequest(
+            id = "stream-req-1",
+            url = "https://example.com/video/master.m3u8",
+            fileName = "Sample_Movie.mp4",
+            mimeType = "video/mp4",
+            isStreamConversion = true,
+            streamQualityOptions = options,
+            selectedStreamOptionId = "720p",
+            streamDurationSeconds = 540.0
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(412.dp).height(915.dp)) {
+                    AskForDownloadSheet(
+                        request = req.copy(selectedStreamOptionId = selectedId.value),
+                        selectedLocationLabel = "Downloads",
+                        selectedDirectoryType = Environment.DIRECTORY_DOWNLOADS,
+                        isCustomTreeSelected = false,
+                        onSelectPresetLocation = {},
+                        onChooseCustomFolder = {},
+                        onCancel = { closeClicked = true },
+                        onDownload = { downloadClickedName = it },
+                        onSelectStreamOption = { selectedId.value = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Thumbnail on the left, title on the right
+        val thumbBounds = composeRule.onNodeWithTag("ask_download_stream_thumbnail").getUnclippedBoundsInRoot()
+        val titleBounds = composeRule.onNodeWithTag("ask_download_filename_row").getUnclippedBoundsInRoot()
+        assertTrue("Thumbnail should be left of title", thumbBounds.right.value <= titleBounds.left.value + 2f)
+
+        // Quality / Audio / Size rows ordered ascending: 360p -> 720p -> 1080p -> Audio
+        val r360 = composeRule.onNodeWithTag("ask_download_quality_360p").getUnclippedBoundsInRoot()
+        val r720 = composeRule.onNodeWithTag("ask_download_quality_720p").getUnclippedBoundsInRoot()
+        val r1080 = composeRule.onNodeWithTag("ask_download_quality_1080p").getUnclippedBoundsInRoot()
+        val rAudio = composeRule.onNodeWithTag("ask_download_quality_audio_only").getUnclippedBoundsInRoot()
+        assertTrue("360p above 720p", r360.top.value < r720.top.value)
+        assertTrue("720p above 1080p", r720.top.value < r1080.top.value)
+        assertTrue("1080p above audio only", r1080.top.value < rAudio.top.value)
+
+        composeRule.onNodeWithText("76 MB", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("123 MB", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("176 MB", useUnmergedTree = true).assertIsDisplayed()
+
+        // Selecting 1080p updates selection; Close left, Download right
+        composeRule.onNodeWithTag("ask_download_quality_1080p").performClick()
+        assertEquals("1080p", selectedId.value)
+
+        val closeBounds = composeRule.onNodeWithTag("ask_download_cancel_btn").getUnclippedBoundsInRoot()
+        val downloadBounds = composeRule.onNodeWithTag("ask_download_confirm_btn").getUnclippedBoundsInRoot()
+        assertTrue("Close button left of Download button", closeBounds.right.value <= downloadBounds.left.value)
+        composeRule.onNodeWithText("Close", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Download", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("ask_download_confirm_btn").performClick()
+        assertEquals("Sample_Movie.mp4", downloadClickedName)
+
+        composeRule.onNodeWithTag("ask_download_cancel_btn").performClick()
+        assertTrue(closeClicked)
+
+        // Manual-only Media Grabber default
+        assertEquals(false, BrowserUiState().pageMediaSniffingEnabled)
+    }
 }
+

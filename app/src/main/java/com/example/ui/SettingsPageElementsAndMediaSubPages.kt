@@ -342,8 +342,8 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
             modifier = Modifier.testTag("settings_media_videos_content")
         ) {
             SettingsIconToggleRow(
-                title = "Page Media Detection",
-                subtitle = "Automatically detect videos and playable media on webpages",
+                title = "Auto-Detect Page Media",
+                subtitle = "Off by default. Turn on to scan automatically, or run Media Grabber manually anytime.",
                 icon = Icons.Filled.VideoLibrary,
                 iconTint = Color(0xFF7C3AED),
                 checked = uiState.pageMediaSniffingEnabled,
@@ -357,12 +357,8 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 icon = Icons.Filled.LiveTv,
                 iconTint = Color(0xFFEA580C),
                 checked = uiState.detectHlsStreamsEnabled,
-                onCheckedChange = {
-                    if (uiState.pageMediaSniffingEnabled) onToggleDetectHlsStreams(it)
-                },
-                modifier = Modifier
-                    .alpha(if (uiState.pageMediaSniffingEnabled) 1f else 0.5f)
-                    .testTag("settings_toggle_detect_hls_streams")
+                onCheckedChange = onToggleDetectHlsStreams,
+                modifier = Modifier.testTag("settings_toggle_detect_hls_streams")
             )
             HorizontalDivider(color = LocalAppTheme.current.cardBorder, thickness = 1.dp)
             SettingsIconToggleRow(
@@ -371,12 +367,8 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 icon = Icons.Filled.AudioFile,
                 iconTint = Color(0xFF0891B2),
                 checked = uiState.detectAudioMediaEnabled,
-                onCheckedChange = {
-                    if (uiState.pageMediaSniffingEnabled) onToggleDetectAudioMedia(it)
-                },
-                modifier = Modifier
-                    .alpha(if (uiState.pageMediaSniffingEnabled) 1f else 0.5f)
-                    .testTag("settings_toggle_detect_audio_media")
+                onCheckedChange = onToggleDetectAudioMedia,
+                modifier = Modifier.testTag("settings_toggle_detect_audio_media")
             )
         }
     }

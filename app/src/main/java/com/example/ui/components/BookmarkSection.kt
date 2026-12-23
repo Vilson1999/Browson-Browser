@@ -64,7 +64,8 @@ fun BookmarkSection(
     onUngroupFolder: (String) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {},
     columns: Int = 5,
-    onAddToSpeedDialClick: ((BookmarkItem) -> Unit)? = null
+    onAddToSpeedDialClick: ((BookmarkItem) -> Unit)? = null,
+    tileBackgroundAlpha: Float = 1f
 ) {
     val dragState = rememberHomeGridDragState()
     val orderedItems = remember(items, customOrder) {
@@ -116,6 +117,7 @@ fun BookmarkSection(
                                         onDrop = handleDrop,
                                         onDragActiveChange = onDragActiveChange,
                                         onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
+                                        tileBackgroundAlpha = tileBackgroundAlpha,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -129,6 +131,7 @@ fun BookmarkSection(
                                         onDropAction = handleDrop,
                                         onDragActiveChange = onDragActiveChange,
                                         tileTagPrefix = "bookmark",
+                                        tileBackgroundAlpha = tileBackgroundAlpha,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -155,12 +158,14 @@ internal fun BookmarkIconItem(
     dragState: HomeGridDragState = rememberHomeGridDragState(),
     onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
-    onAddToSpeedDial: (() -> Unit)? = null
+    onAddToSpeedDial: (() -> Unit)? = null,
+    tileBackgroundAlpha: Float = 1f
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val tileShape = RoundedCornerShape(14.dp)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
+    val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
     HomeGridSlotDropWrapper(
         targetId = item.id,
@@ -170,7 +175,7 @@ internal fun BookmarkIconItem(
         val tileBg = if (isDropTarget) {
             appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
         } else {
-            appTheme.surfaceVariant
+            appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedTileAlpha)
         }
         val tileBorder = if (isDropTarget) appTheme.primary else appTheme.cardBorder
         val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp

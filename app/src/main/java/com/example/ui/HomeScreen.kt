@@ -187,6 +187,7 @@ fun HomeScreen(
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
     val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null
+    val wallpaperOverlayAlpha = if (hasAnyWallpaper) 0.5f else 1f
     val homeBgModifier = if (hasAnyWallpaper) {
         Modifier.background(Color.Transparent)
     } else {
@@ -350,6 +351,7 @@ fun HomeScreen(
                     },
                     onQrScanClick = onQrScanClick,
                     onVoiceSearchClick = onVoiceSearchClick,
+                    backgroundAlpha = wallpaperOverlayAlpha,
                     modifier = Modifier
                         .onGloballyPositioned { coords ->
                             homeAddressBarBounds = coords.boundsInWindow()
@@ -455,7 +457,8 @@ fun HomeScreen(
                                                 }
                                             }
                                         },
-                                        isDark = appTheme.isDark || appTheme.isAmoled
+                                        isDark = appTheme.isDark || appTheme.isAmoled,
+                                        pillBackgroundAlpha = wallpaperOverlayAlpha
                                     )
 
                                     Spacer(modifier = Modifier.height(12.dp))
@@ -496,7 +499,8 @@ fun HomeScreen(
                                                     },
                                                     onDragActiveChange = { isDraggingHomeIcon = it },
                                                     columns = gridColumns,
-                                                    onAddToBookmarkClick = onAddSpeedDialToBookmark
+                                                    onAddToBookmarkClick = onAddSpeedDialToBookmark,
+                                                    tileBackgroundAlpha = wallpaperOverlayAlpha
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
@@ -516,7 +520,8 @@ fun HomeScreen(
                                                     },
                                                     onDragActiveChange = { isDraggingHomeIcon = it },
                                                     columns = gridColumns,
-                                                    onAddToSpeedDialClick = onAddBookmarkToSpeedDial
+                                                    onAddToSpeedDialClick = onAddBookmarkToSpeedDial,
+                                                    tileBackgroundAlpha = wallpaperOverlayAlpha
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
@@ -546,8 +551,8 @@ fun HomeScreen(
                                                     .padding(vertical = 2.dp)
                                                     .testTag(pageTag),
                                                 shape = RoundedCornerShape(16.dp),
-                                                color = appTheme.cardBg,
-                                                border = BorderStroke(1.dp, appTheme.cardBorder),
+                                                color = if (hasAnyWallpaper) Color.Transparent else appTheme.cardBg,
+                                                border = if (hasAnyWallpaper) null else BorderStroke(1.dp, appTheme.cardBorder),
                                                 tonalElevation = 0.dp,
                                                 shadowElevation = 0.dp
                                             ) {
@@ -746,10 +751,12 @@ private fun HomeThreePillMenuBar(
     pages: List<Int>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
-    isDark: Boolean
+    isDark: Boolean,
+    pillBackgroundAlpha: Float = 1f
 ) {
     val appTheme = LocalAppTheme.current
-    val unselectedBg = appTheme.surfaceVariant
+    val resolvedBgAlpha = pillBackgroundAlpha.coerceIn(0f, 1f)
+    val unselectedBg = appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedBgAlpha)
     val unselectedText = appTheme.onSurfaceVariant
     val unselectedBorder = appTheme.cardBorder
 
@@ -765,7 +772,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Speed,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626),
-                    selectedPillColor = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6),
+                    selectedPillColor = (if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)).copy(alpha = resolvedBgAlpha),
                     selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
@@ -779,7 +786,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Bookmark,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                    selectedPillColor = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7),
+                    selectedPillColor = (if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)).copy(alpha = resolvedBgAlpha),
                     selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
@@ -793,7 +800,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.History,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-                    selectedPillColor = if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE),
+                    selectedPillColor = (if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)).copy(alpha = resolvedBgAlpha),
                     selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
