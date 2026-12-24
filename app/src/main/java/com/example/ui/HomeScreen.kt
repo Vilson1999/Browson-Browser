@@ -189,6 +189,7 @@ fun HomeScreen(
     wallpaperBitmap: Bitmap? = null,
     wallpaperDominantColorArgb: Int? = null,
     hasFullscreenWallpaper: Boolean = false,
+    addressBarMorphOutProgress: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -373,6 +374,10 @@ fun HomeScreen(
                     onVoiceSearchClick = onVoiceSearchClick,
                     backgroundAlpha = if (isAddressBarFocused) 1f else wallpaperOverlayAlpha,
                     modifier = Modifier
+                        .graphicsLayer {
+                            val p = addressBarMorphOutProgress.coerceIn(0f, 1f)
+                            alpha = (1f - p * 2.4f).coerceIn(0f, 1f)
+                        }
                         .onGloballyPositioned { coords ->
                             homeAddressBarBounds = coords.boundsInWindow()
                             homeAddressBarBottomRootY = coords.boundsInRoot().bottom

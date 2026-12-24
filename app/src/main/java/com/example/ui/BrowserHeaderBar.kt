@@ -55,6 +55,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.UiDesignTier
@@ -136,24 +139,59 @@ internal fun BrowserHeaderBar(
     onStartElementZapper: (() -> Unit)? = null,
     onOpenPageMedia: (() -> Unit)? = null,
     outerPillBg: Color = Color.Transparent,
-    loadingProgressProvider: () -> Float = { 0f }
+    loadingProgressProvider: () -> Float = { 0f },
+    chromeMorphProgress: Float = 1f
 ) {
     val appTheme = LocalAppTheme.current
     val isFloating = appTheme.usesFloatingAddressBar
-    val barShape = if (isFloating) {
-        RoundedCornerShape(999.dp)
+    val morph = chromeMorphProgress.coerceIn(0f, 1f)
+    val settledCornerRadius = if (isFloating) 20.dp else 0.dp
+    val barCornerRadius = lerpDp(25.dp, settledCornerRadius, morph)
+    val barShape = RoundedCornerShape(barCornerRadius)
+    val barHeight = lerpDp(50.dp, 40.dp, morph)
+    val barHorizontalPadding = lerpDp(14.dp, if (isFloating) 16.dp else 0.dp, morph)
+    val barTopPadding = lerpDp(12.dp, if (isFloating) 3.dp else 0.dp, morph)
+    val barBottomPadding = lerpDp(0.dp, if (isFloating) 2.dp else 0.dp, morph)
+    val targetSurfaceColor = if (isFloating && appTheme.allowTransparency) barBg.copy(alpha = 0.90f) else barBg
+    val morphedSurfaceColor = if (morph >= 0.999f) {
+        targetSurfaceColor
     } else {
-        RoundedCornerShape(0.dp)
+        lerpColor(appTheme.searchBarBg, targetSurfaceColor, morph)
     }
-    val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp
-    val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation else 0.dp
+    val morphedBorder = when {
+        isFloating -> {
+            val settledBorderColor = if (appTheme.allowTransparency) {
+                barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
+            } else {
+                barBorder
+            }
+            val startBorderColor = if (appTheme.allowTransparency) {
+                appTheme.searchBarBorder.copy(alpha = 0.55f)
+            } else {
+                appTheme.searchBarBorder
+            }
+            BorderStroke(
+                width = lerpDp(0.5.dp, appTheme.cardBorderWidthDp, morph),
+                color = if (morph >= 0.999f) settledBorderColor else lerpColor(startBorderColor, settledBorderColor, morph)
+            )
+        }
+        morph < 0.999f -> BorderStroke(
+            width = 0.5.dp,
+            color = appTheme.searchBarBorder.copy(alpha = 0.55f * (1f - morph))
+        )
+        else -> null
+    }
+    val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp * morph else 0.dp
+    val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation * morph else 0.dp
+    val innerContentAlpha = if (morph >= 0.999f) 1f else (0.35f + morph * 0.65f).coerceIn(0f, 1f)
     Box(modifier = modifier.fillMaxWidth()) {
-        if (isFloating) {
+        if (isFloating && morph > 0.01f && appTheme.allowTransparency) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .graphicsLayer { alpha = morph }
                     .then(
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (appTheme.allowBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Modifier.blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                         } else {
                             Modifier
@@ -173,36 +211,29 @@ internal fun BrowserHeaderBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (isFloating) {
-                        Modifier.padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 2.dp)
-                    } else {
-                        Modifier
-                    }
+                .padding(
+                    start = barHorizontalPadding,
+                    end = barHorizontalPadding,
+                    top = barTopPadding,
+                    bottom = barBottomPadding
                 )
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(barHeight)
                     .testTag("classic_top_address_bar"),
                 shape = barShape,
-                color = if (isFloating) barBg.copy(alpha = 0.90f) else barBg,
-                border = if (isFloating) {
-                    BorderStroke(
-                        appTheme.cardBorderWidthDp,
-                        barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
-                    )
-                } else {
-                    null
-                },
+                color = morphedSurfaceColor,
+                border = morphedBorder,
                 tonalElevation = floatingTonalElevation,
-                shadowElevation = if (isFloating) floatingShadowElevation else 0.dp
+                shadowElevation = floatingShadowElevation
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = innerContentAlpha }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -533,10 +564,10 @@ internal fun BrowserHeaderBar(
                     topOffsetPxProvider = { 0 },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (isFloating) 14.dp else 0.dp)
+                        .padding(horizontal = lerpDp(14.dp, if (isFloating) 14.dp else 0.dp, morph))
                         .height(3.dp)
                         .align(Alignment.BottomCenter)
-                        .clip(RoundedCornerShape(if (isFloating) 999.dp else 0.dp))
+                        .clip(barShape)
                 )
             }
             }

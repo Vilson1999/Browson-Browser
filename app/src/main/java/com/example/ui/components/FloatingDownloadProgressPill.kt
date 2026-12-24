@@ -304,7 +304,7 @@ fun FloatingDownloadProgressPill(
                         }
                     }
 
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { onPauseOrResume(item.id) },
                         modifier = Modifier
                             .size(48.dp)
@@ -318,7 +318,7 @@ fun FloatingDownloadProgressPill(
                         )
                     }
 
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { dismissedForIds = activeIds },
                         modifier = Modifier
                             .size(48.dp)

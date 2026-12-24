@@ -827,7 +827,7 @@ internal fun LazyListScope.settingsTabsSubPage(
                             .weight(1f)
                             .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = isAnimOn) {
+                            .bouncyClickable(enabled = isAnimOn, pressedScale = 0.90f) {
                                 onTabAnimationScaleChange(value)
                             }
                             .testTag("tab_anim_scale_${label}")
@@ -1411,7 +1411,7 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                                 .widthIn(min = 48.dp)
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = multiEnabled) {
+                                .bouncyClickable(enabled = multiEnabled, pressedScale = 0.86f) {
                                     onMultiThreadCountChange(step)
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1622,7 +1622,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = "Auto-expires pages after 7 days and skips private no-store pages. Never deletes logins, cookies, history, bookmarks, downloads, or offline pages.",
+                text = "Auto-cleans temp cache daily (24h) and every 7 days removes cache older than 3 days only. Skips private no-store pages and never deletes logins, cookies, history, bookmarks, downloads, or offline pages.",
                 fontSize = 11.sp,
                 color = appTheme.onSurfaceVariant.copy(alpha = 0.85f)
             )

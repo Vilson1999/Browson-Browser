@@ -88,12 +88,23 @@ class ClearDataSettingsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_clear_data_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("clear_data_page_history").assertIsDisplayed()
-        composeRule.onNodeWithTag("clear_data_page_cache").assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_data_page_cache").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_data_page_dns_cache").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_data_page_history").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_data_page_local_storage").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_data_page_http_auth").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("clear_data_page_confirm_btn").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         assertEquals(ClearDataSelection(), clearedManual)
+        assertTrue(clearedManual?.cache == true)
+        assertTrue(clearedManual?.recentSearches == true)
+        assertTrue(clearedManual?.dnsCache == true)
+        assertFalse(clearedManual?.cookies == true)
+        assertFalse(clearedManual?.history == true)
+        assertFalse(clearedManual?.localStorage == true)
+        assertFalse(clearedManual?.httpAuth == true)
+        assertFalse(clearedManual?.downloads == true)
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("settings_clear_on_exit_card"))
         composeRule.onNodeWithTag("settings_clear_on_exit_card").assertIsDisplayed()
@@ -107,6 +118,7 @@ class ClearDataSettingsTest {
     @Test
     fun `clear data tool maps to clear data settings folder and on exit selection persists and clears on shutdown`() {
         assertEquals(SettingsMenuPage.CLEAR_DATA, BrowserToolCatalog.settingsPageForTool("clear_data"))
+        assertEquals(10, ClearDataSelection.ALL.selectedCount)
 
         val sample = ClearDataSelection(
             history = true,
@@ -115,7 +127,10 @@ class ClearDataSettingsTest {
             cookies = true,
             recentSearches = true,
             formData = false,
-            siteData = false
+            siteData = false,
+            dnsCache = true,
+            localStorage = true,
+            httpAuth = true
         )
         assertEquals(sample, ClearDataSelection.decodeKeys(sample.encodeKeys()))
         assertEquals(ClearDataSelection.NONE, ClearDataSelection.decodeKeys(""))
@@ -135,13 +150,18 @@ class ClearDataSettingsTest {
                 cookies = false,
                 recentSearches = false,
                 formData = false,
-                siteData = false
+                siteData = false,
+                dnsCache = false,
+                localStorage = true,
+                httpAuth = false
             )
         )
 
         val reloadedState = BrowserPreferencesStore.applyToState(BrowserUiState())
         assertTrue(reloadedState.clearDataOnExitSelection.history)
+        assertTrue(reloadedState.clearDataOnExitSelection.localStorage)
         assertFalse(reloadedState.clearDataOnExitSelection.recentSearches)
+        assertFalse(reloadedState.clearDataOnExitSelection.httpAuth)
 
         viewModel.shutdownAppCompletely()
 

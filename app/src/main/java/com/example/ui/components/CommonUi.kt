@@ -1,11 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import com.example.model.AnimationType
+import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -186,6 +188,93 @@ class BouncyClickController(
 
 private class AnimationJobHolder(var job: Job? = null)
 
+internal data class ClickAnimationProfile(
+    val pressedTargetScale: Float,
+    val overshootPeakScale: Float,
+    val downDurationMs: Int,
+    val upDurationMs: Int,
+    val usesBounceSpring: Boolean,
+    val springDampingRatio: Float,
+    val springStiffness: Float
+)
+
+internal fun resolveClickAnimationProfile(
+    animationType: AnimationType,
+    animationScale: Float,
+    requestedPressedScale: Float,
+    pulseDurationMs: Long = 85L
+): ClickAnimationProfile {
+    val safeScale = animationScale.coerceIn(0f, 1f)
+    if (safeScale <= 0f) {
+        return ClickAnimationProfile(
+            pressedTargetScale = 1f,
+            overshootPeakScale = 1f,
+            downDurationMs = 0,
+            upDurationMs = 0,
+            usesBounceSpring = false,
+            springDampingRatio = 1f,
+            springStiffness = 1000f
+        )
+    }
+    val factor = if (animationType == AnimationType.LITE) 0.55f else 1f
+    fun scaledMs(baseMs: Int, minMs: Int): Int =
+        (baseMs * factor * safeScale).roundToInt().coerceAtLeast(minMs)
+
+    return if (animationType == AnimationType.LITE) {
+        val target = requestedPressedScale.coerceIn(0.88f, 0.94f)
+        ClickAnimationProfile(
+            pressedTargetScale = target,
+            overshootPeakScale = 1f,
+            downDurationMs = scaledMs((pulseDurationMs * 0.65f).toInt().coerceIn(40, 75), minMs = 20),
+            upDurationMs = scaledMs(95, minMs = 24),
+            usesBounceSpring = false,
+            springDampingRatio = 1f,
+            springStiffness = 1000f
+        )
+    } else {
+        val target = requestedPressedScale.coerceIn(0.82f, 0.92f)
+        val delta = (1f - target).coerceAtLeast(0.06f)
+        val overshoot = 1f + (delta * 0.65f).coerceIn(0.035f, 0.08f)
+        val stiffnessScale = safeScale.coerceAtLeast(0.25f)
+        ClickAnimationProfile(
+            pressedTargetScale = target,
+            overshootPeakScale = overshoot,
+            downDurationMs = scaledMs((pulseDurationMs * 0.65f).toInt().coerceIn(45, 80), minMs = 20),
+            upDurationMs = scaledMs(90, minMs = 24),
+            usesBounceSpring = true,
+            springDampingRatio = 0.44f,
+            springStiffness = (480f / (stiffnessScale * stiffnessScale)).coerceIn(220f, 12000f)
+        )
+    }
+}
+
+private suspend fun Animatable<Float, *>.animateRelease(profile: ClickAnimationProfile) {
+    if (profile.downDurationMs <= 0 && profile.upDurationMs <= 0) {
+        snapTo(1f)
+        return
+    }
+    if (profile.usesBounceSpring) {
+        if (profile.overshootPeakScale > 1f) {
+            animateTo(
+                targetValue = profile.overshootPeakScale,
+                animationSpec = tween(durationMillis = profile.upDurationMs, easing = FastOutSlowInEasing)
+            )
+        }
+        animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = profile.springDampingRatio,
+                stiffness = profile.springStiffness
+            )
+        )
+    } else {
+        animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = profile.upDurationMs, easing = FastOutSlowInEasing)
+        )
+    }
+}
+
 @Composable
 fun rememberBouncyClickAnimation(
     pressedScale: Float = 0.88f,
@@ -210,33 +299,30 @@ fun rememberBouncyClickAnimation(
             }
             jobHolder.job?.cancel()
             jobHolder.job = scope.launch {
-                val isLite = appTheme.animationType == AnimationType.LITE
-                val target = if (isLite) targetPressedScale.coerceAtLeast(0.95f) else targetPressedScale.coerceAtLeast(0.88f)
-                val downMs = appTheme.scaledDuration((pulseDurationMs * 0.55f).toInt().coerceIn(30, 70), minMs = 14)
+                val profile = resolveClickAnimationProfile(
+                    animationType = appTheme.animationType,
+                    animationScale = appTheme.animationScale,
+                    requestedPressedScale = targetPressedScale,
+                    pulseDurationMs = pulseDurationMs
+                )
                 scaleAnim.animateTo(
-                    targetValue = target,
-                    animationSpec = tween(durationMillis = downMs)
+                    targetValue = profile.pressedTargetScale,
+                    animationSpec = tween(durationMillis = profile.downDurationMs, easing = FastOutSlowInEasing)
                 )
             }
         } else if (!isPulsing) {
             jobHolder.job?.cancel()
             jobHolder.job = scope.launch {
-                when {
-                    !appTheme.isAnimationEnabled -> scaleAnim.snapTo(1f)
-                    appTheme.animationType == AnimationType.LITE -> scaleAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = appTheme.scaledDuration(75, minMs = 18))
+                if (!appTheme.isAnimationEnabled) {
+                    scaleAnim.snapTo(1f)
+                } else {
+                    val profile = resolveClickAnimationProfile(
+                        animationType = appTheme.animationType,
+                        animationScale = appTheme.animationScale,
+                        requestedPressedScale = targetPressedScale,
+                        pulseDurationMs = pulseDurationMs
                     )
-                    else -> {
-                        val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
-                        scaleAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.62f,
-                                stiffness = (560f / (scaleFactor * scaleFactor)).coerceIn(260f, 14000f)
-                            )
-                        )
-                    }
+                    scaleAnim.animateRelease(profile)
                 }
             }
         }
@@ -253,31 +339,20 @@ fun rememberBouncyClickAnimation(
                 jobHolder.job = scope.launch {
                     isPulsing = true
                     try {
-                        val isLite = appTheme.animationType == AnimationType.LITE
-                        val target = if (isLite) targetPressedScale.coerceAtLeast(0.95f) else targetPressedScale.coerceAtLeast(0.88f)
-                        // Skip redundant down-tween if the press animation already brought the view near target
-                        if (scaleAnim.value > target + 0.025f) {
-                            val downMs = appTheme.scaledDuration((pulseDurationMs * 0.5f).toInt().coerceIn(28, 60), minMs = 12)
+                        val profile = resolveClickAnimationProfile(
+                            animationType = appTheme.animationType,
+                            animationScale = appTheme.animationScale,
+                            requestedPressedScale = targetPressedScale,
+                            pulseDurationMs = pulseDurationMs
+                        )
+                        // Ensure a crisp zoom-out phase even on fast programmatic or quick taps
+                        if (scaleAnim.value > profile.pressedTargetScale + 0.025f) {
                             scaleAnim.animateTo(
-                                targetValue = target,
-                                animationSpec = tween(durationMillis = downMs)
+                                targetValue = profile.pressedTargetScale,
+                                animationSpec = tween(durationMillis = profile.downDurationMs, easing = FastOutSlowInEasing)
                             )
                         }
-                        if (isLite) {
-                            scaleAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(durationMillis = appTheme.scaledDuration(75, minMs = 18))
-                            )
-                        } else {
-                            val scaleFactor = appTheme.animationScale.coerceAtLeast(0.25f)
-                            scaleAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.62f,
-                                    stiffness = (560f / (scaleFactor * scaleFactor)).coerceIn(260f, 14000f)
-                                )
-                            )
-                        }
+                        scaleAnim.animateRelease(profile)
                     } finally {
                         isPulsing = false
                     }

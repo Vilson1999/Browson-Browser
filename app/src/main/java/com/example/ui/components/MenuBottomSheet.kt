@@ -61,8 +61,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -447,10 +450,8 @@ fun MenuBottomSheet(
                                 isToggleFeature = isToggleFeature,
                                 isActive = isActive,
                                 activeAccentColor = appTheme.primary,
-                                backgroundColor = tileBg,
-                                borderColor = tileBorder,
-                                textColor = appTheme.onSurface,
-                                inactiveIconTint = appTheme.primary,
+                                sheetSurfaceColor = containerColor,
+                                onSurfaceColor = appTheme.onSurface,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onToolSelected(id) },
                                 onLongClick = if (hasRelatedSettings) {
@@ -692,6 +693,44 @@ private fun formatCompactStat(count: Int): String {
     }
 }
 
+internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.30f
+internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.60f
+
+internal data class ToolMenuPillColors(
+    val background: Color,
+    val border: Color,
+    val iconTint: Color,
+    val textColor: Color
+)
+
+internal fun resolveToolMenuPillColors(
+    accentColor: Color,
+    sheetSurface: Color,
+    isSelected: Boolean,
+    onSurface: Color,
+    allowTransparency: Boolean = true
+): ToolMenuPillColors {
+    val bgAlpha = if (isSelected) TOOL_MENU_PILL_SELECTED_ALPHA else TOOL_MENU_PILL_UNSELECTED_ALPHA
+    val rawBackground = accentColor.copy(alpha = bgAlpha)
+    val compositedBg = rawBackground.compositeOver(sheetSurface)
+    val resolvedBackground = if (allowTransparency) rawBackground else compositedBg
+    val rawBorder = if (isSelected) accentColor else accentColor.copy(alpha = 0.42f)
+    val resolvedBorder = if (allowTransparency) rawBorder else rawBorder.compositeOver(sheetSurface)
+    val whiteContrast = ColorUtils.calculateContrast(Color.White.toArgb(), compositedBg.toArgb())
+    val darkContrast = ColorUtils.calculateContrast(Color(0xFF0F172A).toArgb(), compositedBg.toArgb())
+    val bestContrastColor = if (darkContrast >= whiteContrast) Color(0xFF0F172A) else Color.White
+    val onSurfaceContrast = ColorUtils.calculateContrast(onSurface.toArgb(), compositedBg.toArgb())
+    val resolvedTextColor = if (onSurfaceContrast >= 4.5) onSurface else bestContrastColor
+    val accentContrast = ColorUtils.calculateContrast(accentColor.toArgb(), compositedBg.toArgb())
+    val resolvedIconTint = if (accentContrast >= 3.0) accentColor else resolvedTextColor
+    return ToolMenuPillColors(
+        background = resolvedBackground,
+        border = resolvedBorder,
+        iconTint = resolvedIconTint,
+        textColor = resolvedTextColor
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolMenuPill(
@@ -701,10 +740,8 @@ private fun ToolMenuPill(
     isToggleFeature: Boolean,
     isActive: Boolean,
     activeAccentColor: Color,
-    backgroundColor: Color,
-    borderColor: Color,
-    textColor: Color,
-    inactiveIconTint: Color,
+    sheetSurfaceColor: Color,
+    onSurfaceColor: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
@@ -713,14 +750,19 @@ private fun ToolMenuPill(
     val shape = RoundedCornerShape(12.dp)
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 150L)
 
+    val isSelected = isToggleFeature && isActive
     val clickOnlyHighlight = !isToggleFeature && bounce.isPressedOrPulsing
-    val targetBg = if (isToggleFeature && isActive) activeAccentColor.copy(alpha = 0.12f) else backgroundColor
-    val targetBorder = if (isToggleFeature && isActive) activeAccentColor else borderColor
-    val targetIconTint = if ((isToggleFeature && isActive) || clickOnlyHighlight) {
-        activeAccentColor
-    } else {
-        inactiveIconTint
-    }
+    val pillColors = resolveToolMenuPillColors(
+        accentColor = activeAccentColor,
+        sheetSurface = sheetSurfaceColor,
+        isSelected = isSelected,
+        onSurface = onSurfaceColor,
+        allowTransparency = appTheme.allowTransparency
+    )
+    val targetBg = pillColors.background
+    val targetBorder = if (clickOnlyHighlight) activeAccentColor else pillColors.border
+    val targetIconTint = pillColors.iconTint
+    val targetTextColor = pillColors.textColor
 
     val animatedBg = rememberThemeAwareColor(
         targetValue = targetBg,
@@ -736,6 +778,11 @@ private fun ToolMenuPill(
         targetValue = targetIconTint,
         animationSpec = appTheme.colorMotionSpec(130),
         label = "tool_pill_icon_tint"
+    )
+    val animatedTextColor = rememberThemeAwareColor(
+        targetValue = targetTextColor,
+        animationSpec = appTheme.colorMotionSpec(130),
+        label = "tool_pill_text_color"
     )
 
     Row(
@@ -762,7 +809,7 @@ private fun ToolMenuPill(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = textColor,
+            color = animatedTextColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

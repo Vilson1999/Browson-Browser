@@ -28,6 +28,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -271,6 +272,21 @@ class MainActivity : FragmentActivity() {
                 runCatching { CustomDnsStore.init(appCtx) }
                 runCatching { SearchSettingsStore.init(appCtx) }
                 runCatching { ContentBlockerEngine.init(appCtx) }
+                runCatching { com.example.webview.SmartCacheCleanupWorker.schedule(appCtx) }
+                runCatching {
+                    val state = viewModel.uiState.value
+                    val activeNormalIds = state.tabs
+                        .filter { !it.isIncognito && !it.isHome && it.url.isNotBlank() }
+                        .map { it.id }
+                        .toSet()
+                    val retainSmart = state.sessionRestoreMode != com.example.data.SessionRestoreMode.START_CLEAN_HOME
+                    com.example.webview.SmartCacheManager.runScheduledCleanupIfDue(
+                        context = appCtx,
+                        activeNormalTabIds = activeNormalIds,
+                        retainActiveSmartCache = retainSmart,
+                        smartCacheEnabled = state.smartCacheEnabled
+                    )
+                }
                 withContext(Dispatchers.Main) {
                     viewModel.loadPersistedDnsSettings()
                     viewModel.loadPersistedSearchSettings()
@@ -300,13 +316,17 @@ class MainActivity : FragmentActivity() {
                 val exitClearSelection = state.clearDataOnExitSelection
                 tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
                 viewModel.shutdownAppCompletely()
-                if (exitClearSelection.history || exitClearSelection.cache || exitClearSelection.cookies || exitClearSelection.formData) {
+                if (exitClearSelection.history || exitClearSelection.cache || exitClearSelection.cookies ||
+                    exitClearSelection.localStorage || exitClearSelection.formData || exitClearSelection.httpAuth
+                ) {
                     tabWebViewPool.clearSelectiveData(
                         context = applicationContext,
                         clearHistory = exitClearSelection.history,
                         clearCache = exitClearSelection.cache,
                         clearCookies = exitClearSelection.cookies,
-                        clearFormData = exitClearSelection.formData
+                        clearFormData = exitClearSelection.formData,
+                        clearLocalStorage = exitClearSelection.localStorage,
+                        clearHttpAuth = exitClearSelection.httpAuth
                     )
                 }
                 DownloadForegroundService.stop(applicationContext)
@@ -865,6 +885,18 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     val effectiveFloatingToolbar = uiState.floatingToolbarEnabled
+                    val sharedBottomBarBgTarget = when {
+                        uiState.showTabsSheet -> appTheme.toolbarBg
+                        !uiState.isViewingWeb && homeWallpaperBitmap != null && homeWallpaperColorArgb != null ->
+                            Color(homeWallpaperColorArgb).copy(alpha = 0.10f)
+                        bottomSiteBarColorArgb != null -> Color(bottomSiteBarColorArgb)
+                        else -> appTheme.toolbarBg
+                    }
+                    val animatedBottomBarBg = rememberThemeAwareColor(
+                        targetValue = sharedBottomBarBgTarget,
+                        animationSpec = appTheme.colorMotionSpec(baseMs = 240),
+                        label = "shared_bottom_toolbar_bg"
+                    )
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar) {
                         with(density) { (if (effectiveFloatingToolbar) 48.dp else 38.4.dp).toPx() }.roundToInt()
@@ -964,6 +996,7 @@ class MainActivity : FragmentActivity() {
                                         uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null -> appTheme.background
                                         else -> null
                                     },
+                                    overrideBarBgColor = animatedBottomBarBg,
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -1037,6 +1070,25 @@ class MainActivity : FragmentActivity() {
                                 val homeVisible = !uiState.isViewingWeb
                                 val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
                                 val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled
+                                val homeToWebMorphDurationMs = appTheme.scaledDuration(
+                                    baseMs = if (appTheme.animationType == AnimationType.LITE) 180 else 280,
+                                    minMs = 16
+                                )
+                                val homeToWebMorphAnim by animateFloatAsState(
+                                    targetValue = if (uiState.isViewingWeb) 1f else 0f,
+                                    animationSpec = if (!animateTabTransitions) {
+                                        snap()
+                                    } else if (appTheme.animationType == AnimationType.LITE) {
+                                        tween(durationMillis = homeToWebMorphDurationMs, easing = FastOutSlowInEasing)
+                                    } else {
+                                        appTheme.motionSpec(
+                                            baseMs = 280,
+                                            dampingRatio = 0.88f,
+                                            baseStiffness = 380f
+                                        )
+                                    },
+                                    label = "home_to_web_morph"
+                                )
                                 val webTransitionState = remember(animateTabTransitions) { MutableTransitionState(uiState.isViewingWeb) }
                                 webTransitionState.targetState = uiState.isViewingWeb
                                 val shouldPlaceHome = homeVisible || (animateTabTransitions && !webTransitionState.isIdle)
@@ -1281,7 +1333,8 @@ class MainActivity : FragmentActivity() {
                                                 artworkUrl = artworkUrl,
                                                 siteIconUrl = siteIconUrl
                                             )
-                                        }
+                                        },
+                                        chromeMorphProgress = homeToWebMorphAnim
                                     )
                                 }
 
@@ -1404,7 +1457,8 @@ class MainActivity : FragmentActivity() {
                                                 },
                                                 wallpaperBitmap = null,
                                                 wallpaperDominantColorArgb = if (homeWallpaperBitmap != null) homeWallpaperColorArgb else null,
-                                                hasFullscreenWallpaper = homeWallpaperBitmap != null
+                                                hasFullscreenWallpaper = homeWallpaperBitmap != null,
+                                                addressBarMorphOutProgress = homeToWebMorphAnim
                                             )
                                         }
                                     }
@@ -1412,24 +1466,18 @@ class MainActivity : FragmentActivity() {
                                     if (animateTabTransitions) {
                                         val tabScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
                                         val isLiteAnim = appTheme.animationType == AnimationType.LITE
-                                        val inBaseMs = if (isLiteAnim) 130 else 180
-                                        val outBaseMs = if (isLiteAnim) 105 else 140
+                                        val inBaseMs = if (isLiteAnim) 150 else 220
+                                        val outBaseMs = if (isLiteAnim) 120 else 160
                                         val inMs = (appTheme.scaledDuration(inBaseMs, minMs = 16) * tabScale).toInt()
                                             .coerceIn(16, inBaseMs)
                                         val outMs = (appTheme.scaledDuration(outBaseMs, minMs = 16) * tabScale).toInt()
                                             .coerceIn(16, outBaseMs)
                                         val enterSpec = tween<Float>(durationMillis = inMs, easing = FastOutSlowInEasing)
                                         val exitSpec = tween<Float>(durationMillis = outMs, easing = FastOutSlowInEasing)
-                                        val enterTransition = if (isLiteAnim) {
-                                            fadeIn(enterSpec)
-                                        } else {
-                                            fadeIn(enterSpec) + scaleIn(initialScale = 0.96f, animationSpec = enterSpec)
-                                        }
-                                        val exitTransition = if (isLiteAnim) {
-                                            fadeOut(exitSpec)
-                                        } else {
-                                            fadeOut(exitSpec) + scaleOut(targetScale = 0.97f, animationSpec = exitSpec)
-                                        }
+                                        // Use pure fade on the outer container so the address bar's own
+                                        // pill-to-webpage morph glides smoothly without outer scale distortion.
+                                        val enterTransition = fadeIn(enterSpec)
+                                        val exitTransition = fadeOut(exitSpec)
                                         androidx.compose.animation.AnimatedVisibility(
                                             visibleState = webTransitionState,
                                             modifier = Modifier.fillMaxSize().zIndex(2f),
@@ -1564,8 +1612,8 @@ class MainActivity : FragmentActivity() {
                                         .fillMaxWidth()
                                         .background(
                                             when {
-                                                uiState.showTabsSheet -> appTheme.toolbarBg
-                                                bottomSiteBarColorArgb != null && !effectiveFloatingToolbar -> Color(bottomSiteBarColorArgb)
+                                                uiState.showTabsSheet -> animatedBottomBarBg
+                                                bottomSiteBarColorArgb != null && !effectiveFloatingToolbar -> animatedBottomBarBg
                                                 effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
                                                 else -> Color.Transparent
                                             }
@@ -1613,6 +1661,7 @@ class MainActivity : FragmentActivity() {
                                         siteBarColorArgb = bottomSiteBarColorArgb,
                                         forceSolidThemeBar = uiState.showTabsSheet,
                                         floatingBackdropColor = if (effectiveFloatingToolbar) navigationBarSiteColor else null,
+                                        overrideBarBgColor = animatedBottomBarBg,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1638,10 +1687,7 @@ class MainActivity : FragmentActivity() {
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                        .background(
-                                            if (bottomSiteBarColorArgb != null && !uiState.showTabsSheet) Color(bottomSiteBarColorArgb)
-                                            else appTheme.toolbarBg
-                                        )
+                                        .background(animatedBottomBarBg)
                                         .zIndex(3f)
                                 )
                             }

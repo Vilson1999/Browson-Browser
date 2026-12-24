@@ -240,12 +240,12 @@ enum class UiDesignTier(
 ) {
     LITE(
         label = "Smooth",
-        summary = "Fastest & lightest UI",
+        summary = "Lowest motion, default theme, no blur",
         testTagSuffix = "lite"
     ),
     LITE_BALANCE(
         label = "Lite",
-        summary = "Middle of Smooth & Normal",
+        summary = "Lite motion, default color & theme",
         testTagSuffix = "lite_balance"
     ),
     NORMAL(
@@ -262,6 +262,64 @@ enum class UiDesignTier(
         label = "High",
         summary = "New flagship look",
         testTagSuffix = "high"
+    )
+}
+
+data class UiDesignTierPreset(
+    val animationScale: Float,
+    val animationType: AnimationType,
+    val reduceAnimations: Boolean,
+    val resetToDefaultThemeAndColor: Boolean,
+    val disableFloatingBars: Boolean,
+    val allowBlur: Boolean,
+    val allowTransparency: Boolean
+)
+
+fun presetForUiDesignTier(tier: UiDesignTier): UiDesignTierPreset = when (tier) {
+    UiDesignTier.LITE -> UiDesignTierPreset(
+        animationScale = 0.25f,
+        animationType = AnimationType.LITE,
+        reduceAnimations = true,
+        resetToDefaultThemeAndColor = true,
+        disableFloatingBars = true,
+        allowBlur = false,
+        allowTransparency = false
+    )
+    UiDesignTier.LITE_BALANCE -> UiDesignTierPreset(
+        animationScale = 0.50f,
+        animationType = AnimationType.LITE,
+        reduceAnimations = true,
+        resetToDefaultThemeAndColor = true,
+        disableFloatingBars = true,
+        allowBlur = false,
+        allowTransparency = false
+    )
+    UiDesignTier.NORMAL -> UiDesignTierPreset(
+        animationScale = 0.75f,
+        animationType = AnimationType.NORMAL,
+        reduceAnimations = false,
+        resetToDefaultThemeAndColor = false,
+        disableFloatingBars = false,
+        allowBlur = false,
+        allowTransparency = true
+    )
+    UiDesignTier.HIGH_BALANCE -> UiDesignTierPreset(
+        animationScale = 0.75f,
+        animationType = AnimationType.NORMAL,
+        reduceAnimations = false,
+        resetToDefaultThemeAndColor = false,
+        disableFloatingBars = false,
+        allowBlur = true,
+        allowTransparency = true
+    )
+    UiDesignTier.HIGH -> UiDesignTierPreset(
+        animationScale = 1.0f,
+        animationType = AnimationType.NORMAL,
+        reduceAnimations = false,
+        resetToDefaultThemeAndColor = false,
+        disableFloatingBars = false,
+        allowBlur = true,
+        allowTransparency = true
     )
 }
 

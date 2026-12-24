@@ -458,4 +458,73 @@ class SmartCacheManagerTest {
         assertEquals(1, cleanNowClicks)
         assertEquals(1, deepCleanClicks)
     }
+
+    @Test
+    fun `scheduled cleanup runs daily at 24h and removes cache older than 3 days every 7 days`() {
+        val baseTime = 1_800_000_000_000L
+        val d0 = SmartCacheManager.evaluateScheduledCleanup(lastDailyMs = 0L, lastWeeklyMs = 0L, nowMs = baseTime)
+        assertTrue(d0.dailyDue)
+        assertFalse(d0.weeklyDue)
+        assertTrue(d0.initializeWeeklyTimestamp)
+
+        val dSoon = SmartCacheManager.evaluateScheduledCleanup(
+            lastDailyMs = baseTime,
+            lastWeeklyMs = baseTime,
+            nowMs = baseTime + 12L * 60L * 60L * 1000L
+        )
+        assertFalse(dSoon.dailyDue)
+        assertFalse(dSoon.weeklyDue)
+
+        val dDaily = SmartCacheManager.evaluateScheduledCleanup(
+            lastDailyMs = baseTime,
+            lastWeeklyMs = baseTime,
+            nowMs = baseTime + SmartCacheManager.DAILY_CLEAN_INTERVAL_MS
+        )
+        assertTrue(dDaily.dailyDue)
+        assertFalse(dDaily.weeklyDue)
+
+        val dWeekly = SmartCacheManager.evaluateScheduledCleanup(
+            lastDailyMs = baseTime + SmartCacheManager.DAILY_CLEAN_INTERVAL_MS * 6,
+            lastWeeklyMs = baseTime,
+            nowMs = baseTime + SmartCacheManager.WEEKLY_CLEAN_INTERVAL_MS
+        )
+        assertTrue(dWeekly.dailyDue)
+        assertTrue(dWeekly.weeklyDue)
+
+        // Create image_cache files: journal (protected), fresh (2 days old), stale (4 days old)
+        val imageCacheDir = File(context.cacheDir, "image_cache").apply { mkdirs() }
+        val journalFile = File(imageCacheDir, "journal").apply {
+            writeText("journal")
+            setLastModified(baseTime - 10L * 24L * 60L * 60L * 1000L)
+        }
+        val freshImg = File(imageCacheDir, "fresh.0").apply {
+            writeText("fresh")
+            setLastModified(baseTime - 2L * 24L * 60L * 60L * 1000L)
+        }
+        val staleImg = File(imageCacheDir, "stale.0").apply {
+            writeText("stale")
+            setLastModified(baseTime - 4L * 24L * 60L * 60L * 1000L)
+        }
+        val blobDir = File(context.cacheDir, "blob_downloads").apply { mkdirs() }
+        val staleBlob = File(blobDir, "old.tmp").apply {
+            writeText("old")
+            setLastModified(baseTime - 4L * 24L * 60L * 60L * 1000L)
+        }
+        val freshBlob = File(blobDir, "new.tmp").apply {
+            writeText("new")
+            setLastModified(baseTime - 1L * 24L * 60L * 60L * 1000L)
+        }
+
+        val (deletedCount, _) = SmartCacheManager.cleanStaleCacheFilesOlderThan(
+            context = context,
+            maxAgeMs = SmartCacheManager.WEEKLY_STALE_CACHE_AGE_MS,
+            nowMs = baseTime
+        )
+        assertEquals(2, deletedCount)
+        assertTrue("Coil journal must be kept", journalFile.exists())
+        assertTrue("2-day-old image cache must be kept", freshImg.exists())
+        assertFalse("4-day-old image cache must be deleted", staleImg.exists())
+        assertTrue("1-day-old blob temp must be kept", freshBlob.exists())
+        assertFalse("4-day-old blob temp must be deleted", staleBlob.exists())
+    }
 }

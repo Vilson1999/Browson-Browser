@@ -32,14 +32,11 @@ import androidx.compose.material.icons.filled.HideImage
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Wallpaper
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,6 +63,9 @@ import com.example.R
 import com.example.data.HomeWallpaperItem
 import com.example.data.HomeWallpaperStore
 import com.example.ui.components.AppNotificationBus
+import com.example.ui.components.BouncyButton
+import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.bouncyClickable
@@ -299,7 +299,7 @@ private fun WallpaperControlsCard(
             color = appTheme.cardBorder,
             modifier = Modifier.padding(vertical = 8.dp)
         )
-        Button(
+        BouncyButton(
             onClick = {
                 errorMessage = null
                 documentPickerLauncher.launch(HomeWallpaperStore.SUPPORTED_MIME_TYPES)
@@ -572,7 +572,7 @@ private fun WallpaperSavedTile(
             // Top-end 3-dot overflow menu for user-added wallpapers only
             if (showOptionsMenu) {
                 Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = { showMenu = true },
                         modifier = Modifier
                             .size(48.dp)
@@ -599,7 +599,7 @@ private fun WallpaperSavedTile(
                         onDismissRequest = { showMenu = false },
                         modifier = Modifier.testTag("wallpaper_menu_popup_${item.id}")
                     ) {
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = {
                                 Text(
                                     text = stringResource(
@@ -623,7 +623,7 @@ private fun WallpaperSavedTile(
                             },
                             modifier = Modifier.testTag("wallpaper_menu_pin_${item.id}")
                         )
-                        DropdownMenuItem(
+                        BouncyDropdownMenuItem(
                             text = {
                                 Text(
                                     text = stringResource(R.string.action_delete),

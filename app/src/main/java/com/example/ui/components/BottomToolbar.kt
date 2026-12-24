@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -93,30 +94,54 @@ fun BottomToolbar(
     siteBarColorArgb: Int? = null,
     wallpaperTintColorArgb: Int? = null,
     forceSolidThemeBar: Boolean = false,
-    floatingBackdropColor: Color? = null
+    floatingBackdropColor: Color? = null,
+    overrideBarBgColor: Color? = null
 ) {
     val appTheme = LocalAppTheme.current
     val hasWallpaperTint = !forceSolidThemeBar && wallpaperTintColorArgb != null
     val effectiveBarColorArgb = if (forceSolidThemeBar) null else (wallpaperTintColorArgb ?: siteBarColorArgb)
     val hasSiteBarColor = effectiveBarColorArgb != null
     val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
-    // Keep wallpaper tint completely isolated from the animated site/theme color state so switching
-    // Home -> Web never animates out from the wallpaper's dominant color at full opacity.
-    val siteOrThemeToolbarBg = rememberThemeAwareColor(
-        targetValue = siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg,
-        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
-        label = "bottom_toolbar_bg_color"
+    val colorAnimSpec = appTheme.colorMotionSpec<Color>(baseMs = 240)
+    // Animate the full resolved color (including 0.10f alpha for wallpaper tint) so switching
+    // Home -> Web transitions smoothly without ever flashing the wallpaper color at full opacity.
+    val targetSolidBarBg = overrideBarBgColor ?: when {
+        forceSolidThemeBar -> appTheme.toolbarBg
+        hasWallpaperTint -> Color(wallpaperTintColorArgb!!).copy(alpha = 0.10f)
+        else -> siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg
+    }
+    val solidBarBg = if (overrideBarBgColor != null) {
+        overrideBarBgColor
+    } else {
+        rememberThemeAwareColor(
+            targetValue = targetSolidBarBg,
+            animationSpec = colorAnimSpec,
+            label = "bottom_toolbar_bg_color"
+        )
+    }
+    val animatedFloatingBackdrop = rememberThemeAwareColor(
+        targetValue = floatingBackdropColor ?: Color.Transparent,
+        animationSpec = colorAnimSpec,
+        label = "bottom_toolbar_floating_backdrop"
     )
-    val iconColor = when {
-        !hasSiteBarColor -> appTheme.onSurface
-        isLightSiteBar -> Color(0xFF111827)
-        else -> Color.White
-    }
-    val iconDisabledColor = when {
-        !hasSiteBarColor -> appTheme.onSurfaceVariant.copy(alpha = 0.35f)
-        isLightSiteBar -> Color(0xFF111827).copy(alpha = 0.35f)
-        else -> Color.White.copy(alpha = 0.38f)
-    }
+    val iconColor = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.onSurface
+            isLightSiteBar -> Color(0xFF111827)
+            else -> Color.White
+        },
+        animationSpec = colorAnimSpec,
+        label = "bottom_toolbar_icon_color"
+    )
+    val iconDisabledColor = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.onSurfaceVariant.copy(alpha = 0.35f)
+            isLightSiteBar -> Color(0xFF111827).copy(alpha = 0.35f)
+            else -> Color.White.copy(alpha = 0.38f)
+        },
+        animationSpec = colorAnimSpec,
+        label = "bottom_toolbar_icon_disabled_color"
+    )
     val density = LocalDensity.current
     val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
     var accumulatedDragX by remember { mutableFloatStateOf(0f) }
@@ -130,22 +155,45 @@ fun BottomToolbar(
     }
 
     val isFloating = isFloatingOverride ?: appTheme.usesFloatingToolbar
-    val toolbarShape = remember(isFloating, useUiDesignTierStyle, appTheme.uiDesignTier) {
-        when {
-            isFloating -> RoundedCornerShape(999.dp)
-            useUiDesignTierStyle -> {
-                val topCorner = when (appTheme.uiDesignTier) {
-                    UiDesignTier.LITE -> 14.dp
-                    UiDesignTier.LITE_BALANCE -> 16.dp
-                    UiDesignTier.NORMAL -> 8.dp
-                    UiDesignTier.HIGH_BALANCE -> 28.dp
-                    UiDesignTier.HIGH -> 32.dp
-                }
-                RoundedCornerShape(topStart = topCorner, topEnd = topCorner)
-            }
-            else -> RoundedCornerShape(0.dp)
+    val geometrySpec = appTheme.motionSpec<androidx.compose.ui.unit.Dp>(
+        baseMs = 260,
+        dampingRatio = 0.86f,
+        baseStiffness = 400f
+    )
+    val targetTopCorner = when {
+        isFloating -> 22.dp
+        useUiDesignTierStyle -> when (appTheme.uiDesignTier) {
+            UiDesignTier.LITE -> 14.dp
+            UiDesignTier.LITE_BALANCE -> 16.dp
+            UiDesignTier.NORMAL -> 8.dp
+            UiDesignTier.HIGH_BALANCE -> 28.dp
+            UiDesignTier.HIGH -> 32.dp
         }
+        else -> 0.dp
     }
+    val targetBottomCorner = if (isFloating) 22.dp else 0.dp
+    val animatedTopCorner by animateDpAsState(targetTopCorner, animationSpec = geometrySpec, label = "toolbar_top_corner")
+    val animatedBottomCorner by animateDpAsState(targetBottomCorner, animationSpec = geometrySpec, label = "toolbar_bottom_corner")
+    val animatedOuterHPad by animateDpAsState(if (isFloating) 16.dp else 0.dp, animationSpec = geometrySpec, label = "toolbar_outer_hpad")
+    val animatedOuterVPad by animateDpAsState(if (isFloating) 4.dp else 0.dp, animationSpec = geometrySpec, label = "toolbar_outer_vpad")
+    val animatedBarHeight by animateDpAsState(if (isFloating) 44.dp else 38.4.dp, animationSpec = geometrySpec, label = "toolbar_height")
+    val animatedRowHPad by animateDpAsState(if (isFloating) 10.dp else 6.dp, animationSpec = geometrySpec, label = "toolbar_row_hpad")
+    val animatedBorderWidth by animateDpAsState(
+        if (isFloating) appTheme.cardBorderWidthDp else 0.5.dp,
+        animationSpec = geometrySpec,
+        label = "toolbar_border_width"
+    )
+    val animatedShadowElevation by animateDpAsState(
+        if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled || hasWallpaperTint) 0.dp else 1.dp,
+        animationSpec = geometrySpec,
+        label = "toolbar_shadow_elevation"
+    )
+    val toolbarShape = RoundedCornerShape(
+        topStart = animatedTopCorner.coerceAtLeast(0.dp),
+        topEnd = animatedTopCorner.coerceAtLeast(0.dp),
+        bottomStart = animatedBottomCorner.coerceAtLeast(0.dp),
+        bottomEnd = animatedBottomCorner.coerceAtLeast(0.dp)
+    )
     val swipeModifier = if (swipeToSwitchTabsEnabled) {
         Modifier.pointerInput(swipeThresholdPx) {
             detectHorizontalDragGestures(
@@ -184,7 +232,7 @@ fun BottomToolbar(
             .then(
                 when {
                     hasWallpaperTint && isFloating -> Modifier.background(Color.Transparent)
-                    isFloating && floatingBackdropColor != null -> Modifier.background(floatingBackdropColor)
+                    isFloating && floatingBackdropColor != null -> Modifier.background(animatedFloatingBackdrop)
                     else -> Modifier
                 }
             ),
@@ -196,16 +244,19 @@ fun BottomToolbar(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
 
-        val effectiveBorderColor = when {
-            !hasSiteBarColor -> appTheme.toolbarBorder.copy(alpha = if (isFloating) 0.80f else 0.65f)
-            isLightSiteBar -> Color.Black.copy(alpha = 0.14f)
-            else -> Color.White.copy(alpha = 0.22f)
-        }
-        val solidBarBg = when {
-            forceSolidThemeBar -> appTheme.toolbarBg
-            hasWallpaperTint -> Color(wallpaperTintColorArgb!!).copy(alpha = 0.10f)
-            else -> siteOrThemeToolbarBg
-        }
+        val effectiveBorderColor = rememberThemeAwareColor(
+            targetValue = when {
+                !hasSiteBarColor -> if (appTheme.allowTransparency) {
+                    appTheme.toolbarBorder.copy(alpha = if (isFloating) 0.80f else 0.65f)
+                } else {
+                    appTheme.toolbarBorder
+                }
+                isLightSiteBar -> Color.Black.copy(alpha = 0.14f)
+                else -> Color.White.copy(alpha = 0.22f)
+            },
+            animationSpec = colorAnimSpec,
+            label = "bottom_toolbar_border_color"
+        )
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!isFloating || includeNavigationBarsPadding || forceSolidThemeBar) {
                 Box(
@@ -222,7 +273,7 @@ fun BottomToolbar(
                         )
                         .background(
                             if (isFloating && !forceSolidThemeBar && floatingBackdropColor != null) {
-                                floatingBackdropColor
+                                animatedFloatingBackdrop
                             } else {
                                 solidBarBg
                             }
@@ -232,13 +283,9 @@ fun BottomToolbar(
             Surface(
                 shape = toolbarShape,
                 color = if (isFloating) solidBarBg else Color.Transparent,
-                border = if (isFloating) {
-                    BorderStroke(appTheme.cardBorderWidthDp, effectiveBorderColor)
-                } else {
-                    BorderStroke(0.5.dp, effectiveBorderColor)
-                },
-                tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.uiDesignTier != UiDesignTier.LITE) 2.dp else 0.dp,
-                shadowElevation = if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled || hasWallpaperTint) 0.dp else 1.dp,
+                border = BorderStroke(animatedBorderWidth.coerceAtLeast(0.dp), effectiveBorderColor),
+                tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp else 0.dp,
+                shadowElevation = animatedShadowElevation.coerceAtLeast(0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
@@ -248,12 +295,9 @@ fun BottomToolbar(
                             Modifier
                         }
                     )
-                    .then(
-                        if (isFloating) {
-                            Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
-                        } else {
-                            Modifier
-                        }
+                    .padding(
+                        horizontal = animatedOuterHPad.coerceAtLeast(0.dp),
+                        vertical = animatedOuterVPad.coerceAtLeast(0.dp)
                     )
                     .then(swipeModifier)
                     .testTag("bottom_toolbar")
@@ -264,12 +308,12 @@ fun BottomToolbar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (!isFloating && includeNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                            .height(if (isFloating) 44.dp else 38.4.dp)
+                            .height(animatedBarHeight.coerceAtLeast(0.dp))
                     ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isFloating) 10.dp else 6.dp),
+                    .padding(horizontal = animatedRowHPad.coerceAtLeast(0.dp)),
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {

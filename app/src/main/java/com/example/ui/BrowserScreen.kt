@@ -304,7 +304,8 @@ fun BrowserScreen(
         artist: String,
         artworkUrl: String,
         siteIconUrl: String
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    chromeMorphProgress: Float = 1f
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -706,6 +707,95 @@ fun BrowserScreen(
                 latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
                 AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
             }
+        }
+    }
+
+    fun isDirectMediaLinkUrl(rawUrl: String?): Boolean {
+        val clean = rawUrl?.trim().orEmpty()
+        if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) return false
+        if (BrowserDownloadManager.isConvertibleStream(clean, null)) return true
+        val lowerPath = clean.substringBefore('?').substringBefore('#').lowercase()
+        return listOf(
+            ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".3gp",
+            ".mp3", ".m4a", ".aac", ".ogg", ".wav", ".flac", ".opus"
+        ).any { lowerPath.endsWith(it) }
+    }
+
+    fun resolveDirectLongPressMediaUrl(target: WebLongPressTarget): String? {
+        val media = target.mediaUrl?.trim()?.takeIf {
+            it.startsWith("http://", true) || it.startsWith("https://", true)
+        }
+        if (media != null) return media
+        val link = target.linkUrl?.trim()
+        return link?.takeIf { isDirectMediaLinkUrl(it) }
+    }
+
+    fun triggerMediaGrabberDownloadWithPoster(
+        mediaUrl: String,
+        suggestedMime: String?,
+        refererUrl: String?,
+        suggestedTitle: String?,
+        isStreamHint: Boolean,
+        scannedThumb: String? = null
+    ) {
+        val isStreamTarget = isStreamHint ||
+            BrowserDownloadManager.isConvertibleStream(mediaUrl, suggestedMime)
+        val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
+        if (isStreamTarget && scannedThumb == null && wv != null) {
+            val posterJs = """
+                (function() {
+                    try {
+                        var vids = document.querySelectorAll('video');
+                        for (var i = 0; i < vids.length; i++) {
+                            var p = vids[i].getAttribute('poster') || vids[i].poster;
+                            if (p && /^https?:\/\//i.test(p)) return p;
+                        }
+                        var metas = document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"], meta[name="twitter:image:src"]');
+                        for (var j = 0; j < metas.length; j++) {
+                            var c = metas[j].getAttribute('content');
+                            if (c && /^https?:\/\//i.test(c)) return c;
+                        }
+                    } catch (e) {}
+                    return '';
+                })();
+            """.trimIndent()
+            val dispatched = runCatching {
+                wv.evaluateJavascript(posterJs) { raw ->
+                    val thumb = runCatching {
+                        if (raw.isNullOrBlank() || raw == "null") null
+                        else org.json.JSONTokener(raw).nextValue()?.toString()?.takeIf {
+                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                        }
+                    }.getOrNull()
+                    triggerDownloadForMediaUrl(
+                        mediaUrl = mediaUrl,
+                        suggestedMime = suggestedMime,
+                        refererUrl = refererUrl,
+                        suggestedTitle = suggestedTitle,
+                        isStreamHint = isStreamHint,
+                        thumbnailUrl = thumb
+                    )
+                }
+                true
+            }.getOrDefault(false)
+            if (!dispatched) {
+                triggerDownloadForMediaUrl(
+                    mediaUrl = mediaUrl,
+                    suggestedMime = suggestedMime,
+                    refererUrl = refererUrl,
+                    suggestedTitle = suggestedTitle,
+                    isStreamHint = isStreamHint
+                )
+            }
+        } else {
+            triggerDownloadForMediaUrl(
+                mediaUrl = mediaUrl,
+                suggestedMime = suggestedMime,
+                refererUrl = refererUrl,
+                suggestedTitle = suggestedTitle,
+                isStreamHint = isStreamHint,
+                thumbnailUrl = scannedThumb
+            )
         }
     }
 
@@ -2039,7 +2129,9 @@ fun BrowserScreen(
                 clearHistory = sel.history,
                 clearCache = sel.cache,
                 clearCookies = sel.cookies,
-                clearFormData = sel.formData
+                clearFormData = sel.formData,
+                clearLocalStorage = sel.localStorage,
+                clearHttpAuth = sel.httpAuth
             )
             if (activeSession?.isDestroyed != true) {
                 if (sel.cache) webViewInstance?.clearCache(true)
@@ -2372,11 +2464,18 @@ fun BrowserScreen(
             }
     ) {
         if (!isVideoFullscreenActive && showStatusBarSpacer) {
+            val targetStatusBarBg = if (appTheme.usesFloatingAddressBar) pillBackdropBg else barBg
+            val morphStatus = chromeMorphProgress.coerceIn(0f, 1f)
+            val statusBarSpacerBg = if (morphStatus >= 0.999f) {
+                targetStatusBarBg
+            } else {
+                androidx.compose.ui.graphics.lerp(appTheme.background, targetStatusBarBg, morphStatus)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(if (appTheme.usesFloatingAddressBar) pillBackdropBg else barBg)
+                    .background(statusBarSpacerBg)
                     .testTag("browser_status_bar_spacer")
             )
         }
@@ -2435,6 +2534,7 @@ fun BrowserScreen(
                         barBg = barBg,
                         outerPillBg = pillBackdropBg,
                         loadingProgressProvider = { progress },
+                        chromeMorphProgress = chromeMorphProgress,
                         barPrimaryContentColor = barPrimaryContentColor,
                         barSecondaryContentColor = barSecondaryContentColor,
                         barAccentColor = barAccentColor,
@@ -3470,69 +3570,18 @@ fun BrowserScreen(
             },
             onDownloadItem = { item ->
                 val isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
-                val isStreamTarget = isStreamHint ||
-                    BrowserDownloadManager.isConvertibleStream(item.url, item.mimeHint)
                 val preferredTitle = item.title.takeIf { it.isNotBlank() } ?: pageTitle
                 val scannedThumb = item.thumbnailUrl?.takeIf {
                     it.startsWith("http://", true) || it.startsWith("https://", true)
                 }
-                val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true }
-                if (isStreamTarget && scannedThumb == null && wv != null) {
-                    val posterJs = """
-                        (function() {
-                            try {
-                                var vids = document.querySelectorAll('video');
-                                for (var i = 0; i < vids.length; i++) {
-                                    var p = vids[i].getAttribute('poster') || vids[i].poster;
-                                    if (p && /^https?:\/\//i.test(p)) return p;
-                                }
-                                var metas = document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"], meta[name="twitter:image:src"]');
-                                for (var j = 0; j < metas.length; j++) {
-                                    var c = metas[j].getAttribute('content');
-                                    if (c && /^https?:\/\//i.test(c)) return c;
-                                }
-                            } catch (e) {}
-                            return '';
-                        })();
-                    """.trimIndent()
-                    val dispatched = runCatching {
-                        wv.evaluateJavascript(posterJs) { raw ->
-                            val thumb = runCatching {
-                                if (raw.isNullOrBlank() || raw == "null") null
-                                else org.json.JSONTokener(raw).nextValue()?.toString()?.takeIf {
-                                    it.startsWith("http://", true) || it.startsWith("https://", true)
-                                }
-                            }.getOrNull()
-                            triggerDownloadForMediaUrl(
-                                mediaUrl = item.url,
-                                suggestedMime = item.mimeHint,
-                                refererUrl = item.refererUrl,
-                                suggestedTitle = preferredTitle,
-                                isStreamHint = isStreamHint,
-                                thumbnailUrl = thumb
-                            )
-                        }
-                        true
-                    }.getOrDefault(false)
-                    if (!dispatched) {
-                        triggerDownloadForMediaUrl(
-                            mediaUrl = item.url,
-                            suggestedMime = item.mimeHint,
-                            refererUrl = item.refererUrl,
-                            suggestedTitle = preferredTitle,
-                            isStreamHint = isStreamHint
-                        )
-                    }
-                } else {
-                    triggerDownloadForMediaUrl(
-                        mediaUrl = item.url,
-                        suggestedMime = item.mimeHint,
-                        refererUrl = item.refererUrl,
-                        suggestedTitle = preferredTitle,
-                        isStreamHint = isStreamHint,
-                        thumbnailUrl = scannedThumb
-                    )
-                }
+                triggerMediaGrabberDownloadWithPoster(
+                    mediaUrl = item.url,
+                    suggestedMime = item.mimeHint,
+                    refererUrl = item.refererUrl,
+                    suggestedTitle = preferredTitle,
+                    isStreamHint = isStreamHint,
+                    scannedThumb = scannedThumb
+                )
                 showPageMediaSheet = false
             },
             onClearItems = {
@@ -3663,6 +3712,11 @@ fun BrowserScreen(
             onDownloadUrl = { dlUrl, suggestedMime ->
                 val ua = webViewInstance?.settings?.userAgentString.orEmpty()
                 val cleanUrl = dlUrl.trim()
+                val isMediaDownload = target.mediaKind == com.example.webview.WebMediaKind.VIDEO ||
+                    target.mediaKind == com.example.webview.WebMediaKind.AUDIO ||
+                    BrowserDownloadManager.isConvertibleStream(cleanUrl, suggestedMime) ||
+                    suggestedMime?.startsWith("video/", ignoreCase = true) == true ||
+                    suggestedMime?.startsWith("audio/", ignoreCase = true) == true
                 if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
                     val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
                     val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
@@ -3674,6 +3728,15 @@ fun BrowserScreen(
                     if (latestOnEnqueueLocalFileDownload == null && latestOnEnqueueDownload == null) {
                         AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
                     }
+                } else if (isMediaDownload) {
+                    val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
+                    triggerMediaGrabberDownloadWithPoster(
+                        mediaUrl = cleanUrl,
+                        suggestedMime = suggestedMime,
+                        refererUrl = currentDisplayUrl,
+                        suggestedTitle = preferredTitle,
+                        isStreamHint = BrowserDownloadManager.isConvertibleStream(cleanUrl, suggestedMime)
+                    )
                 } else {
                     val enqueueHandler = latestOnEnqueueDownload
                     val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
@@ -3687,15 +3750,31 @@ fun BrowserScreen(
                 }
             },
             onScanStreamingVideo = {
-                val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
-                if (blacklisted) {
-                    pool.sniffedMediaByTab.remove(effectiveTabKey)
-                    pageMediaSheetItems = emptyList()
+                val directMediaUrl = resolveDirectLongPressMediaUrl(target)
+                if (directMediaUrl != null) {
+                    val suggestedMime = when (target.mediaKind) {
+                        com.example.webview.WebMediaKind.AUDIO -> "audio/*"
+                        else -> "video/*"
+                    }
+                    val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
+                    triggerMediaGrabberDownloadWithPoster(
+                        mediaUrl = directMediaUrl,
+                        suggestedMime = suggestedMime,
+                        refererUrl = currentDisplayUrl,
+                        suggestedTitle = preferredTitle,
+                        isStreamHint = BrowserDownloadManager.isConvertibleStream(directMediaUrl, suggestedMime)
+                    )
                 } else {
-                    pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                    refreshDomMediaScan(resetJsState = true)
+                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                    if (blacklisted) {
+                        pool.sniffedMediaByTab.remove(effectiveTabKey)
+                        pageMediaSheetItems = emptyList()
+                    } else {
+                        pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                        refreshDomMediaScan(resetJsState = true)
+                    }
+                    showPageMediaSheet = true
                 }
-                showPageMediaSheet = true
             }
         )
     }

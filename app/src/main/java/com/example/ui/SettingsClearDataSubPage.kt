@@ -15,17 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cached
-import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,9 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.AppNotificationBus
-import com.example.ui.components.ClearDataCheckRow
-import com.example.ui.theme.ClearDataRedDark
-import com.example.ui.theme.ClearDataRedLight
+import com.example.ui.components.ClearDataCategoryList
+import com.example.ui.components.ClearDataLegendRow
+import com.example.ui.components.accentColor
+import com.example.ui.components.buttonColor
+import com.example.ui.components.highestRisk
 import com.example.ui.theme.LocalAppTheme
 
 internal fun LazyListScope.settingsClearDataSubPage(
@@ -76,9 +70,9 @@ private fun ManualClearDataCard(
 ) {
     val context = LocalContext.current
     val appTheme = LocalAppTheme.current
-    val accentRed = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
     var selection by remember { mutableStateOf(ClearDataSelection()) }
-    val allSelected = selection.selectedCount == 7
+    val allSelected = selection.selectedCount == ClearDataSelection.ALL.selectedCount
+    val activeRisk = selection.highestRisk()
 
     Surface(
         modifier = Modifier
@@ -123,14 +117,19 @@ private fun ManualClearDataCard(
                 }
             }
 
-            ClearDataCategoryList(
-                selection = selection,
-                accentColor = accentRed,
-                tagPrefix = "clear_data_page",
-                onSelectionChange = { selection = it }
+            ClearDataLegendRow(
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Column(modifier = Modifier.padding(horizontal = 10.dp)) {
+                ClearDataCategoryList(
+                    selection = selection,
+                    tagPrefix = "clear_data_page",
+                    onSelectionChange = { selection = it }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Button(
                 onClick = {
@@ -142,7 +141,7 @@ private fun ManualClearDataCard(
                 enabled = selection.hasAnySelection,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ClearDataRedLight,
+                    containerColor = activeRisk.buttonColor(),
                     contentColor = Color.White,
                     disabledContainerColor = appTheme.surfaceVariant,
                     disabledContentColor = appTheme.onSurfaceVariant.copy(alpha = 0.55f)
@@ -180,8 +179,8 @@ private fun ClearOnExitCard(
     onSelectionChange: (ClearDataSelection) -> Unit
 ) {
     val appTheme = LocalAppTheme.current
-    val accentRed = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
-    val allSelected = selection.selectedCount == 7
+    val allSelected = selection.selectedCount == ClearDataSelection.ALL.selectedCount
+    val activeRiskAccent = selection.highestRisk().accentColor(appTheme)
 
     Surface(
         modifier = Modifier
@@ -236,14 +235,17 @@ private fun ClearOnExitCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            ClearDataCategoryList(
-                selection = selection,
-                accentColor = accentRed,
-                tagPrefix = "clear_on_exit",
-                onSelectionChange = onSelectionChange
+            ClearDataLegendRow(
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp)
             )
+
+            Column(modifier = Modifier.padding(horizontal = 10.dp)) {
+                ClearDataCategoryList(
+                    selection = selection,
+                    tagPrefix = "clear_on_exit",
+                    onSelectionChange = onSelectionChange
+                )
+            }
 
             Text(
                 text = if (selection.selectedCount == 0) {
@@ -252,94 +254,10 @@ private fun ClearOnExitCard(
                     pluralStringResource(R.plurals.clear_data_on_exit_count, selection.selectedCount, selection.selectedCount)
                 },
                 fontSize = 11.sp,
-                color = if (selection.hasAnySelection) accentRed else appTheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
+                fontWeight = if (selection.hasAnySelection) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selection.hasAnySelection) activeRiskAccent else appTheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 2.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun ClearDataCategoryList(
-    selection: ClearDataSelection,
-    accentColor: Color,
-    tagPrefix: String,
-    onSelectionChange: (ClearDataSelection) -> Unit
-) {
-    val appTheme = LocalAppTheme.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-    ) {
-        ClearDataCheckRow(
-            icon = Icons.Filled.History,
-            title = stringResource(R.string.clear_data_history),
-            subtitle = stringResource(R.string.clear_data_history_desc),
-            checked = selection.history,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_history",
-            onToggle = { onSelectionChange(selection.copy(history = !selection.history)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.Cached,
-            title = stringResource(R.string.clear_data_cache),
-            subtitle = stringResource(R.string.clear_data_cache_desc),
-            checked = selection.cache,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_cache",
-            onToggle = { onSelectionChange(selection.copy(cache = !selection.cache)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.Cookie,
-            title = stringResource(R.string.clear_data_cookies),
-            subtitle = stringResource(R.string.clear_data_cookies_desc),
-            checked = selection.cookies,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_cookies",
-            onToggle = { onSelectionChange(selection.copy(cookies = !selection.cookies)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.Search,
-            title = stringResource(R.string.clear_data_searches),
-            subtitle = stringResource(R.string.clear_data_searches_desc),
-            checked = selection.recentSearches,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_searches",
-            onToggle = { onSelectionChange(selection.copy(recentSearches = !selection.recentSearches)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.Download,
-            title = stringResource(R.string.clear_data_downloads),
-            subtitle = stringResource(R.string.clear_data_downloads_desc),
-            checked = selection.downloads,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_downloads",
-            onToggle = { onSelectionChange(selection.copy(downloads = !selection.downloads)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.EditNote,
-            title = stringResource(R.string.clear_data_form_data),
-            subtitle = stringResource(R.string.clear_data_form_data_desc),
-            checked = selection.formData,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_form_data",
-            onToggle = { onSelectionChange(selection.copy(formData = !selection.formData)) }
-        )
-        HorizontalDivider(color = appTheme.cardBorder.copy(alpha = 0.7f))
-        ClearDataCheckRow(
-            icon = Icons.Filled.LocationOn,
-            title = stringResource(R.string.clear_data_site_data),
-            subtitle = stringResource(R.string.clear_data_site_data_desc),
-            checked = selection.siteData,
-            accentColor = accentColor,
-            testTag = "${tagPrefix}_site_data",
-            onToggle = { onSelectionChange(selection.copy(siteData = !selection.siteData)) }
-        )
     }
 }

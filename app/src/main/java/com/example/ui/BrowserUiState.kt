@@ -36,13 +36,16 @@ enum class ThemeMode {
 }
 
 data class ClearDataSelection(
-    val history: Boolean = true,
+    val history: Boolean = false,
     val cache: Boolean = true,
     val downloads: Boolean = false,
-    val cookies: Boolean = true,
+    val cookies: Boolean = false,
     val recentSearches: Boolean = true,
     val formData: Boolean = false,
-    val siteData: Boolean = false
+    val siteData: Boolean = false,
+    val dnsCache: Boolean = true,
+    val localStorage: Boolean = false,
+    val httpAuth: Boolean = false
 ) {
     val selectedCount: Int
         get() = listOf(
@@ -52,7 +55,10 @@ data class ClearDataSelection(
             cookies,
             recentSearches,
             formData,
-            siteData
+            siteData,
+            dnsCache,
+            localStorage,
+            httpAuth
         ).count { it }
 
     val hasAnySelection: Boolean
@@ -66,6 +72,9 @@ data class ClearDataSelection(
         if (recentSearches) add("recentSearches")
         if (formData) add("formData")
         if (siteData) add("siteData")
+        if (dnsCache) add("dnsCache")
+        if (localStorage) add("localStorage")
+        if (httpAuth) add("httpAuth")
     }.joinToString(",")
 
     companion object {
@@ -76,7 +85,10 @@ data class ClearDataSelection(
             cookies = false,
             recentSearches = false,
             formData = false,
-            siteData = false
+            siteData = false,
+            dnsCache = false,
+            localStorage = false,
+            httpAuth = false
         )
 
         val ALL = ClearDataSelection(
@@ -86,7 +98,10 @@ data class ClearDataSelection(
             cookies = true,
             recentSearches = true,
             formData = true,
-            siteData = true
+            siteData = true,
+            dnsCache = true,
+            localStorage = true,
+            httpAuth = true
         )
 
         fun decodeKeys(raw: String?): ClearDataSelection {
@@ -99,7 +114,10 @@ data class ClearDataSelection(
                 cookies = "cookies" in tokens,
                 recentSearches = "recentSearches" in tokens,
                 formData = "formData" in tokens,
-                siteData = "siteData" in tokens
+                siteData = "siteData" in tokens,
+                dnsCache = "dnsCache" in tokens,
+                localStorage = "localStorage" in tokens,
+                httpAuth = "httpAuth" in tokens
             )
         }
     }

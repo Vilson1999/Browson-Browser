@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -57,7 +56,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -349,6 +347,7 @@ fun PageMediaSheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -408,6 +407,28 @@ fun PageMediaSheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (!isBlobUrl) {
+                                        BouncyIconButton(
+                                            onClick = {
+                                                val copyLabel = if (isStreamingMedia) "Stream link" else "Media link"
+                                                if (onCopyUrl != null) {
+                                                    onCopyUrl(copyLabel, item.url)
+                                                } else {
+                                                    clipboardManager.setText(AnnotatedString(item.url))
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("page_media_stream_copy_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = if (isStreamingMedia) "Copy stream link" else "Copy media link",
+                                                tint = appTheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 if (hasStatusBadges) {
@@ -477,76 +498,6 @@ fun PageMediaSheet(
                                                 label = qLabel,
                                                 accent = appTheme.primary
                                             )
-                                        }
-                                    }
-                                }
-
-                                if (isStreamingMedia) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = appTheme.cardBg,
-                                        border = BorderStroke(1.dp, appTheme.cardBorder),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("page_media_stream_link_$idx")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Link,
-                                                        contentDescription = null,
-                                                        tint = appTheme.primary,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Stream link",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = appTheme.primary,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                                Text(
-                                                    text = item.url,
-                                                    fontSize = 11.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = appTheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            BouncyIconButton(
-                                                onClick = {
-                                                    if (onCopyUrl != null) {
-                                                        onCopyUrl("Stream link", item.url)
-                                                    } else {
-                                                        clipboardManager.setText(AnnotatedString(item.url))
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .testTag("page_media_stream_copy_$idx")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.ContentCopy,
-                                                    contentDescription = "Copy stream link",
-                                                    tint = appTheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
                                         }
                                     }
                                 }

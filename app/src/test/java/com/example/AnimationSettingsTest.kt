@@ -216,4 +216,112 @@ class AnimationSettingsTest {
         vm2.setAnimationsEnabled(true)
         assertEquals(0.25f, vm2.uiState.value.animationScale, 0.001f)
     }
+
+    @Test
+    fun `click animation profile uses bounce overshoot in normal mode and zoom only in lite mode`() {
+        val normal = com.example.ui.components.resolveClickAnimationProfile(
+            animationType = AnimationType.NORMAL,
+            animationScale = 1f,
+            requestedPressedScale = 0.88f
+        )
+        assertTrue(normal.usesBounceSpring)
+        assertTrue(normal.pressedTargetScale in 0.82f..0.92f)
+        assertTrue(normal.overshootPeakScale > 1.03f)
+        assertTrue(normal.springDampingRatio < 0.6f)
+        assertTrue(normal.downDurationMs > 0)
+        assertTrue(normal.upDurationMs > 0)
+
+        val lite = com.example.ui.components.resolveClickAnimationProfile(
+            animationType = AnimationType.LITE,
+            animationScale = 1f,
+            requestedPressedScale = 0.88f
+        )
+        assertFalse(lite.usesBounceSpring)
+        assertTrue(lite.pressedTargetScale in 0.88f..0.94f)
+        assertEquals(1f, lite.overshootPeakScale, 0.0001f)
+        assertTrue(lite.downDurationMs > 0)
+        assertTrue(lite.upDurationMs > 0)
+
+        val off = com.example.ui.components.resolveClickAnimationProfile(
+            animationType = AnimationType.NORMAL,
+            animationScale = 0f,
+            requestedPressedScale = 0.88f
+        )
+        assertFalse(off.usesBounceSpring)
+        assertEquals(1f, off.pressedTargetScale, 0.0001f)
+        assertEquals(1f, off.overshootPeakScale, 0.0001f)
+        assertEquals(0, off.downDurationMs)
+        assertEquals(0, off.upDurationMs)
+    }
+
+    @Test
+    fun `ui design tiers configure animation, default theme and color, blur, and transparency`() {
+        val viewModel = BrowserViewModel()
+        viewModel.setSingleAppColor(0xFFFACC15L)
+        viewModel.setUiGradient("sunset_glow")
+        viewModel.setThemeMode(com.example.ui.ThemeMode.DARK)
+        viewModel.setAmoledMode(true)
+        viewModel.setMaterialDesignUi(true)
+        viewModel.setFloatingToolbarEnabled(true)
+        viewModel.setFloatingAddressBarEnabled(true)
+
+        // Smooth (lowest device)
+        viewModel.setUiDesignTier(com.example.model.UiDesignTier.LITE)
+        val smoothState = viewModel.uiState.value
+        val smoothPreset = com.example.model.presetForUiDesignTier(com.example.model.UiDesignTier.LITE)
+        assertEquals(0.25f, smoothState.animationScale, 0.001f)
+        assertEquals(AnimationType.LITE, smoothState.animationType)
+        assertTrue(smoothState.reduceAnimations)
+        assertEquals(com.example.ui.ThemeMode.SYSTEM, smoothState.themeMode)
+        assertNull(smoothState.customPrimaryHex)
+        assertNull(smoothState.uiGradientId)
+        assertFalse(smoothState.amoledMode)
+        assertFalse(smoothState.materialDesignUi)
+        assertFalse(smoothState.floatingToolbarEnabled)
+        assertFalse(smoothState.floatingAddressBarEnabled)
+        assertFalse(smoothPreset.allowBlur)
+        assertFalse(smoothPreset.allowTransparency)
+
+        // Lite
+        viewModel.setSingleAppColor(0xFFDC2626L)
+        viewModel.setThemeMode(com.example.ui.ThemeMode.DARK)
+        viewModel.setUiDesignTier(com.example.model.UiDesignTier.LITE_BALANCE)
+        val liteState = viewModel.uiState.value
+        val litePreset = com.example.model.presetForUiDesignTier(com.example.model.UiDesignTier.LITE_BALANCE)
+        assertEquals(0.50f, liteState.animationScale, 0.001f)
+        assertEquals(AnimationType.LITE, liteState.animationType)
+        assertTrue(liteState.reduceAnimations)
+        assertEquals(com.example.ui.ThemeMode.SYSTEM, liteState.themeMode)
+        assertNull(liteState.customPrimaryHex)
+        assertFalse(litePreset.allowBlur)
+        assertFalse(litePreset.allowTransparency)
+
+        // Normal preserves custom color and enables transparency without blur
+        viewModel.setSingleAppColor(0xFF2563EBL)
+        viewModel.setUiDesignTier(com.example.model.UiDesignTier.NORMAL)
+        val normalState = viewModel.uiState.value
+        val normalPreset = com.example.model.presetForUiDesignTier(com.example.model.UiDesignTier.NORMAL)
+        assertEquals(0.75f, normalState.animationScale, 0.001f)
+        assertEquals(AnimationType.NORMAL, normalState.animationType)
+        assertFalse(normalState.reduceAnimations)
+        assertEquals(0xFF2563EBL, normalState.customPrimaryHex)
+        assertFalse(normalPreset.allowBlur)
+        assertTrue(normalPreset.allowTransparency)
+
+        // Balance & High enable blur and transparency
+        viewModel.setUiDesignTier(com.example.model.UiDesignTier.HIGH_BALANCE)
+        val balancePreset = com.example.model.presetForUiDesignTier(com.example.model.UiDesignTier.HIGH_BALANCE)
+        assertEquals(0.75f, viewModel.uiState.value.animationScale, 0.001f)
+        assertEquals(AnimationType.NORMAL, viewModel.uiState.value.animationType)
+        assertTrue(balancePreset.allowBlur)
+        assertTrue(balancePreset.allowTransparency)
+
+        viewModel.setUiDesignTier(com.example.model.UiDesignTier.HIGH)
+        val highPreset = com.example.model.presetForUiDesignTier(com.example.model.UiDesignTier.HIGH)
+        assertEquals(1.0f, viewModel.uiState.value.animationScale, 0.001f)
+        assertEquals(AnimationType.NORMAL, viewModel.uiState.value.animationType)
+        assertEquals(0xFF2563EBL, viewModel.uiState.value.customPrimaryHex)
+        assertTrue(highPreset.allowBlur)
+        assertTrue(highPreset.allowTransparency)
+    }
 }

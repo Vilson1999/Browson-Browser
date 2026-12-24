@@ -101,6 +101,13 @@ object SmartCacheManager {
     const val MAX_SNAPSHOT_AGE_MS = 7L * 24L * 60L * 60L * 1000L // 7-day expiry TTL
     const val SHADER_CACHE_SIZE_THRESHOLD_BYTES = 24L * 1024L * 1024L // 24 MB threshold
     const val TEMP_FILE_MIN_AGE_MS = 24L * 60L * 60L * 1000L // 24h age threshold for temp files
+    const val DAILY_CLEAN_INTERVAL_MS = 24L * 60L * 60L * 1000L // Run light cleanup every 24 hours
+    const val WEEKLY_CLEAN_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L // Run stale cleanup every 7 days
+    const val WEEKLY_STALE_CACHE_AGE_MS = 3L * 24L * 60L * 60L * 1000L // Delete cache older than 3 days only
+    private const val SCHEDULE_PREFS_NAME = "browson_cache_schedule"
+    private const val KEY_LAST_DAILY_CLEAN_MS = "last_daily_clean_ms"
+    private const val KEY_LAST_WEEKLY_CLEAN_MS = "last_weekly_clean_ms"
+    private val IMAGE_CACHE_INDEX_FILES = setOf("journal", "journal.tmp", "journal.bkp")
 
     private val lock = Any()
 
@@ -764,6 +771,143 @@ object SmartCacheManager {
                 isDeepClean = deepClean
             )
         }
+    }
+
+    data class ScheduledCleanupDecision(
+        val dailyDue: Boolean,
+        val weeklyDue: Boolean,
+        val initializeWeeklyTimestamp: Boolean
+    )
+
+    fun evaluateScheduledCleanup(
+        lastDailyMs: Long,
+        lastWeeklyMs: Long,
+        nowMs: Long
+    ): ScheduledCleanupDecision {
+        val dailyDue = lastDailyMs <= 0L || (nowMs - lastDailyMs) >= DAILY_CLEAN_INTERVAL_MS
+        val initializeWeekly = lastWeeklyMs <= 0L
+        val weeklyDue = !initializeWeekly && (nowMs - lastWeeklyMs) >= WEEKLY_CLEAN_INTERVAL_MS
+        return ScheduledCleanupDecision(
+            dailyDue = dailyDue,
+            weeklyDue = weeklyDue,
+            initializeWeeklyTimestamp = initializeWeekly
+        )
+    }
+
+    fun cleanStaleCacheFilesOlderThan(
+        context: Context,
+        maxAgeMs: Long = WEEKLY_STALE_CACHE_AGE_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<Int, Long> {
+        var deletedFiles = 0
+        var freedBytes = 0L
+        val cacheDir = context.cacheDir ?: return 0 to 0L
+        val targetDirs = listOf(
+            File(cacheDir, "image_cache") to IMAGE_CACHE_INDEX_FILES,
+            File(cacheDir, "blob_downloads") to emptySet()
+        )
+        synchronized(lock) {
+            targetDirs.forEach { (dir, protectedNames) ->
+                if (!dir.isDirectory) return@forEach
+                dir.listFiles()?.forEach { child ->
+                    if (child.name in protectedNames) return@forEach
+                    if (!child.isFile) return@forEach
+                    val ageMs = (nowMs - child.lastModified()).coerceAtLeast(0L)
+                    if (ageMs > maxAgeMs) {
+                        val size = child.length()
+                        if (child.delete()) {
+                            deletedFiles++
+                            freedBytes += size
+                        }
+                    }
+                }
+            }
+            if (cacheDir.isDirectory) {
+                cacheDir.listFiles()?.forEach { child ->
+                    if (!child.isFile) return@forEach
+                    val ageMs = (nowMs - child.lastModified()).coerceAtLeast(0L)
+                    if (ageMs > maxAgeMs) {
+                        val size = child.length()
+                        if (child.delete()) {
+                            deletedFiles++
+                            freedBytes += size
+                        }
+                    }
+                }
+            }
+        }
+        return deletedFiles to freedBytes
+    }
+
+    fun runScheduledCleanupIfDue(
+        context: Context,
+        activeNormalTabIds: Set<String>,
+        retainActiveSmartCache: Boolean,
+        smartCacheEnabled: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): CacheCleanupReport? {
+        val prefs = context.getSharedPreferences(SCHEDULE_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastDailyMs = prefs.getLong(KEY_LAST_DAILY_CLEAN_MS, 0L)
+        val lastWeeklyMs = prefs.getLong(KEY_LAST_WEEKLY_CLEAN_MS, 0L)
+        val decision = evaluateScheduledCleanup(lastDailyMs, lastWeeklyMs, nowMs)
+        if (!decision.dailyDue && !decision.weeklyDue && !decision.initializeWeeklyTimestamp) {
+            return null
+        }
+
+        val maxPagesPerTab = if (smartCacheEnabled) MAX_WINDOW_PAGES else MINIMAL_WINDOW_PAGES
+        val report = when {
+            decision.weeklyDue -> {
+                val baseReport = cleanUnnecessaryCacheOnExit(
+                    context = context,
+                    activeNormalTabIds = activeNormalTabIds,
+                    retainActiveSmartCache = retainActiveSmartCache,
+                    clearUnnecessarySystemCache = true,
+                    maxPagesPerTab = maxPagesPerTab,
+                    deepClean = false,
+                    nowMs = nowMs,
+                    maxSnapshotAgeMs = WEEKLY_STALE_CACHE_AGE_MS
+                )
+                val (staleFiles, staleBytes) = cleanStaleCacheFilesOlderThan(
+                    context = context,
+                    maxAgeMs = WEEKLY_STALE_CACHE_AGE_MS,
+                    nowMs = nowMs
+                )
+                prefs.edit()
+                    .putLong(KEY_LAST_DAILY_CLEAN_MS, nowMs)
+                    .putLong(KEY_LAST_WEEKLY_CLEAN_MS, nowMs)
+                    .apply()
+                baseReport.copy(
+                    deletedFiles = baseReport.deletedFiles + staleFiles,
+                    freedBytes = baseReport.freedBytes + staleBytes
+                )
+            }
+            decision.dailyDue -> {
+                val dailyReport = cleanUnnecessaryCacheOnExit(
+                    context = context,
+                    activeNormalTabIds = activeNormalTabIds,
+                    retainActiveSmartCache = retainActiveSmartCache,
+                    clearUnnecessarySystemCache = true,
+                    maxPagesPerTab = maxPagesPerTab,
+                    deepClean = false,
+                    nowMs = nowMs,
+                    maxSnapshotAgeMs = MAX_SNAPSHOT_AGE_MS
+                )
+                prefs.edit()
+                    .putLong(KEY_LAST_DAILY_CLEAN_MS, nowMs)
+                    .apply {
+                        if (decision.initializeWeeklyTimestamp) {
+                            putLong(KEY_LAST_WEEKLY_CLEAN_MS, nowMs)
+                        }
+                    }
+                    .apply()
+                dailyReport
+            }
+            else -> {
+                prefs.edit().putLong(KEY_LAST_WEEKLY_CLEAN_MS, nowMs).apply()
+                null
+            }
+        }
+        return report
     }
 
     private fun slotPriority(slot: SmartCacheSlot): Int = when (slot) {

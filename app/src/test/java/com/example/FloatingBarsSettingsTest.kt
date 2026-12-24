@@ -245,4 +245,74 @@ class FloatingBarsSettingsTest {
         composeRule.onNodeWithTag("classic_top_address_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_toolbar").assertIsDisplayed()
     }
+
+    @Test
+    fun browserHeaderBarMorphsSmoothlyFromHomePillToDockedWebBar() {
+        val focusRequester = FocusRequester()
+        var morphProgress by mutableStateOf(0f)
+        composeRule.setContent {
+            BrowsonTheme(
+                uiDesignTier = UiDesignTier.NORMAL,
+                floatingToolbarEnabled = false,
+                floatingAddressBarEnabled = false
+            ) {
+                val theme = com.example.ui.theme.LocalAppTheme.current
+                BrowserHeaderBar(
+                    currentDisplayUrl = "https://example.com",
+                    isEditingUrl = false,
+                    editedUrlText = "",
+                    isLoading = false,
+                    showMenu = false,
+                    showFindInPage = false,
+                    findQuery = "",
+                    clipboardPasteUrl = null,
+                    adBlockEnabled = true,
+                    dnsBlocksAds = false,
+                    hasSiteBarColor = false,
+                    isLightSiteBar = true,
+                    barBg = theme.surface,
+                    barPrimaryContentColor = theme.onSurface,
+                    barSecondaryContentColor = theme.onSurfaceVariant,
+                    barAccentColor = theme.primary,
+                    barBorder = theme.topBarBorder,
+                    addressFocusRequester = focusRequester,
+                    onShowProtectionDialog = {},
+                    onEditedUrlChange = {},
+                    onStartEditingUrl = {},
+                    onClearEditingUrl = {},
+                    onSubmitAddress = {},
+                    onReloadOrStop = {},
+                    onMenuExpandedChange = {},
+                    onSharePage = {},
+                    onAddToBookmarks = {},
+                    onAddToSpeedDial = {},
+                    onOpenFindInPage = {},
+                    onToggleZoomBar = {},
+                    onSaveOffline = {},
+                    onCopyLink = {},
+                    onPasteAndGo = {},
+                    onInsertClipPaste = {},
+                    onFindQueryChange = {},
+                    onFindNext = {},
+                    onCloseFind = {},
+                    chromeMorphProgress = morphProgress
+                )
+            }
+        }
+
+        val homeBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
+        assertTrue(homeBounds.left > 0f)
+        assertTrue(homeBounds.top > 0f)
+
+        composeRule.runOnIdle { morphProgress = 0.5f }
+        val midBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
+        assertTrue(midBounds.left < homeBounds.left && midBounds.left > 0f)
+        assertTrue(midBounds.height < homeBounds.height)
+
+        composeRule.runOnIdle { morphProgress = 1f }
+        val webBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(0f, webBounds.left, 0.5f)
+        assertEquals(0f, webBounds.top, 0.5f)
+        assertTrue(webBounds.height < midBounds.height)
+    }
 }

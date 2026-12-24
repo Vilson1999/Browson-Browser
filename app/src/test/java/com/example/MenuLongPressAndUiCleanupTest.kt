@@ -18,7 +18,14 @@ import com.example.ui.BrowserViewModel
 import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import com.example.ui.components.MenuBottomSheet
+import com.example.ui.components.TOOL_MENU_PILL_SELECTED_ALPHA
+import com.example.ui.components.TOOL_MENU_PILL_UNSELECTED_ALPHA
+import com.example.ui.components.resolveToolMenuPillColors
 import com.example.ui.theme.BrowsonTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -278,5 +285,64 @@ class MenuLongPressAndUiCleanupTest {
         assertFalse(viewModel.addCurrentPageToSpeedDial("Compose Docs", url))
         assertTrue(viewModel.uiState.value.speedDials.any { it.url == url })
         assertFalse(viewModel.uiState.value.showBookmarkScreen)
+    }
+
+    @Test
+    fun `tool menu pill uses 30 percent unselected and 60 percent selected accent with readable contrast`() {
+        val yellow = Color(0xFFFACC15)
+        val lightSurface = Color(0xFFFFFCFC)
+        val lightOnSurface = Color(0xFF261010)
+
+        val unselectedLight = resolveToolMenuPillColors(
+            accentColor = yellow,
+            sheetSurface = lightSurface,
+            isSelected = false,
+            onSurface = lightOnSurface
+        )
+        val selectedLight = resolveToolMenuPillColors(
+            accentColor = yellow,
+            sheetSurface = lightSurface,
+            isSelected = true,
+            onSurface = lightOnSurface
+        )
+
+        assertEquals(TOOL_MENU_PILL_UNSELECTED_ALPHA, unselectedLight.background.alpha, 0.005f)
+        assertEquals(TOOL_MENU_PILL_SELECTED_ALPHA, selectedLight.background.alpha, 0.005f)
+        assertEquals(yellow, selectedLight.border)
+        assertEquals(yellow.copy(alpha = 0.42f), unselectedLight.border)
+        assertEquals(0.30f, unselectedLight.background.alpha, 0.005f)
+        assertEquals(0.60f, selectedLight.background.alpha, 0.005f)
+
+        val cases = listOf(
+            Triple(Color(0xFFFACC15), Color(0xFFFFFCFC), Color(0xFF261010)),
+            Triple(Color(0xFF2563EB), Color(0xFFFFFFFF), Color(0xFF0F172A)),
+            Triple(Color(0xFF60A5FA), Color(0xFF141B29), Color(0xFFF1F5F9)),
+            Triple(Color(0xFFDC2626), Color(0xFF000000), Color(0xFFFFFFFF))
+        )
+        cases.forEach { (accent, surface, onSurface) ->
+            listOf(false, true).forEach { selected ->
+                val colors = resolveToolMenuPillColors(
+                    accentColor = accent,
+                    sheetSurface = surface,
+                    isSelected = selected,
+                    onSurface = onSurface
+                )
+                val bg = colors.background.compositeOver(surface).toArgb()
+                val textContrast = ColorUtils.calculateContrast(colors.textColor.toArgb(), bg)
+                val iconContrast = ColorUtils.calculateContrast(colors.iconTint.toArgb(), bg)
+                assertTrue("Expected readable text contrast >= 4.5 for $accent selected=$selected, got $textContrast", textContrast >= 4.5)
+                assertTrue("Expected readable icon contrast >= 3.0 for $accent selected=$selected, got $iconContrast", iconContrast >= 3.0)
+            }
+        }
+
+        val opaqueSelected = resolveToolMenuPillColors(
+            accentColor = yellow,
+            sheetSurface = lightSurface,
+            isSelected = true,
+            onSurface = lightOnSurface,
+            allowTransparency = false
+        )
+        assertEquals(1f, opaqueSelected.background.alpha, 0.001f)
+        assertEquals(yellow.copy(alpha = 0.60f).compositeOver(lightSurface), opaqueSelected.background)
     }
 }

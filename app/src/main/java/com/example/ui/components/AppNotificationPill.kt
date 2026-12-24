@@ -121,12 +121,13 @@ fun GlobalStatusNotificationPill(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (data.actionLabel != null && data.onAction != null) {
-                        TextButton(
+                        BouncyTextButton(
                             onClick = {
                                 onDismiss(data.id)
                                 data.onAction.invoke()
                             },
                             contentPadding = PaddingValues(horizontal = (8f * scale).dp, vertical = 0.dp),
+                            pressedScale = 0.88f,
                             modifier = Modifier
                                 .height((26f * scale).dp)
                                 .testTag("app_notification_pill_action_btn")

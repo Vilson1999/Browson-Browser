@@ -51,6 +51,7 @@ import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
 import com.example.model.StreamQualityOption
 import com.example.model.UiDesignTier
+import com.example.model.presetForUiDesignTier
 import com.example.model.WebpageThemeOverride
 import com.example.model.applyCustomItemOrder
 import com.example.model.buildUniqueRecentSiteItems
@@ -3787,7 +3788,23 @@ class BrowserViewModel(
     }
 
     fun setUiDesignTier(tier: UiDesignTier) {
-        _uiState.update { it.copy(uiDesignTier = tier) }
+        val preset = presetForUiDesignTier(tier)
+        _uiState.update { state ->
+            state.copy(
+                uiDesignTier = tier,
+                animationScale = preset.animationScale,
+                lastActiveAnimationScale = preset.animationScale,
+                animationType = preset.animationType,
+                reduceAnimations = preset.reduceAnimations,
+                themeMode = if (preset.resetToDefaultThemeAndColor) ThemeMode.SYSTEM else state.themeMode,
+                amoledMode = if (preset.resetToDefaultThemeAndColor) false else state.amoledMode,
+                materialDesignUi = if (preset.resetToDefaultThemeAndColor) false else state.materialDesignUi,
+                customPrimaryHex = if (preset.resetToDefaultThemeAndColor) null else state.customPrimaryHex,
+                uiGradientId = if (preset.resetToDefaultThemeAndColor) null else state.uiGradientId,
+                floatingToolbarEnabled = if (preset.disableFloatingBars) false else state.floatingToolbarEnabled,
+                floatingAddressBarEnabled = if (preset.disableFloatingBars) false else state.floatingAddressBarEnabled
+            )
+        }
         persistSettings()
     }
 
@@ -4760,11 +4777,13 @@ class BrowserViewModel(
     ) {
         if (!selection.hasAnySelection) return
         if (selection.cache) {
-            WebViewDnsResolver.clearCache()
-            com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
             previewBitmapCache.clear()
             tabPreviewPageKeys.clear()
             _tabPreviews.value = emptyMap()
+        }
+        if (selection.dnsCache) {
+            WebViewDnsResolver.clearCache()
+            com.example.blocker.ContentBlockerEngine.resetBlockedCounters()
         }
         if (selection.siteData) {
             SiteSettingsStore.clearVisitedDomains()
@@ -4772,25 +4791,31 @@ class BrowserViewModel(
                 android.webkit.GeolocationPermissions.getInstance().clearAll()
             }
         }
-        if (selection.cookies) {
+        if (selection.localStorage) {
             runCatching {
                 android.webkit.WebStorage.getInstance().deleteAllData()
             }
+        }
+        if (selection.cookies) {
             runCatching {
                 val cm = android.webkit.CookieManager.getInstance()
                 cm.removeAllCookies { cm.flush() }
                 if (runSyncForExit) cm.flush()
             }
         }
-        if (selection.formData) {
+        if (selection.formData || selection.httpAuth) {
             appContextRef?.let { ctx ->
                 runCatching {
                     @Suppress("DEPRECATION")
                     val webDb = android.webkit.WebViewDatabase.getInstance(ctx)
-                    @Suppress("DEPRECATION")
-                    webDb?.clearFormData()
-                    @Suppress("DEPRECATION")
-                    webDb?.clearHttpAuthUsernamePassword()
+                    if (selection.formData) {
+                        @Suppress("DEPRECATION")
+                        webDb?.clearFormData()
+                    }
+                    if (selection.httpAuth) {
+                        @Suppress("DEPRECATION")
+                        webDb?.clearHttpAuthUsernamePassword()
+                    }
                 }
             }
         }
@@ -4833,6 +4858,9 @@ class BrowserViewModel(
         }
         _uiState.update { state ->
             val nextSeq = (state.clearDataEvent?.first ?: 0) + 1
+            val triggersWebViewClear = selection.history || selection.cache ||
+                selection.cookies || selection.localStorage ||
+                selection.formData || selection.httpAuth
             state.copy(
                 historyItems = if (selection.history) emptyList() else state.historyItems,
                 homeRecentFolders = if (selection.history) emptyList() else state.homeRecentFolders,
@@ -4840,9 +4868,9 @@ class BrowserViewModel(
                 recentSearches = if (selection.recentSearches) emptyList() else state.recentSearches,
                 downloadItems = if (selection.downloads) emptyList() else state.downloadItems,
                 visitedDomains = if (selection.siteData) SiteSettingsStore.getVisitedDomains() else state.visitedDomains,
-                adsBlockedCount = if (selection.cache) 0 else state.adsBlockedCount,
-                dnsBlockedCount = if (selection.cache) 0 else state.dnsBlockedCount,
-                clearDataEvent = if (!runSyncForExit && (selection.history || selection.cache || selection.cookies || selection.formData)) {
+                adsBlockedCount = if (selection.dnsCache) 0 else state.adsBlockedCount,
+                dnsBlockedCount = if (selection.dnsCache) 0 else state.dnsBlockedCount,
+                clearDataEvent = if (!runSyncForExit && triggersWebViewClear) {
                     nextSeq to selection
                 } else {
                     state.clearDataEvent

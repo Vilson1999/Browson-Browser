@@ -365,7 +365,9 @@ class TabWebViewPool(
         clearHistory: Boolean,
         clearCache: Boolean,
         clearCookies: Boolean,
-        clearFormData: Boolean
+        clearFormData: Boolean,
+        clearLocalStorage: Boolean = false,
+        clearHttpAuth: Boolean = false
     ) {
         sessions.values.forEach { session ->
             if (!session.isDestroyed) {
@@ -377,20 +379,26 @@ class TabWebViewPool(
             }
         }
         runCatching {
-            if (clearCookies) {
+            if (clearLocalStorage) {
                 WebStorage.getInstance().deleteAllData()
+            }
+            if (clearCookies) {
                 val cookieManager = CookieManager.getInstance()
                 cookieManager.removeAllCookies {
                     cookieManager.flush()
                 }
             }
-            if (clearFormData) {
+            if (clearFormData || clearHttpAuth) {
                 @Suppress("DEPRECATION")
                 val webDb = WebViewDatabase.getInstance(context.applicationContext)
-                @Suppress("DEPRECATION")
-                webDb?.clearFormData()
-                @Suppress("DEPRECATION")
-                webDb?.clearHttpAuthUsernamePassword()
+                if (clearFormData) {
+                    @Suppress("DEPRECATION")
+                    webDb?.clearFormData()
+                }
+                if (clearHttpAuth) {
+                    @Suppress("DEPRECATION")
+                    webDb?.clearHttpAuthUsernamePassword()
+                }
             }
         }
     }

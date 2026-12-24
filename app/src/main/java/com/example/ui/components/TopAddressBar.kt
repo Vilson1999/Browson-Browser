@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,11 +60,7 @@ fun TopAddressBar(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val appTheme = LocalAppTheme.current
-    val barShape = if (appTheme.usesFloatingAddressBar) {
-        RoundedCornerShape(999.dp)
-    } else {
-        RoundedCornerShape(8.dp)
-    }
+    val barShape = RoundedCornerShape(999.dp)
     val focusRequester = remember { FocusRequester() }
     val resolvedBgAlpha = backgroundAlpha.coerceIn(0f, 1f)
 
@@ -78,6 +75,10 @@ fun TopAddressBar(
             },
         color = appTheme.searchBarBg.copy(alpha = appTheme.searchBarBg.alpha * resolvedBgAlpha),
         shape = barShape,
+        border = BorderStroke(
+            width = 0.5.dp,
+            color = appTheme.searchBarBorder.copy(alpha = 0.55f * resolvedBgAlpha)
+        ),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {

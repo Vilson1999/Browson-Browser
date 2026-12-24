@@ -46,6 +46,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.example.model.AnimationType
 import com.example.model.UiDesignTier
+import com.example.model.presetForUiDesignTier
 import com.example.ui.ThemeMode
 import kotlin.math.roundToInt
 
@@ -100,6 +101,12 @@ data class AppThemeColors(
 
     val usesFloatingAddressBar: Boolean
         get() = floatingAddressBarEnabled
+
+    val allowBlur: Boolean
+        get() = presetForUiDesignTier(uiDesignTier).allowBlur
+
+    val allowTransparency: Boolean
+        get() = presetForUiDesignTier(uiDesignTier).allowTransparency
 
     val floatingBarShadowElevation: Dp
         get() = if (isAmoled || uiDesignTier == UiDesignTier.LITE) {

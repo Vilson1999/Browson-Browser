@@ -213,12 +213,19 @@ fun WebpageLongPressSheet(
                 val isStreamableKind = target.mediaKind == WebMediaKind.VIDEO ||
                     target.mediaKind == WebMediaKind.AUDIO
                 if (isStreamableKind && onScanStreamingVideo != null) {
+                    val hasDirectHttpMedia = mediaUrl.startsWith("http://", ignoreCase = true) ||
+                        mediaUrl.startsWith("https://", ignoreCase = true)
                     LongPressActionRow(
                         icon = Icons.Filled.LiveTv,
-                        label = if (target.mediaKind == WebMediaKind.VIDEO) {
-                            "Grab Streaming Video Link"
-                        } else {
-                            "Grab Streaming Audio Link"
+                        label = when {
+                            hasDirectHttpMedia && target.mediaKind == WebMediaKind.VIDEO ->
+                                "Download Video with Media Grabber"
+                            hasDirectHttpMedia ->
+                                "Download Audio with Media Grabber"
+                            target.mediaKind == WebMediaKind.VIDEO ->
+                                "Grab Streaming Video Link"
+                            else ->
+                                "Grab Streaming Audio Link"
                         },
                         tag = "long_press_scan_streaming_video",
                         onClick = {

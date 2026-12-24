@@ -94,7 +94,7 @@ fun FloatingZoomPill(
                         .height(48.dp)
                         .widthIn(min = 52.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onZoomChange(100) }
+                        .bouncyClickable(pressedScale = 0.88f) { onZoomChange(100) }
                         .padding(horizontal = 6.dp)
                         .testTag("floating_zoom_value")
                 ) {
