@@ -67,8 +67,20 @@ class SiteColorAndFullscreenTest {
             0xFFAB183D.toInt(),
             SiteThemeColorExtractor.parseCssColorToArgb("#AB183D")
         )
+        // CSS 8-digit hex uses #RRGGBBAA (alpha is the last byte)
+        assertEquals(
+            0xFF1877F2.toInt(),
+            SiteThemeColorExtractor.parseCssColorToArgb("#1877F2FF")
+        )
+        assertNull(SiteThemeColorExtractor.parseCssColorToArgb("#FF000040"))
         assertNull(SiteThemeColorExtractor.parseCssColorToArgb("rgba(0, 0, 0, 0)"))
         assertNull(SiteThemeColorExtractor.parseCssColorToArgb("transparent"))
+
+        val pageColorJs = SiteThemeColorExtractor.buildExtractPageColorsJs()
+        assertTrue(pageColorJs.contains("scrollY <= 8"))
+        assertTrue(pageColorJs.contains("docTop"))
+        assertTrue(pageColorJs.contains("nonHeaderTokenRe"))
+        assertTrue(pageColorJs.contains("blendRgb"))
 
         assertFalse(SiteThemeColorExtractor.isLightColor(0xFFFF0000.toInt()))
         assertTrue(SiteThemeColorExtractor.isLightColor(0xFFFFFC00.toInt()))

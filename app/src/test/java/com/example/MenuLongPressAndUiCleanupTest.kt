@@ -352,6 +352,31 @@ class MenuLongPressAndUiCleanupTest {
             allowTransparency = false
         )
         assertEquals(1f, opaqueSelected.background.alpha, 0.001f)
-        assertEquals(yellow.copy(alpha = 0.60f).compositeOver(lightSurface), opaqueSelected.background)
+        assertEquals(yellow.copy(alpha = TOOL_MENU_PILL_SELECTED_ALPHA).compositeOver(lightSurface), opaqueSelected.background)
+    }
+
+    @Test
+    fun `tool menu top stat pills use 50 percent opacity across red orange blue and green`() {
+        assertEquals(0.50f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
+        val surfaces = listOf(Color(0xFFFFFCFC), Color(0xFF141B29))
+        val bases = listOf(
+            Color(0xFFDC2626), // Red (Ad Blocker)
+            Color(0xFFEA580C), // Orange (Tracker Blocker)
+            Color(0xFF2563EB), // Blue (Pop-up Blocker)
+            Color(0xFF16A34A)  // Green (Security / Privacy)
+        )
+        surfaces.forEach { surface ->
+            bases.forEach { base ->
+                val resolved = com.example.ui.components.resolveMenuStatPillColors(
+                    baseColor = base,
+                    sheetSurface = surface
+                )
+                assertEquals(0.50f, resolved.background.alpha, 0.005f)
+                assertEquals(base, resolved.border)
+                val bg = resolved.background.compositeOver(surface).toArgb()
+                val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), bg)
+                assertTrue("Expected readable contrast >= 4.0 for $base on $surface, got $contrast", contrast >= 4.0)
+            }
+        }
     }
 }

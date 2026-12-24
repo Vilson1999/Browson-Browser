@@ -545,26 +545,39 @@ class DesktopAndTabPreviewTest {
         assertTrue(restoredB)
         assertEquals(bmpB, viewModel.tabPreviews.value[tabId])
 
+        // Replacing preview for the same URL deletes the first snapshot while keeping other URLs cached
+        val bmpB2 = Bitmap.createBitmap(120, 200, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.BLUE)
+        }
+        viewModel.updateTabPreview(tabId, bmpB2, "https://site-b.com/article")
+        assertEquals(bmpB2, viewModel.tabPreviews.value[tabId])
+        assertTrue(viewModel.restoreTabPreviewIfCached(tabId, "https://site-a.com/home"))
+        assertEquals(bmpA, viewModel.tabPreviews.value[tabId])
+        assertTrue(viewModel.restoreTabPreviewIfCached(tabId, "https://site-b.com/article"))
+        assertEquals(bmpB2, viewModel.tabPreviews.value[tabId])
+
         // Uncached page returns false and preserves existing preview
         assertFalse(viewModel.restoreTabPreviewIfCached(tabId, "https://site-c.com"))
-        assertEquals(bmpB, viewModel.tabPreviews.value[tabId])
+        assertEquals(bmpB2, viewModel.tabPreviews.value[tabId])
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress only triggers once around 98 percent at medium quality`() {
-        assertEquals(97, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
+    fun `shouldCapturePreviewAtProgress captures first at 98-99 percent then second at 100 percent after 1 second`() {
+        assertEquals(98, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
         assertEquals(80L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+        assertEquals(1000L, SystemWebViewEngine.PREVIEW_CAPTURE_FINAL_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
         assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(96, 0))
-        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(97, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(97, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(97, 97))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 97))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 98))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 98))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 98))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
     }

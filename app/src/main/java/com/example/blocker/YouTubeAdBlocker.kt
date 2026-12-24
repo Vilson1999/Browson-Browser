@@ -881,12 +881,15 @@ object YouTubeAdBlocker {
                         }
                     }
 
+                    var lastShortsAdSkipMs = 0;
                     function skipActiveShortsAdIfAny() {
+                        var nowMs = Date.now ? Date.now() : 0;
+                        if (nowMs > 0 && nowMs - lastShortsAdSkipMs < 600) return false;
                         var adReel = document.querySelector('ytm-reel-video-renderer[is-ad], ytd-reel-video-renderer[is-ad]');
                         if (!adReel) return false;
                         var rect = adReel.getBoundingClientRect();
                         var vh = window.innerHeight || 640;
-                        if (rect.height <= 0 || rect.bottom < 0 || rect.top > vh) return false;
+                        if (rect.height <= 0 || rect.top < -vh * 0.25 || rect.top > vh * 0.5) return false;
                         var adVid = adReel.querySelector('video');
                         if (adVid) {
                             adVid.muted = true;
@@ -898,20 +901,44 @@ object YouTubeAdBlocker {
                         }
                         var nextBtn = document.querySelector('#navigation-button-down button, ytd-shorts button[aria-label*="Next"]');
                         if (nextBtn && typeof nextBtn.click === 'function') {
+                            lastShortsAdSkipMs = nowMs;
                             nextBtn.click();
                         }
                         return true;
                     }
 
                     var adStyleConfirmed = false;
-
+                    var adForcedVideo = null;
                     var observedVideo = null;
+                    function isElVisible(el) {
+                        if (!el) return false;
+                        if (el.offsetParent === null) {
+                            var st = getComputedStyle(el);
+                            if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
+                        }
+                        var r = el.getBoundingClientRect();
+                        return !!(r && r.width > 0 && r.height > 0);
+                    }
+                    function restoreForcedVideoState(target) {
+                        var v = target || adForcedVideo;
+                        if (!v) return;
+                        if (savedMuteState !== null) {
+                            try { v.muted = savedMuteState; } catch (e) {}
+                            savedMuteState = null;
+                        }
+                        if (forcedPlaybackRate) {
+                            try { v.playbackRate = 1; } catch (e) {}
+                            forcedPlaybackRate = false;
+                        }
+                        adForcedVideo = null;
+                    }
                     function handlePlayerAds() {
                         try {
                             if (!adStyleConfirmed) {
                                 adStyleConfirmed = ensureAdStyleInjected();
                             }
-                            if (location && location.pathname && location.pathname.indexOf('/shorts') === 0) {
+                            var path = (location && location.pathname) ? location.pathname : '';
+                            if (path === '/shorts' || path.indexOf('/shorts/') === 0) {
                                 skipActiveShortsAdIfAny();
                             }
                             var player = (observedPlayer && observedPlayer.isConnected)
@@ -921,38 +948,38 @@ object YouTubeAdBlocker {
                                 ? observedVideo
                                 : (player ? player.querySelector('video.html5-main-video, video') : document.querySelector('video.html5-main-video'));
                             if (player) attachPlayerObserver(player);
-                            if (video) {
+                            if (video && video !== observedVideo) {
+                                if (adForcedVideo && adForcedVideo !== video) {
+                                    restoreForcedVideoState(adForcedVideo);
+                                }
                                 observedVideo = video;
                                 bindVideoAdEvents(video);
                             }
                             if (!player || !video) return;
 
+                            var overlayBadge = player.querySelector('.ytp-ad-player-overlay-layout, .ytp-ad-simple-ad-badge, .ytp-ad-duration-remaining');
                             var isAdShowing = player.classList.contains('ad-showing') ||
                                 player.classList.contains('ad-interrupting') ||
-                                !!player.querySelector('.ytp-ad-player-overlay-layout, .ytp-ad-simple-ad-badge, .ytp-ad-duration-remaining');
+                                (overlayBadge && isElVisible(overlayBadge));
                             if (!isAdShowing) {
                                 if (adPollTimer) {
                                     clearTimeout(adPollTimer);
                                     adPollTimer = null;
                                 }
-                                if (savedMuteState !== null) {
-                                    video.muted = savedMuteState;
-                                    savedMuteState = null;
-                                }
-                                if (forcedPlaybackRate) {
-                                    video.playbackRate = 1;
-                                    forcedPlaybackRate = false;
+                                if (adForcedVideo) {
+                                    restoreForcedVideoState(adForcedVideo);
                                 }
                                 return;
                             }
 
-                            if (savedMuteState === null) {
+                            if (adForcedVideo !== video) {
+                                adForcedVideo = video;
                                 savedMuteState = video.muted;
                             }
                             video.muted = true;
 
                             var skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-overlay-close-button, button[id^="skip-button"], ytm-skip-ad-button button, ytm-skip-ad-button');
-                            if (skipBtn && typeof skipBtn.click === 'function') {
+                            if (skipBtn && typeof skipBtn.click === 'function' && isElVisible(skipBtn)) {
                                 skipBtn.click();
                             }
 

@@ -27,18 +27,19 @@ internal class PreviewBitmapCache(
     }
 
     @Synchronized
-    fun put(tabId: String, urlKey: String, bitmap: Bitmap) {
-        if (bitmap.isRecycled) return
+    fun put(tabId: String, urlKey: String, bitmap: Bitmap): Bitmap? {
+        if (bitmap.isRecycled) return null
         val compositeKey = "$tabId|$urlKey"
         val size = estimateBytes(bitmap)
-        entries.remove(compositeKey)?.let { old ->
+        val replaced = entries.remove(compositeKey)?.also { old ->
             totalBytes = (totalBytes - old.byteSize).coerceAtLeast(0)
-        }
+        }?.bitmap
         if (size <= maxBytes) {
             entries[compositeKey] = Entry(tabId = tabId, bitmap = bitmap, byteSize = size)
             totalBytes += size
         }
         trimToMaxBytesLocked(maxBytes)
+        return replaced?.takeIf { it !== bitmap && !it.isRecycled }
     }
 
     @Synchronized

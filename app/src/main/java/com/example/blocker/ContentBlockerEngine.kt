@@ -201,8 +201,16 @@ object ContentBlockerEngine {
         }
     }
 
-    fun setAdBlockerEnabled(enabled: Boolean) {
-        prefs?.edit()?.putBoolean(KEY_AD_ENABLED, enabled)?.apply()
+    fun hasPersistedAdBlockerEnabled(): Boolean = prefs?.contains(KEY_AD_ENABLED) == true
+
+    @JvmOverloads
+    fun setAdBlockerEnabled(enabled: Boolean, sync: Boolean = false) {
+        val wasEnabled = _state.value.adBlockerEnabled
+        val editor = prefs?.edit()?.putBoolean(KEY_AD_ENABLED, enabled)
+        if (editor != null) {
+            if (sync) editor.commit() else editor.apply()
+        }
+        if (wasEnabled == enabled) return
         _state.update { it.copy(adBlockerEnabled = enabled) }
         scheduleReload()
         if (filtersDir != null && enabled && _state.value.autoUpdateFilters) {

@@ -419,17 +419,24 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(shortsScript.contains("html.browson-yt-shorts:not(.browson-yt-shorts-landscape) .html5-video-player video.video-stream"))
         assertFalse(shortsScript.contains("padding: 2px 1px !important"))
 
-        // Single-row horizontal Shorts shelf at YouTube Home (handling both ytm-reel-shelf-renderer and grid-shelf-view-model)
+        // 2-row horizontal Shorts shelf at YouTube Home (handling ytm-reel-shelf-renderer, ytm-rich-shelf-renderer, and grid-shelf-view-model)
         val homeJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/")
         assertNotNull(homeJs)
         val homeScript = homeJs!!
         assertTrue(homeScript.contains("html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items"))
+        assertTrue(homeScript.contains("grid-template-rows: repeat(2, minmax(0, auto)) !important"))
+        assertTrue(homeScript.contains("grid-auto-flow: column !important"))
+        assertTrue(homeScript.contains("data-browson-shorts-single-row"))
+        assertTrue(homeScript.contains("browsonShortsRows"))
+        assertTrue(homeScript.contains("ytm-rich-shelf-renderer"))
         assertTrue(homeScript.contains("[data-browson-shorts-track=\"1\"]"))
         assertTrue(homeScript.contains("[data-browson-shorts-flatten=\"1\"]"))
         assertTrue(homeScript.contains("[data-browson-shorts-card=\"1\"]"))
         assertTrue(homeScript.contains("grid-shelf-view-model"))
         assertTrue(homeScript.contains("ytm-rich-section-renderer"))
         assertTrue(homeScript.contains("applyShortsAndCards()"))
+        assertFalse(homeScript.contains("see\\s*more|view\\s*all|more"))
+        assertTrue(homeScript.contains("var isShortsPage = path === '/shorts' || path.indexOf('/shorts/') === 0;"))
 
         // Blocked top ad wrappers collapse cleanly without leaving blank vertical space
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("collapseEmptyAdWrappers"))

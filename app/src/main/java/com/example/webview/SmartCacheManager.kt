@@ -246,7 +246,11 @@ object SmartCacheManager {
             (function() {
                 try {
                     if ($clamped > 0 && (window.scrollY || 0) < 4) {
-                        window.scrollTo(0, $clamped);
+                        try {
+                            window.scrollTo({ top: $clamped, left: 0, behavior: 'instant' });
+                        } catch (err) {
+                            window.scrollTo(0, $clamped);
+                        }
                     }
                 } catch (e) {}
             })();

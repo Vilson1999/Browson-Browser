@@ -107,7 +107,7 @@ fun BottomToolbar(
     // Home -> Web transitions smoothly without ever flashing the wallpaper color at full opacity.
     val targetSolidBarBg = overrideBarBgColor ?: when {
         forceSolidThemeBar -> appTheme.toolbarBg
-        hasWallpaperTint -> Color(wallpaperTintColorArgb!!).copy(alpha = 0.10f)
+        hasWallpaperTint -> wallpaperTintColorArgb?.let { Color(it).copy(alpha = 0.10f) } ?: appTheme.toolbarBg
         else -> siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg
     }
     val solidBarBg = if (overrideBarBgColor != null) {

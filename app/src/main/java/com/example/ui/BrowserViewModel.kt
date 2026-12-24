@@ -114,6 +114,12 @@ class BrowserViewModel(
     private var scrollPersistJob: Job? = null
     private var hasPendingScrollPersist: Boolean = false
     private var isAppInForeground: Boolean = true
+    @Volatile
+    private var adBlockModifiedInSession: Boolean = false
+    @Volatile
+    private var searchSuggestionsModifiedInSession: Boolean = false
+    @Volatile
+    private var dnsSettingsModifiedInSession: Boolean = false
     private val backgroundMediaHostListener = object : BackgroundYouTubeMediaHost.HostEventListener {
         override fun onHostMediaPlaybackChanged(
             tabId: String,
@@ -3866,6 +3872,7 @@ class BrowserViewModel(
     }
 
     fun loadPersistedSearchSettings() {
+        if (searchSuggestionsModifiedInSession || !SearchSettingsStore.hasPersistedSuggestionsEnabled()) return
         val enabled = SearchSettingsStore.isSuggestionsEnabled()
         _uiState.update {
             it.copy(
@@ -3877,6 +3884,7 @@ class BrowserViewModel(
     }
 
     fun setSearchSuggestionsEnabled(enabled: Boolean) {
+        searchSuggestionsModifiedInSession = true
         SearchSettingsStore.setSuggestionsEnabled(enabled)
         if (!enabled) {
             suggestionJob?.cancel()
@@ -3968,8 +3976,23 @@ class BrowserViewModel(
     }
 
     fun setAdBlockEnabled(enabled: Boolean) {
+        adBlockModifiedInSession = true
+        com.example.blocker.ContentBlockerEngine.setAdBlockerEnabled(enabled)
         _uiState.update { it.copy(adBlockEnabled = enabled) }
         persistSettings()
+    }
+
+    fun syncAdBlockFromEngineOnStartup() {
+        if (adBlockModifiedInSession) return
+        if (com.example.blocker.ContentBlockerEngine.hasPersistedAdBlockerEnabled()) {
+            val engineEnabled = com.example.blocker.ContentBlockerEngine.state.value.adBlockerEnabled
+            if (_uiState.value.adBlockEnabled != engineEnabled) {
+                _uiState.update { it.copy(adBlockEnabled = engineEnabled) }
+                persistSettings()
+            }
+        } else {
+            com.example.blocker.ContentBlockerEngine.setAdBlockerEnabled(_uiState.value.adBlockEnabled)
+        }
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
@@ -4373,9 +4396,11 @@ class BrowserViewModel(
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null,
             sync = sync
         )
-        SearchSettingsStore.setSuggestionsEnabled(state.searchSuggestionsEnabled)
-        CustomDnsStore.saveProvider(state.dnsProvider)
-        CustomDnsStore.saveActiveCustomId(state.activeCustomDnsId)
+        SearchSettingsStore.setSuggestionsEnabled(state.searchSuggestionsEnabled, sync = sync)
+        CustomDnsStore.saveDnsEnabled(state.dnsEnabled, sync = sync)
+        CustomDnsStore.saveProvider(state.dnsProvider, sync = sync)
+        CustomDnsStore.saveActiveCustomId(state.activeCustomDnsId, sync = sync)
+        com.example.blocker.ContentBlockerEngine.setAdBlockerEnabled(state.adBlockEnabled, sync = sync)
         if (SavedLoginStore.isInitialized()) {
             SavedLoginStore.flush(sync = sync)
         }
@@ -4585,7 +4610,7 @@ class BrowserViewModel(
     }
 
     fun loadPersistedDnsSettings() {
-        if (!CustomDnsStore.isInitialized()) return
+        if (dnsSettingsModifiedInSession || !CustomDnsStore.isInitialized()) return
         val savedServers = CustomDnsStore.loadCustomServers()
         val savedActiveId = CustomDnsStore.loadActiveCustomId()?.takeIf { id ->
             savedServers.any { it.id == id }
@@ -4605,6 +4630,7 @@ class BrowserViewModel(
     }
 
     fun setDnsEnabled(enabled: Boolean) {
+        dnsSettingsModifiedInSession = true
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveDnsEnabled(enabled)
         _uiState.update { it.copy(dnsEnabled = enabled) }
@@ -4612,6 +4638,7 @@ class BrowserViewModel(
     }
 
     fun setDnsProvider(provider: DnsProvider) {
+        dnsSettingsModifiedInSession = true
         val effective = if (provider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else provider
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveProvider(effective)
@@ -4621,6 +4648,7 @@ class BrowserViewModel(
     }
 
     fun addCustomDns(name: String, address: String, forceDoh: Boolean? = null): Result<CustomDnsServer> {
+        dnsSettingsModifiedInSession = true
         val parsed = CustomDnsValidator.parseAndValidate(name, address, forceDoh)
         val newServer = parsed.getOrElse { return Result.failure(it) }
         val existing = _uiState.value.customDnsServers.firstOrNull {
@@ -4648,6 +4676,7 @@ class BrowserViewModel(
     fun selectCustomDns(id: String) {
         val exists = _uiState.value.customDnsServers.any { it.id == id }
         if (!exists) return
+        dnsSettingsModifiedInSession = true
         WebViewDnsResolver.clearCache()
         CustomDnsStore.saveActiveCustomId(id)
         _uiState.update { it.copy(activeCustomDnsId = id) }
@@ -4664,6 +4693,7 @@ class BrowserViewModel(
         val validated = parsed.getOrElse { return Result.failure(it) }
         val existing = _uiState.value.customDnsServers.firstOrNull { it.id == id }
             ?: return Result.failure(IllegalArgumentException("Custom DNS entry not found"))
+        dnsSettingsModifiedInSession = true
         val updatedEntry = validated.copy(
             id = existing.id,
             name = if (name.isNotBlank()) validated.name else validated.address,
@@ -4680,6 +4710,7 @@ class BrowserViewModel(
     }
 
     fun removeCustomDns(id: String) {
+        dnsSettingsModifiedInSession = true
         WebViewDnsResolver.clearCache()
         _uiState.update { state ->
             val updated = state.customDnsServers.filterNot { it.id == id }

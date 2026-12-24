@@ -34,12 +34,16 @@ object SearchSettingsStore {
         }
     }
 
+    fun hasPersistedSuggestionsEnabled(): Boolean = prefs?.contains(KEY_SUGGESTIONS_ENABLED) == true
+
     fun isSuggestionsEnabled(): Boolean {
         return prefs?.getBoolean(KEY_SUGGESTIONS_ENABLED, true) ?: true
     }
 
-    fun setSuggestionsEnabled(enabled: Boolean) {
-        prefs?.edit()?.putBoolean(KEY_SUGGESTIONS_ENABLED, enabled)?.apply()
+    @JvmOverloads
+    fun setSuggestionsEnabled(enabled: Boolean, sync: Boolean = false) {
+        val editor = prefs?.edit()?.putBoolean(KEY_SUGGESTIONS_ENABLED, enabled) ?: return
+        if (sync) editor.commit() else editor.apply()
     }
 }
 

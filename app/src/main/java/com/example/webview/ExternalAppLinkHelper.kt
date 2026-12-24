@@ -1,6 +1,7 @@
 package com.example.webview
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,6 +44,24 @@ object ExternalAppLinkHelper {
         }.getOrDefault(packageName)
     }
 
+    private fun resolveComponentLabel(context: Context, component: ComponentName?): String {
+        if (component == null) return "App"
+        val appLabel = resolveAppLabel(context, component.packageName)
+        if (appLabel.isNotBlank() && appLabel != component.packageName) {
+            return appLabel
+        }
+        val pm = context.packageManager
+        val activityLabel = runCatching {
+            val activityInfo = pm.getActivityInfo(component, 0)
+            if (activityInfo.labelRes != 0 || !activityInfo.nonLocalizedLabel.isNullOrBlank()) {
+                activityInfo.loadLabel(pm).toString()
+            } else {
+                null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != component.className }
+        return activityLabel ?: appLabel
+    }
+
     private fun isGenericBrowserPackage(context: Context, packageName: String): Boolean {
         return runCatching {
             val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).apply {
@@ -65,7 +84,7 @@ object ExternalAppLinkHelper {
                 val resolved = appIntent.resolveActivity(pm) ?: return@runCatching null
                 val pkg = resolved.packageName
                 if (pkg == selfPkg) return@runCatching null
-                pkg to resolveAppLabel(context, pkg)
+                pkg to resolveComponentLabel(context, resolved)
             } else {
                 @Suppress("DEPRECATION")
                 val matches = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
@@ -74,7 +93,8 @@ object ExternalAppLinkHelper {
                     !pkg.isNullOrBlank() && pkg != selfPkg && !isGenericBrowserPackage(context, pkg)
                 } ?: return@runCatching null
                 val pkg = target.activityInfo.packageName
-                pkg to resolveAppLabel(context, pkg)
+                val component = ComponentName(pkg, target.activityInfo.name.orEmpty())
+                pkg to resolveComponentLabel(context, component)
             }
         }.getOrNull()
     }
@@ -208,7 +228,7 @@ object ExternalAppLinkHelper {
                             ExternalAppLaunchPlan(
                                 shouldOverride = true,
                                 launchIntent = parsed,
-                                promptAppName = resolveAppLabel(context, resolvedNonSelf.packageName),
+                                promptAppName = resolveComponentLabel(context, resolvedNonSelf),
                                 fallbackWebUrl = safeFallback
                             )
                         } else if (safeFallback != null) {
@@ -252,7 +272,7 @@ object ExternalAppLinkHelper {
                     ExternalAppLaunchPlan(
                         shouldOverride = true,
                         launchIntent = viewIntent,
-                        promptAppName = resolveAppLabel(context, resolvedNonSelf.packageName)
+                        promptAppName = resolveComponentLabel(context, resolvedNonSelf)
                     )
                 } else {
                     ExternalAppLaunchPlan(

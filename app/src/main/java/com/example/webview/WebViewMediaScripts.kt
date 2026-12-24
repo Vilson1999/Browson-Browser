@@ -130,6 +130,7 @@ internal object WebViewMediaScripts {
                         }
                         var path = (location && location.pathname) ? String(location.pathname).toLowerCase() : '';
                         if (path === '/shorts' || path.indexOf('/shorts/') === 0) return true;
+                        if (path === '/watch' || path.indexOf('/watch/') === 0 || path.indexOf('/live/') === 0 || path.indexOf('/embed/') === 0) return false;
                         if (document.body && document.body.classList && document.body.classList.contains('page-shorts')) return true;
                     } catch (e) {}
                     return false;

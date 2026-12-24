@@ -205,9 +205,10 @@ object CustomDnsStore {
         return p.getBoolean(KEY_DNS_ENABLED, true)
     }
 
-    fun saveDnsEnabled(enabled: Boolean) {
-        val p = prefs ?: return
-        p.edit().putBoolean(KEY_DNS_ENABLED, enabled).apply()
+    @JvmOverloads
+    fun saveDnsEnabled(enabled: Boolean, sync: Boolean = false) {
+        val editor = prefs?.edit()?.putBoolean(KEY_DNS_ENABLED, enabled) ?: return
+        if (sync) editor.commit() else editor.apply()
     }
 
     fun loadProvider(): DnsProvider {
@@ -217,10 +218,12 @@ object CustomDnsStore {
         return if (loaded == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else loaded
     }
 
-    fun saveProvider(provider: DnsProvider) {
+    @JvmOverloads
+    fun saveProvider(provider: DnsProvider, sync: Boolean = false) {
         val p = prefs ?: return
         val normalized = if (provider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else provider
-        p.edit().putString(KEY_PROVIDER, normalized.name).apply()
+        val editor = p.edit().putString(KEY_PROVIDER, normalized.name)
+        if (sync) editor.commit() else editor.apply()
     }
 
     fun loadActiveCustomId(): String? {
@@ -228,13 +231,15 @@ object CustomDnsStore {
         return p.getString(KEY_ACTIVE_CUSTOM_ID, null)?.takeIf { it.isNotBlank() }
     }
 
-    fun saveActiveCustomId(id: String?) {
+    @JvmOverloads
+    fun saveActiveCustomId(id: String?, sync: Boolean = false) {
         val editor = prefs?.edit() ?: return
         if (id.isNullOrBlank()) {
-            editor.remove(KEY_ACTIVE_CUSTOM_ID).apply()
+            editor.remove(KEY_ACTIVE_CUSTOM_ID)
         } else {
-            editor.putString(KEY_ACTIVE_CUSTOM_ID, id).apply()
+            editor.putString(KEY_ACTIVE_CUSTOM_ID, id)
         }
+        if (sync) editor.commit() else editor.apply()
     }
 
     fun loadCustomServers(): List<CustomDnsServer> {
@@ -263,7 +268,8 @@ object CustomDnsStore {
         }.getOrDefault(emptyList())
     }
 
-    fun saveCustomServers(servers: List<CustomDnsServer>) {
+    @JvmOverloads
+    fun saveCustomServers(servers: List<CustomDnsServer>, sync: Boolean = false) {
         val p = prefs ?: return
         val arr = JSONArray()
         servers.forEach { server ->
@@ -276,6 +282,7 @@ object CustomDnsStore {
                     .put("createdAtMillis", server.createdAtMillis)
             )
         }
-        p.edit().putString(KEY_CUSTOM_LIST_JSON, arr.toString()).apply()
+        val editor = p.edit().putString(KEY_CUSTOM_LIST_JSON, arr.toString())
+        if (sync) editor.commit() else editor.apply()
     }
 }

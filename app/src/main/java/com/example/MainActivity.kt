@@ -290,7 +290,7 @@ class MainActivity : FragmentActivity() {
                 withContext(Dispatchers.Main) {
                     viewModel.loadPersistedDnsSettings()
                     viewModel.loadPersistedSearchSettings()
-                    viewModel.setAdBlockEnabled(ContentBlockerEngine.state.value.adBlockerEnabled)
+                    viewModel.syncAdBlockFromEngineOnStartup()
                 }
             }
         }
@@ -2230,7 +2230,7 @@ class MainActivity : FragmentActivity() {
                 keepAliveTabIds = keepIds,
                 autoHybridAudio = !inPipNow
             )
-            viewModel.saveAllStateOnExit(sync = isFinishing)
+            viewModel.saveAllStateOnExit(sync = true)
         }
         if (isFinishing) {
             viewModel.cleanupCacheOnExit(sync = true)
@@ -2302,6 +2302,9 @@ class MainActivity : FragmentActivity() {
         if (explicitAppExitRequested) {
             DownloadForegroundService.stop(applicationContext)
             MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+        }
+        if (!explicitAppExitRequested) {
+            viewModel.saveAllStateOnExit(sync = true)
         }
         if (shouldKillProcess) {
             BrowserPreferencesStore.flushPendingWrites()

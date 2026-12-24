@@ -17,7 +17,7 @@ import com.example.model.UiDesignTier
 import java.util.concurrent.ConcurrentHashMap
 
 class TabWebViewPool(
-    private val maxPoolSize: Int = 5
+    private val maxPoolSize: Int = smartTabLimitsForTier(UiDesignTier.NORMAL).maxKeptTabs
 ) {
     private val sessions = linkedMapOf<String, TabWebViewSession>()
     val sniffedMediaByTab = ConcurrentHashMap<String, List<SniffedMediaItem>>()

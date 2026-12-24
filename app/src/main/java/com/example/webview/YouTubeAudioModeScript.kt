@@ -409,6 +409,10 @@ object YouTubeAudioModeScript {
 
                 function stopDedicatedAudioAndResumeVideo(videoId) {
                     var audioEl = getDedicatedAudioEl();
+                    if (!audioEl) {
+                        if (videoId) directAudioFailedVideoId = videoId;
+                        return;
+                    }
                     var mainVid = findPrimaryVideo();
                     if (audioEl) {
                         var resumeAt = isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
@@ -902,6 +906,10 @@ object YouTubeAudioModeScript {
                         endSpan.textContent = '--:--';
                         range.addEventListener('pointerdown', function() { isSeeking = true; });
                         range.addEventListener('touchstart', function() { isSeeking = true; }, { passive: true });
+                        range.addEventListener('pointerup', function() { isSeeking = false; });
+                        range.addEventListener('pointercancel', function() { isSeeking = false; });
+                        range.addEventListener('touchend', function() { isSeeking = false; }, { passive: true });
+                        range.addEventListener('touchcancel', function() { isSeeking = false; }, { passive: true });
                         range.addEventListener('input', function() {
                             isSeeking = true;
                             var txt = formatSec(Number(range.value || 0));

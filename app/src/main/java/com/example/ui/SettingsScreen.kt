@@ -339,22 +339,6 @@ fun SettingsScreen(
             SettingsSearchTargetType.SUB_PAGE -> entry.targetPage?.let { currentSubPage = it }
         }
     }
-    var isSearchingSettings by rememberSaveable { mutableStateOf(false) }
-    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
-
-    fun handleSearchResultSelected(entry: SettingsSearchEntry) {
-        isSearchingSettings = false
-        settingsSearchQuery = ""
-        when (entry.targetType) {
-            SettingsSearchTargetType.BOOKMARKS -> onOpenBookmarks()
-            SettingsSearchTargetType.PRIVACY_DASHBOARD -> onOpenPrivacyDashboard()
-            SettingsSearchTargetType.SAVED_LOGINS -> {
-                onRequireSavedLoginAuth?.invoke { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
-                    ?: run { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
-            }
-            SettingsSearchTargetType.SUB_PAGE -> entry.targetPage?.let { currentSubPage = it }
-        }
-    }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
         SettingsMenuPage.WALLPAPER -> SettingsMenuPage.HOME_SCREEN

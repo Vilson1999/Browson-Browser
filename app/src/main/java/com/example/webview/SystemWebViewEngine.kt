@@ -968,8 +968,9 @@ object SystemWebViewEngine {
         }.getOrDefault(raw)
     }
 
-    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 97
+    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 98
     const val PREVIEW_CAPTURE_DELAY_MS: Long = 80L
+    const val PREVIEW_CAPTURE_FINAL_DELAY_MS: Long = 1000L
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
@@ -1018,8 +1019,11 @@ object SystemWebViewEngine {
     }
 
     fun shouldCapturePreviewAtProgress(progressPercent: Int, lastCapturedProgress: Int): Boolean {
-        if (progressPercent !in PREVIEW_CAPTURE_MIN_PROGRESS..100) return false
-        return lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS
+        return when (progressPercent) {
+            in PREVIEW_CAPTURE_MIN_PROGRESS..99 -> lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS
+            100 -> lastCapturedProgress < 100
+            else -> false
+        }
     }
 
     fun shouldKeepWebViewScreenOn(
@@ -1693,13 +1697,14 @@ object SystemWebViewEngine {
                         'html.browson-yt-fs .player-container .player-size, html.browson-yt-fs #player-container-id .player-size { height: 100% !important; padding-bottom: 0 !important; }',
                         '#player-theater-container, ytd-watch-flexy[theater] #player-wide-container, ytd-watch-flexy[full-bleed-player] #full-bleed-container { max-height: none !important; }',
                         '',
-                        '/* Clean scrollbar-free single-row horizontal Shorts & chip carousels across YouTube Home, Browse, and Watch */',
+                        '/* Clean scrollbar-free 2-row horizontal Shorts & single-row chip carousels across YouTube Home, Browse, and Watch */',
                         'ytm-reel-shelf-renderer .reel-shelf-items, [data-browson-shorts-track="1"], ytm-feed-filter-chip-bar-renderer .chip-bar-contents, .chip-bar-contents { scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; }',
                         'ytm-reel-shelf-renderer .reel-shelf-items::-webkit-scrollbar, [data-browson-shorts-track="1"]::-webkit-scrollbar, ytm-feed-filter-chip-bar-renderer .chip-bar-contents::-webkit-scrollbar, .chip-bar-contents::-webkit-scrollbar { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-shelf="1"] { height: auto !important; max-height: none !important; overflow: visible !important; }',
                         'html:not(.browson-yt-shorts) [data-browson-shorts-flatten="1"] { display: contents !important; visibility: visible !important; }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; overflow-x: auto !important; overflow-y: hidden !important; gap: 10px !important; scroll-snap-type: x proximity !important; width: 100% !important; box-sizing: border-box !important; touch-action: pan-x pan-y !important; transform: translateZ(0); }',
-                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { flex: 0 0 136px !important; width: 136px !important; min-width: 136px !important; max-width: 136px !important; height: auto !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; touch-action: pan-x pan-y !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] { display: grid !important; grid-auto-flow: column !important; grid-template-rows: repeat(2, minmax(0, auto)) !important; grid-auto-columns: 136px !important; column-gap: 10px !important; row-gap: 12px !important; align-items: start !important; justify-content: start !important; overflow-x: auto !important; overflow-y: hidden !important; scroll-snap-type: x proximity !important; width: 100% !important; padding-bottom: 4px !important; box-sizing: border-box !important; touch-action: pan-x pan-y !important; transform: translateZ(0); }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items[data-browson-shorts-single-row="1"], html:not(.browson-yt-shorts) [data-browson-shorts-track="1"][data-browson-shorts-single-row="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; gap: 10px !important; }',
+                        'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > *, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] { width: 136px !important; min-width: 136px !important; max-width: 136px !important; flex: 0 0 136px !important; height: auto !important; align-self: start !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; touch-action: pan-x pan-y !important; }',
                         'html:not(.browson-yt-shorts) [data-browson-shorts-overflow="1"] { display: none !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-reel-item-renderer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items > * .shortsLockupViewModelHost, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-reel-item-renderer, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] ytm-shorts-lockup-view-model-v2, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] yt-shorts-lockup-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-card="1"] .shortsLockupViewModelHost { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none !important; height: auto !important; display: block !important; margin: 0 !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .yt-thumbnail-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
@@ -1937,7 +1942,7 @@ object SystemWebViewEngine {
                                     spacer.className = 'browson-yt-below-spacer';
                                     belowTarget.parentNode.insertBefore(spacer, belowTarget);
                                 }
-                                if (Math.abs(neededSpacer - currentSpacerH) >= 2) {
+                                if (Math.abs(neededSpacer - currentSpacerH) >= 8) {
                                     spacer.style.height = neededSpacer + 'px';
                                 }
                             } else if (spacer && spacer.parentNode && (isOutOfFlowFixed || scrollY <= 4)) {
@@ -2144,21 +2149,27 @@ object SystemWebViewEngine {
                         var vw = Math.max(1, docEl.clientWidth || window.innerWidth || 360);
                         var vh = Math.max(1, window.innerHeight || docEl.clientHeight || 640);
                         if (vw < 120 || vh < 120) return false;
-                        var pivotIsDark = false;
-                        var bgCandidates = [
-                            document.querySelector('#header-bar, ytm-mobile-topbar-renderer'),
-                            document.querySelector('ytm-app'),
-                            document.body,
-                            docEl
-                        ];
-                        for (var b = 0; b < bgCandidates.length; b++) {
-                            var bgEl = bgCandidates[b];
-                            if (!bgEl) continue;
-                            var bgCol = getComputedStyle(bgEl).backgroundColor || '';
-                            var bgMatch = bgCol.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/i);
-                            if (bgMatch && (bgMatch[4] === undefined || parseFloat(bgMatch[4]) > 0.2)) {
-                                pivotIsDark = (0.299 * Number(bgMatch[1]) + 0.587 * Number(bgMatch[2]) + 0.114 * Number(bgMatch[3])) < 128;
-                                break;
+                        var pivotIsDark = !!(
+                            (docEl.hasAttribute('dark') && docEl.getAttribute('dark') !== 'false' && docEl.getAttribute('dark') !== '0') ||
+                            (document.body && document.body.hasAttribute('dark') && document.body.getAttribute('dark') !== 'false' && document.body.getAttribute('dark') !== '0') ||
+                            (document.querySelector('ytm-app[dark]:not([dark="false"]):not([dark="0"])'))
+                        );
+                        if (!pivotIsDark) {
+                            var bgCandidates = [
+                                document.querySelector('#header-bar, ytm-mobile-topbar-renderer'),
+                                document.querySelector('ytm-app'),
+                                document.body,
+                                docEl
+                            ];
+                            for (var b = 0; b < bgCandidates.length; b++) {
+                                var bgEl = bgCandidates[b];
+                                if (!bgEl) continue;
+                                var bgCol = getComputedStyle(bgEl).backgroundColor || '';
+                                var bgMatch = bgCol.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/i);
+                                if (bgMatch && (bgMatch[4] === undefined || parseFloat(bgMatch[4]) > 0.2)) {
+                                    pivotIsDark = (0.299 * Number(bgMatch[1]) + 0.587 * Number(bgMatch[2]) + 0.114 * Number(bgMatch[3])) < 128;
+                                    break;
+                                }
                             }
                         }
                         docEl.classList.toggle('browson-yt-dark-pivot', pivotIsDark);
@@ -2284,8 +2295,7 @@ object SystemWebViewEngine {
                         var docEl = document.documentElement;
                         if (!docEl) return;
                         var path = (location && location.pathname) ? location.pathname : '';
-                        var isShortsPage = (document.body && document.body.classList.contains('page-shorts')) ||
-                            path.indexOf('/shorts') === 0;
+                        var isShortsPage = path === '/shorts' || path.indexOf('/shorts/') === 0;
                         docEl.classList.toggle('browson-yt-shorts', !!isShortsPage);
 
                         var ytAppEl = document.querySelector('ytm-app');
@@ -2444,16 +2454,19 @@ object SystemWebViewEngine {
                             var docEl = document.documentElement;
                             if (!docEl || docEl.classList.contains('browson-yt-shorts') || docEl.classList.contains('browson-yt-watch')) return;
                             var MAX_SHORTS_PER_SHELF = 20;
-                            var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
+                            var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, ytm-rich-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
                             for (var s = 0; s < shelves.length; s++) {
                                 var shelf = shelves[s];
                                 if (!shelf || !shelf.isConnected) continue;
                                 var tag = (shelf.tagName || '').toUpperCase();
-                                if (tag === 'YTM-RICH-SECTION-RENDERER' &&
+                                var isExplicitShortsShelf = tag === 'YTM-REEL-SHELF-RENDERER' || tag === 'GRID-SHELF-VIEW-MODEL' ||
+                                    tag === 'YTM-GRID-SHELF-VIEW-MODEL' || tag === 'YT-GRID-SHELF-VIEW-MODEL' ||
+                                    (shelf.classList && shelf.classList.contains('ytGridShelfViewModelHost'));
+                                if ((tag === 'YTM-RICH-SECTION-RENDERER' || tag === 'YTM-RICH-SHELF-RENDERER') &&
                                     shelf.querySelector('ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost')) {
                                     continue;
                                 }
-                                if (shelf.querySelector('ytm-video-with-context-renderer, a[href*="/watch?v="]')) {
+                                if (!isExplicitShortsShelf && shelf.querySelector('ytm-video-with-context-renderer, a[href*="/watch?v="]')) {
                                     continue;
                                 }
                                 var rawCards = shelf.querySelectorAll('ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, yt-shorts-lockup-view-model, .shortsLockupViewModelHost, ytm-reel-item-renderer');
@@ -2470,9 +2483,7 @@ object SystemWebViewEngine {
                                         cards.push(cardEl);
                                     }
                                 }
-                                if (cards.length < 2 &&
-                                    (tag === 'GRID-SHELF-VIEW-MODEL' || tag === 'YTM-GRID-SHELF-VIEW-MODEL' || tag === 'YT-GRID-SHELF-VIEW-MODEL' || tag === 'YTM-REEL-SHELF-RENDERER' ||
-                                        (shelf.classList && shelf.classList.contains('ytGridShelfViewModelHost')))) {
+                                if (cards.length < 2 && isExplicitShortsShelf) {
                                     var fallbackNodes = shelf.querySelectorAll('.ytGridShelfViewModelGridShelfRow > *, .reel-shelf-items > *');
                                     for (var fnIdx = 0; fnIdx < fallbackNodes.length; fnIdx++) {
                                         var fNode = fallbackNodes[fnIdx];
@@ -2491,8 +2502,11 @@ object SystemWebViewEngine {
                                     for (var bIdx = 0; bIdx < btns.length; bIdx++) {
                                         var expBtn = btns[bIdx];
                                         if (!expBtn || (expBtn.closest && expBtn.closest('a[href]'))) continue;
-                                        var expTxt = ((expBtn.textContent || '') + ' ' + (expBtn.getAttribute('aria-label') || '')).trim();
-                                        if (/^(show\s*more|more\s*shorts|see\s*more|view\s*all|more)$/i.test(expTxt) || /show\s*more|more\s*shorts/i.test(expTxt)) {
+                                        if (expBtn.getAttribute && expBtn.getAttribute('aria-haspopup') === 'true') continue;
+                                        var expAria = ((expBtn.getAttribute && expBtn.getAttribute('aria-label')) || '').trim();
+                                        if (/menu|options|more\s*actions|dismiss|not\s*interested/i.test(expAria)) continue;
+                                        var expTxt = (expBtn.textContent || '').replace(/\s+/g, ' ').trim();
+                                        if (/^(show\s*more|more\s*shorts)$/i.test(expTxt) || /^(show\s*more|more\s*shorts)$/i.test(expAria)) {
                                             shelf.dataset.browsonShortsExpandTries = String(expandTries + 1);
                                             shelf.dataset.browsonShortsExpandAt = String(nowExpandMs);
                                             try { expBtn.click(); } catch (ignored) {}
@@ -2502,10 +2516,13 @@ object SystemWebViewEngine {
                                 }
 
                                 var visibleLimit = Math.min(cards.length, MAX_SHORTS_PER_SHELF);
-                                var cardCountStr = String(visibleLimit) + '/' + String(cards.length);
+                                var desiredRows = visibleLimit >= 4 ? '2' : '1';
+                                var cardCountStr = String(visibleLimit) + '/' + String(cards.length) + 'x' + desiredRows;
+                                var existingMarkedTrack = shelf.querySelector('[data-browson-shorts-track="1"]');
                                 if (shelf.dataset.browsonShortsShelf === '1' &&
                                     shelf.dataset.browsonShortsCardCount === cardCountStr &&
-                                    shelf.querySelector('[data-browson-shorts-track="1"]')) {
+                                    existingMarkedTrack &&
+                                    existingMarkedTrack.dataset.browsonShortsRows === desiredRows) {
                                     continue;
                                 }
 
@@ -2581,6 +2598,12 @@ object SystemWebViewEngine {
                                 }
                                 if (track) {
                                     track.dataset.browsonShortsTrack = '1';
+                                    track.dataset.browsonShortsRows = desiredRows;
+                                    if (desiredRows === '1') {
+                                        track.dataset.browsonShortsSingleRow = '1';
+                                    } else {
+                                        delete track.dataset.browsonShortsSingleRow;
+                                    }
                                     var firstCardRect = cards[0].getBoundingClientRect();
                                     var trackPadL = parseFloat(getComputedStyle(track).paddingLeft || '0') || 0;
                                     if (firstCardRect && firstCardRect.left < 4 && trackPadL < 4) {
@@ -2656,6 +2679,10 @@ object SystemWebViewEngine {
                             var fullSync = evt === 'yt-navigate-start' || evt === 'yt-navigate-finish' || evt === 'yt-page-data-updated' || evt === 'popstate' || evt === 'hashchange';
                             var fn = function() {
                                 scheduleLayoutSync(fullSync);
+                                if (fullSync) {
+                                    setTimeout(function() { scheduleLayoutSync(true); }, 350);
+                                    setTimeout(function() { scheduleLayoutSync(true); }, 1100);
+                                }
                             };
                             window.addEventListener(evt, fn, { passive: true });
                             document.addEventListener(evt, fn, true);

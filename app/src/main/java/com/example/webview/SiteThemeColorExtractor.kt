@@ -88,8 +88,11 @@ object SiteThemeColorExtractor {
                 }
                 8 -> {
                     val v = hex.toLongOrNull(16) ?: return null
-                    val a = ((v ushr 24) and 0xFF).toInt()
-                    if (a < 128) null else v.toInt()
+                    val r = ((v ushr 24) and 0xFF).toInt()
+                    val g = ((v ushr 16) and 0xFF).toInt()
+                    val b = ((v ushr 8) and 0xFF).toInt()
+                    val a = (v and 0xFF).toInt()
+                    if (a < 128) null else (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
                 else -> null
             }
@@ -143,7 +146,7 @@ object SiteThemeColorExtractor {
             return if (isLightColor(barColorArgb)) 0xFF111827.toInt() else 0xFFFFFFFF.toInt()
         }
 
-        var h = when (max) {
+        val h = when (max) {
             r -> ((g - b) / d + (if (g < b) 6f else 0f)) * 60f
             g -> ((b - r) / d + 2f) * 60f
             else -> ((r - g) / d + 4f) * 60f
@@ -178,192 +181,7 @@ object SiteThemeColorExtractor {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    fun buildExtractSiteColorJs(): String = """
-        (function() {
-            try {
-                function toRgb(raw) {
-                    if (!raw || typeof raw !== 'string') return null;
-                    var s = raw.trim();
-                    if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') return null;
-                    var m = s.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i);
-                    if (!m) {
-                        var canvas = window.__browsonColorCanvas || (window.__browsonColorCanvas = document.createElement('canvas'));
-                        canvas.width = 1;
-                        canvas.height = 1;
-                        var ctx = canvas.getContext('2d');
-                        if (!ctx) return null;
-                        ctx.clearRect(0, 0, 1, 1);
-                        ctx.fillStyle = 'rgba(0,0,0,0)';
-                        ctx.fillStyle = s;
-                        var computed = ctx.fillStyle;
-                        if (!computed) return null;
-                        if (computed.charAt(0) === '#') {
-                            var h = computed.slice(1);
-                            if (h.length === 6) {
-                                return {
-                                    r: parseInt(h.slice(0, 2), 16),
-                                    g: parseInt(h.slice(2, 4), 16),
-                                    b: parseInt(h.slice(4, 6), 16),
-                                    a: 1
-                                };
-                            }
-                        }
-                        m = computed.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i);
-                        if (!m) return null;
-                    }
-                    var a = (m[4] !== undefined && m[4] !== '') ? parseFloat(m[4]) : 1;
-                    if (isNaN(a) || a < 0.7) return null;
-                    return {
-                        r: Math.max(0, Math.min(255, Math.round(parseFloat(m[1])))),
-                        g: Math.max(0, Math.min(255, Math.round(parseFloat(m[2])))),
-                        b: Math.max(0, Math.min(255, Math.round(parseFloat(m[3]))))
-                    };
-                }
-
-                function toHex(rgb) {
-                    if (!rgb) return '';
-                    function p(n) {
-                        var h = n.toString(16);
-                        return h.length < 2 ? '0' + h : h;
-                    }
-                    return '#' + p(rgb.r) + p(rgb.g) + p(rgb.b);
-                }
-
-                function saturation(rgb) {
-                    var max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
-                    var min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
-                    if (max === min) return 0;
-                    var d = max - min;
-                    var l = (max + min) / 2;
-                    return l > 0.5 ? d / (2 - max - min) : d / (max + min);
-                }
-
-                // 1. Website header / topbar background color (highest priority)
-                var vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
-                var headerNodes = [];
-                var seen = [];
-                function addCandidate(el) {
-                    if (!el || el === document.documentElement || el === document.body) return;
-                    if (seen.indexOf(el) === -1) {
-                        seen.push(el);
-                        headerNodes.push(el);
-                    }
-                }
-                var queried = document.querySelectorAll(
-                    'header, [role="banner"], #header, #header-bar, .header, #masthead, .masthead, nav, .navbar, .topbar, .top-bar, #nav-main, #navbar-main'
-                );
-                for (var q = 0; q < queried.length; q++) addCandidate(queried[q]);
-
-                if (document.elementsFromPoint) {
-                    var pts = [[vw * 0.5, 8], [vw * 0.2, 16], [vw * 0.8, 16], [vw * 0.5, 32]];
-                    for (var pIdx = 0; pIdx < pts.length; pIdx++) {
-                        var stack = document.elementsFromPoint(pts[pIdx][0], pts[pIdx][1]) || [];
-                        for (var sIdx = 0; sIdx < stack.length; sIdx++) addCandidate(stack[sIdx]);
-                    }
-                }
-
-                // Prefer the topmost opaque header/topbar pinned near y=0
-                var strictHeaderBg = null;
-                var fallbackHeaderBg = null;
-                for (var h = 0; h < headerNodes.length; h++) {
-                    var el = headerNodes[h];
-                    var st = getComputedStyle(el);
-                    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.5) continue;
-                    var rect = el.getBoundingClientRect();
-                    if (rect.width < vw * 0.42 || rect.height < 20 || rect.height > 260) continue;
-                    if (rect.top > 120 || rect.bottom < 8) continue;
-                    var bg = toRgb(st.backgroundColor);
-                    if (!bg) continue;
-                    if (rect.top <= 48 && rect.width >= vw * 0.5 && !strictHeaderBg) {
-                        strictHeaderBg = bg;
-                        break;
-                    }
-                    if (!fallbackHeaderBg) fallbackHeaderBg = bg;
-                }
-                if (strictHeaderBg) return toHex(strictHeaderBg);
-                if (fallbackHeaderBg) return toHex(fallbackHeaderBg);
-
-                // 2. Fallback when website has no header/topbar: logo / poster color
-                // 2a. Brand logo SVGs or logo elements
-                var logoEls = document.querySelectorAll(
-                    'header svg, [role="banner"] svg, .logo, .logo svg, [class*="logo" i] svg, [class*="brand" i] svg, a[aria-label*="home" i] svg'
-                );
-                for (var l = 0; l < logoEls.length; l++) {
-                    var lr = logoEls[l].getBoundingClientRect();
-                    if (lr.width < 12 || lr.height < 12 || lr.top > 240 || lr.bottom < 0) continue;
-                    var ls = getComputedStyle(logoEls[l]);
-                    var lc = toRgb(ls.fill) || toRgb(ls.color) || toRgb(ls.stroke) || toRgb(ls.backgroundColor);
-                    if (lc && saturation(lc) >= 0.22 && !(lc.r > 240 && lc.g > 240 && lc.b > 240) && !(lc.r < 20 && lc.g < 20 && lc.b < 20)) {
-                        return toHex(lc);
-                    }
-                }
-
-                // 2b. Sample same-origin logo / poster / hero <img> dominant color
-                function sampleImageColor(img) {
-                    try {
-                        if (!img || !img.complete || img.naturalWidth < 12 || img.naturalHeight < 12) return null;
-                        var c = document.createElement('canvas');
-                        c.width = 16;
-                        c.height = 16;
-                        var ctx = c.getContext('2d');
-                        if (!ctx) return null;
-                        ctx.drawImage(img, 0, 0, 16, 16);
-                        var data = ctx.getImageData(0, 0, 16, 16).data;
-                        var rSum = 0, gSum = 0, bSum = 0, count = 0;
-                        var bestSat = 0, bestRgb = null;
-                        for (var idx = 0; idx < data.length; idx += 4) {
-                            var a = data[idx + 3];
-                            if (a < 180) continue;
-                            var rgb = { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
-                            var sat = saturation(rgb);
-                            if (sat >= 0.28 && !(rgb.r > 240 && rgb.g > 240 && rgb.b > 240) && !(rgb.r < 18 && rgb.g < 18 && rgb.b < 18)) {
-                                rSum += rgb.r; gSum += rgb.g; bSum += rgb.b; count++;
-                                if (sat > bestSat) { bestSat = sat; bestRgb = rgb; }
-                            }
-                        }
-                        if (count >= 4) {
-                            return {
-                                r: Math.round(rSum / count),
-                                g: Math.round(gSum / count),
-                                b: Math.round(bSum / count)
-                            };
-                        }
-                        return bestRgb;
-                    } catch (err) {
-                        return null;
-                    }
-                }
-
-                var mediaEls = document.querySelectorAll(
-                    'header img, [class*="logo" i] img, img[class*="logo" i], img[alt*="logo" i], img[class*="poster" i], img[class*="hero" i], img[class*="banner" i]'
-                );
-                for (var mi = 0; mi < mediaEls.length && mi < 6; mi++) {
-                    var sampled = sampleImageColor(mediaEls[mi]);
-                    if (sampled) return toHex(sampled);
-                }
-
-                // 2c. Explicit meta theme-color / msapplication-TileColor (site logo/brand fallback)
-                var metas = document.querySelectorAll('meta[name="theme-color" i]');
-                for (var i = 0; i < metas.length; i++) {
-                    var media = metas[i].getAttribute('media');
-                    if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
-                    var mc = toRgb(metas[i].getAttribute('content'));
-                    if (mc) return toHex(mc);
-                }
-
-                var msTile = document.querySelector('meta[name="msapplication-TileColor" i]');
-                if (msTile) {
-                    var mt = toRgb(msTile.getAttribute('content'));
-                    if (mt) return toHex(mt);
-                }
-
-                // No header/topbar, logo, or poster color found -> use browser default
-                return '';
-            } catch (e) {
-                return '';
-            }
-        })();
-    """.trimIndent()
+    fun buildExtractSiteColorJs(): String = buildExtractColorsScript(includePageBg = false)
 
     fun parseExtractedPageColors(raw: String?): Pair<Int?, Int?> {
         var text = raw?.trim().orEmpty()
@@ -382,13 +200,22 @@ object SiteThemeColorExtractor {
         return parseCssColorToArgb(sitePart) to parseCssColorToArgb(pageBgPart)
     }
 
-    fun buildExtractPageColorsJs(): String = """
+    fun buildExtractPageColorsJs(): String = buildExtractColorsScript(includePageBg = true)
+
+    private fun buildExtractColorsScript(includePageBg: Boolean): String {
+        val returnExpr = if (includePageBg) {
+            "return (siteHex || '') + '|' + (pageBgHex || '');"
+        } else {
+            "return siteHex || '';"
+        }
+        val catchExpr = if (includePageBg) "return '|';" else "return '';"
+        return """
         (function() {
             try {
-                function toRgb(raw) {
+                function parseRgba(raw) {
                     if (!raw || typeof raw !== 'string') return null;
                     var s = raw.trim();
-                    if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') return null;
+                    if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial' || s === 'unset') return null;
                     var m = s.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i);
                     if (!m) {
                         var canvas = window.__browsonColorCanvas || (window.__browsonColorCanvas = document.createElement('canvas'));
@@ -416,34 +243,338 @@ object SiteThemeColorExtractor {
                         if (!m) return null;
                     }
                     var a = (m[4] !== undefined && m[4] !== '') ? parseFloat(m[4]) : 1;
-                    if (isNaN(a) || a < 0.7) return null;
+                    if (isNaN(a) || a <= 0.01) return null;
                     return {
                         r: Math.max(0, Math.min(255, Math.round(parseFloat(m[1])))),
                         g: Math.max(0, Math.min(255, Math.round(parseFloat(m[2])))),
-                        b: Math.max(0, Math.min(255, Math.round(parseFloat(m[3]))))
+                        b: Math.max(0, Math.min(255, Math.round(parseFloat(m[3])))),
+                        a: Math.max(0, Math.min(1, a))
                     };
                 }
+
+                function blendRgb(fg, bg) {
+                    if (!fg) return null;
+                    if (fg.a >= 0.99 || !bg) {
+                        return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+                    }
+                    var inv = 1 - fg.a;
+                    return {
+                        r: Math.round(fg.r * fg.a + bg.r * inv),
+                        g: Math.round(fg.g * fg.a + bg.g * inv),
+                        b: Math.round(fg.b * fg.a + bg.b * inv),
+                        a: 1
+                    };
+                }
+
+                function toOpaqueRgb(raw, fallbackBg) {
+                    var rgba = parseRgba(raw);
+                    if (!rgba) return null;
+                    if (rgba.a >= 0.85) return { r: rgba.r, g: rgba.g, b: rgba.b, a: 1 };
+                    if (rgba.a >= 0.5 && fallbackBg) return blendRgb(rgba, fallbackBg);
+                    return null;
+                }
+
                 function toHex(rgb) {
                     if (!rgb) return '';
-                    function p(n) { var h = n.toString(16); return h.length < 2 ? '0' + h : h; }
+                    function p(n) {
+                        var h = Math.max(0, Math.min(255, Math.round(n))).toString(16);
+                        return h.length < 2 ? '0' + h : h;
+                    }
                     return '#' + p(rgb.r) + p(rgb.g) + p(rgb.b);
                 }
-                var siteHex = ${buildExtractSiteColorJs()};
-                var pageBgHex = '';
-                var rootNodes = [document.body, document.documentElement];
-                for (var r = 0; r < rootNodes.length; r++) {
-                    var rn = rootNodes[r];
-                    if (!rn) continue;
-                    var rootBg = toRgb(getComputedStyle(rn).backgroundColor);
-                    if (rootBg) {
-                        pageBgHex = toHex(rootBg);
-                        break;
-                    }
+
+                function saturation(rgb) {
+                    var max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
+                    var min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
+                    if (max === min) return 0;
+                    var d = max - min;
+                    var l = (max + min) / 2;
+                    return l > 0.5 ? d / (2 - max - min) : d / (max + min);
                 }
-                return (siteHex || '') + '|' + (pageBgHex || '');
+
+                function getClassText(el) {
+                    if (!el) return '';
+                    var id = (typeof el.id === 'string') ? el.id : '';
+                    var cls = '';
+                    if (typeof el.className === 'string') cls = el.className;
+                    else if (el.className && typeof el.className.baseVal === 'string') cls = el.className.baseVal;
+                    return (id + ' ' + cls).toLowerCase();
+                }
+
+                var nonHeaderTokenRe = /(^|[\s_-])(cookie|consent|onetrust|didomi|gdpr|cmp|modal|overlay|drawer|sidebar|sidenav|offcanvas|popup|popover|toast|snackbar|lightbox|tooltip|breadcrumb|pagination|footer|advert|adsense|adslot|newsletter|smartbanner|app-banner|install-banner|skip-link|sr-only)([\s_-]|$)/i;
+                var nonNavLabelRe = /(breadcrumb|pagination|page navigation|table of contents|sidebar|footer|secondary|subnav)/i;
+
+                function isHiddenNode(el) {
+                    if (!el || el.nodeType !== 1) return true;
+                    if (el.hasAttribute && (el.hasAttribute('hidden') || el.hasAttribute('inert'))) return true;
+                    if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return true;
+                    return false;
+                }
+
+                function isInsideNonHeaderContainer(el) {
+                    var cur = el;
+                    while (cur && cur !== document.body && cur !== document.documentElement) {
+                        var tag = (cur.tagName || '').toLowerCase();
+                        var role = (cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
+                        var ariaModal = cur.getAttribute && cur.getAttribute('aria-modal');
+                        if (role === 'dialog' || role === 'alertdialog' || ariaModal === 'true') return true;
+                        if (isHiddenNode(cur)) return true;
+                        if (cur !== el && (tag === 'main' || tag === 'article' || tag === 'aside' || tag === 'footer')) return true;
+                        cur = cur.parentElement;
+                    }
+                    return false;
+                }
+
+                function isSemanticHeader(el) {
+                    var tag = (el.tagName || '').toLowerCase();
+                    var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
+                    return tag === 'header' || role === 'banner';
+                }
+
+                function isLikelyNonHeader(el) {
+                    if (!el || el === document.documentElement || el === document.body) return true;
+                    var tag = (el.tagName || '').toLowerCase();
+                    if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template' || tag === 'iframe' || tag === 'svg' || tag === 'main' || tag === 'article' || tag === 'aside' || tag === 'footer' || tag === 'section' || tag === 'img' || tag === 'video' || tag === 'canvas' || tag === 'picture' || tag === 'figure') {
+                        return true;
+                    }
+                    if (isInsideNonHeaderContainer(el)) return true;
+                    var semantic = isSemanticHeader(el);
+                    if (!semantic && nonHeaderTokenRe.test(getClassText(el))) return true;
+                    if (tag === 'nav') {
+                        var navLabel = (el.getAttribute && el.getAttribute('aria-label') || '');
+                        if (nonNavLabelRe.test(navLabel)) return true;
+                    }
+                    return false;
+                }
+
+                // Resolve document root background (compositing body over html if translucent)
+                var htmlBg = document.documentElement ? parseRgba(getComputedStyle(document.documentElement).backgroundColor) : null;
+                var bodyBg = document.body ? parseRgba(getComputedStyle(document.body).backgroundColor) : null;
+                var rootBg = null;
+                if (bodyBg && bodyBg.a >= 0.85) {
+                    rootBg = { r: bodyBg.r, g: bodyBg.g, b: bodyBg.b, a: 1 };
+                } else if (bodyBg && htmlBg && htmlBg.a >= 0.85) {
+                    rootBg = blendRgb(bodyBg, htmlBg);
+                } else if (htmlBg && htmlBg.a >= 0.85) {
+                    rootBg = { r: htmlBg.r, g: htmlBg.g, b: htmlBg.b, a: 1 };
+                }
+                var pageBgHex = rootBg ? toHex(rootBg) : '';
+
+                function findOpaqueBackdrop(el) {
+                    var cur = el.parentElement;
+                    var steps = 0;
+                    while (cur && steps < 6) {
+                        var bg = parseRgba(getComputedStyle(cur).backgroundColor);
+                        if (bg && bg.a >= 0.85) return { r: bg.r, g: bg.g, b: bg.b, a: 1 };
+                        cur = cur.parentElement;
+                        steps++;
+                    }
+                    return rootBg;
+                }
+
+                function resolveVisibleBg(el) {
+                    if (!el) return null;
+                    var st = getComputedStyle(el);
+                    var direct = toOpaqueRgb(st.backgroundColor, findOpaqueBackdrop(el));
+                    if (direct) return direct;
+                    return null;
+                }
+
+                function resolveHeaderLayerBg(el, headerRect) {
+                    var direct = resolveVisibleBg(el);
+                    if (direct) return direct;
+                    // Check immediate full-width inner wrappers when <header> itself is transparent
+                    var kids = el.children || [];
+                    for (var k = 0; k < kids.length && k < 3; k++) {
+                        var kid = kids[k];
+                        if (isHiddenNode(kid)) continue;
+                        var kt = (kid.tagName || '').toLowerCase();
+                        if (kt === 'script' || kt === 'style' || kt === 'svg' || kt === 'img' || kt === 'video' || kt === 'a' || kt === 'button') continue;
+                        var kst = getComputedStyle(kid);
+                        if (kst.display === 'none' || kst.visibility === 'hidden' || parseFloat(kst.opacity || '1') < 0.5) continue;
+                        var kr = kid.getBoundingClientRect();
+                        if (kr.width >= headerRect.width * 0.8 && kr.height >= 24 && kr.height <= 220 && Math.abs(kr.top - headerRect.top) <= 20) {
+                            var kbg = resolveVisibleBg(kid);
+                            if (kbg) return kbg;
+                        }
+                    }
+                    // Check immediate compact wrapper parent when the semantic <header> is transparent
+                    if (isSemanticHeader(el)) {
+                        var parent = el.parentElement;
+                        var depth = 0;
+                        while (parent && parent !== document.body && parent !== document.documentElement && depth < 2) {
+                            var pt = (parent.tagName || '').toLowerCase();
+                            if (pt === 'main' || pt === 'article' || pt === 'aside' || pt === 'footer') break;
+                            if (isHiddenNode(parent) || nonHeaderTokenRe.test(getClassText(parent))) break;
+                            var pr = parent.getBoundingClientRect();
+                            if (pr.height >= 24 && pr.height <= 220 && pr.width >= vw * 0.5) {
+                                var pbg = resolveVisibleBg(parent);
+                                if (pbg) return pbg;
+                            }
+                            parent = parent.parentElement;
+                            depth++;
+                        }
+                    }
+                    return null;
+                }
+
+                var vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
+                var scrollY = Math.max(0, window.scrollY || window.pageYOffset || (document.documentElement ? document.documentElement.scrollTop : 0) || 0);
+                var seen = [];
+
+                function evalHeaderCandidates(nodeList, minWidthRatio, maxHeight, allowChildLayer) {
+                    var strictBg = null;
+                    var fallbackBg = null;
+                    for (var i = 0; i < nodeList.length; i++) {
+                        var el = nodeList[i];
+                        if (!el || seen.indexOf(el) !== -1) continue;
+                        seen.push(el);
+                        if (isLikelyNonHeader(el)) continue;
+                        var st = getComputedStyle(el);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.5) continue;
+                        var rect = el.getBoundingClientRect();
+                        if (rect.width < vw * minWidthRatio || rect.height < 24 || rect.height > maxHeight) continue;
+                        var isPinned = st.position === 'fixed' || st.position === 'sticky';
+                        var z = parseInt(st.zIndex || '0', 10);
+                        if (isPinned && !isNaN(z) && z >= 9000 && rect.height >= 160 && !isSemanticHeader(el)) continue;
+                        // Use viewport coords only for pinned bars; use document coords for normal flow so scroll never corrupts selection.
+                        var docTop = isPinned ? rect.top : (rect.top + scrollY);
+                        var docBottom = docTop + rect.height;
+                        if (isPinned) {
+                            if (rect.top < -24 || rect.top > 64 || rect.bottom < 8) continue;
+                        } else {
+                            if (docTop < -24 || docTop > 140 || docBottom < 8) continue;
+                        }
+                        var bg = allowChildLayer ? resolveHeaderLayerBg(el, rect) : resolveVisibleBg(el);
+                        if (!bg) continue;
+                        if (docTop <= 48 && rect.width >= vw * 0.5) {
+                            strictBg = bg;
+                            break;
+                        }
+                        if (!fallbackBg) fallbackBg = bg;
+                    }
+                    return strictBg || fallbackBg;
+                }
+
+                function resolveSiteHex() {
+                    // 1a. Primary semantic headers and well-known masthead/topbar containers
+                    var primaryHeaders = document.querySelectorAll(
+                        'header, [role="banner"], #masthead, .masthead, #header, #header-bar, .topbar, .top-bar, #nav-main, #navbar-main'
+                    );
+                    var hBg = evalHeaderCandidates(primaryHeaders, 0.5, 220, true);
+                    if (hBg) return toHex(hBg);
+
+                    // 1b. Secondary top navbars pinned near the top of the document
+                    var secondaryHeaders = document.querySelectorAll('.header, nav, .navbar');
+                    var nBg = evalHeaderCandidates(secondaryHeaders, 0.5, 180, true);
+                    if (nBg) return toHex(nBg);
+
+                    // 1c. Top-edge hit test ONLY when near the very top of the page (never mid-scroll)
+                    if (scrollY <= 8 && document.elementsFromPoint) {
+                        var hitNodes = [];
+                        var pts = [[vw * 0.5, 8], [vw * 0.2, 16], [vw * 0.8, 16], [vw * 0.5, 32]];
+                        for (var pIdx = 0; pIdx < pts.length; pIdx++) {
+                            var stack = document.elementsFromPoint(pts[pIdx][0], pts[pIdx][1]) || [];
+                            for (var sIdx = 0; sIdx < stack.length; sIdx++) {
+                                hitNodes.push(stack[sIdx]);
+                            }
+                        }
+                        var pBg = evalHeaderCandidates(hitNodes, 0.6, 180, false);
+                        if (pBg) return toHex(pBg);
+                    }
+
+                    // 2a. Explicit website-declared theme color (respects light/dark media queries)
+                    var metas = document.querySelectorAll('meta[name="theme-color" i]');
+                    for (var mi = 0; mi < metas.length; mi++) {
+                        var media = metas[mi].getAttribute('media');
+                        if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
+                        var mc = toOpaqueRgb(metas[mi].getAttribute('content'), rootBg);
+                        if (mc) return toHex(mc);
+                    }
+
+                    var msTile = document.querySelector('meta[name="msapplication-TileColor" i]');
+                    if (msTile) {
+                        var mt = toOpaqueRgb(msTile.getAttribute('content'), rootBg);
+                        if (mt) return toHex(mt);
+                    }
+
+                    // 2b. Brand logo SVGs near top of document (document coordinates)
+                    var logoEls = document.querySelectorAll(
+                        'header svg, [role="banner"] svg, .logo, .logo svg, [class*="logo" i] svg, [class*="brand" i] svg, a[aria-label*="home" i] svg'
+                    );
+                    for (var l = 0; l < logoEls.length; l++) {
+                        if (isInsideNonHeaderContainer(logoEls[l])) continue;
+                        var lr = logoEls[l].getBoundingClientRect();
+                        var logoDocTop = lr.top + scrollY;
+                        if (lr.width < 12 || lr.height < 12 || logoDocTop > 240 || (logoDocTop + lr.height) < 0) continue;
+                        var ls = getComputedStyle(logoEls[l]);
+                        var lc = toOpaqueRgb(ls.fill, null) || toOpaqueRgb(ls.color, null) || toOpaqueRgb(ls.stroke, null) || toOpaqueRgb(ls.backgroundColor, rootBg);
+                        if (lc && saturation(lc) >= 0.22 && !(lc.r > 240 && lc.g > 240 && lc.b > 240) && !(lc.r < 20 && lc.g < 20 && lc.b < 20)) {
+                            return toHex(lc);
+                        }
+                    }
+
+                    // 2c. Sample same-origin brand logo images (poster/hero only as last resort)
+                    function sampleImageColor(img) {
+                        try {
+                            if (!img || !img.complete || img.naturalWidth < 12 || img.naturalHeight < 12) return null;
+                            var c = document.createElement('canvas');
+                            c.width = 16;
+                            c.height = 16;
+                            var ctx = c.getContext('2d');
+                            if (!ctx) return null;
+                            ctx.drawImage(img, 0, 0, 16, 16);
+                            var data = ctx.getImageData(0, 0, 16, 16).data;
+                            var rSum = 0, gSum = 0, bSum = 0, count = 0;
+                            var bestSat = 0, bestRgb = null;
+                            for (var idx = 0; idx < data.length; idx += 4) {
+                                var a = data[idx + 3];
+                                if (a < 180) continue;
+                                var rgb = { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
+                                var sat = saturation(rgb);
+                                if (sat >= 0.28 && !(rgb.r > 240 && rgb.g > 240 && rgb.b > 240) && !(rgb.r < 18 && rgb.g < 18 && rgb.b < 18)) {
+                                    rSum += rgb.r; gSum += rgb.g; bSum += rgb.b; count++;
+                                    if (sat > bestSat) { bestSat = sat; bestRgb = rgb; }
+                                }
+                            }
+                            if (count >= 4) {
+                                return {
+                                    r: Math.round(rSum / count),
+                                    g: Math.round(gSum / count),
+                                    b: Math.round(bSum / count)
+                                };
+                            }
+                            return bestRgb;
+                        } catch (err) {
+                            return null;
+                        }
+                    }
+
+                    var logoImgs = document.querySelectorAll(
+                        'header img, [class*="logo" i] img, img[class*="logo" i], img[alt*="logo" i]'
+                    );
+                    for (var li = 0; li < logoImgs.length && li < 6; li++) {
+                        var sampledLogo = sampleImageColor(logoImgs[li]);
+                        if (sampledLogo) return toHex(sampledLogo);
+                    }
+
+                    var heroImgs = document.querySelectorAll(
+                        'img[class*="poster" i], img[class*="hero" i], img[class*="banner" i]'
+                    );
+                    for (var hi = 0; hi < heroImgs.length && hi < 4; hi++) {
+                        var sampledHero = sampleImageColor(heroImgs[hi]);
+                        if (sampledHero) return toHex(sampledHero);
+                    }
+
+                    return '';
+                }
+
+                var siteHex = resolveSiteHex();
+                $returnExpr
             } catch (e) {
-                return '|';
+                $catchExpr
             }
         })();
     """.trimIndent()
+    }
 }

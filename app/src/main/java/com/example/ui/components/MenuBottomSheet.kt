@@ -693,7 +693,7 @@ private fun formatCompactStat(count: Int): String {
     }
 }
 
-internal const val MENU_STAT_PILL_ALPHA = 0.70f
+internal const val MENU_STAT_PILL_ALPHA = 0.50f
 internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.20f
 internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.50f
 

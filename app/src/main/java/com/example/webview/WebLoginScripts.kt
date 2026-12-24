@@ -228,7 +228,11 @@ object WebLoginScripts {
                     var valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                     function setNativeValue(input, val) {
                         if (!input || !val) return;
-                        input.focus();
+                        try {
+                            input.focus({ preventScroll: true });
+                        } catch (e) {
+                            input.focus();
+                        }
                         if (valueSetter) {
                             valueSetter.call(input, val);
                         } else {

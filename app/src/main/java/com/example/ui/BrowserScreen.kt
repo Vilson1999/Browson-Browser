@@ -1524,14 +1524,37 @@ fun BrowserScreen(
             session?.siteThemeColorArgb = null
             session?.pageBackgroundColorArgb = null
         } else if (activeWv != null && session != null && !session.isDestroyed && hasPageCommitted) {
-            runCatching {
-                activeWv.evaluateJavascript(SiteThemeColorExtractor.buildExtractPageColorsJs()) { rawColors ->
-                    if (session.isDestroyed || !latestSiteThemeColorBarEnabled) return@evaluateJavascript
-                    val (parsedSite, parsedPageBg) = SiteThemeColorExtractor.parseExtractedPageColors(rawColors)
-                    session.siteThemeColorArgb = parsedSite
-                    session.pageBackgroundColorArgb = parsedPageBg
-                    extractedDomSiteColorArgb = parsedSite
-                    extractedPageBgColorArgb = parsedPageBg
+            val scrollYAtCall = runCatching { activeWv.scrollY }.getOrDefault(0)
+            if (session.siteThemeColorArgb != null && scrollYAtCall > 16) {
+                extractedDomSiteColorArgb = session.siteThemeColorArgb
+                extractedPageBgColorArgb = session.pageBackgroundColorArgb
+            } else {
+                val expectedNavGen = session.navigationGeneration.get()
+                runCatching {
+                    activeWv.evaluateJavascript(SiteThemeColorExtractor.buildExtractPageColorsJs()) { rawColors ->
+                        if (session.isDestroyed ||
+                            !latestSiteThemeColorBarEnabled ||
+                            session.navigationGeneration.get() != expectedNavGen
+                        ) {
+                            return@evaluateJavascript
+                        }
+                        val (parsedSite, parsedPageBg) = SiteThemeColorExtractor.parseExtractedPageColors(rawColors)
+                        val isScrolled = scrollYAtCall > 8 || runCatching { activeWv.scrollY }.getOrDefault(0) > 8
+                        val nextSite = if (parsedSite == null && session.siteThemeColorArgb != null && isScrolled) {
+                            session.siteThemeColorArgb
+                        } else {
+                            parsedSite
+                        }
+                        val nextPageBg = if (parsedPageBg == null && session.pageBackgroundColorArgb != null && isScrolled) {
+                            session.pageBackgroundColorArgb
+                        } else {
+                            parsedPageBg
+                        }
+                        session.siteThemeColorArgb = nextSite
+                        session.pageBackgroundColorArgb = nextPageBg
+                        extractedDomSiteColorArgb = nextSite
+                        extractedPageBgColorArgb = nextPageBg
+                    }
                 }
             }
         }
@@ -1760,6 +1783,7 @@ fun BrowserScreen(
         session?.isLoading = true
         session?.progress = 0.08f
         session?.clearBackForwardPending()
+        session?.pendingRestoreScrollY = 0
         session?.clearPendingSslErrorHandler(cancel = true)
         val desiredCacheMode = if (isIncognitoMode) {
             WebSettings.LOAD_NO_CACHE
@@ -1924,8 +1948,11 @@ fun BrowserScreen(
                     if (isZapperActive) stopZapperMode() else startZapperMode()
                 }
                 "scroll_to_top" -> {
-                    wv?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
-                    wv?.scrollTo(0, 0)
+                    if (appTheme.isAnimationEnabled && wv != null) {
+                        wv.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
+                    } else {
+                        wv?.scrollTo(0, 0)
+                    }
                     onBarsVisibilityChange(true)
                 }
                 "media_toggle_play" -> {
@@ -2802,9 +2829,11 @@ fun BrowserScreen(
                                 visibility = View.VISIBLE
                                 currentCommittedTabId.set(tabKeyForClient)
                                 if (targetRestoreScrollY > 0) {
+                                    val forceScrollRestore = (pendingOomScrollY != null && pendingOomScrollY > 0) ||
+                                        rendererCrashRestoreScrollY > 0
                                     rendererCrashRestoreScrollY = 0
                                     post {
-                                        if (!session.isDestroyed) {
+                                        if (!session.isDestroyed && (forceScrollRestore || scrollY < 4)) {
                                             scrollTo(0, targetRestoreScrollY)
                                         }
                                     }

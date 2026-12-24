@@ -154,7 +154,7 @@ object WebViewSessionBinder {
                 browserIsDark = config?.browserIsDark
             )
 
-        fun extractAndApplySiteThemeColor(wv: WebView?) {
+        fun extractAndApplySiteThemeColor(wv: WebView?, allowOverwriteOnScroll: Boolean = true) {
             val config = cfg()
             if (config?.siteThemeColorBarEnabled != true || wv == null || session.isDestroyed) {
                 session.siteThemeColorArgb = null
@@ -164,14 +164,26 @@ object WebViewSessionBinder {
                 }
                 return
             }
+            val scrollYAtCall = runCatching { wv.scrollY }.getOrDefault(0)
+            if (!allowOverwriteOnScroll && scrollYAtCall > 16 && session.siteThemeColorArgb != null) {
+                return
+            }
+            val expectedNavGen = session.navigationGeneration.get()
             runCatching {
                 wv.evaluateJavascript(SiteThemeColorExtractor.buildExtractPageColorsJs()) { rawColors ->
-                    if (session.isDestroyed) return@evaluateJavascript
+                    if (session.isDestroyed || session.navigationGeneration.get() != expectedNavGen) {
+                        return@evaluateJavascript
+                    }
                     val (parsedSite, parsedPageBg) = SiteThemeColorExtractor.parseExtractedPageColors(rawColors)
-                    session.siteThemeColorArgb = parsedSite
-                    session.pageBackgroundColorArgb = parsedPageBg
-                    if (isCurrentTab()) {
-                        ui()?.onSiteThemeColorExtractedUi(parsedSite, parsedPageBg)
+                    val isScrolled = scrollYAtCall > 8 || runCatching { wv.scrollY }.getOrDefault(0) > 8
+                    val prevSite = session.siteThemeColorArgb
+                    val prevPageBg = session.pageBackgroundColorArgb
+                    val nextSite = if (parsedSite == null && prevSite != null && isScrolled) prevSite else parsedSite
+                    val nextPageBg = if (parsedPageBg == null && prevPageBg != null && isScrolled) prevPageBg else parsedPageBg
+                    session.siteThemeColorArgb = nextSite
+                    session.pageBackgroundColorArgb = nextPageBg
+                    if (isCurrentTab() && (nextSite != prevSite || nextPageBg != prevPageBg)) {
+                        ui()?.onSiteThemeColorExtractedUi(nextSite, nextPageBg)
                     }
                 }
             }
@@ -427,12 +439,22 @@ object WebViewSessionBinder {
             }
         }
 
-        fun scheduleSinglePreviewSnapshot(view: WebView?, rawUrl: String?) {
+        fun scheduleSinglePreviewSnapshot(
+            view: WebView?,
+            rawUrl: String?,
+            progressOverride: Int? = null
+        ) {
             val wv = view ?: return
             if (session.isDestroyed || tabKey.isBlank()) return
             if (session.pageError != null || !session.hasPageCommitted) return
-            val progressPercent = (session.progress * 100f).toInt()
-            if (progressPercent !in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100) return
+            val progressPercent = (progressOverride ?: (session.progress * 100f).toInt()).coerceIn(0, 100)
+            if (!SystemWebViewEngine.shouldCapturePreviewAtProgress(
+                    progressPercent = progressPercent,
+                    lastCapturedProgress = session.lastPreviewProgressCaptured
+                )
+            ) {
+                return
+            }
 
             val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
                 ?: session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
@@ -443,7 +465,7 @@ object WebViewSessionBinder {
             val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
             if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
 
-            // Single snapshot rule: lock immediately so only 1 snapshot is scheduled/taken per loaded page.
+            val isFinalSnapshot = progressPercent >= 100
             if (session.previewLockedForCurrentPage &&
                 session.previewCapturedPageKey == pageKey &&
                 !session.pendingBackForwardPreviewUpdate
@@ -451,13 +473,27 @@ object WebViewSessionBinder {
                 return
             }
 
-            if (session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != pageKey) {
+            val pageChanged = session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != pageKey
+            if (pageChanged) {
                 persistent()?.onInvalidateTabPreview(tabKey)
             }
             session.previewCapturedPageKey = pageKey
-            session.previewLockedForCurrentPage = true
             session.pendingBackForwardPreviewUpdate = false
-            session.lastPreviewProgressCaptured = 100
+            if (isFinalSnapshot) {
+                session.previewLockedForCurrentPage = true
+                session.lastPreviewProgressCaptured = 100
+            } else {
+                session.previewLockedForCurrentPage = false
+                session.lastPreviewProgressCaptured = progressPercent.coerceIn(
+                    SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS,
+                    99
+                )
+            }
+            val delayMs = if (isFinalSnapshot) {
+                SystemWebViewEngine.PREVIEW_CAPTURE_FINAL_DELAY_MS
+            } else {
+                SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS
+            }
             val gen = ++session.previewCaptureGeneration
             wv.postDelayed({
                 if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
@@ -468,7 +504,7 @@ object WebViewSessionBinder {
                         captureGen = gen
                     )
                 }
-            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+            }, delayMs)
         }
 
         fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
@@ -1194,6 +1230,7 @@ object WebViewSessionBinder {
             var lastTouchCssX = 0f
             var lastTouchCssY = 0f
             var activePointerDown = false
+            var userTouchGen = 0L
             var didEmitTopBarDrag = false
             var lastWebViewResizeMs = 0L
             var lastTouchRawY = 0f
@@ -1240,6 +1277,7 @@ object WebViewSessionBinder {
                         }
                         scrollBarController.resetAccumulated()
                         activePointerDown = true
+                        userTouchGen++
                         didEmitTopBarDrag = false
                         session.isTouchInNestedScroller.set(false)
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -1261,6 +1299,7 @@ object WebViewSessionBinder {
                         emitPullOffset(0f)
                     }
                     MotionEvent.ACTION_POINTER_DOWN -> {
+                        userTouchGen++
                         val d = v.resources.displayMetrics.density.coerceAtLeast(1f)
                         lastTouchCssX = event.x / d
                         lastTouchCssY = event.y / d
@@ -1414,8 +1453,10 @@ object WebViewSessionBinder {
                 if (session.isDestroyed) return@setOnScrollChangeListener
                 val nowScrollMs = SystemClock.uptimeMillis()
                 val clampedScrollY = scrollY.coerceAtLeast(0)
+                val withinResizeEchoGuard = nowScrollMs - lastWebViewResizeMs < 220L
                 if (session.hasPageCommitted &&
                     session.pageError == null &&
+                    !withinResizeEchoGuard &&
                     (abs(clampedScrollY - session.lastReportedScrollY) >= 48 ||
                         (clampedScrollY == 0 && session.lastReportedScrollY > 0))
                 ) {
@@ -1447,7 +1488,6 @@ object WebViewSessionBinder {
                     return@setOnScrollChangeListener
                 }
                 val scrollDy = scrollY - oldScrollY
-                val withinResizeEchoGuard = nowScrollMs - lastWebViewResizeMs < 220L
                 if (liveCfg.hideAddressBarOnScroll &&
                     activePointerDown &&
                     !withinResizeEchoGuard &&
@@ -2070,6 +2110,14 @@ object WebViewSessionBinder {
                         view?.visibility = View.VISIBLE
                     }
                     val startedPageKey = SystemWebViewEngine.normalizePreviewPageKey(url)
+                    if (session.pendingBackForwardNav &&
+                        startedPageKey.isNotBlank() &&
+                        session.pendingBackForwardTargetKey != null &&
+                        startedPageKey != session.pendingBackForwardTargetKey
+                    ) {
+                        session.clearBackForwardPending()
+                        session.pendingRestoreScrollY = 0
+                    }
                     if (startedPageKey.isNotBlank() &&
                         (startedPageKey != session.previewCapturedPageKey || session.pendingBackForwardPreviewUpdate)
                     ) {
@@ -2508,7 +2556,12 @@ object WebViewSessionBinder {
                             ui()?.onAutofillBarDismissedUi(false)
                             injectLoginScriptsAndDetectAutofill(view, targetUrl)
                         }
-                        extractAndApplySiteThemeColor(view)
+                        val prevHistoryHost = runCatching { previousHistoryUrl?.let { Uri.parse(it).host?.lowercase() } }.getOrNull()
+                        val currHistoryHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull()
+                        val sameHostHistoryUpdate = prevHistoryHost != null && prevHistoryHost == currHistoryHost
+                        if (!sameHostHistoryUpdate || session.siteThemeColorArgb == null || (view?.scrollY ?: 0) <= 16) {
+                            extractAndApplySiteThemeColor(view, allowOverwriteOnScroll = !sameHostHistoryUpdate)
+                        }
                         if (liveCfg?.isIncognitoMode != true && view != null) {
                             val smartEnabled = liveCfg?.smartCacheEnabled == true
                             val (historyUrls, currentIdx) = SmartCacheManager.extractHistoryUrlsAndIndex(view)
@@ -2743,7 +2796,7 @@ object WebViewSessionBinder {
                         if (!session.isDestroyed && session.navigationGeneration.get() == finishNavGen) {
                             val delayedCfg = cfg()
                             if (delayedCfg?.siteThemeColorBarEnabled == true) {
-                                extractAndApplySiteThemeColor(view)
+                                extractAndApplySiteThemeColor(view, allowOverwriteOnScroll = false)
                             }
                             val delayedTheme = resolveDesiredCssTheme(delayedCfg)
                             if (delayedTheme.cssMode != WebpageCssThemeMode.NONE || session.hasInjectedThemeCss) {
@@ -2757,7 +2810,7 @@ object WebViewSessionBinder {
                     if (isCurrentTabNow) {
                         injectLoginScriptsAndDetectAutofill(view, targetUrl)
                     }
-                    scheduleSinglePreviewSnapshot(view = view, rawUrl = targetUrl)
+                    scheduleSinglePreviewSnapshot(view = view, rawUrl = targetUrl, progressOverride = 100)
 
                     val incog = liveCfg?.isIncognitoMode == true
                     val smartEnabled = liveCfg?.smartCacheEnabled == true
@@ -2766,8 +2819,12 @@ object WebViewSessionBinder {
                     } else {
                         WebSettings.LOAD_DEFAULT
                     }
+                    val finishedPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
+                    val bfTargetKey = session.pendingBackForwardTargetKey
+                    val bfMatchesFinished = bfTargetKey == null ||
+                        (finishedPageKey.isNotBlank() && bfTargetKey == finishedPageKey)
                     val restoreScrollY = when {
-                        session.pendingBackForwardNav -> session.pendingBackForwardScrollY
+                        session.pendingBackForwardNav && bfMatchesFinished -> session.pendingBackForwardScrollY
                         session.pendingRestoreScrollY > 0 -> session.pendingRestoreScrollY
                         else -> 0
                     }
@@ -2775,13 +2832,18 @@ object WebViewSessionBinder {
                     session.clearBackForwardPending()
                     if (restoreScrollY > 0 && view != null) {
                         val restoreJs = SmartCacheManager.buildRestoreScrollJs(restoreScrollY)
+                        val touchGenAtFinish = userTouchGen
                         view.postDelayed({
                             if (!session.isDestroyed &&
                                 session.navigationGeneration.get() == finishNavGen &&
+                                !activePointerDown &&
+                                userTouchGen == touchGenAtFinish &&
                                 view.scrollY < 4
                             ) {
                                 view.scrollTo(0, restoreScrollY)
-                                runCatching { view.evaluateJavascript(restoreJs, null) }
+                                if (view.scrollY < 4) {
+                                    runCatching { view.evaluateJavascript(restoreJs, null) }
+                                }
                             }
                         }, 120L)
                     }
@@ -3294,7 +3356,11 @@ object WebViewSessionBinder {
                     ) {
                         val progressUrl = view?.url?.takeIf { it.isNotBlank() }
                             ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-                        scheduleSinglePreviewSnapshot(view = view, rawUrl = progressUrl)
+                        scheduleSinglePreviewSnapshot(
+                            view = view,
+                            rawUrl = progressUrl,
+                            progressOverride = newProgress
+                        )
                     }
                 }
 

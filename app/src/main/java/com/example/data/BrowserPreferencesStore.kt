@@ -144,7 +144,7 @@ object BrowserPreferencesStore {
                     runCatching {
                         val editor = p.edit()
                         editor.block()
-                        editor.apply()
+                        editor.commit()
                     }
                 } finally {
                     pendingAsyncWrites.decrementAndGet()
